@@ -1,7 +1,8 @@
 # Singletree configuration. Copy this file, edit it, and start the server with
 #   singletree serve --config singletree.toml
-# (or set SINGLETREE_CONFIG to its path). Every option is shown with its default value, except
-# that no model endpoint is configured by default: the [[endpoints]] table below is an example.
+# (or set SINGLETREE_CONFIG to its path). Every option is shown with its default value. An
+# option on a commented-out line is unset by default, and the value shown there is an example.
+# No model endpoint is configured by default: the [[endpoints]] table below is an example.
 #
 # Any option can also be set from the environment, which wins over this file:
 #   SINGLETREE_<OPTION>              e.g. SINGLETREE_PORT=9000
@@ -10,6 +11,7 @@
 #   SINGLETREE_CORS_ORIGINS=https://a.example,https://b.example
 #   SINGLETREE_ENDPOINTS='[{"name": "default", "base_url": "http://llama:8080/v1", "model": "qwen"}]'
 # An empty variable is ignored. A variable that names no option stops the server at startup.
+# `singletree bench run` and `bench ablate` read only the file, not the environment.
 
 # Where sessions are stored.
 #   sqlite:///path/to/file.db           one process on one machine
@@ -45,7 +47,9 @@ worker_concurrency = 64
 lease_s = 30.0
 
 # Where `singletree bench ablate` writes the per-model feature profile it measures, unless its
-# --profiles option names another directory. Left out, that is profiles/.
+# --profiles option names another directory. Left out, that is profiles/. When this option is
+# set, the server also applies the profile of a session's model to each new session; left out,
+# the server applies no profile.
 # profiles_dir = "profiles"
 
 # One [[endpoints]] table per model server. A session's `model` setting is an endpoint name;
@@ -90,8 +94,8 @@ cpus = 1.0
 pids = 256
 # Seconds without use after which a session's container is stopped. Its files are kept.
 idle_stop_s = 900
-# Workspaces larger than this many megabytes are not snapshotted, so they cannot be diffed,
-# rewound or forked with their files.
+# Workspaces larger than this many megabytes are not snapshotted: their files at that step
+# cannot be viewed or diffed later, and a fork from that step is refused.
 snapshot_max_mb = 64
 
 [limits]

@@ -16,7 +16,7 @@ This page says what protects whom, and what does not.
 | Risk | Control |
 |---|---|
 | One tenant reads another's sessions or files | Every query is scoped to the tenant of the API key. Another tenant's session answers 404 on every route. |
-| A leaked database reveals API keys | Only a SHA-256 hash of each key is stored. A key is shown once, when it is created. |
+| A leaked database reveals API keys | Only a SHA-256 hash of each key and its first 10 characters are stored. A key is shown once, when it is created. |
 | A command reads or changes the host | Each session runs in its own container with no capabilities, `no-new-privileges`, a read-only root filesystem, a non-root user, memory, CPU and process limits, and only that session's workspace mounted. |
 | A command reaches the network | Containers start with `--network none`. `network = "bridge"` is a deployment choice and then the container can reach the host and the local network. |
 | A command reads the server's secrets | Nothing from the server's environment enters the container. Model endpoint keys stay in the server process. |
@@ -24,7 +24,7 @@ This page says what protects whom, and what does not.
 | The sandbox is missing or broken | The server runs a self-test at startup and does not start if the driver cannot isolate. There is no fallback to running commands directly. |
 | The model changes things without consent | Permission mode `ask` holds every mutating tool call for approval; `readonly` denies them. `auto` relies on the sandbox alone. |
 | Nobody can tell what happened | The session log records every model call, tool call, approval and decision, append-only. |
-| One tenant uses up the model server | Model calls are scheduled fairly across tenants, with a cap on active sessions per tenant, a request rate limit per key, and a bounded queue that answers 429. |
+| One tenant uses up the model server | Model calls are scheduled fairly across tenants. A cap on active sessions per tenant and a request rate limit per key answer 429. The queue of model calls waiting for a slot is bounded; a call that finds it full is retried by the engine. |
 
 ## What is not protected
 
