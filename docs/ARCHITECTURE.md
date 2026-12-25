@@ -82,7 +82,7 @@ Decision order, first match wins:
    - the run has checks and `features.verify_completion`: run each check in the sandbox
      (`check.completed`). All pass: `run.completed(status="completed", verified=true)`. Any fail
      and fewer than `max_check_rounds` rounds so far: `guard.intervened(kind="check_failed")`
-     whose note quotes the failing output, then call the model again. Otherwise
+     whose note quotes each failed check's command and output, then call the model again. Otherwise
      `run.completed(status="completed", verified=false)`.
    - no checks: `run.completed(status="completed", verified=null)`.
 6. **Otherwise call the model**, after these pre-steps in order:

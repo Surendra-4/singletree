@@ -6,7 +6,7 @@ gives the same effect, which is what replay and crash recovery rely on.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -179,7 +179,7 @@ def _conclude(state: SessionState, run: OpenRun, answer: Answer, now: datetime) 
     if not failed:
         return Append(_end(run, now, "completed", verified=True))
     if run.check_rounds < state.config.budgets.max_check_rounds:
-        return Append((_check_note(failed, run.check_rounds + 1),))
+        return Append((_check_note(failed, run.checks, run.check_rounds + 1),))
     return Append(_end(run, now, "completed", verified=False))
 
 
@@ -280,11 +280,19 @@ def _failed(pending: PendingCall, error: ErrorInfo) -> ToolCompleted:
     return ToolCompleted(call_id=pending.call.call_id, ok=False, error=error)
 
 
-def _check_note(failed: list[CheckCompleted], round_number: int) -> GuardIntervened:
+def _check_note(
+    failed: list[CheckCompleted], checks: Sequence[Check], round_number: int
+) -> GuardIntervened:
+    """Tell the model which checks failed. The command is quoted because many checks print
+    nothing when they fail (`test a = b`), and then it is all the model has to go on."""
+    commands = {check.name: check.command for check in checks}
     reports = []
     for result in failed:
         code = "no exit code" if result.exit_code is None else f"exit code {result.exit_code}"
-        reports.append(f"{result.name} ({code}):\n{result.output[-_CHECK_OUTPUT_CHARS:]}")
+        output = result.output[-_CHECK_OUTPUT_CHARS:].strip() or "(the command printed nothing)"
+        reports.append(
+            f"{result.name}: `{commands.get(result.name, result.name)}` ({code})\n{output}"
+        )
     return GuardIntervened(
         kind="check_failed",
         note=(
