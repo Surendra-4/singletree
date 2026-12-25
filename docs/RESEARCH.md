@@ -16,7 +16,7 @@ our own measurements are in `docs/RESULTS.md`.
 | Sandbox and permissions | OS sandbox plus rules or a classifier (Claude Code, Codex); containers (OpenHands); none (Pi, Freehand). | A container per session, fail closed, three permission modes. |
 | Session persistence | Checkpoints (LangGraph), event streams (OpenHands), an external append-only log (Claude Managed Agents). | An append-only log outside the worker and the sandbox. |
 | Rewind and fork | Claude Code `/rewind` (100 checkpoints), Pi `/tree`, assistant-ui branches. | Fork from any event, with the workspace restored from a snapshot. |
-| Many users | OpenHands Enterprise and Coder Agents (self-hosted, commercial tiers); Managed Agents, AgentCore (hosted). | Tenants, keys, quotas and leases in the open-source server. |
+| Many users | OpenHands Enterprise and Coder Agents (self-hosted, commercial tiers); Managed Agents, AgentCore (hosted). | Tenants, keys, quotas and leases in the one self-hosted server, with no paid tier. |
 | Local inference | Treated as one more provider. | Scheduled as a scarce resource: slots, real context window, fairness. |
 | Measuring itself | Separate eval frameworks (Inspect, Harbor). | A built-in bench that ablates each feature and writes a per-model profile. |
 
