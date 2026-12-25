@@ -1,4 +1,4 @@
-"""Checks that reference arguments name something the environment has shown to exist."""
+"""Checks that reference arguments name something that exists."""
 
 from __future__ import annotations
 
@@ -6,29 +6,39 @@ from pydantic import JsonValue
 
 from singletree.actions.distance import edit_distance
 from singletree.events import ErrorInfo
-from singletree.protocols import RefTable, ToolSpec
+from singletree.protocols import ExistenceCheck, RefTable, ToolSpec
 
 _REPLACE_DISTANCE = 2
 _SUGGEST_DISTANCE = 4
 _MAX_SUGGESTIONS = 5
 
 
-def ground_arguments(
-    args: dict[str, JsonValue], spec: ToolSpec, refs: RefTable, *, repair: bool
+async def ground_arguments(
+    args: dict[str, JsonValue],
+    spec: ToolSpec,
+    refs: RefTable,
+    *,
+    repair: bool,
+    exists: ExistenceCheck | None = None,
 ) -> tuple[dict[str, JsonValue], tuple[str, ...], ErrorInfo | None]:
-    """Hold every reference parameter of `spec` to the live values of its kind.
+    """Hold every reference parameter of `spec` to a value of its kind that exists.
 
-    A value that is not live is replaced by the one live value within edit distance 2 when
-    `repair` is on. Otherwise the call is refused with the nearest live values, so the model's
-    next attempt can name something real.
+    A value the reference table holds is accepted. So is one the environment confirms through
+    `exists`: the table only knows what tool results have shown, and a file made by a shell
+    command or lying below the listing depth is just as real. Only a value that is neither is
+    a mistake: it is replaced by the one known value within edit distance 2 when `repair` is
+    on, and otherwise the call is refused with the nearest known values, so the model's next
+    attempt can name something real.
     """
     notes: list[str] = []
     for param, kind in spec.ref_params.items():
         value = args.get(param)
-        live = refs.get(kind, ())
-        if not isinstance(value, str) or value in live:
+        known = refs.get(kind, ())
+        if not isinstance(value, str) or value in known:
             continue
-        near = _nearest(value, live)
+        if exists is not None and await exists(kind, value):
+            continue
+        near = _nearest(value, known)
         replaceable = [name for name, distance in near if distance <= _REPLACE_DISTANCE]
         if repair and len(replaceable) == 1:
             args = {**args, param: replaceable[0]}
@@ -37,24 +47,29 @@ def ground_arguments(
         suggestions = ", ".join(f'"{name}"' for name, _ in near[:_MAX_SUGGESTIONS])
         if suggestions:
             hint = f"Closest: {suggestions}."
-        elif live:
+        elif known:
             hint = f"Use a {kind} that a tool result has shown."
         else:
             hint = f"No {kind} is known yet; list what exists first."
-        message = f'"{value}" is not a known {kind}. {hint}'
-        return args, tuple(notes), ErrorInfo(kind="unknown_reference", message=message)
+        problem = (
+            f'"{value}" is not a known {kind}.'
+            if exists is None
+            else f'There is no {kind} "{value}".'
+        )
+        error = ErrorInfo(kind="unknown_reference", message=f"{problem} {hint}")
+        return args, tuple(notes), error
     return args, tuple(notes), None
 
 
-def _nearest(value: str, live: tuple[str, ...]) -> list[tuple[str, int]]:
-    """Live values close to `value`, nearest first, each with its distance.
+def _nearest(value: str, known: tuple[str, ...]) -> list[tuple[str, int]]:
+    """Known values close to `value`, nearest first, each with its distance.
 
     A value that only shares the last path segment counts as just past the distance limit:
     the right file in the wrong directory is the most common miss that spelling cannot catch.
     """
     tail = value.rsplit("/", 1)[-1]
     found: dict[str, int] = {}
-    for candidate in live:
+    for candidate in known:
         distance = edit_distance(value, candidate, _SUGGEST_DISTANCE)
         if distance is None and candidate.rsplit("/", 1)[-1] == tail:
             distance = _SUGGEST_DISTANCE + 1

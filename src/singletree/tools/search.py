@@ -8,8 +8,8 @@ from typing import NamedTuple
 from pydantic import Field
 
 from singletree.events import Ref
-from singletree.protocols import ToolContext, ToolOutput, ToolSpec
-from singletree.tools.base import HARNESS_DIR, Args, BuiltinTool, ToolFailure, workspace_path
+from singletree.protocols import HARNESS_DIR, ToolContext, ToolOutput, ToolSpec
+from singletree.tools.base import Args, BuiltinTool, ToolFailure, workspace_path
 
 _SKIPPED_DIRS = (".git", "node_modules", HARNESS_DIR)
 _TEXT_LIMIT = 240  # characters of a matching line that are shown

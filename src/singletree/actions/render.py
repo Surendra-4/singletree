@@ -15,6 +15,8 @@ from typing import Literal
 from pydantic import JsonValue
 
 from singletree.protocols import (
+    HARNESS_PREFIX,
+    TOOL_RESULT_PREFIX,
     AssistantStep,
     ChatMessage,
     HarnessNote,
@@ -23,8 +25,6 @@ from singletree.protocols import (
     UserTurn,
 )
 
-TOOL_RESULT_PREFIX = "Tool result"
-HARNESS_PREFIX = "[harness]"
 _ELIDED = "[output removed to save context; call the tool again if you need it]"
 
 
@@ -58,8 +58,26 @@ def render_messages(
 
 
 def action_json(thought: str, **fields: JsonValue) -> str:
-    """One JSON action the way the `json` protocol writes it: `thought` first."""
-    return json.dumps({"thought": thought, **fields}, ensure_ascii=False, separators=(",", ":"))
+    """One JSON action the way the `json` protocol writes it: `thought` first.
+
+    Below the top level, object keys are written in sorted order. A store may hand a call's
+    arguments back in another key order than the model wrote them (PostgreSQL JSONB does), and
+    the same session must still render to the same bytes: the server's prefix cache and the
+    message digest both depend on it.
+    """
+    action: dict[str, JsonValue] = {
+        "thought": thought,
+        **{name: _key_sorted(value) for name, value in fields.items()},
+    }
+    return json.dumps(action, ensure_ascii=False, separators=(",", ":"))
+
+
+def _key_sorted(value: JsonValue) -> JsonValue:
+    if isinstance(value, dict):
+        return {key: _key_sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_key_sorted(item) for item in value]
+    return value
 
 
 def _add_step(

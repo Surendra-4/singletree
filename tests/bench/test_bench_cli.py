@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -111,6 +113,31 @@ def test_bench_refuses_to_mix_results_or_run_on_bad_input(
     assert not (tmp_path / "other" / "attempts.jsonl").exists()
 
 
+def test_sigterm_stops_a_bench_and_leaves_no_sandbox_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks = micro_suite(tmp_path / "suite", 4)
+    config = tmp_path / "server.toml"
+    config.write_text("")
+
+    def solves(task: Task, session: SessionConfig) -> bool:
+        os.kill(os.getpid(), signal.SIGTERM)
+        return True
+
+    async def build_runtime(server: ServerConfig) -> Runtime:
+        runtime, _ = fake_runtime(tmp_path / "runtime", tasks, solves=solves, work_s=0.01)
+        return runtime
+
+    monkeypatch.setattr(cli, "build_runtime", build_runtime)
+    suite, out = str(tmp_path / "suite"), str(tmp_path / "out")
+    args = parse("bench", "run", "--config", str(config), "--suite", suite, "--out", out)
+
+    assert args.func(args) == 128 + signal.SIGTERM
+
+    assert "stopped by SIGTERM" in capsys.readouterr().err
+    assert list((tmp_path / "runtime" / "sandboxes").iterdir()) == []
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -156,6 +183,64 @@ def test_bench_ablate_writes_the_report_and_the_profile(
     printed = capsys.readouterr().out
     assert markdown in printed
     assert f"profile: {profiles / 'test.toml'}" in printed
+
+
+def test_bench_ablate_runs_exactly_the_named_variants(bench: list[str], tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    named = ["--variant", "grounding=off", "--variant", "stall_guard=false"]
+    args = parse("bench", "ablate", *bench, "--out", str(out), "--profiles", str(out), *named)
+
+    assert args.func(args) == 0
+
+    report = json.loads((out / "report.json").read_text())
+    assert [(s["field"], s["value"]) for s in report["switches"]] == [
+        ("grounding", "off"),
+        ("stall_guard", False),
+    ]
+    assert report["pending"] == []
+    lines = (out / "attempts.jsonl").read_text().splitlines()
+    assert {json.loads(line)["config"] for line in lines} == {
+        "baseline",
+        "grounding=off",
+        "stall_guard=false",
+    }
+
+
+def test_bench_ablate_refuses_a_variant_that_changes_nothing(
+    bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    args = parse("bench", "ablate", *bench, "--out", str(out), "--variant", "repair=true")
+
+    assert args.func(args) == 2
+    assert "repair=true is the baseline" in capsys.readouterr().err
+    assert not (out / "attempts.jsonl").exists()
+
+
+def test_resume_keeps_the_attempts_already_recorded_and_runs_only_the_rest(
+    bench: list[str], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    first = parse("bench", "run", *bench, "--out", str(out), "--task", "t0", "--task", "t1")
+    assert first.func(first) == 0
+    recorded = (out / "attempts.jsonl").read_text()
+
+    named = ["--variant", "stall_guard=false", "--profiles", str(out), "--resume"]
+    rest = parse("bench", "ablate", *bench, "--out", str(out), *named)
+    assert rest.func(rest) == 0
+
+    text = (out / "attempts.jsonl").read_text()
+    assert text.startswith(recorded)
+    attempts = [json.loads(line) for line in text.splitlines()]
+    seen = sorted((a["config"], a["task"], a["repeat"]) for a in attempts)
+    assert seen == [
+        (config, f"t{task}", repeat)
+        for config in ("baseline", "stall_guard=false")
+        for task in range(4)
+        for repeat in range(2)
+    ]
+    report = json.loads((out / "report.json").read_text())
+    assert (report["tasks"], report["repeats"], len(report["switches"])) == (4, 2, 1)
 
 
 def test_bench_ablate_needs_enough_tasks_for_an_interval(

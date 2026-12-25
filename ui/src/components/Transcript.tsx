@@ -73,8 +73,17 @@ function PendingRow({
 
 function OutboxRow({ message }: { message: OutboxMessage }) {
   const retry = useApp((s) => s.retrySend);
+  const busy = useApp((s) => s.busy);
   const discard = useApp((s) => s.discardSend);
-  if (!message.failed) return <PendingRow text={message.text} tag="Sending…" tone="idle" />;
+  if (!message.failed) {
+    return (
+      <PendingRow
+        text={message.text}
+        tag={busy ? "The server is busy, retrying" : "Sending…"}
+        tone="idle"
+      />
+    );
+  }
   return (
     <PendingRow text={message.text} tag="Not sent" tone="fail">
       <span className="msg-fail">{message.failed}</span>

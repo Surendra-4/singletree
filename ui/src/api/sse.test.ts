@@ -36,6 +36,18 @@ describe("frame parser", () => {
     expect(frames).toEqual([{ id: null, event: "delta", data: "one\ntwo" }]);
   });
 
+  it("reports a retry field, which carries no data and makes no frame", () => {
+    const frames: unknown[] = [];
+    const delays: number[] = [];
+    const feed = createFrameParser(
+      (frame) => frames.push(frame),
+      (ms) => delays.push(ms),
+    );
+    feed("retry: 2500\n\nretry: soon\n\n");
+    expect(delays).toEqual([2500]);
+    expect(frames).toEqual([]);
+  });
+
   it("does not carry an id over to the next frame", () => {
     const { frames, feed } = collect();
     feed(`${eventFrame(3)}${deltaFrame("x")}`);
@@ -214,6 +226,37 @@ describe("event stream", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.requests).toHaveLength(3);
     expect(client.events).toEqual([]);
+  });
+
+  it("stays away for as long as the stream's retry field asks, and calls it busy", async () => {
+    const server = fakeServer();
+    const client = open(server);
+    await settle();
+    server.send(`${eventFrame(1)}retry: 700\n\n`);
+    await settle();
+    server.drop();
+    await settle();
+    expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", busy: true });
+
+    await vi.advanceTimersByTimeAsync(650);
+    expect(server.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(server.requests[1]?.url).toContain("after=1");
+    expect(client.states.at(-1)).toMatchObject({ phase: "open" });
+    client.handle.close();
+  });
+
+  it("waits for Retry-After when the server is too busy to open the stream", async () => {
+    const server = fakeServer();
+    server.queue.push(() => new Response("", { status: 503, headers: { "Retry-After": "2" } }));
+    const client = open(server);
+    await settle();
+    expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", busy: true });
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(server.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(client.states.at(-1)).toMatchObject({ phase: "open" });
+    client.handle.close();
   });
 
   it("makes no further requests after close", async () => {

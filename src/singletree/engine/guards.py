@@ -63,10 +63,16 @@ def empty_output(run: OpenRun, problem: ErrorInfo | None) -> GuardIntervened | E
             kind="unusable_output",
             message=f"The model gave no usable output {run.empty_streak} times in a row.",
         )
-    reason = f"could not be read ({problem.message})" if problem is not None else "was empty"
+    # A reply that could not be read comes with its own advice, which depends on the action
+    # protocol. Nothing is added to it: "answer in plain text" is wrong where JSON is expected.
+    note = (
+        f"Your last reply could not be used. {problem.message}"
+        if problem is not None
+        else "Your last reply was empty. Call a tool, or give your final answer."
+    )
     return GuardIntervened(
         kind="empty_output",
-        note=f"Your last reply {reason}. Call a tool, or give your final answer as plain text.",
+        note=note,
         detail={"streak": run.empty_streak},
     )
 

@@ -116,8 +116,24 @@ export function summarizeTool(name: string, args: Record<string, JsonValue>): To
   }
 }
 
+/** Why a workspace snapshot is missing, from the event's `reason`. */
+export function notRecordedWhy(reason: string): string {
+  if (reason === "too_large") return "it is over the snapshot size limit";
+  if (reason === "failed") return "recording it failed";
+  return reason || "no reason given";
+}
+
 export type TickKind =
-  "run" | "step" | "tool" | "user" | "harness" | "wait" | "fail" | "snapshot" | "minor";
+  | "run"
+  | "step"
+  | "tool"
+  | "user"
+  | "harness"
+  | "wait"
+  | "fail"
+  | "snapshot"
+  | "unrecorded"
+  | "minor";
 
 export interface Tick {
   seq: number;
@@ -194,6 +210,11 @@ export function ticksOf(events: readonly SessionEvent[]): Tick[] {
         label = `${data.ok ? "Finished" : "Failed"}: ${tools.get(data.call_id) ?? "tool"}`;
         break;
       case "workspace.snapshotted":
+        if (data.snapshot_id === null) {
+          kind = "unrecorded";
+          label = `Workspace not recorded: ${notRecordedWhy(data.reason)}`;
+          break;
+        }
         kind = "snapshot";
         label = `Workspace snapshot, ${data.files_changed} file${data.files_changed === 1 ? "" : "s"} changed`;
         break;

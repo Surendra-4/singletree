@@ -71,9 +71,13 @@ Decision order, first match wins:
      call, then return `waiting`. `approval.resolved(deny)` closes the call as denied;
      `allow` makes it runnable; scope `session` also grants later calls of that tool.
    - runnable: `tool.started`, run the tool, `tool.completed`. If the tool is mutating and
-     `features.snapshots` is on, take a snapshot and append `workspace.snapshotted`.
+     `features.snapshots` is on, take a snapshot and append `workspace.snapshotted`. When the
+     snapshot cannot be taken (the workspace is over `snapshot_max_mb`, or the sandbox fails)
+     the event is still appended, with `snapshot_id` null and `reason` `too_large` or `failed`:
+     the files at that point were not recorded, so nothing can restore them later.
    - **Crash rule:** a call with `tool.started` and no `tool.completed` on resume is re-run with
-     `attempt + 1` if the tool is idempotent, else closed with `error.kind="interrupted"` and the
+     `attempt + 1` if the tool is idempotent (every tool but `edit_file` and `run`) and this is
+     not yet its third attempt, else closed with `error.kind="interrupted"` and the
      message "The harness restarted while this ran. Its effect is unknown; inspect the workspace
      before retrying."
 5. **The last model step asked for nothing** (no calls):
@@ -82,7 +86,7 @@ Decision order, first match wins:
    - the run has checks and `features.verify_completion`: run each check in the sandbox
      (`check.completed`). All pass: `run.completed(status="completed", verified=true)`. Any fail
      and fewer than `max_check_rounds` rounds so far: `guard.intervened(kind="check_failed")`
-     whose note quotes the failing output, then call the model again. Otherwise
+     whose note quotes each failed check's command and output, then call the model again. Otherwise
      `run.completed(status="completed", verified=false)`.
    - no checks: `run.completed(status="completed", verified=null)`.
 6. **Otherwise call the model**, after these pre-steps in order:
@@ -96,10 +100,14 @@ Decision order, first match wins:
    - append `model.requested`, take a scheduler lease, `steps.execute(...)`, append
      `model.completed` plus one `tool.requested` per proposed call with the permission decision.
    - a model fault raises: append `model.failed`. Retryable faults are retried up to 3 times with
-     backoff; then `run.completed(status="failed")`. `QueueFull` is retryable.
+     backoff; then `run.completed(status="failed")`. Model faults are `ModelError` and
+     `QueueFull`, which is retryable. Any other exception is a bug in the harness: it is not
+     recorded as a fault, it ends the drive (see the worker's poison rule).
 
 **External input while working.** The driver subscribes to the bus. On `Appended` beyond its head
-it reloads. `cancel.requested` cancels the in-flight model call or tool and takes rule 2. A queued
+it reloads. The bus may lose items, so while a model call, a tool or a check is in flight the
+driver also re-reads the log every 2 seconds, and logs a warning when its subscription ends.
+`cancel.requested` cancels the in-flight model call or tool and takes rule 2. A queued
 `interrupt` message cancels an in-flight model call (`model.failed(error.kind="interrupted")`,
 not counted as a failure) and is delivered before the next call. `after_turn` messages wait for
 `run.completed` and start the next run.
@@ -126,7 +134,9 @@ under 50%, so it is rare and the prefix cache survives between compactions:
    recent outputs. Appends `context.compacted(strategy="elide")`.
 2. `summarize` (only with `elide_then_summarize`, and only if eliding was not enough): one model
    call that summarises the oldest assistant steps and tool outcomes into a `Summary` item.
-3. Still over: `run.completed(status="failed", error.kind="context_overflow")`.
+3. Still over the whole budget (four full-size outputs do not fit an 8K window): `elide` again,
+   keeping the 3 most recent outputs, then 2, then 1.
+4. Still over: `run.completed(status="failed", error.kind="context_overflow")`.
 
 User messages are never elided or summarised: constraints the user stated survive compaction.
 
@@ -140,12 +150,17 @@ already repaired and validated. The engine never sees raw model output.
   `{"thought": "...", "final": "..."}`, described by a JSON Schema that is a `oneOf` over the
   tools plus the final answer. With `capabilities.json_schema` the schema is sent as
   `response_format` so the server enforces it (`enforced=true`); without it the shape is only
-  requested in the prompt. `thought` comes first so the model reasons before it commits.
+  requested in the prompt. `thought` comes first so the model reasons before it commits, and
+  the schema caps it at 600 characters so a model that cannot stop thinking still acts.
   `auto` picks `json` when the server enforces schemas, else `native`. One call per step in
   `json`.
 - **History rendering.** `native` uses assistant `tool_calls` and `tool` messages. `json` renders
   earlier steps as assistant JSON and tool outcomes as user messages starting `Tool result`.
   Harness notes are user messages starting `[harness]`.
+- **Stable bytes.** Tool-call arguments are written with sorted keys in both protocols (the
+  JSON action keeps `thought`, `tool`, `args` in that order). A store may return them in
+  another key order (PostgreSQL JSONB does), and the rendered history must not change with it:
+  the prefix cache and `messages_digest` depend on the bytes.
 - **Recovery and repair** (`features.repair`), applied in order, each fix recorded in
   `ProposedCall.repairs`:
   1. tool calls written as text (`<tool_call>{...}</tool_call>`, `<function=name>{...}</function>`,
@@ -154,23 +169,37 @@ already repaired and validated. The engine never sees raw model output.
      closing brackets;
   3. tool name: exact, then case-insensitive, then edit distance 1-2 when unambiguous;
   4. arguments against the tool's schema: string to number/boolean, scalar to one-item array,
-     unknown keys dropped, defaults filled; anything left is `invalid` with
+     unknown keys dropped, defaults filled, a number outside its bounds replaced by the
+     parameter's declared default; anything left is `invalid` with
      `kind="invalid_arguments"` and a message that names the field and what was expected.
-- **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must be a
-  live reference, e.g. `read_file.path` must be a `file`. The reference table comes from
-  `tool.completed.refs`.
+- **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must name
+  something that exists, e.g. `read_file.path` must be a `file`. The reference table holds what
+  tool results have shown (`tool.completed.refs`); it is a memory of the environment, not the
+  environment, so a file made by a shell command or lying below the listing depth is missing
+  from it.
   - `constrain`: in an enforced `json` request, each such parameter's schema gets an `enum` of the
     live values when there are between 1 and 150 of them. `PreparedStep.grounded_params` counts
     them. Outside those bounds, and in `native`, it behaves as `validate`.
-  - `validate`: after parsing, a value that is not a live reference is replaced by the closest
-    live value if exactly one is within edit distance 2 (recorded as a repair), else the call is
-    `invalid` with `kind="unknown_reference"` and up to 5 nearest values in the message.
+  - `validate`: after parsing, each such value is checked in this order. In the reference
+    table: accepted. Else the step runner asks the environment through the `exists(kind, value)`
+    check the engine passes to `execute`, which answers for `file` and `dir` with
+    `sandbox.stat` (false on a sandbox error and for every other kind): if it exists it is
+    accepted as written, with no repair note. Else, with `features.repair`, exactly one known
+    value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
+    with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
+    stays pure: only `execute` asks.
 - **Digests.** `system_digest`, `tools_digest` and `messages_digest` are SHA-256 over canonical
   JSON. Replay compares them to find where a changed harness first diverges.
-- **Model client.** `OpenAICompatClient` streams `/chat/completions`, maps llama.cpp `timings`
-  (`cache_n`, `prompt_n`) to `Usage.cached_tokens`, probes capabilities once (`/props`, `/slots`
-  on llama.cpp), and passes `id_slot` and `cache_prompt` when the server pins slots. Verified
-  facts about the llama.cpp API on our test server are in `/home/dev/work/harness-infra/SPIKE.md`.
+- **Model client.** `OpenAICompatClient` streams `/chat/completions` and probes each endpoint
+  once. It relies on these facts about llama.cpp: `/props` gives the context size
+  (`default_generation_settings.n_ctx`) and the slot count (`total_slots`); a `response_format`
+  of type `json_schema` makes the server enforce the schema, and cannot be combined with
+  `tools`, so a `json` request sends none; `id_slot` pins a request to a slot and
+  `cache_prompt` reuses that slot's prompt cache; `timings.cache_n` and `timings.prompt_n`
+  count the prompt tokens taken from the cache and processed anew, which is where
+  `Usage.cached_tokens` comes from. An endpoint configured as `llamacpp` whose `/props` cannot
+  be read is a retryable fault. With `backend = "auto"` such a server is treated as a generic
+  OpenAI-compatible one, with a logged warning.
 - **Scripted backend.** `backend="scripted"` is a deterministic fake model for demos, end-to-end
   tests and load tests: it follows directives in the last user message (`!tool <name> <json>`,
   `!say <text>`), otherwise streams a short canned answer, at a rate given in the model id
@@ -218,11 +247,14 @@ new session's workspace, which is how fork and rewind restore files.
   next (ties: the one served longest ago), then its oldest waiter;
 - the waiter gets the free slot that last served its session if there is one (prefix-cache
   affinity), else the free slot whose last session was used longest ago;
-- more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint.
+- more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
+  records it as a retryable model fault and calls the model again after its backoff.
 
 `Worker.run(stop)`: claim up to its free capacity, drive each session in a task, heartbeat every
 `lease_s / 3`, release with the driver's `seen_seq`. On `stop`: claim nothing new, give running
 drives a grace period, then cancel them and release with `seen_seq=0` so another worker resumes.
+A drive that raises is logged and its session queued again. Five failed drives of one session in
+a row park it as waiting at its head, so it runs again only when new input arrives.
 
 ## Server (`server/`)
 
@@ -257,21 +289,28 @@ bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
 
 Errors are `{"error": {"kind", "message"}}`. 401 without a valid key, 404 for a session of
 another tenant, 409 for an approval that is not pending, 413 for an oversized message, 429 with
-`Retry-After` when a tenant has too many active sessions, the request rate is exceeded, or the
-inference queue is full.
+`Retry-After` when a tenant has too many active sessions or the request rate is exceeded. A full
+inference queue is not an API error: the message is accepted and the engine retries the call.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the last snapshot at or before `at_seq`.
 
 ## Replay and bench (`replay/`, `bench/`)
 
-- `singletree replay <export.jsonl>` re-runs the engine against the recorded model steps and tool
-  results, with no model and no sandbox, and reports the first event where the new run differs
-  from the recording and which digest changed. A recorded session is a zero-token regression test.
-- `singletree bench` runs a task suite (each task: a prompt, workspace files, and a grader
-  command) against a model with several repeats. `--ablate` runs paired configurations that
-  differ in one `Features` field, reports the paired difference with a bootstrap confidence
-  interval over tasks, and writes `profiles/<model>.toml` with the fields that helped.
+- `singletree export SESSION_ID` writes a session's log to stdout as JSON lines.
+  `singletree replay FILE.jsonl` re-runs the engine on such a file against the recorded model
+  steps and tool results, with no model and no sandbox. It prints that the engine reproduced
+  every event, or the first event that differs and how: the request digests that changed, the
+  event type the engine produced instead, or the fields that differ. It exits with 0 when the
+  replay is identical, 1 when it diverged and 2 when the file is not a session log. A recorded
+  session is a zero-token regression test.
+- `singletree bench run --config FILE` runs a task suite (each task: a prompt, workspace files,
+  and a grader command) against a model with several repeats.
+  `singletree bench ablate --config FILE` runs paired configurations that differ in one
+  `Features` field, reports the paired difference with a bootstrap confidence interval over
+  tasks, and writes `profiles/<model>.toml` with the fields that helped.
+  `singletree bench load --url URL --users N ...` holds that many virtual users on a running
+  server whose model is the scripted backend, and reports throughput and latency per level.
 
 ## Engineering rules
 

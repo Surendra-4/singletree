@@ -418,3 +418,22 @@
 .timeline-readout {
   word-spacing: 0.08em;
 }
+
+/* A point where the workspace could not be recorded: the snapshot square, empty. */
+.tl-unrecorded {
+  fill: var(--paper-2);
+  stroke: var(--ink-2);
+}
+.key-hollow {
+  background: none;
+  outline: 1px solid var(--ink-2);
+  outline-offset: -1px;
+}
+.timeline-note {
+  order: 8;
+  flex-basis: 100%;
+  text-align: end;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  word-spacing: 0.08em;
+}

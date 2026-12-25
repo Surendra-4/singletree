@@ -31,8 +31,6 @@ def workspace(tmp_path: Path, sandbox: Sandbox) -> Path:
 @pytest.fixture
 def ctx(sandbox: Sandbox) -> ToolContext:
     return ToolContext(
-        session_id="ses_1",
-        tenant_id="tenant_1",
         call_id="call_1",
         sandbox=sandbox,
         budgets=Budgets(),

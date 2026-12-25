@@ -126,7 +126,7 @@ def level(users: int, **changes: object) -> load.Level:
 
 def report(*levels: load.Level) -> load.Report:
     return load.Report(
-        url="http://127.0.0.1:8642",
+        urls=("http://127.0.0.1:8642",),
         workload="chat",
         turns=1,
         words=40,
@@ -249,7 +249,7 @@ async def test_users_complete_runs_against_the_real_server(
     seen: list[int] = []
     async with real_server(tmp_path) as (target, (first, second)):
         options = load.Options(
-            target=target,
+            targets=(target,),
             users=(2, 4),
             keys=(first, first, second),
             workload=workload,
@@ -280,7 +280,8 @@ async def test_users_complete_runs_against_the_real_server(
 
 class FlakyServer:
     """Speaks just enough of the API to be driven, and does what real servers do on a bad
-    day: closes idle connections, refuses a request, and ends a stream half way through a run.
+    day: closes idle connections, refuses a request and says when to come back, and ends a
+    stream half way through a run.
     """
 
     def __init__(self) -> None:
@@ -311,7 +312,10 @@ class FlakyServer:
             writer.close()  # after one response, without saying so: an idle keep-alive timeout
 
     def _answer(self, writer: asyncio.StreamWriter, status: int, body: bytes) -> None:
-        writer.write(f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        wait = "Retry-After: 1\r\n" if status == 429 else ""
+        writer.write(
+            f"HTTP/1.1 {status} X\r\n{wait}Content-Length: {len(body)}\r\n\r\n".encode() + body
+        )
 
     async def _stream(self, writer: asyncio.StreamWriter) -> None:
         """The first stream of a session ends after `run.started`; the next one has the rest."""
@@ -360,7 +364,7 @@ async def test_a_refusal_is_counted_and_a_dropped_stream_is_reopened_after_the_l
     async with server:
         port = server.sockets[0].getsockname()[1]
         options = load.Options(
-            target=load.Target("127.0.0.1", port, False), users=(1,), ramp_s=0, hold_s=0.4
+            targets=(load.Target("127.0.0.1", port, False),), users=(1,), ramp_s=0, hold_s=0.4
         )
         result = await load.run_load(options, lambda _report: None)
 
@@ -372,3 +376,31 @@ async def test_a_refusal_is_counted_and_a_dropped_stream_is_reopened_after_the_l
     streams = [last_id for _, path, last_id in flaky.requests if path.endswith("/stream")]
     # A new session's stream starts from 0; the one reopened mid-run resumes after seq 2.
     assert streams[:3] == ["0", "2", "0"]
+    # The refusal asked for a second, which is longer than the rest of the hold: the user
+    # made the session of the first turn and the one that was refused, and stayed away.
+    assert sum(1 for _, path, _ in flaky.requests if path == "/v1/sessions") == 2
+
+
+async def test_users_are_dealt_out_to_the_urls_in_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(load, "_RECONNECT_PAUSE_S", 0.02)
+    first, second = FlakyServer(), FlakyServer()
+    async with (
+        await asyncio.start_server(first, "127.0.0.1", 0) as one,
+        await asyncio.start_server(second, "127.0.0.1", 0) as other,
+    ):
+        ports = [server.sockets[0].getsockname()[1] for server in (one, other)]
+        options = load.Options(
+            targets=tuple(load.Target("127.0.0.1", port, False) for port in ports),
+            users=(3,),
+            ramp_s=0,
+            hold_s=0.2,
+        )
+        result = await load.run_load(options, lambda _report: None)
+
+    def sessions(server: FlakyServer) -> int:
+        return sum(1 for _, path, _ in server.requests if path == "/v1/sessions")
+
+    assert result.urls == tuple(f"http://127.0.0.1:{port}" for port in ports)
+    # Users 0 and 2 belong to the first URL and user 1 to the second, each for all its sessions.
+    assert sessions(first) >= 2
+    assert sessions(second) >= 1

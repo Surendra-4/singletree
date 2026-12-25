@@ -126,16 +126,15 @@ async def test_reader_that_falls_too_far_behind_is_dropped(bus: Bus) -> None:
     session_id = new_id("ses")
     published = [Appended(seq=seq) for seq in range(1, 1100)]
 
-    async with bus.subscribe(session_id) as slow, bus.subscribe(session_id) as other:
+    # Publishing does not wait for delivery, so a reader that only starts late is not yet a
+    # reader that is behind. Items arrive in the order published: once the one for the other
+    # session is here, everything before it has reached the slow reader's queue.
+    other_id = new_id("ses")
+    async with bus.subscribe(session_id) as slow, bus.subscribe(other_id) as other:
         for item in published:
             await bus.publish(session_id, item)
-        # The slow reader takes nothing until every item was offered to it. A bus that spans
-        # processes delivers some time after `publish` returns, so wait for the other reader
-        # to reach the last item, or to be dropped too: the slow one is never ahead of it.
-        async with asyncio.timeout(WAIT_S):
-            async for item in other:
-                if item == published[-1]:
-                    break
+        await bus.publish(other_id, Appended(seq=1))
+        assert await take(other, 1) == [Appended(seq=1)]
         received = await rest(slow)
 
     assert 0 < len(received) < len(published)

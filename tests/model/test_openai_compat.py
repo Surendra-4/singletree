@@ -197,7 +197,6 @@ async def test_llamacpp_is_detected_and_its_extras_are_used() -> None:
     assert (capabilities.context_window, capabilities.slots) == (8192, 2)
     assert capabilities.json_schema
     assert capabilities.slot_pinning
-    assert capabilities.tokenizer
     assert result.usage == Usage(prompt_tokens=416, completion_tokens=45, cached_tokens=396)
     body = server.bodies[0]
     assert body["cache_prompt"] is True
@@ -238,6 +237,32 @@ async def test_a_server_without_props_is_a_generic_one() -> None:
     assert not capabilities.json_schema
     assert not capabilities.slot_pinning
     assert "cache_prompt" not in server.bodies[0]
+
+
+async def test_the_fallback_to_a_generic_server_is_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = FakeServer(sse(*TEXT_STREAM)).client()
+
+    await client.capabilities()
+    await client.capabilities()
+
+    about_props = [record for record in caplog.records if "/props" in record.getMessage()]
+    assert [record.levelname for record in about_props] == ["WARNING"]
+
+
+@pytest.mark.parametrize("props", [404, {"total_slots": 2}], ids=["not_found", "no_settings"])
+async def test_an_endpoint_configured_as_llamacpp_whose_props_cannot_be_read_is_a_fault(
+    props: dict[str, JsonValue] | int,
+) -> None:
+    endpoint = ENDPOINT.model_copy(update={"backend": "llamacpp"})
+    client = FakeServer(sse(*TEXT_STREAM), props=props).client(endpoint)
+
+    with pytest.raises(ModelError) as failure:
+        await client.capabilities()
+
+    assert (failure.value.kind, failure.value.retryable) == ("bad_response", True)
+    assert "/props" in str(failure.value)
 
 
 async def test_a_configured_backend_is_not_probed() -> None:
@@ -323,6 +348,31 @@ async def test_messages_and_tools_use_the_openai_wire_format() -> None:
             },
         }
     ]
+
+
+async def test_tool_call_arguments_are_sent_with_sorted_keys() -> None:
+    server = FakeServer(sse(*TEXT_STREAM))
+
+    def request(args: dict[str, JsonValue]) -> ModelRequest:
+        call = ToolCall(call_id="c1", name="edit_file", args=args)
+        return ModelRequest(
+            model="tiny",
+            messages=(
+                ChatMessage(role="user", content="fix it"),
+                ChatMessage(role="assistant", tool_calls=(call,)),
+                ChatMessage(role="tool", tool_call_id="c1", content="Edited."),
+            ),
+        )
+
+    client = server.client()
+    await client.complete(request({"path": "a.py", "old_text": "1", "new_text": {"b": 1, "a": 2}}))
+    await client.complete(request({"new_text": {"a": 2, "b": 1}, "old_text": "1", "path": "a.py"}))
+
+    sent = [body["messages"] for body in server.bodies]
+    assert sent[0] == sent[1]
+    assert sent[0][1]["tool_calls"][0]["function"]["arguments"] == (
+        '{"new_text": {"a": 2, "b": 1}, "old_text": "1", "path": "a.py"}'
+    )
 
 
 @pytest.mark.parametrize(

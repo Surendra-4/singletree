@@ -128,7 +128,6 @@ class FakeTool:
         *,
         mutating: bool = False,
         idempotent: bool = True,
-        timeout_s: float | None = None,
     ) -> None:
         self.spec = ToolSpec(
             name=name,
@@ -136,7 +135,6 @@ class FakeTool:
             parameters={"type": "object"},
             mutating=mutating,
             idempotent=idempotent,
-            timeout_s=timeout_s,
         )
         self._handler = handler
         self.ran: list[str] = []
@@ -239,10 +237,12 @@ class Kit:
         models: StaticModels | None = None,
         scheduler: ImmediateScheduler | None = None,
         ids: Ids | None = None,
+        bus: MemoryBus | None = None,
+        poll_s: float = 2.0,
     ) -> None:
         self.clock = Clock()
         self.store = MemoryStore(now=self.clock.now, monotonic=self.clock.monotonic)
-        self.bus = MemoryBus()
+        self.bus = bus or MemoryBus()
         self.steps = steps if isinstance(steps, ScriptedStepRunner) else ScriptedStepRunner(steps)
         self.tools = tools or standard_tools()
         self.sandboxes = FakeSandboxes(sandbox)
@@ -261,7 +261,7 @@ class Kit:
             now=self.clock.now,
             monotonic=self.clock.monotonic,
         )
-        self.engine = Engine(deps, sleep=self._sleep, tool_grace_s=0.0)
+        self.engine = Engine(deps, sleep=self._sleep, tool_grace_s=0.0, poll_s=poll_s)
 
     async def _sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)

@@ -7,6 +7,7 @@ import json
 import math
 
 import pytest
+from pydantic import JsonValue
 
 from singletree.actions import DefaultStepRunner
 from singletree.actions.prompt import system_text
@@ -24,6 +25,7 @@ from singletree.protocols import (
     PreparedStep,
     RawToolCall,
     RefTable,
+    Step,
     ToolOutcome,
     ToolSpec,
     TranscriptItem,
@@ -325,6 +327,40 @@ async def test_execute_uses_the_session_features(tools: tuple[ToolSpec, ...]) ->
     assert step.calls[0].invalid.kind == "unknown_tool"
 
 
+async def test_with_an_empty_reference_table_a_file_that_exists_can_still_be_read(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    raw = '{"thought": "t", "tool": "read_file", "args": {"path": "out/report.txt"}}'
+    native_call = RawToolCall(
+        call_id="srv", name="read_file", arguments='{"path": "out/report.txt"}'
+    )
+
+    async def exists(kind: str, value: str) -> bool:
+        return (kind, value) == ("file", "out/report.txt")
+
+    async def run(capabilities: Capabilities, result: ModelResult, *, ask: bool) -> Step:
+        return await DefaultStepRunner().execute(
+            prepare(tools, capabilities, refs={}),
+            FakeClient(result),
+            config=SessionConfig(),
+            tools=tools,
+            refs={},
+            slot_id=None,
+            new_call_id=lambda: "call_1",
+            exists=exists if ask else None,
+        )
+
+    as_json = await run(ENFORCING, ModelResult(text=raw), ask=True)
+    as_native = await run(GENERIC, ModelResult(tool_calls=(native_call,)), ask=True)
+    unchecked = await run(ENFORCING, ModelResult(text=raw), ask=False)
+
+    for step in (as_json, as_native):
+        assert (step.calls[0].invalid, step.calls[0].repairs) == (None, ())
+        assert step.calls[0].call.args == {"path": "out/report.txt"}
+    assert unchecked.calls[0].invalid is not None
+    assert unchecked.calls[0].invalid.kind == "unknown_reference"
+
+
 async def test_a_model_fault_is_raised_not_turned_into_a_step(tools: tuple[ToolSpec, ...]) -> None:
     class Failing(FakeClient):
         async def complete(
@@ -342,3 +378,35 @@ async def test_a_model_fault_is_raised_not_turned_into_a_step(tools: tuple[ToolS
             slot_id=None,
             new_call_id=lambda: "call_1",
         )
+
+
+@pytest.mark.parametrize("capabilities", [ENFORCING, GENERIC])
+def test_the_key_order_of_stored_arguments_does_not_change_the_request(
+    tools: tuple[ToolSpec, ...], capabilities: Capabilities
+) -> None:
+    """PostgreSQL returns a call's arguments in another key order than SQLite does."""
+
+    def transcript(args: dict[str, JsonValue]) -> tuple[TranscriptItem, ...]:
+        edit = ToolCall(call_id="c1", name="edit_file", args=args)
+        return (
+            UserTurn(message_id="m1", text="Fix it."),
+            AssistantStep(call_id="s1", reasoning="Edit.", calls=(edit,)),
+            ToolOutcome(call_id="c1", name="edit_file", ok=True, output="Edited."),
+        )
+
+    as_written = prepare(
+        tools,
+        capabilities,
+        transcript=transcript({"path": "src/app.py", "old_text": "41", "new_text": "42"}),
+    )
+    reordered = prepare(
+        tools,
+        capabilities,
+        transcript=transcript({"new_text": "42", "old_text": "41", "path": "src/app.py"}),
+    )
+
+    assert as_written.messages_digest == reordered.messages_digest
+    assert as_written.est_prompt_tokens == reordered.est_prompt_tokens
+    assert [message.content for message in as_written.request.messages] == [
+        message.content for message in reordered.request.messages
+    ]

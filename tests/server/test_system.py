@@ -9,13 +9,13 @@ import pytest
 
 from singletree.protocols import (
     Capabilities,
+    EventStore,
     ModelRequest,
     ModelResult,
     Sandbox,
     SandboxUnavailable,
     Tenant,
 )
-from singletree.runtime import Runtime
 from singletree.server import app as app_module
 from singletree.server import static, system
 from singletree.store.memory import MemoryStore
@@ -46,8 +46,10 @@ class FakeWorker:
 
     instances: list[FakeWorker]
 
-    def __init__(self, runtime: Runtime, *, worker_id: str) -> None:
-        self.runtime = runtime
+    def __init__(
+        self, store: EventStore, *parts: object, worker_id: str, **settings: object
+    ) -> None:
+        self.store = store
         self.worker_id = worker_id
         self.running = False
         self.stopped_gracefully = False
@@ -354,7 +356,7 @@ async def test_role_all_runs_a_worker_and_stops_it_before_closing_the_runtime(
         (worker,) = fake_worker.instances
         await asyncio.sleep(0)
         assert worker.running
-        assert worker.runtime is harness.runtime
+        assert worker.store is harness.runtime.store
         assert worker.worker_id.startswith("wrk_")
         assert not harness.sandboxes.closed
         assert (await harness.client.get("/healthz")).status_code == 200

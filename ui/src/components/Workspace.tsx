@@ -3,9 +3,9 @@
 
 import { useMemo, useState } from "react";
 import type { DirEntry, FileChange } from "../api/types";
-import { formatBytes } from "../format";
+import { formatBytes, notRecordedWhy } from "../format";
 import { api } from "../state/app";
-import type { Snapshot } from "../state/transcript";
+import type { RecordedSnapshot, Snapshot } from "../state/transcript";
 import { type Loaded, useLoad } from "../state/useLoad";
 import { DiffView } from "./DiffView";
 import { Icon } from "./Icon";
@@ -162,16 +162,19 @@ const CHANGE_SIGN = { added: "A", modified: "M", deleted: "D" } as const;
 export function Workspace({
   sessionId,
   snapshot,
+  notRecorded,
   previous,
   atSeq,
   head,
   onClose,
 }: {
   sessionId: string;
-  /** The newest snapshot at or before the timeline's position. */
-  snapshot: Snapshot | null;
-  /** The snapshot before it, which the changes are measured against. */
-  previous: Snapshot | null;
+  /** The snapshot the workspace is read from: the newest at or before the timeline's position. */
+  snapshot: RecordedSnapshot | null;
+  /** Set instead of `snapshot` when recording the workspace failed at that point. */
+  notRecorded: Snapshot | null;
+  /** The recorded snapshot before that point, which the changes are measured against. */
+  previous: RecordedSnapshot | null;
   atSeq: number;
   head: number;
   onClose: (() => void) | null;
@@ -202,13 +205,17 @@ export function Workspace({
         <div>
           <h2>Workspace</h2>
           <p className="workspace-as-of">
-            {snapshot
-              ? snapshot.seq === atSeq
-                ? `Snapshot taken at event ${snapshot.seq}`
-                : `As of event ${snapshot.seq}, the last snapshot before event ${atSeq}`
-              : atHead
-                ? "Current files, no snapshot yet"
-                : `No snapshot yet at event ${atSeq}`}
+            {notRecorded
+              ? atHead
+                ? `Current files. Not recorded at event ${notRecorded.seq}`
+                : `Not recorded at event ${notRecorded.seq}`
+              : snapshot
+                ? snapshot.seq === atSeq
+                  ? `Snapshot taken at event ${snapshot.seq}`
+                  : `As of event ${snapshot.seq}, the last snapshot before event ${atSeq}`
+                : atHead
+                  ? "Current files, no snapshot yet"
+                  : `No snapshot yet at event ${atSeq}`}
           </p>
         </div>
         {onClose && (
@@ -247,7 +254,18 @@ export function Workspace({
         id="pane-workspace"
         aria-labelledby={tab === "files" ? "tab-files" : "tab-changes"}
       >
-        {!canList && (
+        {notRecorded && (
+          <p className="panel-message" role="status">
+            The workspace was not recorded at event {notRecorded.seq}:{" "}
+            {notRecordedWhy(notRecorded.reason)}.{" "}
+            {atHead
+              ? "These are the files as they are now; this point has no diff and cannot be forked."
+              : previous
+                ? `The last recorded state is from event ${previous.seq}. It is not shown here, because it is not what the files were at this point.`
+                : "Nothing was recorded before it either."}
+          </p>
+        )}
+        {!canList && !notRecorded && (
           <p className="panel-message">
             Singletree records the workspace after each call that changes it (an edit, a write, a
             command). Move the timeline to a later event, or to a square mark, to see the files as
@@ -332,7 +350,7 @@ export function Workspace({
             }
           </Status>
         )}
-        {tab === "changes" && !snapshot && atHead && (
+        {tab === "changes" && !snapshot && !notRecorded && atHead && (
           <p className="panel-message">
             Changes appear once the agent has changed a file. Each one is measured against the
             snapshot before it.

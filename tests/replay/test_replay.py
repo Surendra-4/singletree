@@ -32,7 +32,9 @@ from singletree.events import (
     ToolRequested,
     ToolStarted,
     UserMessage,
+    WorkspaceSnapshotted,
 )
+from singletree.protocols import SandboxError
 from singletree.replay import Divergence, RecordingError, replay
 from singletree.runtime import Runtime, build_runtime
 from singletree.tools import files
@@ -315,6 +317,26 @@ async def test_a_call_started_again_after_a_crash_replays_identically(tmp_path: 
     assert report.identical, report.describe()
 
 
+@pytest.mark.parametrize("reason", ["too_large", "failed"])
+async def test_a_snapshot_that_could_not_be_taken_replays_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    async def no_snapshot(session_id: str) -> None:
+        if reason == "failed":
+            raise SandboxError("the disk is full")
+
+    async with recording(tmp_path) as recorder:
+        monkeypatch.setattr(recorder.runtime.sandboxes, "snapshot", no_snapshot)
+        await recorder.run(WRITE)
+        events = await recorder.log()
+    (snapshot,) = [e.data for e in events if isinstance(e.data, WorkspaceSnapshotted)]
+    assert (snapshot.snapshot_id, snapshot.reason) == (None, reason)
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
 def text_file(lines: int) -> str:
     return "".join(f"line {number} " + "x" * 48 + "\n" for number in range(lines))
 
@@ -351,7 +373,8 @@ async def test_a_prompt_that_never_fitted_replays_identically(tmp_path: Path) ->
 async def test_a_prompt_that_did_not_fit_after_compaction_replays_identically(
     tmp_path: Path,
 ) -> None:
-    """Five small results, then one that fills the window: eliding the old ones is not enough."""
+    """Five small results, then one that fills the window: eliding every older result, down
+    to the newest one, is still not enough."""
     elide_only = SessionConfig(features=Features(compaction="elide"))
     async with recording(tmp_path, elide_only, context_window=4300) as recorder:
         await asyncio.to_thread(recorder.workspace.mkdir, parents=True)
@@ -361,7 +384,7 @@ async def test_a_prompt_that_did_not_fit_after_compaction_replays_identically(
             await recorder.run('!tool read_file {"path": "small.txt"}')
         await recorder.run('!tool read_file {"path": "huge.txt"}')
         events = await recorder.log()
-    compacted = seq_of(events, ContextCompacted)
+    compacted = [event.seq for event in events if isinstance(event.data, ContextCompacted)][-1]
     assert isinstance(events[compacted].data, ModelFailed)
     assert events[compacted].data.error.kind == "context_overflow"
 

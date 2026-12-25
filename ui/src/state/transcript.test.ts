@@ -6,8 +6,10 @@ import {
   applyEvents,
   emptyTranscript,
   foldEvents,
+  isRecorded,
   type Item,
   markLiveStale,
+  recordedBefore,
   type StepItem,
   snapshotAt,
   statusOf,
@@ -359,19 +361,46 @@ describe("snapshots", () => {
       ...log(ev.snapshot("snap_1", "t1")).map((e) => ({ ...e, seq: 10 })),
     ];
     const state = foldEvents(events);
-    expect(state.snapshots).toEqual([{ seq: 10, id: "snap_1" }]);
-    expect(tool(state, "t1").snapshotId).toBe("snap_1");
+    expect(state.snapshots).toEqual([{ seq: 10, id: "snap_1", reason: "" }]);
+    expect(tool(state, "t1")).toMatchObject({ snapshotId: "snap_1", notRecorded: null });
+  });
+
+  it("keeps a point where the workspace could not be recorded, with the reason", () => {
+    const events = [
+      ...finishedRun().slice(0, 9),
+      ...log(ev.snapshot(null, "t1", "too_large")).map((e) => ({ ...e, seq: 10 })),
+    ];
+    const state = foldEvents(events);
+    expect(state.snapshots).toEqual([{ seq: 10, id: null, reason: "too_large" }]);
+    expect(tool(state, "t1")).toMatchObject({ snapshotId: null, notRecorded: "too_large" });
   });
 
   it("finds the newest snapshot at or before an event", () => {
     const snapshots = [
-      { seq: 10, id: "a" },
-      { seq: 20, id: "b" },
+      { seq: 10, id: "a", reason: "" },
+      { seq: 20, id: "b", reason: "" },
     ];
     expect(snapshotAt(snapshots, 9)).toBeNull();
     expect(snapshotAt(snapshots, 10)?.id).toBe("a");
     expect(snapshotAt(snapshots, 19)?.id).toBe("a");
     expect(snapshotAt(snapshots, 99)?.id).toBe("b");
+  });
+
+  it("does not pass an older snapshot off as the workspace at a point that was not recorded", () => {
+    const snapshots = [
+      { seq: 10, id: "a", reason: "" },
+      { seq: 20, id: null, reason: "too_large" },
+      { seq: 30, id: null, reason: "failed" },
+      { seq: 40, id: "d", reason: "" },
+    ];
+    const at25 = snapshotAt(snapshots, 25);
+    expect(at25).toEqual({ seq: 20, id: null, reason: "too_large" });
+    expect(isRecorded(at25)).toBe(false);
+    expect(isRecorded(snapshotAt(snapshots, 45))).toBe(true);
+    // The diff of the snapshot at 40 is measured against the last one that was recorded.
+    expect(recordedBefore(snapshots, 40)?.id).toBe("a");
+    expect(recordedBefore(snapshots, 30)?.id).toBe("a");
+    expect(recordedBefore(snapshots, 10)).toBeNull();
   });
 });
 

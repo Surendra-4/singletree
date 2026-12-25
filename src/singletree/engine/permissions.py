@@ -9,18 +9,12 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Mapping
 from pathlib import PurePosixPath
-from typing import Literal
 
 from pydantic import JsonValue
 
-from singletree.events import ErrorInfo, ProposedCall, ToolRequested
-from singletree.protocols import ToolSpec
+from singletree.events import Decision, ErrorInfo, PermissionMode, ProposedCall, ToolRequested
+from singletree.protocols import HARNESS_DIR, ToolSpec
 from singletree.state import PendingCall
-
-Mode = Literal["auto", "ask", "readonly"]
-Decision = Literal["allow", "ask", "deny"]
-
-HARNESS_DIR = ".singletree"  # the harness keeps saved outputs here; the model may read them
 
 _REFUSALS = {
     "unknown_tool": "There is no tool named {name}.",
@@ -30,7 +24,7 @@ _REFUSALS = {
 
 
 def judge(
-    proposed: ProposedCall, spec: ToolSpec | None, mode: Mode, grants: frozenset[str]
+    proposed: ProposedCall, spec: ToolSpec | None, mode: PermissionMode, grants: frozenset[str]
 ) -> tuple[Decision, str]:
     """The decision for one call and the name of the rule that made it."""
     if proposed.invalid is not None:
@@ -54,7 +48,7 @@ def request(
     proposed: ProposedCall,
     model_call_id: str | None,
     *,
-    mode: Mode,
+    mode: PermissionMode,
     grants: frozenset[str],
     specs: Mapping[str, ToolSpec],
 ) -> ToolRequested:

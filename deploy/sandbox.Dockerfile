@@ -5,8 +5,10 @@
 # may depend on writing outside /workspace and /tmp.
 FROM debian:trixie-slim
 
+# python-is-python3: models type `python`, and a missing command costs them a step.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git python3 ripgrep \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates git python3 python-is-python3 ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
 ENV LANG=C.UTF-8

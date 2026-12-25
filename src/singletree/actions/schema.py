@@ -15,10 +15,16 @@ from pydantic import JsonValue
 from singletree.protocols import RefTable, ToolSpec
 
 MAX_ENUM_VALUES = 150  # a longer enum makes the grammar slow to build and to decode under
+# A small model sometimes cannot stop thinking: in one run of the bench Qwen3.5-0.8B spent the
+# whole output limit on `thought` in 13 of 378 steps, and each of those steps was lost. Under
+# the schema the string has to close here, so the action still fits. Two sentences need about
+# 300 characters. Measured on llama.cpp b13368: the bound holds and costs no decoding speed.
+MAX_THOUGHT_CHARS = 600
 
+_THOUGHT: dict[str, JsonValue] = {"type": "string", "maxLength": MAX_THOUGHT_CHARS}
 _FINAL_ANSWER: dict[str, JsonValue] = {
     "type": "object",
-    "properties": {"thought": {"type": "string"}, "final": {"type": "string"}},
+    "properties": {"thought": _THOUGHT, "final": {"type": "string"}},
     "required": ["thought", "final"],
     "additionalProperties": False,
 }
@@ -38,7 +44,7 @@ def action_schema(tools: Sequence[ToolSpec], refs: RefTable) -> tuple[dict[str, 
             {
                 "type": "object",
                 "properties": {
-                    "thought": {"type": "string"},
+                    "thought": _THOUGHT,
                     "tool": {"const": spec.name},
                     "args": parameters,
                 },

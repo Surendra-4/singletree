@@ -49,7 +49,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             if serves_api and config.auth == "none":
                 state.local_tenant_id = await _local_tenant_id(runtime.store)
             if config.role != "api":
-                worker = Worker(runtime, worker_id=new_id("wrk"))
+                worker = Worker(
+                    runtime.store,
+                    runtime.bus,
+                    runtime.engine,
+                    worker_id=new_id("wrk"),
+                    concurrency=config.worker_concurrency,
+                    lease_s=config.lease_s,
+                )
                 state.worker = asyncio.create_task(worker.run(stop_worker), name="worker")
                 state.worker.add_done_callback(_report_crash)
             yield

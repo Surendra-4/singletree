@@ -6,7 +6,7 @@ import jsonschema
 import pytest
 from pydantic import JsonValue
 
-from singletree.actions.schema import MAX_ENUM_VALUES, action_schema
+from singletree.actions.schema import MAX_ENUM_VALUES, MAX_THOUGHT_CHARS, action_schema
 from singletree.protocols import ToolSpec
 
 
@@ -40,7 +40,7 @@ def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) 
         assert branch == {
             "type": "object",
             "properties": {
-                "thought": {"type": "string"},
+                "thought": {"type": "string", "maxLength": MAX_THOUGHT_CHARS},
                 "tool": {"const": spec.name},
                 "args": spec.parameters,
             },
@@ -50,7 +50,10 @@ def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) 
         assert list(_object(branch["properties"])) == ["thought", "tool", "args"]
     assert final == {
         "type": "object",
-        "properties": {"thought": {"type": "string"}, "final": {"type": "string"}},
+        "properties": {
+            "thought": {"type": "string", "maxLength": MAX_THOUGHT_CHARS},
+            "final": {"type": "string"},
+        },
         "required": ["thought", "final"],
         "additionalProperties": False,
     }
@@ -77,6 +80,10 @@ def test_the_schema_accepts_actions_and_rejects_everything_else(
     assert not validator.is_valid({"thought": "t", "tool": "nope", "args": {}})
     assert not validator.is_valid({"tool": "run", "args": {"command": "ls"}})
     assert not validator.is_valid({"thought": "t", "final": "done", "tool": "run"})
+    endless = "x" * (MAX_THOUGHT_CHARS + 1)
+    assert validator.is_valid({"thought": endless[:-1], "final": "done"})
+    assert not validator.is_valid({"thought": endless, "final": "done"})
+    assert not validator.is_valid({"thought": endless, "tool": "run", "args": {"command": "ls"}})
 
 
 def test_reference_parameters_get_an_enum_of_the_live_values(tools: tuple[ToolSpec, ...]) -> None:

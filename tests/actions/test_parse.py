@@ -41,7 +41,7 @@ def proposed(name: str, args: dict[str, JsonValue], *repairs: str, n: int = 1) -
 # ---------------------------------------------------------------------------- native
 
 
-def test_native_calls_that_are_fine_pass_through(tools: tuple[ToolSpec, ...]) -> None:
+async def test_native_calls_that_are_fine_pass_through(tools: tuple[ToolSpec, ...]) -> None:
     result = ModelResult(
         text="Looking.",
         reasoning="hm",
@@ -55,7 +55,7 @@ def test_native_calls_that_are_fine_pass_through(tools: tuple[ToolSpec, ...]) ->
         total_ms=40.0,
     )
 
-    step = reader(tools).read_native(result)
+    step = await reader(tools).read_native(result)
 
     assert step.calls == (
         proposed("read_file", {"path": "src/app.py"}),
@@ -66,14 +66,14 @@ def test_native_calls_that_are_fine_pass_through(tools: tuple[ToolSpec, ...]) ->
     assert (step.raw, step.parse_error) == (None, None)
 
 
-def test_native_calls_are_repaired_in_order_and_each_fix_is_noted(
+async def test_native_calls_are_repaired_in_order_and_each_fix_is_noted(
     tools: tuple[ToolSpec, ...],
 ) -> None:
     result = native(
         ("Read_File", "```json\n{'path': 'src/ap.py', 'max_lines': '20', 'x': 1,}\n```")
     )
 
-    step = reader(tools).read_native(result)
+    step = await reader(tools).read_native(result)
 
     assert step.calls == (
         proposed(
@@ -90,8 +90,8 @@ def test_native_calls_are_repaired_in_order_and_each_fix_is_noted(
     )
 
 
-def test_native_empty_arguments_mean_no_arguments(tools: tuple[ToolSpec, ...]) -> None:
-    step = reader(tools).read_native(native(("list_files", "")))
+async def test_native_empty_arguments_mean_no_arguments(tools: tuple[ToolSpec, ...]) -> None:
+    step = await reader(tools).read_native(native(("list_files", "")))
 
     assert step.calls == (proposed("list_files", {}, "read empty arguments as {}"),)
 
@@ -144,12 +144,12 @@ def test_native_empty_arguments_mean_no_arguments(tools: tuple[ToolSpec, ...]) -
         ),
     ],
 )
-def test_native_calls_that_cannot_run_are_marked_invalid(
+async def test_native_calls_that_cannot_run_are_marked_invalid(
     tools: tuple[ToolSpec, ...], name: str, arguments: str, finish: str, kind: str, message: str
 ) -> None:
     refs = {"file": ("src/app.py", "src/api.py")}
 
-    step = reader(tools, refs).read_native(native((name, arguments), finish=finish))
+    step = await reader(tools, refs).read_native(native((name, arguments), finish=finish))
 
     assert len(step.calls) == 1
     assert step.calls[0].call.name == name
@@ -163,8 +163,8 @@ QWEN_TEXT_CALL = (
 )
 
 
-def test_native_tool_calls_written_as_text_are_recovered(tools: tuple[ToolSpec, ...]) -> None:
-    step = reader(tools).read_native(native(text=QWEN_TEXT_CALL, finish="stop"))
+async def test_native_tool_calls_written_as_text_are_recovered(tools: tuple[ToolSpec, ...]) -> None:
+    step = await reader(tools).read_native(native(text=QWEN_TEXT_CALL, finish="stop"))
 
     assert step.calls == (
         proposed(
@@ -181,32 +181,32 @@ def test_native_tool_calls_written_as_text_are_recovered(tools: tuple[ToolSpec, 
     )
 
 
-def test_native_text_that_is_an_unreadable_call_is_a_parse_error(
+async def test_native_text_that_is_an_unreadable_call_is_a_parse_error(
     tools: tuple[ToolSpec, ...],
 ) -> None:
     text = "<tool_call>read_file src/app.py</tool_call>"
 
-    step = reader(tools).read_native(native(text=text, finish="stop"))
+    step = await reader(tools).read_native(native(text=text, finish="stop"))
 
     assert (step.text, step.calls) == (text, ())
     assert step.parse_error is not None
     assert step.parse_error.kind == "parse_error"
 
 
-def test_native_plain_text_is_the_answer(tools: tuple[ToolSpec, ...]) -> None:
-    step = reader(tools).read_native(native(text="It prints 42.", finish="stop"))
+async def test_native_plain_text_is_the_answer(tools: tuple[ToolSpec, ...]) -> None:
+    step = await reader(tools).read_native(native(text="It prints 42.", finish="stop"))
 
     assert (step.text, step.calls, step.parse_error, step.raw) == ("It prints 42.", (), None, None)
     assert step.finish_reason == "stop"
 
 
-def test_native_without_repair_nothing_is_changed(tools: tuple[ToolSpec, ...]) -> None:
+async def test_native_without_repair_nothing_is_changed(tools: tuple[ToolSpec, ...]) -> None:
     strict = reader(tools, repair=False)
 
-    malformed = strict.read_native(native(("read_file", "{'path': 'src/app.py',}")))
-    miscased = strict.read_native(native(("Read_File", '{"path": "src/app.py"}')))
-    near_miss = strict.read_native(native(("read_file", '{"path": "src/ap.py"}')))
-    as_text = strict.read_native(native(text=QWEN_TEXT_CALL, finish="stop"))
+    malformed = await strict.read_native(native(("read_file", "{'path': 'src/app.py',}")))
+    miscased = await strict.read_native(native(("Read_File", '{"path": "src/app.py"}')))
+    near_miss = await strict.read_native(native(("read_file", '{"path": "src/ap.py"}')))
+    as_text = await strict.read_native(native(text=QWEN_TEXT_CALL, finish="stop"))
 
     assert malformed.calls[0].call.args == {}
     assert malformed.calls[0].invalid is not None
@@ -222,8 +222,8 @@ def test_native_without_repair_nothing_is_changed(tools: tuple[ToolSpec, ...]) -
     assert as_text.parse_error is not None
 
 
-def test_grounding_off_accepts_any_reference(tools: tuple[ToolSpec, ...]) -> None:
-    step = reader(tools, grounding="off").read_native(
+async def test_grounding_off_accepts_any_reference(tools: tuple[ToolSpec, ...]) -> None:
+    step = await reader(tools, grounding="off").read_native(
         native(("read_file", '{"path": "anything/at/all.py"}'))
     )
 
@@ -231,16 +231,18 @@ def test_grounding_off_accepts_any_reference(tools: tuple[ToolSpec, ...]) -> Non
 
 
 @pytest.mark.parametrize("grounding", ["validate", "constrain"])
-def test_grounding_checks_references_after_parsing(
+async def test_grounding_checks_references_after_parsing(
     tools: tuple[ToolSpec, ...], grounding: str
 ) -> None:
     grounded = reader(tools, {"file": ("src/app.py",)}, grounding=grounding)
 
-    live = grounded.read_native(native(("read_file", '{"path": "src/app.py"}')))
-    near = grounded.read_native(
+    live = await grounded.read_native(native(("read_file", '{"path": "src/app.py"}')))
+    near = await grounded.read_native(
         native(("edit_file", '{"path": "src/app.p", "old_text": "a", "new_text": "b"}'))
     )
-    new_file = grounded.read_native(native(("write_file", '{"path": "new.py", "content": ""}')))
+    new_file = await grounded.read_native(
+        native(("write_file", '{"path": "new.py", "content": ""}'))
+    )
 
     assert (live.calls[0].repairs, live.calls[0].invalid) == ((), None)
     assert near.calls[0].call.args["path"] == "src/app.py"
@@ -257,20 +259,20 @@ def action(text: str, reasoning: str = "", finish: str = "stop") -> ModelResult:
     return ModelResult(text=text, reasoning=reasoning, finish_reason=finish)
 
 
-def test_json_tool_action(tools: tuple[ToolSpec, ...]) -> None:
+async def test_json_tool_action(tools: tuple[ToolSpec, ...]) -> None:
     raw = '{"thought": "Read it.", "tool": "read_file", "args": {"path": "src/app.py"}}'
 
-    step = reader(tools).read_json(action(raw, reasoning="(server reasoning)"))
+    step = await reader(tools).read_json(action(raw, reasoning="(server reasoning)"))
 
     assert step.calls == (proposed("read_file", {"path": "src/app.py"}),)
     assert (step.text, step.raw, step.finish_reason) == ("", raw, "tool_calls")
     assert step.reasoning == "(server reasoning)\n\nRead it."
 
 
-def test_json_final_action(tools: tuple[ToolSpec, ...]) -> None:
+async def test_json_final_action(tools: tuple[ToolSpec, ...]) -> None:
     raw = '{"thought": "Done.", "final": "It prints 42."}'
 
-    step = reader(tools).read_json(action(raw))
+    step = await reader(tools).read_json(action(raw))
 
     assert (step.text, step.reasoning, step.calls) == ("It prints 42.", "Done.", ())
     assert (step.raw, step.parse_error, step.finish_reason) == (raw, None, "stop")
@@ -320,27 +322,29 @@ def test_json_final_action(tools: tuple[ToolSpec, ...]) -> None:
         ),
     ],
 )
-def test_json_actions_in_a_near_miss_shape_are_repaired(
+async def test_json_actions_in_a_near_miss_shape_are_repaired(
     tools: tuple[ToolSpec, ...], raw: str, args: dict[str, JsonValue], repairs: tuple[str, ...]
 ) -> None:
-    step = reader(tools).read_json(action(raw))
+    step = await reader(tools).read_json(action(raw))
 
     assert step.calls == (proposed("read_file", args, *repairs),)
     assert step.parse_error is None
-    strict = reader(tools, repair=False).read_json(action(raw))
+    strict = await reader(tools, repair=False).read_json(action(raw))
     assert strict.calls == ()
     assert strict.parse_error is not None
     assert (strict.text, strict.raw) == ("", raw)
 
 
-def test_json_final_that_is_not_a_string_is_written_out(tools: tuple[ToolSpec, ...]) -> None:
-    step = reader(tools).read_json(action('{"thought": "6 * 7", "final": 42}'))
+async def test_json_final_that_is_not_a_string_is_written_out(tools: tuple[ToolSpec, ...]) -> None:
+    step = await reader(tools).read_json(action('{"thought": "6 * 7", "final": 42}'))
 
     assert (step.text, step.parse_error) == ("42", None)
 
 
-def test_json_args_that_are_not_an_object_are_invalid(tools: tuple[ToolSpec, ...]) -> None:
-    step = reader(tools).read_json(action('{"thought": "t", "tool": "run", "args": "ls -la"}'))
+async def test_json_args_that_are_not_an_object_are_invalid(tools: tuple[ToolSpec, ...]) -> None:
+    step = await reader(tools).read_json(
+        action('{"thought": "t", "tool": "run", "args": "ls -la"}')
+    )
 
     assert step.calls[0].call == ToolCall(call_id="call_1", name="run", args={})
     assert step.calls[0].invalid == ErrorInfo(
@@ -361,20 +365,20 @@ def test_json_args_that_are_not_an_object_are_invalid(tools: tuple[ToolSpec, ...
         (
             '{"thought": "t", "tool": "write_file", "args": {"path": "a.py", "content": "x',
             "length",
-            "it was cut off at the output limit",
+            "it was cut off at the output limit, so write less in one reply",
         ),
         (
             '{"thought": "t", "tool": "read_file", "args": {"path": "src/app.py"}',
             "length",
-            "it was cut off at the output limit",
+            "it was cut off at the output limit, so write less in one reply",
         ),
         ("<tool_call>read the file</tool_call>", "stop", "the tool call in it is not readable"),
     ],
 )
-def test_json_replies_that_are_not_an_action_are_parse_errors(
+async def test_json_replies_that_are_not_an_action_are_parse_errors(
     tools: tuple[ToolSpec, ...], raw: str, finish: str, reason: str
 ) -> None:
-    step = reader(tools).read_json(action(raw, reasoning="server side", finish=finish))
+    step = await reader(tools).read_json(action(raw, reasoning="server side", finish=finish))
 
     assert (step.text, step.calls, step.reasoning) == ("", (), "server side")
     assert step.raw == (raw or None)
@@ -388,14 +392,16 @@ def test_json_replies_that_are_not_an_action_are_parse_errors(
     assert step.finish_reason == ("length" if finish == "length" else "stop")
 
 
-def test_json_without_repair_accepts_exactly_the_two_shapes(tools: tuple[ToolSpec, ...]) -> None:
+async def test_json_without_repair_accepts_exactly_the_two_shapes(
+    tools: tuple[ToolSpec, ...],
+) -> None:
     strict = reader(tools, repair=False)
 
-    call = strict.read_json(
+    call = await strict.read_json(
         action('{"thought": "t", "tool": "read_file", "args": {"path": "src/app.py"}}')
     )
-    final = strict.read_json(action('{"thought": "t", "final": "done"}'))
-    wrong_type = strict.read_json(
+    final = await strict.read_json(action('{"thought": "t", "final": "done"}'))
+    wrong_type = await strict.read_json(
         action('{"thought": "t", "tool": "read_file", "args": {"path": "README.md", "depth": 1}}')
     )
 

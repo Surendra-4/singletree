@@ -21,14 +21,22 @@ export interface Connection {
 
 export class ApiError extends Error {
   readonly status: number;
-  /** Seconds the server asked the client to wait (429), when it said. */
+  /** The server's machine-readable name for the failure, e.g. "overloaded". */
+  readonly kind: string;
+  /** Seconds the server asked the client to wait (429, 503), when it said. */
   readonly retryAfter: number | null;
 
-  constructor(status: number, message: string, retryAfter: number | null = null) {
+  constructor(status: number, kind: string, message: string, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.kind = kind;
     this.retryAfter = retryAfter;
+  }
+
+  /** The server has too much to do right now and the same request can work a little later. */
+  get busy(): boolean {
+    return this.status === 429 || (this.status === 503 && this.kind === "overloaded");
   }
 }
 
@@ -36,7 +44,7 @@ export class ApiError extends Error {
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return "The server refused the API key. Check it in Connection.";
-    if (error.status === 429) {
+    if (error.busy) {
       const wait = error.retryAfter ? ` Try again in ${Math.ceil(error.retryAfter)} s.` : "";
       return `${error.message || "The server is busy."}${wait}`;
     }
@@ -60,7 +68,22 @@ export interface ApprovalInput {
 
 export type Api = ReturnType<typeof createApi>;
 
-export function createApi(connection: () => Connection, fetchImpl: typeof fetch = fetch) {
+export interface ApiOptions {
+  fetchImpl?: typeof fetch;
+  /** Called with true while a request waits to be tried again on a busy server, then false. */
+  onBusy?: (waiting: boolean) => void;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** How often a request the server was too busy for is tried again before the error is shown. */
+const BUSY_RETRIES = 3;
+/** The longest a single wait may be, whatever the server asks for. */
+const MAX_WAIT_S = 30;
+
+export function createApi(connection: () => Connection, options: ApiOptions = {}) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+
   const url = (path: string, query?: Record<string, string | number | undefined>) => {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -75,7 +98,7 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
     return key ? { Authorization: `Bearer ${key}` } : {};
   };
 
-  async function send(method: string, target: string, body?: unknown): Promise<Response> {
+  async function attempt(method: string, target: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = authHeaders();
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await fetchImpl(target, {
@@ -88,18 +111,47 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
       throw new Error("Could not reach the server. Check the URL in Connection.", { cause });
     });
     if (response.ok) return response;
-    let message = "";
+    let error: ApiErrorBody["error"] | undefined;
     try {
-      message = ((await response.json()) as Partial<ApiErrorBody>).error?.message ?? "";
+      error = ((await response.json()) as Partial<ApiErrorBody>).error;
     } catch {
       // Not our error body (a proxy page, an empty reply): the status has to speak for itself.
     }
     const retryAfter = Number(response.headers.get("Retry-After"));
     throw new ApiError(
       response.status,
-      message,
+      error?.kind ?? "",
+      error?.message ?? "",
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
     );
+  }
+
+  /**
+   * One request. A read, or a write that says it is safe to repeat, is tried again after the
+   * wait a busy server asks for (429, or 503 "overloaded"), a bounded number of times.
+   */
+  async function send(
+    method: string,
+    target: string,
+    body?: unknown,
+    repeatable = method === "GET",
+  ): Promise<Response> {
+    let waited = false;
+    try {
+      for (let tries = 0; ; tries += 1) {
+        try {
+          return await attempt(method, target, body);
+        } catch (error) {
+          const again = repeatable && error instanceof ApiError && error.busy && tries < BUSY_RETRIES;
+          if (!again) throw error;
+          if (!waited) options.onBusy?.(true);
+          waited = true;
+          await sleep(Math.min(error.retryAfter ?? 1, MAX_WAIT_S) * 1000);
+        }
+      }
+    } finally {
+      if (waited) options.onBusy?.(false);
+    }
   }
 
   const json = async <T>(method: string, target: string, body?: unknown): Promise<T> =>
@@ -127,8 +179,11 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
       await send("DELETE", url(session(id)));
     },
 
-    postMessage: (id: string, message: MessageInput) =>
-      json<{ message_id: string; seq: number }>("POST", url(`${session(id)}/messages`), message),
+    // The message id makes the server ignore a repeat, so posting again is safe.
+    postMessage: async (id: string, message: MessageInput) =>
+      (await (
+        await send("POST", url(`${session(id)}/messages`), message, true)
+      ).json()) as { message_id: string; seq: number },
     approve: async (id: string, approval: ApprovalInput) => {
       await send("POST", url(`${session(id)}/approvals`), approval);
     },

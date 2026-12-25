@@ -12,10 +12,16 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from singletree.events import ErrorInfo, Ref
-from singletree.protocols import SandboxError, Tool, ToolContext, ToolOutput, ToolSpec
+from singletree.protocols import (
+    HARNESS_DIR,
+    SandboxError,
+    Tool,
+    ToolContext,
+    ToolOutput,
+    ToolSpec,
+)
 from singletree.sandbox import Refused, normalize
 
-HARNESS_DIR = ".singletree"  # the harness's own files in a workspace; tools never write here
 _NOTE_ROOM = 200  # characters of the budget kept for the note between head and tail
 _UNSAFE_IN_FILE_NAME = re.compile(r"[^A-Za-z0-9_-]")
 

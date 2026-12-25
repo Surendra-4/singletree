@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from singletree.bench.ablate import (
     profile_from,
     render_markdown,
     run_ablation,
+    variant_of,
     variants,
     with_variant,
 )
@@ -102,6 +104,17 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
     ]
     with pytest.raises(ValueError, match="not a switch: turbo"):
         variants(Features(), ["turbo"])
+
+
+def test_a_named_variant_is_checked_against_the_switch_and_the_baseline() -> None:
+    assert variant_of(Features(), "grounding", "off") == Variant(field="grounding", value="off")
+    assert variant_of(Features(), "repair", "false") == Variant(field="repair", value=False)
+    with pytest.raises(ValueError, match="not a switch: turbo"):
+        variant_of(Features(), "turbo", "on")
+    with pytest.raises(ValueError, match="grounding"):
+        variant_of(Features(), "grounding", "sometimes")
+    with pytest.raises(ValueError, match="repair=true is the baseline"):
+        variant_of(Features(), "repair", "true")
 
 
 def test_with_variant_changes_only_that_switch() -> None:
@@ -201,6 +214,24 @@ def test_report_round_trips_through_json_and_renders_as_markdown(report: Ablatio
     assert "Profile: no change helped; the defaults stand." in render_markdown(nothing)
 
 
+def test_a_report_written_part_way_names_what_is_pending_and_keeps_the_final_intervals(
+    report: AblationReport,
+) -> None:
+    records = [*records_for(BASELINE, 20), *records_for("repair=false", 10, steps=10)]
+
+    partial = analyse(records, CHANGED[:1], model="org/tiny-4b", pending=CHANGED[1:])
+
+    assert partial.pending == ("grounding=off", "grounding=validate", "env_brief=false")
+    assert partial.switches == report.switches[:1]
+    markdown = render_markdown(partial)
+    assert "jointly at 95% over the 4 comparisons (each alone is a 98.75% interval)" in markdown
+    assert (
+        "The ablation was still running when this was written. Not run yet: `grounding=off`, "
+        "`grounding=validate`, `env_brief=false`."
+    ) in markdown
+    assert "Not run yet" not in render_markdown(report)
+
+
 def test_analyse_refuses_records_that_are_not_paired() -> None:
     baseline = records_for(BASELINE, 20)
     variant = records_for("repair=false", 10)
@@ -224,14 +255,23 @@ async def test_run_ablation_runs_every_variant_on_the_baselines_tasks_and_repeat
         return not config.features.stall_guard
 
     runtime, driver = fake_runtime(tmp_path, tasks, solves=solves)
+    changed = variants(Features(), ["stall_guard", "repair"])
+    finished: list[tuple[int, list[str]]] = []
+
+    async def on_variant(so_far: Sequence[AttemptRecord], done: Sequence[Variant]) -> None:
+        finished.append((len(so_far), [variant.label for variant in done]))
+
     records = await run_ablation(
         runtime,
         tasks,
         SessionConfig(seed=11),
+        changed,
         repeats=2,
         concurrency=3,
-        fields=["stall_guard", "repair"],
+        on_variant=on_variant,
     )
+
+    assert finished == [(16, ["repair=false"]), (24, ["repair=false", "stall_guard=false"])]
 
     labels = [BASELINE, "repair=false", "stall_guard=false"]
     assert sorted({record.config for record in records}) == labels
@@ -250,7 +290,6 @@ async def test_run_ablation_runs_every_variant_on_the_baselines_tasks_and_repeat
         '{"stall_guard":false}': {11, 12},
     }
 
-    changed = variants(Features(), ["stall_guard", "repair"])
     report = analyse(records, changed, model="tiny")
     verdicts = {switch.label: (switch.difference.value, switch.helps) for switch in report.switches}
     assert verdicts == {"repair=false": (0.0, False), "stall_guard=false": (1.0, True)}

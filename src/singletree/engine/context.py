@@ -45,13 +45,13 @@ def token_budget(capabilities: Capabilities, endpoint: EndpointConfig) -> int:
     return capabilities.context_window - endpoint.max_output_tokens - _RESERVED_TOKENS
 
 
-def elidable(transcript: Sequence[TranscriptItem]) -> tuple[str, ...]:
-    """Call ids of the tool outputs to replace with a stub: all but the most recent, skipping
-    those already elided and those no longer than the stub."""
+def elidable(transcript: Sequence[TranscriptItem], keep: int = KEEP_RECENT) -> tuple[str, ...]:
+    """Call ids of the tool outputs to replace with a stub: all but the `keep` most recent,
+    skipping those already elided and those no longer than the stub."""
     outcomes = [item for item in transcript if isinstance(item, ToolOutcome)]
     return tuple(
         outcome.call_id
-        for outcome in outcomes[:-KEEP_RECENT]
+        for outcome in outcomes[:-keep]
         if not outcome.elided and len(outcome.output) > len(elision_stub(outcome.output))
     )
 

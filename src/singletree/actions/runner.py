@@ -21,6 +21,7 @@ from singletree.protocols import (
     Capabilities,
     ChatMessage,
     DeltaSink,
+    ExistenceCheck,
     ModelClient,
     ModelRequest,
     PreparedStep,
@@ -83,13 +84,14 @@ class DefaultStepRunner:
         slot_id: int | None,
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
+        exists: ExistenceCheck | None = None,
     ) -> Step:
         request = prepared.request.model_copy(update={"slot_id": slot_id})
-        reader = ReplyReader(tools, refs, config.features, new_call_id)
+        reader = ReplyReader(tools, refs, config.features, new_call_id, exists)
         if prepared.protocol == "native":
-            return reader.read_native(await client.complete(request, on_delta=on_delta))
+            return await reader.read_native(await client.complete(request, on_delta=on_delta))
         sink = None if on_delta is None else _action_sink(on_delta)
-        return reader.read_json(await client.complete(request, on_delta=sink))
+        return await reader.read_json(await client.complete(request, on_delta=sink))
 
 
 def choose_protocol(wanted: Protocol_, capabilities: Capabilities) -> Literal["native", "json"]:

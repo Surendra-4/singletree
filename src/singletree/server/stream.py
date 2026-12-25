@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Annotated
 
@@ -16,7 +17,7 @@ from fastapi import APIRouter, Header, Query
 from fastapi.responses import StreamingResponse
 
 from singletree.events import BusItem, Delta, Event, ModelCompleted, ModelFailed
-from singletree.protocols import NotFound
+from singletree.protocols import NotFound, Overloaded
 from singletree.runtime import Runtime
 from singletree.server.errors import invalid
 from singletree.server.history import read_after
@@ -72,13 +73,15 @@ async def session_frames(
     event that ends the model call corrects it.
 
     The stream ends when `stop` is set, when the bus drops the subscription (the client
-    reconnects and re-reads the log) or when the session is deleted.
+    reconnects and re-reads the log) or when the session is deleted. It also ends when the
+    store is overloaded, after a `retry` field that says how long to stay away: every frame
+    sent is whole, so the client loses nothing by coming back with the last id it saw.
     """
     cursor = after_seq
     ended_calls: set[str] = set()
     async with runtime.bus.subscribe(session_id) as items:
         in_flight = await runtime.bus.inflight(session_id)
-        with contextlib.suppress(NotFound):
+        try:
             async for event in read_after(runtime.store, session_id, cursor):
                 cursor = event.seq
                 if isinstance(event.data, ModelCompleted | ModelFailed):
@@ -97,6 +100,10 @@ async def session_frames(
                         async for event in read_after(runtime.store, session_id, cursor):
                             cursor = event.seq
                             yield _event_frame(event)
+        except NotFound:
+            return
+        except Overloaded as overloaded:
+            yield f"retry: {math.ceil(overloaded.retry_after_s * 1000)}\n\n".encode()
 
 
 async def _with_pings(

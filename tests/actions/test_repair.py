@@ -166,6 +166,50 @@ def test_what_cannot_be_fixed_is_invalid_and_names_the_field(
     assert (invalid.kind, invalid.message) == ("invalid_arguments", message)
 
 
+BOUNDED: dict[str, JsonValue] = {
+    "type": "object",
+    "properties": {
+        "command": {"type": "string"},
+        "timeout_s": {"type": ["number", "null"], "exclusiveMinimum": 0, "default": None},
+        "depth": {"type": "integer", "minimum": 1, "default": 2},
+        "count": {"type": "integer", "minimum": 1, "maximum": 9},
+    },
+    "required": ["command"],
+    "additionalProperties": False,
+}
+
+
+def test_a_number_outside_its_bounds_takes_the_declared_default() -> None:
+    args, notes, invalid = fit_arguments(
+        {"command": "ls", "timeout_s": 0, "depth": 0}, BOUNDED, repair=True
+    )
+
+    assert args == {"command": "ls", "timeout_s": None, "depth": 2}
+    assert notes == (
+        "depth: 0 is out of range, used the default",
+        "timeout_s: 0 is out of range, used the default",
+    )
+    assert invalid is None
+
+
+@pytest.mark.parametrize(
+    ("args", "repair", "message"),
+    [
+        ({"count": 0}, True, 'Argument "count" must be at least 1, but it is 0.'),
+        ({"count": 10}, True, 'Argument "count" must be at most 9, but it is 10.'),
+        ({"timeout_s": 0}, False, 'Argument "timeout_s" must be greater than 0, but it is 0.'),
+    ],
+)
+def test_a_number_outside_its_bounds_is_invalid_when_no_default_may_replace_it(
+    args: dict[str, JsonValue], repair: bool, message: str
+) -> None:
+    _, notes, invalid = fit_arguments({"command": "ls", **args}, BOUNDED, repair=repair)
+
+    assert notes == ()
+    assert invalid is not None
+    assert (invalid.kind, invalid.message) == ("invalid_arguments", message)
+
+
 def test_without_repair_arguments_are_judged_as_written() -> None:
     written: dict[str, JsonValue] = {"path": "a.py", "mode": "fast", "max_lines": "20", "x": 1}
 

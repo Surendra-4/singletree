@@ -19,9 +19,14 @@ class Frozen(BaseModel):
 # ---------------------------------------------------------------------------- session config
 
 Protocol_ = Literal["auto", "native", "json"]
+ActionProtocol = Literal["native", "json"]  # what `Protocol_` comes to for one request
 Delivery = Literal["after_turn", "next_step", "interrupt"]
 RunStatus = Literal["completed", "failed", "cancelled", "stalled", "budget_exhausted"]
-CacheOutcome = Literal["hit", "restored", "miss", "n/a"]
+CacheOutcome = Literal["hit", "miss", "n/a"]
+FinishReason = Literal["stop", "tool_calls", "length"]
+PermissionMode = Literal["auto", "ask", "readonly"]
+Decision = Literal["allow", "ask", "deny"]
+Origin = Literal["model", "harness"]  # who asked for a tool call
 
 
 class Budgets(Frozen):
@@ -49,7 +54,7 @@ class Features(Frozen):
 class SessionConfig(Frozen):
     model: str = "default"  # name of a configured endpoint
     system_prompt: str = ""  # added after the built-in prompt
-    permission_mode: Literal["auto", "ask", "readonly"] = "auto"
+    permission_mode: PermissionMode = "auto"
     tools: tuple[str, ...] | None = None  # None means every registered tool
     features: Features = Features()
     budgets: Budgets = Budgets()
@@ -144,7 +149,7 @@ class ModelRequested(Frozen):
     step: int
     endpoint: str
     model: str
-    protocol: Literal["native", "json"]
+    protocol: ActionProtocol
     enforced: bool  # the server constrains the output to the schema
     system_digest: str
     tools_digest: str
@@ -159,7 +164,7 @@ class ModelCompleted(Frozen):
     text: str = ""
     reasoning: str = ""
     calls: tuple[ProposedCall, ...] = ()
-    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    finish_reason: FinishReason = "stop"
     usage: Usage = Usage()
     timing: Timing = Timing()
     slot: int | None = None
@@ -177,11 +182,11 @@ class ModelFailed(Frozen):
 class ToolRequested(Frozen):
     type: Literal["tool.requested"] = "tool.requested"
     call: ToolCall
-    origin: Literal["model", "harness"] = "model"
+    origin: Origin = "model"
     model_call_id: str | None = None
     repairs: tuple[str, ...] = ()
     invalid: ErrorInfo | None = None
-    decision: Literal["allow", "ask", "deny"] = "allow"
+    decision: Decision = "allow"
     rule: str = ""  # which permission rule decided
 
 

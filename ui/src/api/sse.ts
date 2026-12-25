@@ -15,6 +15,8 @@ export interface StreamState {
   attempt: number;
   /** Why the stream is reconnecting or failed, in words for the user. */
   reason: string | null;
+  /** Reconnecting because the server said it is busy and when to come back: not a fault. */
+  busy?: boolean;
 }
 
 export interface StreamOptions {
@@ -42,8 +44,14 @@ interface Frame {
   data: string;
 }
 
-/** Incremental parser for the text/event-stream format. Feed it chunks as they arrive. */
-export function createFrameParser(onFrame: (frame: Frame) => void): (chunk: string) => void {
+/**
+ * Incremental parser for the text/event-stream format. Feed it chunks as they arrive.
+ * `onRetry` gets the delay of a `retry:` field, in milliseconds.
+ */
+export function createFrameParser(
+  onFrame: (frame: Frame) => void,
+  onRetry?: (ms: number) => void,
+): (chunk: string) => void {
   let buffer = "";
   let id: string | null = null;
   let event = "message";
@@ -65,6 +73,7 @@ export function createFrameParser(onFrame: (frame: Frame) => void): (chunk: stri
     if (field === "id") id = value;
     else if (field === "event") event = value;
     else if (field === "data") data.push(value);
+    else if (field === "retry" && /^\d+$/.test(value)) onRetry?.(Number(value));
   };
 
   return (chunk) => {
@@ -88,6 +97,10 @@ class UnreadableFrame extends Error {}
 
 /** How many frames that are not JSON a stream may send before the client gives up on it. */
 const MAX_UNREADABLE = 3;
+
+const BUSY = "The server is busy.";
+/** The longest the client stays away because the server asked it to. */
+const MAX_ASKED_WAIT_MS = 30_000;
 
 /** HTTP statuses that will not get better by asking again. */
 const FATAL = new Set([400, 401, 403, 404, 422]);
@@ -124,11 +137,13 @@ export function openEventStream(options: StreamOptions): StreamHandle {
     }
   };
 
-  const retry = (reason: string) => {
+  /** Try again after the usual backoff, or after `askedMs` when the server named a delay. */
+  const retry = (reason: string, askedMs: number | null = null) => {
     if (closed) return;
     attempt += 1;
-    options.onState({ phase: "reconnecting", attempt, reason });
-    retryTimer = setTimeout(connect, backoffMs(attempt));
+    options.onState({ phase: "reconnecting", attempt, reason, busy: reason === BUSY });
+    const wait = askedMs === null ? backoffMs(attempt) : Math.min(askedMs, MAX_ASKED_WAIT_MS);
+    retryTimer = setTimeout(connect, wait);
   };
 
   async function connect(): Promise<void> {
@@ -164,13 +179,20 @@ export function openEventStream(options: StreamOptions): StreamHandle {
           options.onState({ phase: "failed", attempt, reason });
           return;
         }
-        retry(`The server answered ${response.status}.`);
+        if (response.status === 429 || response.status === 503) {
+          const seconds = Number(response.headers.get("Retry-After"));
+          retry(BUSY, Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null);
+        } else retry(`The server answered ${response.status}.`);
         return;
       }
 
       attempt = 0;
       options.onState({ phase: "open", attempt: 0, reason: null });
-      const feed = createFrameParser(dispatch);
+      // A `retry:` field before the stream ends is the server asking for room.
+      let askedMs: number | null = null;
+      const feed = createFrameParser(dispatch, (ms) => {
+        askedMs = ms;
+      });
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       for (;;) {
@@ -180,7 +202,8 @@ export function openEventStream(options: StreamOptions): StreamHandle {
         feed(decoder.decode(value, { stream: true }));
       }
       clearTimeout(idleTimer);
-      retry("The connection closed.");
+      if (askedMs === null) retry("The connection closed.");
+      else retry(BUSY, askedMs);
     } catch (error) {
       clearTimeout(idleTimer);
       if (closed) return;

@@ -5,18 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import cast
 
 import pytest
 
 from singletree.bus.memory import MemoryBus
-from singletree.config import ServerConfig
 from singletree.events import SessionConfig, UserMessage
-from singletree.protocols import DriveResult, SandboxProvider, ToolRegistry
-from singletree.runtime import Runtime
+from singletree.protocols import DriveResult
 from singletree.scheduler.worker import Worker
 from singletree.store.memory import MemoryStore
-from singletree.testing import ImmediateScheduler, StaticModels
 
 from .virtual_time import virtual_time
 
@@ -113,17 +109,15 @@ class Rig:
         self.store = RecordingStore()
         self.bus = MemoryBus()
         self.driver = FakeDriver(self.store, body)
-        runtime = Runtime(
-            config=ServerConfig(worker_concurrency=concurrency, lease_s=LEASE_S),
-            store=self.store,
-            bus=self.bus,
-            models=StaticModels(),
-            scheduler=ImmediateScheduler(),
-            sandboxes=cast(SandboxProvider, None),  # the worker never touches these two
-            tools=cast(ToolRegistry, None),
-            engine=self.driver,
+        self._worker = Worker(
+            self.store,
+            self.bus,
+            self.driver,
+            worker_id="w1",
+            concurrency=concurrency,
+            lease_s=LEASE_S,
+            grace_s=GRACE_S,
         )
-        self._worker = Worker(runtime, worker_id="w1", grace_s=GRACE_S)
         self._stop = asyncio.Event()
         self.task: asyncio.Task[None] | None = None
 

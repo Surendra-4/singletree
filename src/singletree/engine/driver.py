@@ -51,6 +51,7 @@ from singletree.events import (
 )
 from singletree.protocols import (
     Capabilities,
+    DriveOutcome,
     DriveResult,
     EngineDeps,
     LeaseLost,
@@ -85,20 +86,32 @@ class Engine:
     instance serves every session a worker holds, and any worker can pick up any session."""
 
     def __init__(
-        self, deps: EngineDeps, *, sleep: Sleep = asyncio.sleep, tool_grace_s: float = 30.0
+        self,
+        deps: EngineDeps,
+        *,
+        sleep: Sleep = asyncio.sleep,
+        tool_grace_s: float = 30.0,
+        poll_s: float = 2.0,
     ) -> None:
         """`tool_grace_s` is how long past its own timeout a tool may run before the engine
         cancels it. Tools time their commands out themselves and report that cleanly; this
-        deadline only catches a tool that hangs."""
+        deadline only catches a tool that hangs.
+
+        `poll_s` is how long a drive that waits on a model call, a tool or a check goes
+        without word from the bus before it reads the log itself. The bus may lose items;
+        a cancel or an interrupt must still arrive."""
         self._deps = deps
         self._sleep = sleep
         self._tool_grace_s = tool_grace_s
+        self._poll_s = poll_s
 
     async def drive(self, session_id: str, *, worker_id: str) -> DriveResult:
         session = await self._deps.store.get_session(session_id)
         if session is None:
             raise NotFound(f"session {session_id}")
-        drive = _Drive(self._deps, self._sleep, self._tool_grace_s, session, worker_id)
+        drive = _Drive(
+            self._deps, self._sleep, self._tool_grace_s, self._poll_s, session, worker_id
+        )
         return await drive.run()
 
 
@@ -110,12 +123,14 @@ class _Drive:
         deps: EngineDeps,
         sleep: Sleep,
         tool_grace_s: float,
+        poll_s: float,
         session: SessionRecord,
         worker_id: str,
     ) -> None:
         self._deps = deps
         self._sleep = sleep
         self._tool_grace_s = tool_grace_s
+        self._poll_s = poll_s
         self._session_id = session.id
         self._tenant_id = session.tenant_id
         self._worker_id = worker_id
@@ -126,7 +141,7 @@ class _Drive:
         self._stale = False  # external events were folded in since the last decision
 
     async def run(self) -> DriveResult:
-        outcome: Literal["idle", "waiting", "lost_lease"]
+        outcome: DriveOutcome
         # Subscribe before loading, so nothing appended after the load goes unannounced.
         async with self._deps.bus.subscribe(self._session_id) as items:
             listener = asyncio.create_task(self._listen(items))
@@ -203,21 +218,37 @@ class _Drive:
             pass
 
     async def _listen(self, items: AsyncIterator[BusItem]) -> None:
-        async for item in items:
-            if isinstance(item, Appended) and item.seq > self._state.seq:
-                self._input.set()
+        """Flag input the bus announces. A subscription that ends (the bus drops a reader that
+        falls behind) or fails does not end the drive: `_watch` goes on reading the log."""
+        failure: Exception | None = None
+        try:
+            async for item in items:
+                if isinstance(item, Appended) and item.seq > self._state.seq:
+                    self._input.set()
+        except Exception as exc:
+            failure = exc
+        logger.warning(
+            "bus subscription ended; reading the log every %g s instead",
+            self._poll_s,
+            extra=self._log_fields(),
+            exc_info=failure,
+        )
 
     async def _watch[T](
         self, work: Awaitable[T], abort: Callable[[SessionState], bool]
     ) -> T | Literal[_Watch.ABORTED]:
         """Await `work` while following external input. When `abort` holds for the state with
-        that input folded in, cancel the work and say so instead of returning its result."""
+        that input folded in, cancel the work and say so instead of returning its result.
+
+        Input is looked for when the bus announces it, and every `poll_s` seconds anyway."""
         task = asyncio.ensure_future(work)
         try:
             while not abort(self._state):
                 signal = asyncio.ensure_future(self._input.wait())
                 try:
-                    await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.wait(
+                        {task, signal}, timeout=self._poll_s, return_when=asyncio.FIRST_COMPLETED
+                    )
                 finally:
                     signal.cancel()
                 if task.done():
@@ -257,19 +288,12 @@ class _Drive:
         """Run one tool call. Whatever goes wrong comes back as a failed result the model can
         read: a tool that hangs or raises must not take the run down with it."""
         tool = self._deps.tools.get(call.name)
-        if tool is None:
-            return _tool_failure("unknown_tool", f"There is no tool named {call.name}.")
+        assert tool is not None  # `decide` runs only tools whose spec this registry listed
         budgets = self._state.config.budgets
-        limit = budgets.tool_timeout_s if tool.spec.timeout_s is None else tool.spec.timeout_s
+        limit = budgets.tool_timeout_s
         try:
             sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
-            tool_context = ToolContext(
-                session_id=self._session_id,
-                tenant_id=self._tenant_id,
-                call_id=call.call_id,
-                sandbox=sandbox,
-                budgets=budgets,
-            )
+            tool_context = ToolContext(call_id=call.call_id, sandbox=sandbox, budgets=budgets)
             async with asyncio.timeout(limit + self._tool_grace_s):
                 return await tool.run(call.args, tool_context)
         except TimeoutError:
@@ -286,19 +310,30 @@ class _Drive:
             return _tool_failure("tool_crashed", f"{call.name} crashed: {_text(exc)}")
 
     async def _snapshot(self, call_id: str) -> None:
+        """Record the workspace after a call that may have changed it. When that cannot be
+        done the run goes on, because the tool did run, and the log says so: a fork from this
+        point must not hand out an older snapshot's files as if they were current."""
+        snapshot_id: str | None = None
+        files_changed = 0
+        reason = ""
         try:
             snapshot_id = await self._deps.sandboxes.snapshot(self._session_id)
             if snapshot_id is None:
-                return
-            changes = await self._deps.sandboxes.diff(
-                self._session_id, self._state.last_snapshot_id, snapshot_id
-            )
+                reason = "too_large"
+            else:
+                changes = await self._deps.sandboxes.diff(
+                    self._session_id, self._state.last_snapshot_id, snapshot_id
+                )
+                files_changed = len(changes)
         except (SandboxError, SandboxUnavailable):
             logger.warning("snapshot failed", extra=self._log_fields(), exc_info=True)
-            return
+            snapshot_id, reason = None, "failed"
         await self._record(
             WorkspaceSnapshotted(
-                snapshot_id=snapshot_id, call_id=call_id, files_changed=len(changes)
+                snapshot_id=snapshot_id,
+                call_id=call_id,
+                files_changed=files_changed,
+                reason=reason,
             )
         )
 
@@ -316,6 +351,12 @@ class _Drive:
                 max_output_chars=self._state.config.budgets.max_tool_output_chars,
             )
         except (SandboxError, SandboxUnavailable) as exc:
+            if isinstance(exc, SandboxUnavailable):
+                logger.error(
+                    "sandbox unavailable: a completion check could not run",
+                    extra={**self._log_fields(), "check": check.name},
+                    exc_info=exc,
+                )
             return CheckCompleted(name=check.name, ok=False, output=str(exc))
         parts = [result.stdout.strip(), result.stderr.strip()]
         if result.timed_out:
@@ -345,7 +386,7 @@ class _Drive:
             return
         try:
             capabilities = await client.capabilities()
-        except Exception as exc:
+        except ModelError as exc:
             await self._model_unavailable(self._fault(exc))
             return
         prepared = await self._fit(endpoint, client, capabilities)
@@ -416,24 +457,36 @@ class _Drive:
                     slot_id=lease.slot_id,
                     new_call_id=lambda: self._deps.new_id("call"),
                     on_delta=publish,
+                    exists=self._exists,
                 )
-        except Exception as exc:
+        except (ModelError, QueueFull) as exc:
             return self._fault(exc)
         return step, lease
+
+    async def _exists(self, kind: str, value: str) -> bool:
+        """Whether the workspace holds this file or directory right now. Grounding asks this
+        about a path no tool result has shown; a path the sandbox will not inspect does not
+        exist as far as the model is concerned."""
+        if kind not in ("file", "dir"):
+            return False
+        try:
+            sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
+            entry = await sandbox.stat(value)
+        except (SandboxError, SandboxUnavailable):
+            return False
+        return entry is not None and entry.is_dir == (kind == "dir")
 
     async def _model_unavailable(self, error: ErrorInfo) -> None:
         """Record a model call that could not even be requested. `decide` then retries or ends
         the run from the log, as it does for any other fault."""
         await self._record(ModelFailed(call_id=self._deps.new_id("model"), error=error))
 
-    def _fault(self, exc: Exception) -> ErrorInfo:
-        if isinstance(exc, ModelError):
-            return ErrorInfo(kind=exc.kind, message=str(exc), retryable=exc.retryable)
+    def _fault(self, exc: ModelError | QueueFull) -> ErrorInfo:
+        """A fault of the model server or its queue, as the log records it. Anything else
+        that a model call raises is a bug in the harness and is left to propagate."""
         if isinstance(exc, QueueFull):
             return ErrorInfo(kind="queue_full", message=str(exc), retryable=True)
-        # Not a fault the model layer classified. Most are transient, and retries are bounded.
-        logger.warning("model call failed", extra=self._log_fields(), exc_info=exc)
-        return ErrorInfo(kind="model_error", message=_text(exc), retryable=True)
+        return ErrorInfo(kind=exc.kind, message=str(exc), retryable=exc.retryable)
 
     def _lease(self, endpoint: EndpointConfig) -> AbstractAsyncContextManager[SlotLease]:
         return self._deps.scheduler.lease(
@@ -473,6 +526,12 @@ class _Drive:
                 if summarised is None:
                     return None
                 prepared = summarised
+            # Four recent outputs of full size are more than a small window holds. Losing the
+            # older of them costs a tool call to see again; not fitting costs the run.
+            keep = context.KEEP_RECENT
+            while prepared.est_prompt_tokens > budget and keep > 1:
+                keep -= 1
+                prepared = await self._elide(endpoint, capabilities, prepared, keep)
         if prepared.est_prompt_tokens > budget:
             await self._model_unavailable(
                 ErrorInfo(
@@ -487,9 +546,13 @@ class _Drive:
         return prepared
 
     async def _elide(
-        self, endpoint: EndpointConfig, capabilities: Capabilities, before: PreparedStep
+        self,
+        endpoint: EndpointConfig,
+        capabilities: Capabilities,
+        before: PreparedStep,
+        keep: int = context.KEEP_RECENT,
     ) -> PreparedStep:
-        call_ids = context.elidable(self._state.transcript)
+        call_ids = context.elidable(self._state.transcript, keep)
         if not call_ids:
             return before
         after = self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))

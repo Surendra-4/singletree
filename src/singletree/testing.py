@@ -14,6 +14,7 @@ from singletree.events import SessionConfig
 from singletree.protocols import (
     Capabilities,
     DeltaSink,
+    ExistenceCheck,
     ModelClient,
     ModelRequest,
     ModelResult,
@@ -38,6 +39,7 @@ class ScriptedStepRunner:
         self._steps = list(steps)
         self._transcript: tuple[TranscriptItem, ...] = ()
         self.transcripts: list[tuple[TranscriptItem, ...]] = []  # what each call was shown
+        self.exists: ExistenceCheck | None = None  # the check the last call was given
 
     def prepare(
         self,
@@ -74,8 +76,10 @@ class ScriptedStepRunner:
         slot_id: int | None,
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
+        exists: ExistenceCheck | None = None,
     ) -> Step:
         self.transcripts.append(self._transcript)
+        self.exists = exists
         if not self._steps:
             raise AssertionError("the script ran out of steps")
         step = self._steps.pop(0)

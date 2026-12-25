@@ -9,10 +9,12 @@ from singletree.model.openai_compat import OpenAICompatClient
 from singletree.model.scripted import ScriptedClient
 from singletree.protocols import ModelClient, ModelRegistry, NotFound
 
-__all__ = ["OpenAICompatClient", "ScriptedClient", "open_models"]
+__all__ = ["Models", "OpenAICompatClient", "ScriptedClient", "open_models"]
 
 
-class _Models:
+class Models:
+    """The ModelRegistry: fixed (endpoint, client) pairs by endpoint name."""
+
     def __init__(self, entries: Mapping[str, tuple[EndpointConfig, ModelClient]]) -> None:
         self._entries = dict(entries)
 
@@ -40,4 +42,4 @@ def open_models(endpoints: Sequence[EndpointConfig]) -> ModelRegistry:
             else OpenAICompatClient(endpoint)
         )
         entries[endpoint.name] = (endpoint, client)
-    return _Models(entries)
+    return Models(entries)
