@@ -51,10 +51,10 @@ test.beforeAll(async ({ playwright }) => {
       data: { call_id: call, decision: "deny" },
     });
 
-    const budget = await create(api, "List the workspace in one step", {
+    const budget = await create(api, "Find the TODOs in one step", {
       budgets: { max_steps: 1 },
     });
-    await say(api, budget, "!tool list_files {}");
+    await say(api, budget, '!tool search {"pattern":"TODO"}');
 
     const notes = await create(api, "Draft the release notes");
     await say(api, notes, `!tool write_file {"path":"NOTES.md","content":"${NOTES_1}"}`);
@@ -101,9 +101,9 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await page.evaluate(() => localStorage.clear());
       await page.reload();
       await page.getByRole("heading", { name: "New session" }).waitFor();
+      // The rail is inert at 390 px until its drawer opens, so wait on the element, not its role.
       await page
-        .getByRole("navigation", { name: "Sessions" })
-        .getByText("Draft the release notes")
+        .locator(".session-title", { hasText: "Draft the release notes" })
         .waitFor({ state: "attached" });
       await shot("01-new");
 
@@ -134,7 +134,6 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await workspace.getByRole("figure").waitFor();
       await shot("07-workspace-diff");
       await workspace.getByRole("tab", { name: "Files" }).click();
-      await workspace.getByRole("button", { name: /NOTES\.md/ }).click();
       await workspace.locator(".code").waitFor();
       await shot("08-workspace-file");
       if (size === "mobile") await page.keyboard.press("Escape");
@@ -145,7 +144,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await page.getByText("Waiting for your approval.").waitFor();
       await shot("09-approval");
 
-      await openSession(/List the workspace in one step/);
+      await openSession(/Find the TODOs in one step/);
       await log(page)
         .getByText(/Run 1: Budget used up/)
         .waitFor();
