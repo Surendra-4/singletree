@@ -23,6 +23,10 @@ router = APIRouter(prefix=API_PREFIX)
 
 IMPORT_PATH = API_PREFIX + "/sessions/import"
 MAX_IMPORT_BYTES = 32 * 1024 * 1024
+# A page of another site can make a browser post a body here without asking first, but only
+# with no content type or one of three form types. Asking for one of these makes the browser
+# ask first, which matters when `auth = "none"` and the request needs no key.
+IMPORT_MEDIA_TYPES = ("application/x-ndjson", "application/json")
 
 
 @router.post("/sessions/{session_id}/fork", status_code=201)
@@ -78,6 +82,13 @@ async def export_session(session: Owned, state: State) -> StreamingResponse:
 async def import_session(request: Request, state: State, who: Auth) -> SessionRecord:
     """Create a session from an exported log. It is a new root: the exported session's id and
     its parent are not kept, since neither needs to exist here. Its workspace starts empty."""
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type not in IMPORT_MEDIA_TYPES:
+        raise ApiError(
+            415,
+            "unsupported_media_type",
+            f"send the log with Content-Type: {IMPORT_MEDIA_TYPES[0]}",
+        )
     config, events = await asyncio.to_thread(parse_export, await request.body())
     record = await state.runtime.store.create_session(
         who.tenant_id, config, events=[event.data for event in events]
