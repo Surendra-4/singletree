@@ -334,6 +334,7 @@ async def test_messages_and_tools_use_the_openai_wire_format() -> None:
         (400, {"error": {"message": "bad", "type": "invalid_request_error"}}, "rejected", False),
         (401, {"error": {"message": "no key"}}, "rejected", False),
         (404, "not found", "rejected", False),
+        (500, {"error": {"message": "JSON schema error at #/v: bad"}}, "rejected", False),
         (
             400,
             {"error": {"message": "too long", "type": "exceed_context_size_error"}},

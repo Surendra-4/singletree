@@ -60,11 +60,11 @@ class ScriptedClient:
         rate = _RATE.search(endpoint.model)
         self._seconds_per_token = 1 / int(rate[1]) if rate and int(rate[1]) > 0 else 0.0
         self._sleep = sleep
-        self._capabilities = Capabilities(json_schema=True, slots=endpoint.slots)
-        if endpoint.context_window is not None:
-            self._capabilities = self._capabilities.model_copy(
-                update={"context_window": endpoint.context_window}
-            )
+        self._capabilities = Capabilities(
+            context_window=endpoint.context_window or Capabilities().context_window,
+            json_schema=True,
+            slots=endpoint.slots,
+        )
 
     async def capabilities(self) -> Capabilities:
         return self._capabilities

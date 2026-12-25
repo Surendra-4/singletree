@@ -37,7 +37,9 @@ logger = logging.getLogger(__name__)
 
 _CONNECT_TIMEOUT_S = 10.0
 _PROBE_TIMEOUT_S = 10.0
+_DEFAULT_WINDOW = Capabilities().context_window  # when neither endpoint nor server names one
 _ERROR_BODY_CHARS = 500
+_SCHEMA_ERROR = "JSON schema error"  # llama.cpp answers 500 to a schema it cannot compile
 
 
 class _Wire(BaseModel):
@@ -278,28 +280,25 @@ class OpenAICompatClient:
 
     async def _run_probe(self) -> _Probe:
         endpoint = self._endpoint
-        backend = endpoint.backend
-        props = await self._llamacpp_props() if backend in ("auto", "llamacpp") else None
-        if props is not None or backend == "llamacpp":
-            settings = props.default_generation_settings if props is not None else None
-            probed_window = settings.n_ctx if settings is not None else None
-            window = endpoint.context_window or probed_window
-            slots = endpoint.slots or (props.total_slots if props is not None else None)
-            capabilities = Capabilities(
-                backend="llamacpp",
-                json_schema=True,
-                slots=slots,
-                slot_pinning=True,
-                tokenizer=True,
+        props = await self._llamacpp_props() if endpoint.backend in ("auto", "llamacpp") else None
+        if props is None and endpoint.backend != "llamacpp":
+            generic = Capabilities(
+                backend=_generic_backend(endpoint.backend),
+                context_window=endpoint.context_window or _DEFAULT_WINDOW,
+                slots=endpoint.slots,
             )
-            if window is not None:
-                capabilities = capabilities.model_copy(update={"context_window": window})
-            thinking = props is not None and "enable_thinking" in props.chat_template
-            return _Probe(capabilities, thinking_switch=thinking)
-        generic = Capabilities(backend=_generic_backend(backend), slots=endpoint.slots)
-        if endpoint.context_window is not None:
-            generic = generic.model_copy(update={"context_window": endpoint.context_window})
-        return _Probe(generic, thinking_switch=False)
+            return _Probe(generic, thinking_switch=False)
+        probed = props or _Props()
+        settings = probed.default_generation_settings or _GenerationSettings()
+        llamacpp = Capabilities(
+            backend="llamacpp",
+            context_window=endpoint.context_window or settings.n_ctx or _DEFAULT_WINDOW,
+            json_schema=True,
+            slots=endpoint.slots or probed.total_slots,
+            slot_pinning=True,
+            tokenizer=True,
+        )
+        return _Probe(llamacpp, thinking_switch="enable_thinking" in probed.chat_template)
 
     async def _llamacpp_props(self) -> _Props | None:
         """What `/props` says, or None when the server is not llama.cpp."""
@@ -334,7 +333,7 @@ class OpenAICompatClient:
             return ModelError("context_overflow", message, retryable=False)
         if status == httpx.codes.TOO_MANY_REQUESTS:
             return ModelError("rate_limited", message, retryable=True)
-        if status >= httpx.codes.INTERNAL_SERVER_ERROR:
+        if status >= httpx.codes.INTERNAL_SERVER_ERROR and not detail.startswith(_SCHEMA_ERROR):
             return ModelError("server_error", message, retryable=True)
         return ModelError("rejected", message, retryable=False)
 
