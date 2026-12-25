@@ -1,7 +1,7 @@
 // The bar above the main pane: the way back to the rail when it is out of view, the session's
 // title, the Files button and the session's menu.
 
-import { type RefObject, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import type { SessionRecord } from "../api/types";
 import { type OpenSession, useApp, workspace } from "../state/app";
 import { changesAt } from "../state/points";
@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 import { Popup } from "./Popup";
 import { titleOf } from "./Rail";
 import { Ring } from "./Ring";
-import { TitleInput } from "./TitleInput";
+import { TitleInput, useFocusAfterRename } from "./TitleInput";
 
 /** How many files the session has changed so far. Null while that is not known. */
 function useChangedCount(open: OpenSession): number | null {
@@ -36,7 +36,9 @@ function SessionBar({
   const closeFiles = useApp((s) => s.closeFiles);
   const renameSession = useApp((s) => s.renameSession);
   const [renaming, setRenaming] = useState(false);
+  const titleButton = useRef<HTMLButtonElement>(null);
   const changed = useChangedCount(open);
+  useFocusAfterRename(renaming, titleButton);
   const { stream } = open;
 
   return (
@@ -51,7 +53,7 @@ function SessionBar({
         />
       ) : (
         <h1>
-          <button type="button" title="Rename" onClick={() => setRenaming(true)}>
+          <button ref={titleButton} type="button" title="Rename" onClick={() => setRenaming(true)}>
             {titleOf(record)}
           </button>
         </h1>
