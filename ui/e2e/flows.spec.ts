@@ -336,3 +336,79 @@ test("the rail says when its list is no longer being updated", async ({ page }) 
   });
   await expect(rail.getByText("Singletree 0.1.0-mock")).toBeVisible();
 });
+
+test("a point where the workspace was not recorded says so and cannot be forked", async ({
+  page,
+}) => {
+  // The mock, like the server, does not snapshot a workspace over its size limit.
+  await startSession(page, `!tool write_file {"path":"big.txt","content":"${"x".repeat(55_000)}"}`);
+  await expect(transcript(page).getByText("Run 1: Completed, no checks set")).toBeVisible();
+  await page.getByRole("button", { name: "Timeline" }).click();
+
+  const workspace = page.getByRole("complementary", { name: "Workspace" });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const why = "it is over the snapshot size limit";
+
+  // At the head the panel still lists the files as they are now, and says what is missing.
+  await expect(workspace.getByText(/Current files\. Not recorded at event \d+/)).toBeVisible();
+  await expect(workspace.getByText(new RegExp(`was not recorded at event \\d+: ${why}`))).toBeVisible();
+  await expect(workspace.getByRole("button", { name: /big\.txt/ })).toBeVisible();
+  await expect(timeline.getByRole("button", { name: /^Fork from here/ })).toBeDisabled();
+  await expect(timeline.getByText(/so a fork cannot start here/)).toBeVisible();
+
+  await transcript(page).getByRole("button", { name: /^Write big\.txt/ }).click();
+  await expect(
+    transcript(page).getByText(`The workspace was not recorded after this call: ${why}.`),
+  ).toBeVisible();
+
+  // In the past, at that point, no older snapshot stands in for it.
+  await transcript(page).getByRole("button", { name: "Step 1.1", exact: true }).click();
+  await expect(page.getByText(/Viewing step 1\.1/)).toBeVisible();
+  await expect(timeline.getByText(`Workspace not recorded: ${why}`)).toBeVisible();
+  await expect(workspace.getByText(/^Not recorded at event \d+$/)).toBeVisible();
+  await expect(workspace.getByText("Nothing was recorded before it either.")).toBeVisible();
+  await expect(workspace.getByRole("button", { name: /big\.txt/ })).toHaveCount(0);
+  await expect(timeline.getByRole("button", { name: /^Fork from here/ })).toBeDisabled();
+});
+
+test("a fork the server refuses for an unrecorded workspace is explained beside the control", async ({
+  page,
+}) => {
+  const rail = page.getByRole("navigation", { name: "Sessions" });
+  await rail.getByRole("button", { name: /Summarise the repo layout/ }).first().click();
+  await page.getByRole("button", { name: "Timeline" }).click();
+  await page.route("**/fork", (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { kind: "workspace_not_recorded", message: "the workspace was not recorded at event 9" },
+      }),
+    }),
+  );
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await timeline.getByRole("button", { name: /^Fork from here/ }).click();
+  await expect(timeline.getByText("the workspace was not recorded at event 9")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a busy server is waited for quietly and the message still goes through", async ({
+  page,
+  request,
+}) => {
+  const rail = page.getByRole("navigation", { name: "Sessions" });
+  await rail.getByRole("button", { name: /Summarise the repo layout/ }).first().click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+
+  await request.post(`${MOCK}/__mock/overload`, {
+    data: { count: 2, retry_after: 1, path: "/messages" },
+  });
+  await send(page, "Are you there?");
+  await expect(transcript(page).getByText("The server is busy, retrying")).toBeVisible();
+  await expect(rail.getByText("The server is busy, retrying")).toBeVisible();
+  await expect(transcript(page).getByText("Not sent")).toHaveCount(0);
+
+  await expect(transcript(page).getByText("Run 2: Completed, no checks set")).toBeVisible();
+  await expect(transcript(page).getByText("The server is busy, retrying")).toHaveCount(0);
+  await expect(rail.getByText("Singletree 0.1.0-mock")).toBeVisible();
+});
