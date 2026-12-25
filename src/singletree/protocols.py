@@ -205,7 +205,14 @@ class EventStore(Protocol):
     ) -> list[Event]: ...
 
     async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
-        """Lease up to `limit` sessions that have unprocessed input and no live lease."""
+        """Lease up to `limit` sessions that have unprocessed input and no live lease, the
+        longest waiting first.
+
+        A store opened with a cap on the sessions one tenant may have leased at once never
+        goes over it: a session of a tenant at its cap stays queued until one of that
+        tenant's leases is given back or runs out, and sessions of other tenants are leased
+        past it.
+        """
         ...
 
     async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:

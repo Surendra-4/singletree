@@ -274,6 +274,17 @@ drives a grace period, then cancel them and release with `seen_seq=0` so another
 A drive that raises is logged and its session queued again. Five failed drives of one session in
 a row park it as waiting at its head, so it runs again only when new input arrives.
 
+`claim` is where a tenant is held to `limits.max_active_sessions_per_tenant`. Whatever woke a
+session (a message, an approval, a cancel, a fork), a worker gets its lease only while the
+tenant has fewer leased, unexpired sessions than that. A session over the cap stays `queued`
+until one of the tenant's other sessions is released, and sessions of other tenants are claimed
+past it. The stores are opened with the cap. In PostgreSQL a claim takes an advisory lock for
+its transaction, so claims of different workers run one after the other and the cap is exact;
+appends, heartbeats and releases do not take that lock. A lease that ran out does not count, so
+a worker that was cut off for longer than `lease_s` and then extends its lease again can put a
+tenant over the cap until that drive ends. `POST /messages` still answers 429 early when the
+tenant is at its cap.
+
 ## Server (`server/`)
 
 Base path `/v1`. Auth is `Authorization: Bearer <key>`; a key maps to one tenant and every query

@@ -4,7 +4,9 @@ An operation is one statement and so one round trip, except `migrate`, an `appen
 repeats a dedupe key and a `read` that finds nothing. `append` calls the SQL function
 `append_events` from the schema, which locks the session's row: appends to one session queue
 behind each other and seqs stay gapless, while appends to different sessions never wait for
-each other. `claim` skips the rows another worker has locked instead of waiting for them. Every
+each other. `claim` calls `claim_sessions`: claims of different workers run one after the
+other, which keeps the cap on a tenant's leased sessions exact, and a claim skips a row an
+append has locked instead of waiting for it. Every
 time, lease expiry included, is read from the database clock, so processes whose clocks differ
 agree on who holds a lease.
 
@@ -136,17 +138,24 @@ def _event(session_id: str, row: asyncpg.Record) -> Event:
 
 
 class PostgresStore:
-    def __init__(self, pool: asyncpg.Pool[asyncpg.Record]) -> None:
+    def __init__(
+        self, pool: asyncpg.Pool[asyncpg.Record], max_leased_per_tenant: int | None
+    ) -> None:
         self._pool = pool
+        self._max_leased_per_tenant = max_leased_per_tenant
 
     @classmethod
-    async def open(cls, dsn: str, *, pool_size: int = 10) -> PostgresStore:
+    async def open(
+        cls, dsn: str, *, pool_size: int = 10, max_leased_per_tenant: int | None = None
+    ) -> PostgresStore:
         """Connect. `pool_size` caps this process's connections; keep the sum over all
-        processes under the server's `max_connections`."""
+        processes under the server's `max_connections`. `max_leased_per_tenant` is how many
+        sessions of one tenant `claim` lets workers hold at once; None is any number."""
         return cls(
             await open_pool(
                 dsn, size=pool_size, command_timeout_s=_COMMAND_TIMEOUT_S, init=_init_connection
-            )
+            ),
+            max_leased_per_tenant,
         )
 
     async def close(self) -> None:
@@ -395,19 +404,16 @@ class PostgresStore:
 
     async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
         rows = await self._fetch(
-            "WITH claimable AS MATERIALIZED ("
-            "SELECT id FROM sessions"
-            " WHERE pending AND (lease_until IS NULL OR lease_until <= clock_timestamp())"
-            " ORDER BY updated_at, id LIMIT $3 FOR UPDATE SKIP LOCKED"
-            ") UPDATE sessions"
-            " SET lease_owner = $1, lease_until = clock_timestamp() + make_interval(secs => $2)"
-            " FROM claimable WHERE sessions.id = claimable.id"
-            " RETURNING sessions.id, sessions.updated_at",
+            "SELECT session_id, queued_at FROM claim_sessions($1, $2, $3, $4)",
             worker_id,
             lease_s,
             limit,
+            self._max_leased_per_tenant,
         )
-        return [row["id"] for row in sorted(rows, key=lambda r: (r["updated_at"], r["id"]))]
+        return [
+            row["session_id"]
+            for row in sorted(rows, key=lambda r: (r["queued_at"], r["session_id"]))
+        ]
 
     async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:
         row = await self._fetchrow(

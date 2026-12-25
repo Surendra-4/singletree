@@ -52,6 +52,29 @@ COUNT_ACTIVE = (
     "SELECT count(*) FROM sessions WHERE tenant_id = ?"
     " AND (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > ?)"
 )
+# Leases queued sessions, longest waiting first, so that no tenant holds more live leases than
+# the cap (NULL: any number). A session over its tenant's cap is passed over: it stays queued
+# and the sessions of other tenants are leased past it. `leased` counts each tenant's live
+# leases; its first condition is that of the index `sessions_active`. `place` is the number
+# of live leases the session's tenant would hold if this session and every one of its sessions
+# that has waited longer were leased. Every write runs alone, so the count cannot be stale.
+# Parameters: ?1 the worker, ?2 when the lease ends, ?3 now, ?4 the cap, ?5 how many at most.
+CLAIM = """
+WITH leased AS (
+    SELECT tenant_id, count(*) AS leases FROM sessions
+    WHERE (pending = 1 OR lease_owner IS NOT NULL) AND lease_until > ?3
+    GROUP BY tenant_id
+), queued AS (
+    SELECT s.id, s.updated_at,
+           row_number() OVER (PARTITION BY s.tenant_id ORDER BY s.updated_at, s.id)
+               + coalesce(leased.leases, 0) AS place
+    FROM sessions AS s LEFT JOIN leased ON leased.tenant_id = s.tenant_id
+    WHERE s.pending = 1 AND (s.lease_until IS NULL OR s.lease_until <= ?3)
+)
+UPDATE sessions SET lease_owner = ?1, lease_until = ?2 WHERE id IN (
+    SELECT id FROM queued WHERE ?4 IS NULL OR place <= ?4 ORDER BY updated_at, id LIMIT ?5
+) RETURNING id, updated_at
+"""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -203,17 +226,25 @@ class SqliteStore:
         write_thread: ThreadPoolExecutor,
         reader: aiosqlite.Connection,
         now: Callable[[], datetime],
+        max_leased_per_tenant: int | None,
     ) -> None:
         self._writer = writer
         self._write_thread = write_thread  # the only thread that touches `writer`
         self._reader = reader
         self._now = now
+        self._max_leased_per_tenant = max_leased_per_tenant
 
     @classmethod
     async def open(
-        cls, path: Path, *, now: Callable[[], datetime] = lambda: datetime.now(UTC)
+        cls,
+        path: Path,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        max_leased_per_tenant: int | None = None,
     ) -> SqliteStore:
-        """Open the database file, creating it and its directory if needed."""
+        """Open the database file, creating it and its directory if needed.
+        `max_leased_per_tenant` is how many sessions of one tenant `claim` lets workers hold
+        at once; None is any number."""
         await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
         loop = asyncio.get_running_loop()
         write_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sqlite-writer")
@@ -227,7 +258,7 @@ class SqliteStore:
         except BaseException:
             write_thread.shutdown(wait=False)
             raise
-        return cls(writer, write_thread, reader, now)
+        return cls(writer, write_thread, reader, now, max_leased_per_tenant)
 
     async def close(self) -> None:
         try:
@@ -509,13 +540,11 @@ class SqliteStore:
     async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
         now = self._now()
         rows = await self._write(
-            "UPDATE sessions SET lease_owner = ?, lease_until = ? WHERE id IN ("
-            "SELECT id FROM sessions WHERE pending = 1"
-            " AND (lease_until IS NULL OR lease_until <= ?) ORDER BY updated_at, id LIMIT ?"
-            ") RETURNING id, updated_at",
+            CLAIM,
             worker_id,
             _micros(now + timedelta(seconds=lease_s)),
             _micros(now),
+            self._max_leased_per_tenant,
             max(limit, 0),
         )
         return [row["id"] for row in sorted(rows, key=lambda r: (r["updated_at"], r["id"]))]
