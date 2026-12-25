@@ -50,10 +50,13 @@ the step without tools. The ninth wrote until the 1,024-token output limit, whic
 readable. The file was right after 12 of the runs with the switch off and after all 14 with it
 on (a full stop at the end of a line counts as right). A run took 6.2 steps and 13,000 tokens on
 average with the switch off, 6.9 steps and 14,900 tokens with it on, where more runs went as far
-as the second note. The step without tools reads most of its prompt again, because its system
-prompt no longer lists the tools: 0 to 1,821 of its 1,289 to 3,531 prompt tokens came from the
-cache. All 7 logs recorded with the switch on replayed identically. Seeds 8 to 12 and the graded
-tasks of the suite were not run, because the box was too loaded.
+as the second note. In these runs the step without tools read most of its prompt again, because
+its system prompt no longer listed the tools: 0 to 1,821 of its 1,289 to 3,531 prompt tokens
+came from the cache. The engine has changed since: where the server enforces the JSON schema,
+that step now keeps the prompt as it was, tool descriptions included, so the cached prefix
+should hold (`docs/ARCHITECTURE.md`, "Stall guard"). This was not measured again. All 7 logs
+recorded with the switch on replayed identically. Seeds 8 to 12 and the graded tasks of the
+suite were not run, because the box was too loaded.
 
 Harness faults these runs found, all fixed with tests: an unbounded `thought` could eat the
 whole output limit (now capped at 600 characters); four full tool outputs overflowed an 8K
