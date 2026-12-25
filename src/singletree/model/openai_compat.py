@@ -428,7 +428,9 @@ def _wire_message(message: ChatMessage) -> dict[str, JsonValue]:
                 "type": "function",
                 "function": {
                     "name": call.name,
-                    "arguments": json.dumps(call.args, ensure_ascii=False),
+                    # Sorted keys: a store may return the arguments in another key order
+                    # (PostgreSQL JSONB does), and the prompt must not change with it.
+                    "arguments": json.dumps(call.args, ensure_ascii=False, sort_keys=True),
                 },
             }
             for call in message.tool_calls

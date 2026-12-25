@@ -222,6 +222,32 @@ async def test_nothing_is_compacted_when_compaction_is_off() -> None:
     assert (await kit.of(RunCompleted))[0].status == "completed"
 
 
+async def test_recent_outputs_are_given_up_oldest_first_when_four_of_them_do_not_fit() -> None:
+    async def read_1600_chars(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        return ToolOutput(ok=True, output="y" * 1600)
+
+    script = [step(call(f"c{n}", "read_file", path=f"f{n}.py")) for n in range(1, 6)]
+    kit = Kit(
+        [*script, step(text="Read all five.")],
+        tools=standard_tools(read_file=read_1600_chars),
+        models=models(max_output_tokens=MAX_OUTPUT_TOKENS, client=NullModelClient(WINDOW)),
+    )
+    await kit.open(quiet(Features(env_brief=False, compaction="elide")))
+    await kit.say("go")
+    await kit.drive()
+
+    assert await kit.of(ModelFailed) == []
+    assert (await kit.of(RunCompleted))[0].status == "completed"
+    assert all(request.est_prompt_tokens <= 1350 for request in await kit.of(ModelRequested))
+    assert (await kit.of(ContextCompacted))[0].elided_call_ids == ("c1",)
+    for shown in kit.steps.transcripts[1:]:
+        outputs = [item for item in shown if isinstance(item, ToolOutcome)]
+        assert not outputs[-1].elided
+        assert [item.elided for item in outputs] == sorted(
+            (item.elided for item in outputs), reverse=True
+        )
+
+
 async def test_a_prompt_that_cannot_be_made_to_fit_fails_the_run_with_context_overflow() -> None:
     kit = Kit(
         [], models=models(max_output_tokens=MAX_OUTPUT_TOKENS, client=NullModelClient(WINDOW))

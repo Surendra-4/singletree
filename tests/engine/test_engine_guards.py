@@ -175,7 +175,10 @@ def test_the_empty_output_note_says_why_the_reply_could_not_be_read() -> None:
     state = running(ModelCompleted(call_id="g1", text="{", parse_error=problem))
     verdict = guards.empty_output(open_run(state), problem)
     assert isinstance(verdict, GuardIntervened)
-    assert "could not be read (unexpected end of input)" in verdict.note
+    assert verdict.note == "Your last reply could not be used. unexpected end of input"
+    empty = guards.empty_output(open_run(state), None)
+    assert isinstance(empty, GuardIntervened)
+    assert empty.note == "Your last reply was empty. Call a tool, or give your final answer."
 
 
 def test_a_usable_step_ends_the_empty_streak() -> None:

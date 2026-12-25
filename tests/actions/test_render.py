@@ -155,3 +155,23 @@ def test_the_json_instructions_differ_by_whether_the_schema_is_enforced(
     assert "only a tool call reads, writes or runs" in enforced
     assert "To use a tool:" in requested
     assert enforced != requested
+
+
+def test_a_json_action_writes_argument_keys_in_sorted_order_at_every_depth() -> None:
+    edit = ToolCall(
+        call_id="c1",
+        name="edit_file",
+        args={"path": "a.py", "old_text": "x", "new_text": {"b": [{"z": 1, "a": 2}], "a": 0}},
+    )
+    transcript: tuple[TranscriptItem, ...] = (
+        UserTurn(message_id="m1", text="Go."),
+        AssistantStep(call_id="s1", reasoning="Edit.", calls=(edit,)),
+        ToolOutcome(call_id="c1", name="edit_file", ok=True, output="ok"),
+    )
+
+    action = render_messages(transcript, "json")[1].content
+
+    assert action == (
+        '{"thought":"Edit.","tool":"edit_file","args":'
+        '{"new_text":{"a":0,"b":[{"a":2,"z":1}]},"old_text":"x","path":"a.py"}}'
+    )

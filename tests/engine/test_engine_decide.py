@@ -421,12 +421,23 @@ def test_a_failed_check_sends_the_model_back_with_the_failing_output() -> None:
     (note,) = appended(state)
     assert isinstance(note, GuardIntervened)
     assert note.kind == "check_failed"
-    assert "tests (exit code 1):\nFAILED test_x - assert 1 == 2" in note.note
+    assert "tests: `pytest -q` (exit code 1)\nFAILED test_x - assert 1 == 2" in note.note
     assert "lint" not in note.note
     assert note.detail == {"round": 1, "failed": ["tests"]}
     state = then(state, note)
     assert decided(state) == CallModel()
     assert decided(then(state, *model_step("g2", text="Fixed."))) == RunCheck(TESTS)
+
+
+def test_a_failed_check_that_printed_nothing_is_still_explained_by_its_command() -> None:
+    state = checked(
+        *model_step("g1", text="Done."),
+        CheckCompleted(name="tests", ok=True, exit_code=0),
+        CheckCompleted(name="lint", ok=False, exit_code=1, output="  \n"),
+    )
+    (note,) = appended(state)
+    assert isinstance(note, GuardIntervened)
+    assert "lint: `ruff check .` (exit code 1)\n(the command printed nothing)" in note.note
 
 
 def test_checks_that_still_fail_after_the_allowed_rounds_complete_the_run_unverified() -> None:

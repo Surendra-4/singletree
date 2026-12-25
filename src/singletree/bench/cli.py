@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import contextlib
 import re
+import signal
 import sys
 import tomllib
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
@@ -19,10 +20,13 @@ from pathlib import Path
 
 from singletree.bench.ablate import (
     BASELINE,
+    AblationReport,
+    Variant,
     analyse,
     profile_from,
     render_markdown,
     run_ablation,
+    variant_of,
     variants,
 )
 from singletree.bench.load import add_load_command
@@ -46,10 +50,19 @@ class _ResultFiles:
         self.attempts = out / "attempts.jsonl"
         self._lock = asyncio.Lock()
 
-    def prepare(self) -> None:
+    def prepare(self, *, resume: bool) -> list[AttemptRecord]:
+        """Make the folder and return the attempts an earlier run left in it. Without
+        `resume` there must be none: results of two runs are never mixed by accident."""
         self.out.mkdir(parents=True, exist_ok=True)
-        if self.attempts.exists():
-            raise ValueError(f"{self.out} already holds results; choose another --out")
+        if not self.attempts.exists():
+            return []
+        if not resume:
+            raise ValueError(
+                f"{self.out} already holds results; choose another --out, or pass --resume to "
+                "go on with the run that wrote them"
+            )
+        lines = self.attempts.read_text("utf-8").splitlines()
+        return [AttemptRecord.model_validate_json(line) for line in lines]
 
     async def __call__(self, record: AttemptRecord, events: Sequence[Event]) -> None:
         async with self._lock:
@@ -70,6 +83,7 @@ class _Job:
     model: str  # the endpoint's model id, which names the profile
     tasks: list[Task]
     files: _ResultFiles
+    measured: list[AttemptRecord]  # what an interrupted run already recorded, with --resume
 
 
 @contextlib.asynccontextmanager
@@ -78,11 +92,18 @@ async def _job(args: argparse.Namespace) -> AsyncIterator[_Job]:
     text = await asyncio.to_thread(args.config.read_text, "utf-8")
     server = ServerConfig.model_validate(tomllib.loads(text))
     files = _ResultFiles(args.out)
-    await asyncio.to_thread(files.prepare)
+    measured = await asyncio.to_thread(files.prepare, resume=args.resume)
     runtime = await build_runtime(server.model_copy(update={"database_url": "memory://"}))
     try:
         endpoint, _ = runtime.models.get(args.model)
-        yield _Job(runtime=runtime, server=server, model=endpoint.model, tasks=tasks, files=files)
+        yield _Job(
+            runtime=runtime,
+            server=server,
+            model=endpoint.model,
+            tasks=tasks,
+            files=files,
+            measured=measured,
+        )
     finally:
         await runtime.close()
 
@@ -100,6 +121,7 @@ async def _run(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             concurrency=args.concurrency,
             on_attempt=job.files,
+            measured=job.measured,
         )
     passes: dict[str, list[bool]] = {}
     for record in records:
@@ -116,42 +138,74 @@ async def _run(args: argparse.Namespace) -> int:
 async def _ablate(args: argparse.Namespace) -> int:
     baseline = SessionConfig(model=args.model, seed=args.seed)
     fields = args.field or ()
-    changed = variants(baseline.features, fields)
+    named = [variant_of(baseline.features, name, value) for name, value in args.variant or ()]
+    swept = variants(baseline.features, fields) if fields or not named else []
+    changed = list(dict.fromkeys([*swept, *named]))
     async with _job(args) as job:
         if len(job.tasks) < MIN_ABLATION_TASKS:
             raise ValueError(f"an ablation needs at least {MIN_ABLATION_TASKS} tasks")
-        records = await run_ablation(
+        profiles = args.profiles or job.server.profiles_dir or Path("profiles")
+        published: list[tuple[AblationReport, Path]] = []
+
+        def publish(
+            records: Sequence[AttemptRecord], done: Sequence[Variant]
+        ) -> tuple[AblationReport, Path]:
+            report = analyse(
+                records, done, model=job.model, seed=args.seed, pending=changed[len(done) :]
+            )
+            (args.out / "report.md").write_text(render_markdown(report), "utf-8")
+            (args.out / "report.json").write_text(report.model_dump_json(indent=2) + "\n", "utf-8")
+            return report, write_profile(profiles, profile_from(report))
+
+        async def report_on(records: Sequence[AttemptRecord], done: Sequence[Variant]) -> None:
+            published.append(await asyncio.to_thread(publish, tuple(records), done))
+
+        await run_ablation(
             job.runtime,
             job.tasks,
             baseline,
+            changed,
             repeats=args.repeats,
             concurrency=args.concurrency,
-            fields=fields,
             on_attempt=job.files,
+            on_variant=report_on,
+            measured=job.measured,
         )
-    report = analyse(records, changed, model=job.model, seed=args.seed)
-    markdown = render_markdown(report)
-    profiles = args.profiles or job.server.profiles_dir or Path("profiles")
-
-    def write() -> Path:
-        (args.out / "report.md").write_text(markdown, "utf-8")
-        (args.out / "report.json").write_text(report.model_dump_json(indent=2) + "\n", "utf-8")
-        return write_profile(profiles, profile_from(report))
-
-    profile = await asyncio.to_thread(write)
-    sys.stdout.write(f"{markdown}\nreport: {args.out / 'report.md'}\nprofile: {profile}\n")
+    report, profile = published[-1]
+    sys.stdout.write(
+        f"{render_markdown(report)}\nreport: {args.out / 'report.md'}\nprofile: {profile}\n"
+    )
     return 0
 
 
 _Work = Callable[[argparse.Namespace], Coroutine[None, None, int]]
 
 
+_TERMINATED = 128 + signal.SIGTERM
+
+
+async def _stoppable(work: Coroutine[None, None, int]) -> int:
+    """Run a command so that SIGTERM cancels it. A bench runs for hours under `nohup`, and
+    `kill` must leave no sandbox behind: cancelling unwinds every attempt's cleanup."""
+    task = asyncio.ensure_future(work)
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    try:
+        return await task
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+
+
 def _command(work: _Work) -> Callable[[argparse.Namespace], int]:
-    """Wrap an async command so that bad input ends in a message and exit code 2."""
+    """Wrap an async command so that bad input ends in a message and exit code 2, and
+    SIGTERM in a clean stop."""
 
     def command(args: argparse.Namespace) -> int:
         try:
-            return asyncio.run(work(args))
+            return asyncio.run(_stoppable(work(args)))
+        except asyncio.CancelledError:
+            sys.stderr.write("singletree bench: stopped by SIGTERM\n")
+            return _TERMINATED
         except (SingletreeError, ValueError, OSError) as error:
             sys.stderr.write(f"singletree bench: {error}\n")
             return 2
@@ -199,6 +253,11 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     common.add_argument("--concurrency", type=_at_least_one, default=4, help="attempts at once")
     common.add_argument("--seed", type=int, default=0, help="repeat r samples with seed + r")
     common.add_argument("--out", type=Path, default=Path("bench-results"), help="results folder")
+    common.add_argument(
+        "--resume",
+        action="store_true",
+        help="go on with an interrupted run: attempts already in --out are kept, not run again",
+    )
 
     bench = subparsers.add_parser("bench", help="measure a model on the task suite")
     commands = bench.add_subparsers(dest="bench_command", required=True)
@@ -217,7 +276,17 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     ablate = commands.add_parser(
         "ablate", parents=[common], help="compare each switch change with the default config"
     )
-    ablate.add_argument("--field", action="append", help="ablate only this switch (repeatable)")
+    ablate.add_argument(
+        "--field", action="append", help="try every other value of this switch (repeatable)"
+    )
+    ablate.add_argument(
+        "--variant",
+        action="append",
+        type=_assignment,
+        metavar="FIELD=VALUE",
+        help="try exactly this change, for example grounding=off (repeatable); with neither "
+        "--field nor --variant, every value of every switch is tried",
+    )
     ablate.add_argument(
         "--profiles",
         type=Path,

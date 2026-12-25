@@ -37,6 +37,7 @@ from singletree.runtime import Runtime
 logger = logging.getLogger(__name__)
 
 GRADER_TIMEOUT_S = 180.0
+GRADER_OUTPUT_CHARS = 2000  # how much of the end of the grader's output a record keeps
 DRIVE_GRACE_S = 120.0  # past its own time budget, a run gets this long to stop by itself
 
 
@@ -54,6 +55,7 @@ class AttemptRecord(Frozen):
     config: str  # the label of the configuration that ran
     passed: bool = Field(alias="pass")  # the grader's verdict on the workspace the run left
     run_status: RunStatus | Literal["incomplete"]  # incomplete: the run never ended by itself
+    error_kind: str | None = None  # why a run that did not complete stopped, e.g. max_steps
     verified: bool | None
     steps: int
     prompt_tokens: int
@@ -64,13 +66,21 @@ class AttemptRecord(Frozen):
     invalid_calls: int  # tool calls that could not be run even after repair
     guards: dict[str, int]  # guard interventions by kind
     compactions: int
+    grader_output: str = ""  # the end of what the grader printed, which says why it failed
 
 
 AttemptSink = Callable[[AttemptRecord, Sequence[Event]], Awaitable[None]]
 
 
 def summarise(
-    task_id: str, repeat: int, label: str, events: Sequence[Event], *, passed: bool, seconds: float
+    task_id: str,
+    repeat: int,
+    label: str,
+    events: Sequence[Event],
+    *,
+    passed: bool,
+    seconds: float,
+    grader_output: str = "",
 ) -> AttemptRecord:
     """Reduce an attempt's session log to its record."""
     steps = [event.data for event in events if isinstance(event.data, ModelCompleted)]
@@ -85,6 +95,7 @@ def summarise(
         config=label,
         passed=passed,
         run_status=run.status if run else "incomplete",
+        error_kind=run.error.kind if run and run.error else None,
         verified=run.verified if run else None,
         steps=run.steps if run else len(steps),
         prompt_tokens=sum(step.usage.prompt_tokens for step in steps),
@@ -95,6 +106,7 @@ def summarise(
         invalid_calls=sum(1 for call in calls if call.invalid is not None),
         guards=dict(sorted(guards.items())),
         compactions=sum(1 for event in events if isinstance(event.data, ContextCompacted)),
+        grader_output=grader_output,
     )
 
 
@@ -144,11 +156,19 @@ class _Attempts:
             )
             seconds = self._monotonic() - started
             events = await store.read(session.id)
-            passed = await self._grade(sandbox, task)
+            passed, grader_output = await self._grade(sandbox, task)
         finally:
             await sandboxes.destroy(session.id)
             await store.delete_session(session.id)
-        record = summarise(task.id, repeat, self._label, events, passed=passed, seconds=seconds)
+        record = summarise(
+            task.id,
+            repeat,
+            self._label,
+            events,
+            passed=passed,
+            seconds=seconds,
+            grader_output=grader_output,
+        )
         logger.info("attempt finished", extra={"attempt": record.model_dump(by_alias=True)})
         if self._on_attempt is not None:
             await self._on_attempt(record, events)
@@ -205,16 +225,17 @@ class _Attempts:
             if not await store.heartbeat(session_id, self._worker_id, lease_s=lease_s):
                 raise BenchError(f"the lease on session {session_id} was lost")
 
-    async def _grade(self, sandbox: Sandbox, task: Task) -> bool:
+    async def _grade(self, sandbox: Sandbox, task: Task) -> tuple[bool, str]:
         """Copy the grader in and run it. It was never in the workspace while the agent worked,
-        and whatever the agent left at the grader's path is removed first."""
+        and whatever the agent left at the grader's path is removed first. Returns the verdict
+        and the end of what the grader printed."""
         cleared = await sandbox.exec(f"rm -rf {GRADING_DIR}", timeout_s=GRADER_TIMEOUT_S)
         if cleared.exit_code != 0:
             logger.warning(
                 "the workspace does not let the grader in; the attempt fails",
                 extra={"task": task.id, "stderr": cleared.stderr},
             )
-            return False
+            return False, cleared.stderr[-GRADER_OUTPUT_CHARS:]
         for path, data in task.grading.items():
             await sandbox.write_file(path, data)
         graded = await sandbox.exec(GRADE_COMMAND, timeout_s=GRADER_TIMEOUT_S)
@@ -222,7 +243,9 @@ class _Attempts:
             "graded",
             extra={"task": task.id, "exit_code": graded.exit_code, "stderr": graded.stderr},
         )
-        return graded.exit_code == 0 and not graded.timed_out
+        printed = "\n".join(part for part in (graded.stdout.strip(), graded.stderr.strip()) if part)
+        passed = graded.exit_code == 0 and not graded.timed_out
+        return passed, printed[-GRADER_OUTPUT_CHARS:]
 
 
 async def run_tasks(
@@ -235,6 +258,7 @@ async def run_tasks(
     concurrency: int,
     on_attempt: AttemptSink | None = None,
     monotonic: Callable[[], float] = time.monotonic,
+    measured: Sequence[AttemptRecord] = (),
 ) -> list[AttemptRecord]:
     """Attempt every task `repeats` times under `config`, at most `concurrency` at once.
 
@@ -243,6 +267,9 @@ async def run_tasks(
     the same task and repeat share their randomness. `on_attempt` gets each record and the
     session's log as soon as the attempt is graded. Records come back ordered by repeat, then
     by task as given.
+
+    `measured` holds the records of an earlier run that was interrupted. A task and repeat it
+    already has under this `label` is not attempted again: its record is returned as it is.
 
     An attempt that cannot be measured (the sandbox fails, the lease is lost) raises and stops
     the whole run: recording it as a failed attempt would bias the pass rate.
@@ -261,8 +288,13 @@ async def run_tasks(
         monotonic=monotonic,
     )
     limit = asyncio.Semaphore(concurrency)
+    earlier = {
+        (record.task, record.repeat): record for record in measured if record.config == label
+    }
 
     async def attempt(task: Task, repeat: int) -> AttemptRecord:
+        if (task.id, repeat) in earlier:
+            return earlier[task.id, repeat]
         async with limit:
             return await attempts.run(task, repeat)
 

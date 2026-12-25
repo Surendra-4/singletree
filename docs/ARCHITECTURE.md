@@ -82,7 +82,7 @@ Decision order, first match wins:
    - the run has checks and `features.verify_completion`: run each check in the sandbox
      (`check.completed`). All pass: `run.completed(status="completed", verified=true)`. Any fail
      and fewer than `max_check_rounds` rounds so far: `guard.intervened(kind="check_failed")`
-     whose note quotes the failing output, then call the model again. Otherwise
+     whose note quotes each failed check's command and output, then call the model again. Otherwise
      `run.completed(status="completed", verified=false)`.
    - no checks: `run.completed(status="completed", verified=null)`.
 6. **Otherwise call the model**, after these pre-steps in order:
@@ -126,7 +126,9 @@ under 50%, so it is rare and the prefix cache survives between compactions:
    recent outputs. Appends `context.compacted(strategy="elide")`.
 2. `summarize` (only with `elide_then_summarize`, and only if eliding was not enough): one model
    call that summarises the oldest assistant steps and tool outcomes into a `Summary` item.
-3. Still over: `run.completed(status="failed", error.kind="context_overflow")`.
+3. Still over the whole budget (four full-size outputs do not fit an 8K window): `elide` again,
+   keeping the 3 most recent outputs, then 2, then 1.
+4. Still over: `run.completed(status="failed", error.kind="context_overflow")`.
 
 User messages are never elided or summarised: constraints the user stated survive compaction.
 
@@ -140,12 +142,17 @@ already repaired and validated. The engine never sees raw model output.
   `{"thought": "...", "final": "..."}`, described by a JSON Schema that is a `oneOf` over the
   tools plus the final answer. With `capabilities.json_schema` the schema is sent as
   `response_format` so the server enforces it (`enforced=true`); without it the shape is only
-  requested in the prompt. `thought` comes first so the model reasons before it commits.
+  requested in the prompt. `thought` comes first so the model reasons before it commits, and
+  the schema caps it at 600 characters so a model that cannot stop thinking still acts.
   `auto` picks `json` when the server enforces schemas, else `native`. One call per step in
   `json`.
 - **History rendering.** `native` uses assistant `tool_calls` and `tool` messages. `json` renders
   earlier steps as assistant JSON and tool outcomes as user messages starting `Tool result`.
   Harness notes are user messages starting `[harness]`.
+- **Stable bytes.** Tool-call arguments are written with sorted keys in both protocols (the
+  JSON action keeps `thought`, `tool`, `args` in that order). A store may return them in
+  another key order (PostgreSQL JSONB does), and the rendered history must not change with it:
+  the prefix cache and `messages_digest` depend on the bytes.
 - **Recovery and repair** (`features.repair`), applied in order, each fix recorded in
   `ProposedCall.repairs`:
   1. tool calls written as text (`<tool_call>{...}</tool_call>`, `<function=name>{...}</function>`,
@@ -154,17 +161,25 @@ already repaired and validated. The engine never sees raw model output.
      closing brackets;
   3. tool name: exact, then case-insensitive, then edit distance 1-2 when unambiguous;
   4. arguments against the tool's schema: string to number/boolean, scalar to one-item array,
-     unknown keys dropped, defaults filled; anything left is `invalid` with
+     unknown keys dropped, defaults filled, a number outside its bounds replaced by the
+     parameter's declared default; anything left is `invalid` with
      `kind="invalid_arguments"` and a message that names the field and what was expected.
-- **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must be a
-  live reference, e.g. `read_file.path` must be a `file`. The reference table comes from
-  `tool.completed.refs`.
+- **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must name
+  something that exists, e.g. `read_file.path` must be a `file`. The reference table holds what
+  tool results have shown (`tool.completed.refs`); it is a memory of the environment, not the
+  environment, so a file made by a shell command or lying below the listing depth is missing
+  from it.
   - `constrain`: in an enforced `json` request, each such parameter's schema gets an `enum` of the
     live values when there are between 1 and 150 of them. `PreparedStep.grounded_params` counts
     them. Outside those bounds, and in `native`, it behaves as `validate`.
-  - `validate`: after parsing, a value that is not a live reference is replaced by the closest
-    live value if exactly one is within edit distance 2 (recorded as a repair), else the call is
-    `invalid` with `kind="unknown_reference"` and up to 5 nearest values in the message.
+  - `validate`: after parsing, each such value is checked in this order. In the reference
+    table: accepted. Else the step runner asks the environment through the `exists(kind, value)`
+    check the engine passes to `execute`, which answers for `file` and `dir` with
+    `sandbox.stat` (false on a sandbox error and for every other kind): if it exists it is
+    accepted as written, with no repair note. Else, with `features.repair`, exactly one known
+    value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
+    with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
+    stays pure: only `execute` asks.
 - **Digests.** `system_digest`, `tools_digest` and `messages_digest` are SHA-256 over canonical
   JSON. Replay compares them to find where a changed harness first diverges.
 - **Model client.** `OpenAICompatClient` streams `/chat/completions`, maps llama.cpp `timings`

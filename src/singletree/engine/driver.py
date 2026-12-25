@@ -416,10 +416,24 @@ class _Drive:
                     slot_id=lease.slot_id,
                     new_call_id=lambda: self._deps.new_id("call"),
                     on_delta=publish,
+                    exists=self._exists,
                 )
         except Exception as exc:
             return self._fault(exc)
         return step, lease
+
+    async def _exists(self, kind: str, value: str) -> bool:
+        """Whether the workspace holds this file or directory right now. Grounding asks this
+        about a path no tool result has shown; a path the sandbox will not inspect does not
+        exist as far as the model is concerned."""
+        if kind not in ("file", "dir"):
+            return False
+        try:
+            sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
+            entry = await sandbox.stat(value)
+        except (SandboxError, SandboxUnavailable):
+            return False
+        return entry is not None and entry.is_dir == (kind == "dir")
 
     async def _model_unavailable(self, error: ErrorInfo) -> None:
         """Record a model call that could not even be requested. `decide` then retries or ends
@@ -473,6 +487,12 @@ class _Drive:
                 if summarised is None:
                     return None
                 prepared = summarised
+            # Four recent outputs of full size are more than a small window holds. Losing the
+            # older of them costs a tool call to see again; not fitting costs the run.
+            keep = context.KEEP_RECENT
+            while prepared.est_prompt_tokens > budget and keep > 1:
+                keep -= 1
+                prepared = await self._elide(endpoint, capabilities, prepared, keep)
         if prepared.est_prompt_tokens > budget:
             await self._model_unavailable(
                 ErrorInfo(
@@ -487,9 +507,13 @@ class _Drive:
         return prepared
 
     async def _elide(
-        self, endpoint: EndpointConfig, capabilities: Capabilities, before: PreparedStep
+        self,
+        endpoint: EndpointConfig,
+        capabilities: Capabilities,
+        before: PreparedStep,
+        keep: int = context.KEEP_RECENT,
     ) -> PreparedStep:
-        call_ids = context.elidable(self._state.transcript)
+        call_ids = context.elidable(self._state.transcript, keep)
         if not call_ids:
             return before
         after = self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))

@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from bench_fakes import EXPECTED_COUNTS, DirSandbox, fake_runtime, micro_suite
 
 from singletree.bench import runner
-from singletree.bench.runner import AttemptRecord, BenchError, run_tasks
+from singletree.bench.runner import AttemptRecord, BenchError, run_tasks, summarise
 from singletree.bench.tasks import GRADING_DIR, Task, load_suite
-from singletree.events import Budgets, Event, RunCompleted, SessionConfig, UserMessage
+from singletree.events import (
+    Budgets,
+    ErrorInfo,
+    Event,
+    RunCompleted,
+    SessionConfig,
+    UserMessage,
+)
 from singletree.store.memory import MemoryStore
 
 REAL_SUITE = Path(__file__).resolve().parents[2] / "bench"
@@ -55,12 +63,45 @@ async def test_records_one_line_per_attempt_with_what_the_log_says(
         "config": "baseline",
         "pass": True,
         "run_status": "completed",
+        "error_kind": None,
         "verified": True,
         "seconds": 5.0,
+        "grader_output": "",
         **EXPECTED_COUNTS,
     }
     assert (
         AttemptRecord.model_validate_json(records[0].model_dump_json(by_alias=True)) == records[0]
+    )
+
+
+async def test_a_record_keeps_what_the_grader_printed(tmp_path: Path, tasks: list[Task]) -> None:
+    script = b"echo expected 1 line, found 0; echo see answer.txt >&2; exit 1\n"
+    tasks[1].grading[f"{GRADING_DIR}/grader/grade.sh"] = script
+    runtime, _ = fake_runtime(tmp_path, tasks)
+
+    records = await run_tasks(runtime, tasks, SessionConfig(), label="x", repeats=1, concurrency=1)
+
+    assert [(r.passed, r.grader_output) for r in records] == [
+        (True, ""),
+        (False, "expected 1 line, found 0\nsee answer.txt"),
+    ]
+
+
+def test_a_record_says_why_a_run_stopped_short() -> None:
+    out_of_steps = RunCompleted(
+        run_id="run_1",
+        status="budget_exhausted",
+        steps=12,
+        error=ErrorInfo(kind="max_steps", message="The run used all 12 steps."),
+    )
+    events = [Event(session_id="s", seq=1, ts=datetime(2026, 1, 1, tzinfo=UTC), data=out_of_steps)]
+
+    record = summarise("t0", 0, "baseline", events, passed=False, seconds=3.0)
+
+    assert (record.run_status, record.error_kind, record.steps) == (
+        "budget_exhausted",
+        "max_steps",
+        12,
     )
 
 
@@ -137,6 +178,31 @@ async def test_a_workspace_that_blocks_the_grader_fails_the_attempt(
         for path in (tmp_path / "sandboxes").glob("*/.singletree/bench"):
             path.chmod(0o755)
     assert [record.passed for record in records] == [False]
+
+
+async def test_attempts_an_interrupted_run_measured_are_kept_and_not_run_again(
+    tmp_path: Path, tasks: list[Task]
+) -> None:
+    runtime, driver = fake_runtime(tmp_path, tasks)
+    first = await run_tasks(
+        runtime, tasks[:1], SessionConfig(), label="x", repeats=1, concurrency=1
+    )
+    other_label = [first[0].model_copy(update={"config": "y", "task": "t1"})]
+
+    records = await run_tasks(
+        runtime,
+        tasks,
+        SessionConfig(),
+        label="x",
+        repeats=2,
+        concurrency=1,
+        measured=[*first, *other_label],
+    )
+
+    assert [(r.task, r.repeat) for r in records] == [("t0", 0), ("t1", 0), ("t0", 1), ("t1", 1)]
+    assert records[0] is first[0]
+    prompts = {task.spec.prompt: task.id for task in tasks}
+    assert [prompts[message.text] for _, _, message in driver.seen] == ["t0", "t1", "t0", "t1"]
 
 
 async def test_no_more_attempts_run_at_once_than_the_limit(tmp_path: Path) -> None:

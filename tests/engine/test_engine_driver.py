@@ -52,8 +52,10 @@ from singletree.events import (
 from singletree.protocols import (
     AssistantStep,
     DeltaSink,
+    DirEntry,
     DriveResult,
     ExecResult,
+    ExistenceCheck,
     HarnessNote,
     ModelClient,
     ModelError,
@@ -61,6 +63,7 @@ from singletree.protocols import (
     PreparedStep,
     QueueFull,
     RefTable,
+    SandboxError,
     SlotLease,
     Step,
     ToolContext,
@@ -97,6 +100,7 @@ class GatedSteps(ScriptedStepRunner):
         slot_id: int | None,
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
+        exists: ExistenceCheck | None = None,
     ) -> Step:
         self.entered.set()
         try:
@@ -114,6 +118,7 @@ class GatedSteps(ScriptedStepRunner):
             slot_id=slot_id,
             new_call_id=new_call_id,
             on_delta=on_delta,
+            exists=exists,
         )
 
 
@@ -266,6 +271,35 @@ async def test_what_a_tool_returns_is_recorded_and_its_refs_reach_the_reference_
         )
     ]
     assert (await kit.state()).refs == {"file": ("a.py",)}
+
+
+class ListedSandbox(FakeSandbox):
+    """Holds a file and a directory, and refuses to look at `locked`."""
+
+    async def stat(self, path: str) -> DirEntry | None:
+        if path == "locked":
+            raise SandboxError("locked cannot be inspected")
+        entries = {
+            "made.txt": DirEntry(path="made.txt", is_dir=False, size=3),
+            "src": DirEntry(path="src", is_dir=True),
+        }
+        return entries.get(path)
+
+
+async def test_the_step_runner_can_ask_whether_a_file_or_directory_exists() -> None:
+    kit = await Kit([step(text="Done.")], sandbox=ListedSandbox()).open()
+    await kit.say("go")
+    await kit.drive()
+
+    exists = kit.steps.exists
+    assert exists is not None
+    assert await exists("file", "made.txt")
+    assert await exists("dir", "src")
+    assert not await exists("file", "src")
+    assert not await exists("dir", "made.txt")
+    assert not await exists("file", "missing.txt")
+    assert not await exists("file", "locked")
+    assert not await exists("ticket", "made.txt")
 
 
 async def test_a_mutating_tool_is_followed_by_a_snapshot() -> None:
