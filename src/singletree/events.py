@@ -219,9 +219,10 @@ class ToolCompleted(Frozen):
 
 class WorkspaceSnapshotted(Frozen):
     type: Literal["workspace.snapshotted"] = "workspace.snapshotted"
-    snapshot_id: str
+    snapshot_id: str | None  # None: the workspace could not be recorded at this point
     call_id: str | None = None
     files_changed: int = 0
+    reason: str = ""  # why it was not recorded: "too_large" or "failed"
 
 
 class ContextCompacted(Frozen):
@@ -304,7 +305,7 @@ class Delta(Frozen):
     """A piece of in-flight output. Never stored; a client that missed it gets the final event."""
 
     type: Literal["delta"] = "delta"
-    kind: Literal["text", "reasoning", "tool_output", "status"]
+    kind: Literal["text", "reasoning", "status"]
     call_id: str
     text: str
 

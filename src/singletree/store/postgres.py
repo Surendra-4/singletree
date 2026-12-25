@@ -1,6 +1,7 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
-Every operation is one statement and so one round trip. `append` calls the SQL function
+An operation is one statement and so one round trip, except `migrate`, an `append` that
+repeats a dedupe key and a `read` that finds nothing. `append` calls the SQL function
 `append_events` from the schema, which locks the session's row: appends to one session queue
 behind each other and seqs stay gapless, while appends to different sessions never wait for
 each other. `claim` skips the rows another worker has locked instead of waiting for them. Every
@@ -412,6 +413,8 @@ class PostgresStore:
         )
 
     async def count_active(self, tenant_id: str) -> int:
+        # The first condition repeats the one of the index `sessions_active` word for word,
+        # which lets the planner use it; the second leaves out the leases that have run out.
         row = await self._fetchrow(
             "SELECT count(*) AS active FROM sessions WHERE tenant_id = $1"
             " AND (pending OR lease_owner IS NOT NULL)"

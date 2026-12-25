@@ -152,14 +152,14 @@ class PostgresBus:
         if isinstance(item, Appended):
             await self._notify(_APPENDED, f"{session_id} {item.seq}")
             return
-        if item.kind == "status" and item.text == "done":
-            await self._forget(session_id, item.call_id)
-        elif item.kind in ("text", "reasoning"):
+        if item.kind != "status":
             call = self._calls.setdefault((session_id, item.call_id), _Call())
             call.parts.setdefault(item.kind, []).append(item.text)
             call.touched = time.monotonic()
             self._unflushed.add((session_id, item.call_id))
             self._has_unflushed.set()
+        elif item.text == "done":
+            await self._forget(session_id, item.call_id)
         for payload in _delta_payloads(session_id, item, self._delta_numbers):
             await self._notify(_DELTA, payload)
 

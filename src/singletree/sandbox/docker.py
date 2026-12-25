@@ -4,8 +4,9 @@ A container holds nothing but its session's workspace. It is created on first us
 after `idle_stop_s` without use, started again on the next use, and removed by `destroy`. Its
 name is `st-<session id>`, so any server process on the host finds the same container.
 
-When idle is decided by a marker file per session whose modification time is the last use.
-Every process touches it, so a container another process is still using is not stopped.
+Whether a container is idle is read from a marker file per session, whose modification time is
+its last use. Every process touches it, so a container another process is still using is not
+stopped.
 """
 
 from __future__ import annotations

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from singletree import __version__
@@ -10,12 +12,17 @@ from singletree.events import (
     ApprovalResolved,
     CancelRequested,
     Check,
+    ErrorInfo,
     EventData,
+    Features,
     MessageDelivered,
+    ModelCompleted,
+    ProposedCall,
     RunCompleted,
     RunStarted,
     SessionConfig,
     ToolCall,
+    ToolCompleted,
     ToolRequested,
     UserMessage,
 )
@@ -24,11 +31,14 @@ from singletree.testing import NullModelClient
 
 from .harness import Harness, RacingStore, api_config, launch, models
 
+DEFAULT_FEATURES = Features().model_dump(mode="json")
+LS = ToolCall(call_id="c1", name="run", args={"command": "ls"})
 WAITING_FOR_APPROVAL: list[EventData] = [
     UserMessage(message_id="m1", text="list the files"),
     RunStarted(run_id="r1"),
     MessageDelivered(message_id="m1"),
-    ToolRequested(call=ToolCall(call_id="c1", name="run", args={"command": "ls"}), decision="ask"),
+    ModelCompleted(call_id="mc1", calls=(ProposedCall(call=LS),)),
+    ToolRequested(call=LS, decision="ask"),
     ApprovalRequested(call_id="c1", summary="run: ls"),
 ]
 
@@ -122,6 +132,70 @@ async def test_create_session_lays_a_partial_config_over_the_defaults(harness: H
     assert record["config"] == expected
     created = (await harness.log(record["id"]))[0]
     assert created.model_dump(mode="json")["config"] == expected
+
+
+PROFILE = 'model = "default-id"\n\n[features]\ngrounding = "validate"\nrepair = false\n'
+
+
+async def created_features(profiles_dir: Path, config: dict[str, object]) -> dict[str, object]:
+    """The features of a session created on a server that keeps profiles in `profiles_dir`."""
+    async with launch(config=api_config(profiles_dir=profiles_dir)) as harness:
+        response = await harness.client.post("/v1/sessions", json={"config": config})
+        assert response.status_code == 201
+        features: dict[str, object] = response.json()["config"]["features"]
+        created = (await harness.log(response.json()["id"]))[0]
+        assert created.model_dump(mode="json")["config"]["features"] == features
+        return features
+
+
+async def test_a_profile_for_the_model_fills_in_what_the_request_left_out(tmp_path: Path) -> None:
+    (tmp_path / "default-id.toml").write_text(PROFILE)
+
+    features = await created_features(tmp_path, {"permission_mode": "ask"})
+
+    assert features == {**DEFAULT_FEATURES, "grounding": "validate", "repair": False}
+
+
+async def test_what_the_request_sets_wins_over_the_profile_even_at_the_default(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "default-id.toml").write_text(PROFILE)
+
+    features = await created_features(tmp_path, {"features": {"repair": True}})
+
+    assert features == {**DEFAULT_FEATURES, "grounding": "validate", "repair": True}
+
+
+async def test_fields_neither_the_request_nor_the_profile_names_keep_the_defaults(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "default-id.toml").write_text('model = "default-id"\n\n[features]\n')
+
+    features = await created_features(tmp_path, {"features": {"stall_guard": False}})
+
+    assert features == {**DEFAULT_FEATURES, "stall_guard": False}
+
+
+async def test_without_a_profile_for_the_model_the_defaults_apply(tmp_path: Path) -> None:
+    (tmp_path / "another-model.toml").write_text(PROFILE.replace("default-id", "another-model"))
+
+    assert await created_features(tmp_path, {}) == DEFAULT_FEATURES
+    assert await created_features(tmp_path / "missing", {}) == DEFAULT_FEATURES
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"model = ", b'model = "default-id"\n\n[features]\ngrounding = "always"\n', b"\xff\xfe"],
+    ids=["not-toml", "not-a-profile", "not-text"],
+)
+async def test_a_profile_that_cannot_be_read_is_logged_and_ignored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, content: bytes
+) -> None:
+    (tmp_path / "default-id.toml").write_bytes(content)
+
+    assert await created_features(tmp_path, {}) == DEFAULT_FEATURES
+    (warning,) = [r for r in caplog.records if r.message == "profile ignored"]
+    assert (warning.levelname, warning.model) == ("WARNING", "default-id")
 
 
 @pytest.mark.parametrize(
@@ -352,11 +426,11 @@ async def test_resolving_a_pending_approval_appends_and_wakes(harness: Harness) 
         announced = await anext(items)
 
     assert response.status_code == 202
-    assert response.json() == {"seq": 7}
+    assert response.json() == {"seq": 8}
     assert (await harness.log(session_id))[-1] == ApprovalResolved(
         call_id="c1", decision="allow", scope="session", note="fine"
     )
-    assert announced == Appended(seq=7)
+    assert announced == Appended(seq=8)
     assert await harness.a_worker_was_woken()
     assert (await harness.client.get(f"/v1/sessions/{session_id}")).json()["status"] == "queued"
 
@@ -373,7 +447,36 @@ async def test_an_approval_that_is_not_pending_is_409(harness: Harness) -> None:
     for response in (unknown, second):
         assert response.status_code == 409
         assert response.json()["error"]["kind"] == "not_pending"
-    assert len(await harness.log(session_id)) == 7
+    assert len(await harness.log(session_id)) == 8
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        [
+            CancelRequested(),
+            ToolCompleted(
+                call_id="c1", ok=False, error=ErrorInfo(kind="cancelled", message="cancelled")
+            ),
+            RunCompleted(run_id="r1", status="cancelled"),
+        ],
+        [RunCompleted(run_id="r1", status="failed")],
+    ],
+    ids=["cancelled", "ended"],
+)
+async def test_an_approval_for_a_call_whose_run_is_over_is_409(
+    harness: Harness, ending: list[EventData]
+) -> None:
+    session_id = await harness.session([*WAITING_FOR_APPROVAL, *ending])
+
+    response = await harness.client.post(
+        f"/v1/sessions/{session_id}/approvals", json={"call_id": "c1", "decision": "allow"}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["kind"] == "not_pending"
+    assert len(await harness.log(session_id)) == 7 + len(ending)
+    assert not await harness.a_worker_was_woken()
 
 
 async def test_an_approval_needs_a_valid_decision(harness: Harness) -> None:
@@ -415,9 +518,9 @@ async def test_cancel_an_open_run(harness: Harness) -> None:
         announced = await anext(items)
 
     assert response.status_code == 202
-    assert response.json() == {"seq": 7}
+    assert response.json() == {"seq": 8}
     assert (await harness.log(session_id))[-1] == CancelRequested()
-    assert announced == Appended(seq=7)
+    assert announced == Appended(seq=8)
     assert await harness.a_worker_was_woken()
 
 
@@ -458,5 +561,5 @@ async def test_cancel_decides_again_when_the_log_moves_under_it() -> None:
         store.after_read = the_run_ends
         response = await harness.client.post(f"/v1/sessions/{session_id}/cancel")
 
-        assert response.json() == {"seq": 7}
+        assert response.json() == {"seq": 8}
         assert CancelRequested() not in await harness.log(session_id)

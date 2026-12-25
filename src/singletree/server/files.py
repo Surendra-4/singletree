@@ -75,7 +75,7 @@ async def diff(
 
 async def _require_snapshots(store: EventStore, session_id: str, *wanted: str) -> None:
     """Only snapshot ids the session's own log records reach the sandbox provider."""
-    recorded = set(snapshot_ids(await store.read(session_id)))
+    recorded = snapshot_ids(await store.read(session_id))
     for snapshot_id in wanted:
         if snapshot_id not in recorded:
             raise not_found(f"snapshot {snapshot_id}")

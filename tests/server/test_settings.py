@@ -113,7 +113,6 @@ def test_list_options_take_commas_or_json(monkeypatch: pytest.MonkeyPatch) -> No
 def test_empty_and_reserved_variables_are_not_options(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SINGLETREE_PORT", "")
     monkeypatch.setenv("SINGLETREE_CONFIG", "/etc/singletree.toml")
-    monkeypatch.setenv("SINGLETREE_TEST_POSTGRES_URL", "postgresql://test")
 
     assert load_config(None) == ServerConfig()
 

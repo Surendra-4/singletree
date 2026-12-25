@@ -21,7 +21,6 @@ from singletree.protocols import SingletreeError
 
 ENV_PREFIX = "SINGLETREE_"
 CONFIG_PATH_ENV = "SINGLETREE_CONFIG"  # read by the CLI as the default for --config
-_TEST_ENV_PREFIX = "SINGLETREE_TEST_"  # the test suite's own variables, never options
 
 
 class ConfigError(SingletreeError):
@@ -55,11 +54,7 @@ def _read_file(path: Path) -> dict[str, object]:
 
 
 def _is_override(name: str) -> bool:
-    return (
-        name.startswith(ENV_PREFIX)
-        and name != CONFIG_PATH_ENV
-        and not name.startswith(_TEST_ENV_PREFIX)
-    )
+    return name.startswith(ENV_PREFIX) and name != CONFIG_PATH_ENV
 
 
 def _apply_override(data: dict[str, object], name: str, raw: str) -> None:

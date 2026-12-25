@@ -8,7 +8,9 @@ from .harness import Harness
 
 
 async def session_with_two_snapshots(harness: Harness) -> str:
-    """snap1 holds README.md and src/app/main.py; snap2 changes one, drops one and adds one."""
+    """snap1 holds README.md and src/app/main.py; snap2 changes one, drops one and adds one.
+    Between them the log has a point where the workspace could not be recorded, which every
+    route here must pass over."""
     session_id = await harness.session()
     workspace = harness.sandboxes.workspaces.setdefault(session_id, {})
     workspace.update({"README.md": b"# readme", "src/app/main.py": b"print(1)"})
@@ -18,7 +20,11 @@ async def session_with_two_snapshots(harness: Harness) -> str:
     assert await harness.sandboxes.snapshot(session_id) == "snap2"
     await harness.store.append(
         session_id,
-        [WorkspaceSnapshotted(snapshot_id="snap1"), WorkspaceSnapshotted(snapshot_id="snap2")],
+        [
+            WorkspaceSnapshotted(snapshot_id="snap1"),
+            WorkspaceSnapshotted(snapshot_id=None, reason="too_large"),
+            WorkspaceSnapshotted(snapshot_id="snap2"),
+        ],
     )
     return session_id
 

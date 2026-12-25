@@ -102,9 +102,9 @@ async def test_open_store_picks_the_store_from_the_url(tmp_path: Path) -> None:
 
 @pytest.mark.postgres
 async def test_open_store_opens_postgresql() -> None:
-    url = os.environ.get("SINGLETREE_TEST_POSTGRES_URL")
+    url = os.environ.get("TEST_SINGLETREE_POSTGRES_URL")
     if url is None:
-        pytest.skip("SINGLETREE_TEST_POSTGRES_URL is not set")
+        pytest.skip("TEST_SINGLETREE_POSTGRES_URL is not set")
 
     store = await open_store(url)
     try:

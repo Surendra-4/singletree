@@ -35,7 +35,7 @@ async def test_exec_gives_a_command_no_input(sandbox: Sandbox) -> None:
 async def test_exec_does_not_pass_the_servers_environment(
     sandbox: Sandbox, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SINGLETREE_TEST_SECRET", "hunter2")
+    monkeypatch.setenv("TEST_SINGLETREE_SECRET", "hunter2")
 
     result = await sandbox.exec("env", timeout_s=30)
 

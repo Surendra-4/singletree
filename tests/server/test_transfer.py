@@ -104,6 +104,54 @@ async def test_fork_before_any_snapshot_starts_with_an_empty_workspace(harness: 
     assert child["status"] == "queued"  # seq 3 opened a run that seq 4 does not close
 
 
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [("too_large", "was too large to record"), ("failed", "failed to record")],
+)
+async def test_fork_refuses_a_point_where_the_workspace_was_not_recorded(
+    harness: Harness, reason: str, said: str
+) -> None:
+    parent_id = await parent_session(harness)
+    not_recorded = WorkspaceSnapshotted(snapshot_id=None, call_id="c2", reason=reason)
+    await harness.store.append(parent_id, [not_recorded, UserMessage(message_id="m3", text="x")])
+
+    refused = [
+        await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": at_seq})
+        for at_seq in (9, 10)
+    ]
+    before = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 8})
+
+    for response in refused:
+        assert response.status_code == 409
+        assert response.json()["error"]["kind"] == "workspace_not_recorded"
+        assert f"the workspace {said}" in response.json()["error"]["message"]
+    assert before.status_code == 201
+    assert harness.sandboxes.clones == [
+        (parent_id, "snap1", before.json()["id"], harness.tenant_id)
+    ]
+    listed = (await harness.client.get("/v1/sessions")).json()["sessions"]
+    assert {s["id"] for s in listed} == {parent_id, before.json()["id"]}
+
+
+async def test_fork_after_the_workspace_was_recorded_again_restores_that_record(
+    harness: Harness,
+) -> None:
+    parent_id = await parent_session(harness)
+    assert await harness.sandboxes.snapshot(parent_id) == "snap2"
+    await harness.store.append(
+        parent_id,
+        [
+            WorkspaceSnapshotted(snapshot_id=None, reason="failed"),
+            WorkspaceSnapshotted(snapshot_id="snap2"),
+        ],
+    )
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 10})
+
+    assert response.status_code == 201
+    assert harness.sandboxes.workspaces[response.json()["id"]] == {"a.txt": b"one", "b.txt": b"two"}
+
+
 @pytest.mark.parametrize("at_seq", [0, -3, 9, "x"])
 async def test_fork_refuses_a_position_outside_the_log(harness: Harness, at_seq: int | str) -> None:
     parent_id = await parent_session(harness)

@@ -29,7 +29,6 @@ async def test_readers_get_every_item_in_the_order_published(bus: Bus) -> None:
         Delta(kind="reasoning", call_id="c1", text="Hm"),
         text("c1", "Hel"),
         text("c1", "Hel"),
-        Delta(kind="tool_output", call_id="t1", text="$ ls\n"),
         Appended(seq=3),
         done("c1"),
     ]
@@ -74,7 +73,6 @@ async def test_inflight_merges_the_output_of_a_call_per_kind(bus: Bus) -> None:
     await bus.publish(session_id, text("c1", "Hel"))
     await bus.publish(session_id, Delta(kind="reasoning", call_id="c1", text="m"))
     await bus.publish(session_id, text("c1", "lo"))
-    await bus.publish(session_id, Delta(kind="tool_output", call_id="t1", text="$ ls\n"))
     await bus.publish(session_id, Delta(kind="status", call_id="c1", text="thinking"))
     await bus.publish(other, text("c2", "elsewhere"))
 
@@ -128,9 +126,16 @@ async def test_reader_that_falls_too_far_behind_is_dropped(bus: Bus) -> None:
     session_id = new_id("ses")
     published = [Appended(seq=seq) for seq in range(1, 1100)]
 
-    async with bus.subscribe(session_id) as slow:
+    async with bus.subscribe(session_id) as slow, bus.subscribe(session_id) as other:
         for item in published:
             await bus.publish(session_id, item)
+        # The slow reader takes nothing until every item was offered to it. A bus that spans
+        # processes delivers some time after `publish` returns, so wait for the other reader
+        # to reach the last item, or to be dropped too: the slow one is never ahead of it.
+        async with asyncio.timeout(WAIT_S):
+            async for item in other:
+                if item == published[-1]:
+                    break
         received = await rest(slow)
 
     assert 0 < len(received) < len(published)

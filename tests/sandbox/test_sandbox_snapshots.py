@@ -22,6 +22,22 @@ def later() -> int:
     return time.time_ns() + 60_000_000_000
 
 
+def rewrite(file: Path, content: str) -> None:
+    """Replace a file's content as a command some time after the last snapshot would.
+
+    File systems keep time in ticks of a few milliseconds, so a file written twice within one
+    tick, to the same size, looks unchanged. The store guards against that by not trusting a
+    file changed in the last two seconds, and `later` switches that guard off. A test that
+    writes straight after a snapshot therefore waits here until the file's change time moves.
+    """
+    before = file.stat().st_ctime_ns
+    file.write_text(content)
+    deadline = time.monotonic() + 5
+    while file.stat().st_ctime_ns == before:
+        assert time.monotonic() < deadline, "the change time of the file never moved"
+        os.utime(file)
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
@@ -43,7 +59,7 @@ def test_the_id_is_a_hash_of_the_content(store: SnapshotStore, workspace: Path) 
     (workspace / "a.txt").write_text("one")
     first = store.take(workspace)
     again = store.take(workspace)
-    (workspace / "a.txt").write_text("two")
+    rewrite(workspace / "a.txt", "two")
     changed = store.take(workspace)
 
     assert first is not None
@@ -76,7 +92,7 @@ def test_a_change_that_keeps_size_and_mtime_is_still_seen(
     status = file.stat()
     first = store.take(workspace)
 
-    file.write_text("after!")
+    rewrite(file, "after!")
     os.utime(file, ns=(status.st_atime_ns, status.st_mtime_ns))
     second = store.take(workspace)
 
@@ -177,7 +193,7 @@ def test_diff_names_added_modified_and_deleted_files(store: SnapshotStore, works
     (workspace / "link").symlink_to("gone.txt")
     older = store.take(workspace)
 
-    (workspace / "src" / "edit.py").write_text("v2")
+    rewrite(workspace / "src" / "edit.py", "v2")
     (workspace / "gone.txt").unlink()
     (workspace / "tool.sh").chmod(0o755)
     (workspace / "link").unlink()
@@ -209,7 +225,7 @@ def test_read_returns_the_content_a_file_had(store: SnapshotStore, workspace: Pa
     (workspace / "dir").mkdir()
     (workspace / "dir" / "a.txt").write_bytes(b"v1")
     snapshot = store.take(workspace)
-    (workspace / "dir" / "a.txt").write_bytes(b"v2")
+    rewrite(workspace / "dir" / "a.txt", "v2")
 
     assert snapshot is not None
     assert store.read(snapshot, "dir/a.txt") == b"v1"
@@ -316,7 +332,7 @@ def test_restore_hands_the_history_to_the_new_session(
 ) -> None:
     (workspace / "a.txt").write_text("v1")
     first = store.take(workspace)
-    (workspace / "a.txt").write_text("v2")
+    rewrite(workspace / "a.txt", "v2")
     second = store.take(workspace)
     heir = SnapshotStore(tmp_path / "heir", 8 * MB)
     assert first is not None

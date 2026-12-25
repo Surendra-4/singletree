@@ -4,9 +4,17 @@ import asyncio
 from pathlib import Path
 
 import anyio.to_thread
+import httpx
 import pytest
 
-from singletree.protocols import Capabilities, ModelRequest, ModelResult, Tenant
+from singletree.protocols import (
+    Capabilities,
+    ModelRequest,
+    ModelResult,
+    Sandbox,
+    SandboxUnavailable,
+    Tenant,
+)
 from singletree.runtime import Runtime
 from singletree.server import app as app_module
 from singletree.server import static, system
@@ -186,6 +194,44 @@ async def test_errors_outside_the_routes_use_the_error_format(harness: Harness) 
     for response in (missing, wrong_method, not_json):
         assert set(response.json()) == {"error"}
         assert set(response.json()["error"]) == {"kind", "message"}
+
+
+async def test_a_sandbox_that_is_down_is_503_and_its_detail_stays_in_the_log(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def down(session_id: str, tenant_id: str) -> Sandbox:
+        raise SandboxUnavailable("cannot connect to /var/run/docker.sock")
+
+    monkeypatch.setattr(harness.sandboxes, "get", down)
+    session_id = await harness.session()
+
+    response = await harness.client.get(f"/v1/sessions/{session_id}/files")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {"kind": "sandbox_unavailable", "message": "the sandbox is not available"}
+    }
+    assert "docker.sock" in caplog.text
+
+
+async def test_a_bug_is_500_in_the_error_format_and_says_nothing_of_itself(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(session_id: str, tenant_id: str) -> Sandbox:
+        raise RuntimeError("a secret detail")
+
+    monkeypatch.setattr(harness.sandboxes, "get", broken)
+    session_id = await harness.session()
+    transport = httpx.ASGITransport(app=harness.app, raise_app_exceptions=False)
+    headers = {"Authorization": f"Bearer {harness.secret}"}
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(f"/v1/sessions/{session_id}/files", headers=headers)
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"kind": "internal", "message": "the server failed to handle this request"}
+    }
 
 
 async def test_every_response_carries_the_security_headers(harness: Harness) -> None:
