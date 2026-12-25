@@ -17,8 +17,9 @@ the 30 tasks in `bench/`, each with a hidden grader.
 
 One attempt per task, so these are a first look and not a comparison. A paired ablation with
 two repeats per task (default features against reference grounding off, native tool calls,
-repair off, and no workspace listing) was started on 25 December and writes its report and a
-per-model profile to `bench-results/` when it ends.
+repair off, and no workspace listing) was started for the 0.8B model on 25 December and had
+not finished when this page was written. Its report and the model's profile go to the folders
+named with `--out` and `--profiles`, rewritten after each finished variant.
 
 What the logs of those runs show:
 
@@ -84,7 +85,7 @@ database sits idle. It now degrades instead of breaking: requests it cannot serv
 `Retry-After`, and streams end between frames and resume from the client's last event. Adding
 processes removes the limit: three API and three worker processes served 2,000 users with no
 errors and no dropped streams. In that run every process used about 0.6 of a core, so the box
-was the limit, not the design. Each process needs 15 database connections.
+was the limit, not the design. Each process opens up to 15 database connections.
 
 With one tool call per turn at 100 users: 18.5 runs/s on SQLite and 33.7 on PostgreSQL, no
 errors. With 4 inference slots and two tenants of 30 and 10 users, each tenant completed 51
