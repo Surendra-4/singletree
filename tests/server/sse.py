@@ -103,15 +103,11 @@ class Stream:
         )
 
 
-@contextlib.asynccontextmanager
-async def open_stream(
-    app: FastAPI, path: str, *, secret: str | None, headers: dict[str, str] | None = None
-) -> AsyncIterator[Stream]:
-    """GET `path` (query string included) and yield the response as it streams. Leaving the
-    block disconnects, the way a browser tab closing does."""
+def get_scope(path: str, *, secret: str | None, headers: dict[str, str] | None = None) -> Scope:
+    """The ASGI scope of a GET for `path` (query string included)."""
     route, _, query = path.partition("?")
     sent = {**(headers or {}), **({"authorization": f"Bearer {secret}"} if secret else {})}
-    scope: Scope = {
+    return {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
@@ -125,6 +121,15 @@ async def open_stream(
         "server": ("test", 80),
         "client": ("127.0.0.1", 50000),
     }
+
+
+@contextlib.asynccontextmanager
+async def open_stream(
+    app: FastAPI, path: str, *, secret: str | None, headers: dict[str, str] | None = None
+) -> AsyncIterator[Stream]:
+    """GET `path` (query string included) and yield the response as it streams. Leaving the
+    block disconnects, the way a browser tab closing does."""
+    scope = get_scope(path, secret=secret, headers=headers)
     disconnected = asyncio.Event()
     request_sent = False
 

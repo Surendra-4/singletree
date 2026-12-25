@@ -35,15 +35,25 @@ class SandboxConfig(Frozen):
     cpus: float = 1.0
     pids: int = 256
     idle_stop_s: int = 900
+    max_running: int = Field(default=64, gt=0)  # sandboxes running at once, over all sessions
     snapshot_max_mb: int = 64  # larger workspaces are not snapshotted
 
 
 class Limits(Frozen):
+    max_sessions_per_tenant: int = Field(default=500, gt=0)  # kept at once, in any state
+    max_streams_per_tenant: int = Field(default=64, gt=0)  # event streams open at once
     max_active_sessions_per_tenant: int = Field(default=8, gt=0)
     # model calls waiting for a slot before new ones are refused
     max_queue_per_endpoint: int = Field(default=256, gt=0)
     requests_per_minute: int = Field(default=300, gt=0)
     max_message_chars: int = Field(default=64_000, gt=0)
+    # The most a session's budgets and a message's checks may ask for, each about ten times
+    # the default in `events.Budgets` and `events.Check`.
+    max_steps: int = Field(default=400, gt=0)
+    max_run_seconds: int = Field(default=18_000, gt=0)
+    max_tool_timeout_s: float = Field(default=1200, gt=0)
+    max_tool_output_chars: int = Field(default=120_000, gt=0)
+    max_check_timeout_s: float = Field(default=1200, gt=0)
 
 
 class ServerConfig(Frozen):
@@ -55,7 +65,12 @@ class ServerConfig(Frozen):
     sandbox: SandboxConfig = SandboxConfig()
     limits: Limits = Limits()
     auth: Literal["api_key", "none"] = "api_key"  # "none" serves one local tenant without keys
+    # Host names a request may be addressed to. Unset, a server without keys answers to this
+    # machine's own names and a server with keys to any; an empty list allows any name.
+    allowed_hosts: tuple[str, ...] | None = None
     cors_origins: tuple[str, ...] = ()
+    # serve the generated API reference at /docs, /redoc and /openapi.json, to anyone
+    api_docs: bool = False
     # sessions one worker process drives at a time
     worker_concurrency: int = Field(default=64, gt=0)
     lease_s: float = Field(default=30, gt=0)

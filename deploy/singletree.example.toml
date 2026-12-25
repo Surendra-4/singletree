@@ -35,8 +35,28 @@ role = "all"
 #            server that nobody else can reach: it runs commands for whoever calls it.
 auth = "api_key"
 
+# Host names and addresses this server answers to, as a client writes them in its URL, without
+# the port. A request whose Host header names another gets 421. This is what stops a page of
+# another site from reaching the server through a host name it points at the server's address.
+# Left out, that depends on `auth`:
+#   api_key  any host is answered: a request gets in by its key, which no such page holds.
+#   none     only localhost, 127.0.0.1 and ::1 are answered, and `host` above when it is one
+#            address. A server without keys that is reached under another name (a machine name,
+#            a LAN address, the name a reverse proxy passes on) must list that name here.
+# An empty list answers any host. /healthz and /readyz are answered whatever the host.
+# allowed_hosts = ["singletree.example"]
+
 # Browser origins that may call the API from another site. Not needed for the bundled UI.
+# With auth = "none" every other origin is refused with 403, reads included; behind a reverse
+# proxy the proxy must then pass the browser's Host header on unchanged, because a page is the
+# server's own when its origin has the host and port of the Host header. A development server
+# that forwards the API under its own address, such as the UI's on http://127.0.0.1:5173, is
+# another origin too and is listed here.
 cors_origins = []
+
+# Whether to serve the generated API reference at /docs, /redoc and /openapi.json. It needs no
+# key, carries no content security policy and loads its script from a public CDN.
+api_docs = false
 
 # How many sessions one worker process drives at the same time.
 worker_concurrency = 64
@@ -93,11 +113,24 @@ cpus = 1.0
 pids = 256
 # Seconds without use after which a session's container is stopped. Its files are kept.
 idle_stop_s = 900
+# Sandboxes that may run at once, over all sessions and tenants. When one more container is
+# needed, the one unused longest in which no command runs is stopped first, as if it had been
+# idle long enough. When a command runs in every one of them, a file request gets 503 with
+# Retry-After and a tool call fails as it does when the sandbox is unavailable. A worker
+# process runs the tool calls of up to worker_concurrency sessions at once: with that many
+# places for each worker process on this Docker host, tool calls never crowd each other out.
+max_running = 64
 # Workspaces larger than this many megabytes are not snapshotted: their files at that step
 # cannot be viewed or diffed later, and a fork from that step is refused.
 snapshot_max_mb = 64
 
 [limits]
+# Sessions one tenant may keep, in any state. Creating, forking or importing one more gets 429
+# until the tenant deletes a session.
+max_sessions_per_tenant = 500
+# Event streams one tenant may have open at once, counted in each server process. Opening one
+# more gets 429 with Retry-After.
+max_streams_per_tenant = 64
 # Sessions one tenant may have queued or running at once. Posting a message beyond that gets
 # 429 with Retry-After.
 max_active_sessions_per_tenant = 8
@@ -107,3 +140,16 @@ max_queue_per_endpoint = 256
 requests_per_minute = 300
 # Longest user message, in characters. Longer ones get 413.
 max_message_chars = 64000
+# The most a session may ask for in its budgets, and a message for the timeout of a check.
+# A request that asks for more gets 422. Each is ten times what a session gets by default; set
+# one below that default and sessions that do not say otherwise get the lower value.
+#   max_steps              model steps in one run                  (default budget: 40)
+#   max_run_seconds        seconds one run may take                (default budget: 1800)
+#   max_tool_timeout_s     seconds one tool call may take          (default budget: 120)
+#   max_tool_output_chars  characters of a tool's output kept      (default budget: 12000)
+#   max_check_timeout_s    seconds one completion check may take   (default: 120)
+max_steps = 400
+max_run_seconds = 18000
+max_tool_timeout_s = 1200.0
+max_tool_output_chars = 120000
+max_check_timeout_s = 1200.0

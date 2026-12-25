@@ -152,19 +152,17 @@ class _Pool:
         self._vacate(index)
 
     def stats(self) -> dict[str, JsonValue]:
+        """Tenants are counted and never named: these numbers are served as metrics, to
+        whoever can reach the port."""
         waiting = self._waiting()
-        tenants: dict[str, JsonValue] = {
-            tenant_id: {
-                "running": self._running.get(tenant_id, 0),
-                "waiting": waiting.get(tenant_id, 0),
-            }
-            for tenant_id in sorted(self._running.keys() | waiting.keys())
-        }
         return {
             "slots": len(self._slots) or self._configured_slots,  # None until the first lease
             "running": sum(self._running.values()),
             "waiting": sum(waiting.values()),
-            "tenants": tenants,
+            "tenants_running": len(self._running),
+            "tenants_waiting": len(waiting),
+            "max_running_per_tenant": max(self._running.values(), default=0),
+            "max_waiting_per_tenant": max(waiting.values(), default=0),
             "leases_granted": self._granted,
             "affinity_hits": self._affinity_hits,
             "queue_wait_ms_total": self._wait_ms_total,
@@ -268,5 +266,6 @@ class SlotScheduler:
             pool.release(slot)
 
     def stats(self) -> dict[str, JsonValue]:
-        """Per endpoint: slots, running and waiting calls (also per tenant), and totals."""
+        """Per endpoint: slots, running and waiting calls, how many tenants those belong to and
+        the most that one tenant has, and totals."""
         return {name: pool.stats() for name, pool in self._pools.items()}

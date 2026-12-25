@@ -12,6 +12,7 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from importlib import resources
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
@@ -57,8 +58,11 @@ class GuestSandbox(ABC):
         """The guest's environment; None inherits the harness's."""
         return None
 
-    async def _ensure_up(self) -> None:  # noqa: B027 - a hook with a default, not abstract
-        """Make the place the guest runs in ready. Called before every guest run."""
+    def _ready(self) -> AbstractAsyncContextManager[None]:
+        """Entered before every guest run and left when that run is over: make the place the
+        guest runs in ready, and keep it for as long. Raises SandboxBusy when there is no
+        room for it now."""
+        return contextlib.nullcontext()
 
     async def _abandon(self) -> None:  # noqa: B027 - a hook with a default, not abstract
         """The guest had to be killed: end whatever it may have left running."""
@@ -138,22 +142,22 @@ class GuestSandbox(ABC):
         # A reply may quote the request's path, so a long path must not look like a flood.
         room = reply_limit + 2 * _ESCAPED * len(header)
         for _ in range(2):
-            await self._ensure_up()
-            try:
-                run = await subproc.run(
-                    self._argv(),
-                    stdin=header + b"\n" + payload,
-                    timeout_s=wait_s,
-                    stdout_limit=room,
-                    env=self._env(),
-                    on_kill=self._abandon,
-                )
-            except TimeoutError:
-                logger.warning(
-                    "sandbox guest gave no reply in time",
-                    extra={"op": request["op"], "wait_s": wait_s},
-                )
-                raise GuestLost(f"nothing within {wait_s:.0f} s") from None
+            async with self._ready():
+                try:
+                    run = await subproc.run(
+                        self._argv(),
+                        stdin=header + b"\n" + payload,
+                        timeout_s=wait_s,
+                        stdout_limit=room,
+                        env=self._env(),
+                        on_kill=self._abandon,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        "sandbox guest gave no reply in time",
+                        extra={"op": request["op"], "wait_s": wait_s},
+                    )
+                    raise GuestLost(f"nothing within {wait_s:.0f} s") from None
             answer = _decode(run)
             if answer is not None:
                 reply, body = answer

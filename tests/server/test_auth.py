@@ -5,7 +5,7 @@ import pytest
 from singletree.events import UserMessage, WorkspaceSnapshotted
 from singletree.store.memory import MemoryStore
 
-from .harness import Harness, api_config, client_for, launch
+from .harness import Harness, api_config, client_for, launch, local_client
 
 # Every route that names a session: method, path after /v1/sessions/{id}, JSON body.
 SESSION_ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
@@ -137,7 +137,7 @@ async def test_the_bearer_scheme_is_case_insensitive(harness: Harness) -> None:
 
 async def test_auth_none_serves_one_local_tenant_without_keys() -> None:
     async with launch(config=api_config(auth="none")) as harness:
-        anonymous = client_for(harness.app, None)
+        anonymous = local_client(harness.app)
 
         created = await anonymous.post("/v1/sessions")
 
@@ -151,9 +151,9 @@ async def test_auth_none_serves_one_local_tenant_without_keys() -> None:
 async def test_auth_none_finds_its_tenant_again_after_a_restart() -> None:
     store = MemoryStore()
     async with launch(config=api_config(auth="none"), store=store) as first:
-        session_id = (await client_for(first.app, None).post("/v1/sessions")).json()["id"]
+        session_id = (await local_client(first.app).post("/v1/sessions")).json()["id"]
 
     async with launch(config=api_config(auth="none"), store=store) as second:
-        listed = (await client_for(second.app, None).get("/v1/sessions")).json()["sessions"]
+        listed = (await local_client(second.app).get("/v1/sessions")).json()["sessions"]
 
     assert [s["id"] for s in listed] == [session_id]

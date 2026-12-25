@@ -44,11 +44,18 @@ class RacingStore(MemoryStore):
         return events
 
 
-def client_for(app: FastAPI, secret: str | None) -> httpx.AsyncClient:
+def client_for(
+    app: FastAPI, secret: str | None, *, base_url: str = "http://test"
+) -> httpx.AsyncClient:
     headers = {"Authorization": f"Bearer {secret}"} if secret else {}
     return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        transport=httpx.ASGITransport(app=app), base_url=base_url, headers=headers
     )
+
+
+def local_client(app: FastAPI) -> httpx.AsyncClient:
+    """A client without a key that reaches the server the way a browser on its machine does."""
+    return client_for(app, None, base_url="http://127.0.0.1:8642")
 
 
 @dataclass

@@ -280,6 +280,78 @@ async def test_a_quiet_stream_sends_pings(
         assert frames[-1].id == seq
 
 
+async def test_a_revoked_key_ends_its_open_streams_at_the_next_keepalive(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stream_module, "PING_INTERVAL_S", 0.01)
+    session_id = await harness.session()
+    key, secret = await harness.store.create_api_key(harness.tenant_id, label="laptop")
+    url = f"/v1/sessions/{session_id}/stream?after=1"
+
+    async with (
+        open_stream(harness.app, url, secret=secret) as revoked,
+        open_stream(harness.app, url, secret=harness.secret) as kept,
+    ):
+        assert (await revoked.frame()).comment == "ping"
+        await harness.store.revoke_api_key(key.id)
+
+        frame = await revoked.frame()
+        while frame.comment == "ping":  # sent before the key was revoked, read only now
+            frame = await revoked.frame()
+        assert (frame.event, frame.id) == ("error", None)
+        assert frame.data == {
+            "error": {
+                "kind": "unauthorized",
+                "message": "send a valid API key as 'Authorization: Bearer <key>'",
+            }
+        }
+        assert await revoked.ended()
+
+        seq = await append(harness, session_id, "m1")
+        frames = [await kept.frame()]
+        while frames[-1].comment == "ping":
+            frames.append(await kept.frame())
+        assert frames[-1].id == seq
+
+    async with open_stream(harness.app, url, secret=secret) as again:
+        assert again.status == 401
+
+
+async def test_a_revoked_key_ends_a_stream_too_busy_to_send_keepalives(harness: Harness) -> None:
+    """Output that never pauses for a whole interval leaves no keepalive to ask at."""
+    session_id = await harness.session()
+    output = Delta(kind="text", call_id="c1", text="word ")
+    revoked = asyncio.Event()
+    now = 100.0
+
+    async def still_allowed() -> bool:
+        return not revoked.is_set()
+
+    frames = stream_module.session_frames(
+        harness.runtime,
+        session_id,
+        0,
+        stop=asyncio.Event(),
+        allowed=still_allowed,
+        monotonic=lambda: now,
+    )
+    async with contextlib.aclosing(frames):
+        assert (await anext(frames)).startswith(b"id: 1\n")
+        await harness.bus.publish(session_id, output)
+        assert (await anext(frames)).startswith(b"event: delta\n")
+
+        revoked.set()
+        now += stream_module.PING_INTERVAL_S - 1
+        await harness.bus.publish(session_id, output)
+        assert (await anext(frames)).startswith(b"event: delta\n")
+
+        now += 1
+        await harness.bus.publish(session_id, output)
+        assert (await anext(frames)).startswith(b'event: error\ndata: {"error": {"kind": "unauth')
+        with pytest.raises(StopAsyncIteration):
+            await anext(frames)
+
+
 async def test_a_disconnect_releases_the_stream(harness: Harness) -> None:
     session_id = await harness.session()
     assert await open_streams(harness) == "0.0"

@@ -13,6 +13,7 @@ from singletree.protocols import (
     ModelRequest,
     ModelResult,
     Sandbox,
+    SandboxBusy,
     SandboxUnavailable,
     Tenant,
 )
@@ -216,6 +217,27 @@ async def test_a_sandbox_that_is_down_is_503_and_its_detail_stays_in_the_log(
     assert "docker.sock" in caplog.text
 
 
+async def test_a_full_sandbox_pool_is_503_with_a_time_to_come_back(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def full(session_id: str, tenant_id: str) -> Sandbox:
+        raise SandboxBusy
+
+    monkeypatch.setattr(harness.sandboxes, "get", full)
+    session_id = await harness.session()
+
+    responses = [
+        await harness.client.get(f"/v1/sessions/{session_id}/files"),
+        await harness.client.get(f"/v1/sessions/{session_id}/files/content?path=a.txt"),
+    ]
+
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json()["error"]["kind"] == "sandbox_busy"
+        assert response.headers["retry-after"] == "5"
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
+
+
 async def test_a_bug_is_500_in_the_error_format_and_says_nothing_of_itself(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,8 +305,34 @@ async def test_without_a_built_ui_the_root_points_to_the_api(harness: Harness) -
 
     assert response.status_code == 200
     assert response.json()["api"] == "/v1"
-    assert response.json()["docs"] == "/docs"
+    assert "docs" not in response.json()
     assert elsewhere.status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+async def test_the_api_reference_is_not_served_unless_configured(
+    harness: Harness, path: str
+) -> None:
+    for client in (client_for(harness.app, None), harness.client):
+        response = await client.get(path)
+
+        assert response.status_code == 404
+        assert response.json()["error"]["kind"] == "not_found"
+
+
+async def test_the_api_reference_is_public_when_it_is_turned_on() -> None:
+    async with launch(config=api_config(api_docs=True)) as harness:
+        anonymous = client_for(harness.app, None)
+        pages = [await anonymous.get(path) for path in ("/docs", "/redoc")]
+        schema = await anonymous.get("/openapi.json")
+        pointer = await anonymous.get("/")
+
+    assert [page.status_code for page in pages] == [200, 200]
+    assert all(page.headers["content-type"].startswith("text/html") for page in pages)
+    assert all(page.headers["x-content-type-options"] == "nosniff" for page in pages)
+    assert schema.json()["info"]["title"] == "Singletree"
+    assert "/v1/sessions" in schema.json()["paths"]
+    assert pointer.json()["docs"] == "/docs"
 
 
 async def test_the_ui_shell_is_served_uncached_with_a_content_security_policy(ui: Path) -> None:
@@ -316,7 +364,7 @@ async def test_hashed_assets_are_cached_for_good_and_other_files_are_not(ui: Pat
 
 
 async def test_the_ui_fallback_never_answers_for_the_api_or_a_missing_asset(ui: Path) -> None:
-    async with launch() as harness:
+    async with launch(config=api_config(api_docs=True)) as harness:
         session_id = await harness.session()
         missing_asset = await harness.client.get("/assets/app-old.js")
         unknown_api = await harness.client.get("/v1/nothing")

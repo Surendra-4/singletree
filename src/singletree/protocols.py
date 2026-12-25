@@ -94,6 +94,18 @@ class SandboxUnavailable(SingletreeError):
     """
 
 
+class SandboxBusy(SandboxUnavailable):
+    """Every sandbox the deployment may run at once is in use (`sandbox.max_running`).
+
+    Unlike the other faults of its base class this one passes by itself when a command
+    somewhere ends, so a caller that can wait should try again shortly. Whoever knows only
+    the base class treats it as one more way for the sandbox to be unavailable.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Every sandbox that may run at once is in use.")
+
+
 # ---------------------------------------------------------------------------- store
 
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
@@ -175,6 +187,10 @@ class EventStore(Protocol):
         self, tenant_id: str, *, limit: int = 50, before: str | None = None
     ) -> list[SessionRecord]:
         """Newest first. `before` is a session id used as the paging cursor."""
+        ...
+
+    async def count_sessions(self, tenant_id: str) -> int:
+        """How many sessions the tenant has, whatever their status."""
         ...
 
     async def delete_session(self, session_id: str) -> None: ...

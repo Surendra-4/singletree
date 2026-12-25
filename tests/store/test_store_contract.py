@@ -608,3 +608,19 @@ async def test_count_active_counts_a_tenants_queued_and_running_sessions(
 
     await store.release(running.id, "w1", seen_seq=2)
     assert await store.count_active(tenant.id) == 1
+
+
+async def test_count_sessions_counts_a_tenants_sessions_in_any_state(backend: Backend) -> None:
+    store = backend.store
+    tenant = await store.create_tenant("acme")
+    idle = await new_session(store, tenant_id=tenant.id)
+    await queued_session(store, tenant_id=tenant.id)
+    await queued_session(store, tenant_id=tenant.id)
+    assert len(await store.claim("w1", lease_s=LEASE_S, limit=1)) == 1  # one running, one queued
+    await new_session(store)
+
+    assert await store.count_sessions(tenant.id) == 3
+    assert await store.count_sessions("ten_missing") == 0
+
+    await store.delete_session(idle.id)
+    assert await store.count_sessions(tenant.id) == 2

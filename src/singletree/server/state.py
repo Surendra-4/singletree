@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Annotated
 
@@ -17,16 +18,28 @@ from singletree.server.ratelimit import RateLimiter
 
 API_PREFIX = "/v1"
 LOCAL_TENANT_NAME = "local"
+# Requests without a valid key that one client address may send in a minute before they are
+# answered 429. A key cannot be guessed, so this is not about guessing: it is what a client
+# stuck on a bad key is told, and what an operator sees when someone leans on the server. A
+# person who mistypes a key a few times, with a client that asks several routes at once, stays
+# well under it.
+FAILED_AUTH_PER_MINUTE = 30
+# A tenant at its session limit gets room when it deletes a session, which no clock predicts;
+# this is how long a client should wait before it asks again.
+_SESSION_CAP_RETRY_S = 60.0
 
 
 @dataclass(slots=True)
 class AppState:
     runtime: Runtime
     metrics: Metrics
-    limiter: RateLimiter
+    limiter: RateLimiter  # requests, per key
+    failed_auth: RateLimiter  # requests without a valid key, per client address
     # Set when the process starts to shut down: event streams end instead of holding it open.
     draining: asyncio.Event = field(default_factory=asyncio.Event)
     local_tenant_id: str | None = None  # the tenant every request acts as when auth is "none"
+    # Event streams this process has open, by tenant. A tenant without one has no entry.
+    open_streams: Counter[str] = field(default_factory=Counter)
     worker: asyncio.Task[None] | None = None
 
 
@@ -52,7 +65,9 @@ class Caller:
 
 async def caller(request: Request, state: State) -> Caller:
     """Authenticate the request, then charge it to the caller's request budget."""
-    who = await _authenticate(request, state)
+    who = await resolve_caller(request, state)
+    if who is None:
+        raise _not_authenticated(request, state)
     wait_s = state.limiter.take(who.key_id)
     if wait_s > 0:
         raise ApiError(
@@ -64,7 +79,8 @@ async def caller(request: Request, state: State) -> Caller:
     return who
 
 
-async def _authenticate(request: Request, state: AppState) -> Caller:
+async def resolve_caller(request: Request, state: AppState) -> Caller | None:
+    """Whose request this is as the store sees its key now, or None without a valid key."""
     if state.local_tenant_id is not None:
         return Caller(tenant_id=state.local_tenant_id, key_id=LOCAL_TENANT_NAME)
     scheme, _, secret = request.headers.get("authorization", "").partition(" ")
@@ -74,14 +90,37 @@ async def _authenticate(request: Request, state: AppState) -> Caller:
         if scheme.lower() == "bearer" and secret
         else None
     )
-    if key is None:
-        raise ApiError(
-            401,
-            "unauthorized",
-            "send a valid API key as 'Authorization: Bearer <key>'",
-            headers={"WWW-Authenticate": "Bearer"},
+    return None if key is None else Caller(tenant_id=key.tenant_id, key_id=key.id)
+
+
+def unauthorized() -> ApiError:
+    return ApiError(
+        401,
+        "unauthorized",
+        "send a valid API key as 'Authorization: Bearer <key>'",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _not_authenticated(request: Request, state: AppState) -> ApiError:
+    """The answer to a request without a valid key: 401, and 429 once its address has sent
+    too many of them.
+
+    Only such requests are counted and only they are refused. A request with a valid key is
+    never turned away for what others at its address sent, and behind a proxy that address
+    is every client's.
+    """
+    address = request.client.host if request.client is not None else ""
+    wait_s = state.failed_auth.take(address)
+    if wait_s > 0:
+        return ApiError(
+            429,
+            "auth_rate_limited",
+            f"more than {FAILED_AUTH_PER_MINUTE} requests a minute from this address carried "
+            "no valid API key",
+            headers=retry_after(wait_s),
         )
-    return Caller(tenant_id=key.tenant_id, key_id=key.id)
+    return unauthorized()
 
 
 Auth = Annotated[Caller, Depends(caller)]
@@ -93,6 +132,23 @@ async def require_session(store: EventStore, session_id: str, tenant_id: str) ->
     if record is None:
         raise not_found(f"session {session_id}")
     return record
+
+
+async def require_session_room(state: AppState, tenant_id: str) -> None:
+    """Refuse with 429 when the tenant keeps as many sessions as it may. Every route that
+    creates a session asks this first.
+
+    The count and the creation that follows are two steps, so requests that arrive in the
+    same instant can each find room and together pass the limit, by no more than their number.
+    """
+    limit = state.runtime.config.limits.max_sessions_per_tenant
+    if await state.runtime.store.count_sessions(tenant_id) >= limit:
+        raise ApiError(
+            429,
+            "too_many_sessions",
+            f"this tenant already keeps {limit} sessions; delete one to make room",
+            headers=retry_after(_SESSION_CAP_RETRY_S),
+        )
 
 
 async def _owned_session(session_id: str, state: State, who: Auth) -> SessionRecord:

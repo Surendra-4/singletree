@@ -11,6 +11,7 @@ from singletree.events import ApprovalResolved, CancelRequested, Event, UserMess
 from singletree.ids import new_id
 from singletree.protocols import SessionRecord
 from singletree.server.appends import announce, append_decided
+from singletree.server.bounds import bounded_checks
 from singletree.server.errors import ApiError, retry_after
 from singletree.server.schemas import (
     Accepted,
@@ -23,7 +24,14 @@ from singletree.server.schemas import (
     SessionList,
 )
 from singletree.server.sessionconfig import complete_config
-from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.server.state import (
+    API_PREFIX,
+    Auth,
+    Owned,
+    State,
+    require_session,
+    require_session_room,
+)
 from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
@@ -38,6 +46,7 @@ async def create_session(
     state: State, who: Auth, body: Annotated[CreateSession | None, Body()] = None
 ) -> SessionRecord:
     request = body or CreateSession()
+    await require_session_room(state, who.tenant_id)
     config = await complete_config(state.runtime, request.config)
     record = await state.runtime.store.create_session(who.tenant_id, config, title=request.title)
     state.metrics.sessions_created.inc()
@@ -98,8 +107,9 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
             headers=retry_after(_ACTIVE_CAP_RETRY_S),
         )
     message_id = body.message_id or new_id("msg")
+    checks = bounded_checks(body.checks, limits)
     message = UserMessage(
-        message_id=message_id, text=body.text, delivery=body.delivery, checks=body.checks
+        message_id=message_id, text=body.text, delivery=body.delivery, checks=checks
     )
     stored = await store.append(session.id, [message], wake=True, dedupe_key=message_id)
     seq = stored[-1].seq
