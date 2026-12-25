@@ -176,10 +176,23 @@ def _transaction[T](db: sqlite3.Connection, work: Callable[[sqlite3.Connection],
     return result
 
 
-def _insert_events(db: sqlite3.Connection, events: Sequence[Event]) -> None:
+def _insert_events(
+    db: sqlite3.Connection,
+    session_id: str,
+    ts: datetime,
+    first_seq: int,
+    events: Sequence[EventData],
+) -> None:
+    """Store events numbered from `first_seq`. They are serialised here, on the writer's
+    thread: a fork or an import stores a whole log at once, and the event loop must not be
+    the one to write it out."""
+    at = _micros(ts)
     db.executemany(
         "INSERT INTO events (session_id, seq, ts, data) VALUES (?, ?, ?, ?)",
-        [(e.session_id, e.seq, _micros(e.ts), e.data.model_dump_json()) for e in events],
+        [
+            (session_id, seq, at, data.model_dump_json())
+            for seq, data in enumerate(events, start=first_seq)
+        ],
     )
 
 
@@ -354,10 +367,7 @@ class SqliteStore:
             forked_at_seq=forked_at_seq,
         )
         created = SessionCreated(config=config, parent_id=parent_id, forked_at_seq=forked_at_seq)
-        log = [
-            Event(session_id=record.id, seq=seq, ts=now, data=data)
-            for seq, data in enumerate((created, *events), start=1)
-        ]
+        log = (created, *events)
         session = (
             record.id,
             tenant_id,
@@ -376,7 +386,7 @@ class SqliteStore:
                 " updated_at, parent_id, forked_at_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 session,
             )
-            _insert_events(db, log)
+            _insert_events(db, record.id, now, 1, log)
 
         await self._transact(create)
         return record
@@ -465,7 +475,7 @@ class SqliteStore:
                 Event(session_id=session_id, seq=seq, ts=now, data=data)
                 for seq, data in enumerate(events, start=head + 1)
             ]
-            _insert_events(db, stored)
+            _insert_events(db, session_id, now, head + 1, events)
             db.execute(
                 "UPDATE sessions SET head_seq = ?, updated_at = ?, pending = pending OR ?"
                 " WHERE id = ?",

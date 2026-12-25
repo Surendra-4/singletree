@@ -166,6 +166,22 @@ async def test_session_can_be_created_with_its_first_events(backend: Backend) ->
     assert [event.data for event in log[1:]] == copied
 
 
+async def test_session_can_be_created_with_a_log_of_thousands_of_events(backend: Backend) -> None:
+    """What a fork or an import of a long session asks of the store, in one call."""
+    store = backend.store
+    copied: list[EventData] = [message(n) for n in range(3000)]
+
+    session = await store.create_session("tenant_1", SessionConfig(), events=copied)
+
+    assert session.head_seq == 3001
+    assert [event.seq for event in await store.read(session.id, after_seq=2998)] == [
+        2999,
+        3000,
+        3001,
+    ]
+    assert [event.data for event in await store.read(session.id, after_seq=1)] == copied
+
+
 async def test_get_session_hides_other_tenants_sessions(backend: Backend) -> None:
     store = backend.store
     session = await new_session(store)

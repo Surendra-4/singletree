@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sqlite3
+import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -81,3 +82,27 @@ async def test_counting_active_sessions_reads_only_the_active_ones(
 
     assert "USING INDEX sessions_active" in plan[0][-1]
     assert await store.count_active("tenant_1") == 1
+
+
+async def test_a_whole_log_is_written_out_on_the_writer_thread(
+    store: SqliteStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fork or an import stores a session with its whole log. Serialising 20,000 events
+    on the event loop would stop every other request for as long as it takes."""
+    threads: set[str] = set()
+    dump = UserMessage.model_dump_json
+
+    def noting_dump(message: UserMessage) -> str:
+        threads.add(threading.current_thread().name)
+        return dump(message)
+
+    monkeypatch.setattr(UserMessage, "model_dump_json", noting_dump)
+
+    session = await store.create_session(
+        "tenant_1", SessionConfig(), events=[message(n) for n in range(50)]
+    )
+    await store.append(session.id, [message(50)])
+
+    assert len(threads) == 1
+    assert next(iter(threads)).startswith("sqlite-writer")
+    assert [event.seq for event in await store.read(session.id)] == list(range(1, 53))

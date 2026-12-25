@@ -158,3 +158,19 @@ async def test_the_pending_calls_read_from_the_end_are_those_of_the_whole_fold(
     calls = await history.pending_calls(store, session_id, len(events) + 1)
 
     assert calls == (None if run is None else run.calls)
+
+
+@given(st.lists(_RUN_EVENTS, max_size=30), st.integers(1, 31))
+@settings(
+    max_examples=100, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
+)
+async def test_the_state_read_page_by_page_is_the_fold_up_to_that_head(
+    events: list[EventData], head: int
+) -> None:
+    store = MemoryStore()
+    session_id = await session_with(store, events)
+    head = min(head, len(events) + 1)
+
+    state = await history.state_at(store, session_id, head)
+
+    assert state == fold((await store.read(session_id))[:head])

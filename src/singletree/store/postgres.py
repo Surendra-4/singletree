@@ -28,6 +28,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
 from singletree.ids import new_id
+from singletree.offloop import off_loop
 from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
 from singletree.protocols import (
     ApiKey,
@@ -262,6 +263,11 @@ class PostgresStore:
     ) -> SessionRecord:
         session_id = new_id("ses")
         created = SessionCreated(config=config, parent_id=parent_id, forked_at_seq=forked_at_seq)
+        log = (created, *events)
+        # A fork or an import brings a whole log, and writing it out as jsonb takes long.
+        documents = await off_loop(
+            len(log), lambda: [_jsonb(data.model_dump_json()) for data in log]
+        )
         row = await self._fetchrow(
             "WITH created AS ("
             "INSERT INTO sessions (id, tenant_id, title, config, head_seq, parent_id,"
@@ -278,7 +284,7 @@ class PostgresStore:
             _jsonb(config.model_dump_json()),
             parent_id,
             forked_at_seq,
-            [_storable(data)[1] for data in (created, *events)],
+            documents,
         )
         assert row is not None
         return _record(row)

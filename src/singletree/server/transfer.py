@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from singletree.events import CancelRequested, Event, SessionConfig, SessionCreated
+from singletree.offloop import off_loop
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
@@ -155,7 +156,7 @@ async def _settled(
 ) -> SessionRecord:
     """A copied log can stop in the middle of a run that nothing here is carrying out. Ask the
     engine to close it, so the new session starts from a finished state."""
-    if fold(log).run is None:
+    if (await off_loop(len(log), lambda: fold(log))).run is None:
         return record
     stored = await runtime.store.append(record.id, [CancelRequested(reason=reason)], wake=True)
     await announce(runtime, record.id, stored[-1].seq)

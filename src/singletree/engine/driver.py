@@ -36,7 +36,6 @@ from singletree.events import (
     ContextCompacted,
     Delta,
     ErrorInfo,
-    Event,
     EventData,
     MessageDelivered,
     ModelCompleted,
@@ -50,6 +49,7 @@ from singletree.events import (
     ToolStarted,
     WorkspaceSnapshotted,
 )
+from singletree.offloop import off_loop
 from singletree.protocols import (
     Capabilities,
     DeltaKind,
@@ -196,17 +196,17 @@ class _Drive:
 
     async def _reload(self) -> None:
         """Fold in what the log holds beyond this drive's head. A drive starts with the whole
-        log to read, so it is read a page at a time: parsing a long log in one piece would
+        log to read, so it is read and folded a page at a time: a long log in one piece would
         keep every other session of this process waiting."""
-        events: list[Event] = []
+        state = self._state
         while True:
-            after = events[-1].seq if events else self._state.seq
-            page = await self._deps.store.read(self._session_id, after_seq=after, limit=_PAGE)
-            events += page
+            page = await self._deps.store.read(self._session_id, after_seq=state.seq, limit=_PAGE)
+            if page:
+                state = advance(state, page)
             if len(page) < _PAGE:
                 break
-        if events:
-            self._state = advance(self._state, events)
+        if state is not self._state:
+            self._state = state
             self._stale = True
 
     async def _try_append(self, events: Sequence[EventData]) -> bool:
@@ -514,17 +514,23 @@ class _Drive:
 
     # ---- the context budget
 
-    def _prepare(
+    async def _prepare(
         self, endpoint: EndpointConfig, capabilities: Capabilities, entries: Sequence[Entry]
     ) -> PreparedStep:
-        return self._deps.steps.prepare(
-            endpoint=endpoint,
-            capabilities=capabilities,
-            config=self._state.config,
-            transcript=[entry.item for entry in entries],
-            tools=self._tools,
-            refs=self._state.refs,
-            chars_per_token=self._state.chars_per_token,
+        """Render the request for these entries. The work grows with the transcript, so a
+        long one is rendered off the event loop, like the fold of a long log."""
+        state = self._state
+        return await off_loop(
+            len(entries),
+            lambda: self._deps.steps.prepare(
+                endpoint=endpoint,
+                capabilities=capabilities,
+                config=state.config,
+                transcript=[entry.item for entry in entries],
+                tools=self._tools,
+                refs=state.refs,
+                chars_per_token=state.chars_per_token,
+            ),
         )
 
     async def _fit(
@@ -534,7 +540,7 @@ class _Drive:
         the budget. None means no request can be made now and the driver must decide again."""
         budget = context.token_budget(capabilities, endpoint)
         mode = self._state.config.features.compaction
-        prepared = self._prepare(endpoint, capabilities, self._state.entries)
+        prepared = await self._prepare(endpoint, capabilities, self._state.entries)
         if mode != "off" and prepared.est_prompt_tokens > context.COMPACT_ABOVE * budget:
             prepared = await self._elide(endpoint, capabilities, prepared)
             if (
@@ -574,7 +580,7 @@ class _Drive:
         call_ids = context.elidable(self._state.transcript, keep)
         if not call_ids:
             return before
-        after = self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
+        after = await self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
         await self._record(
             ContextCompacted(
                 strategy="elide",
@@ -603,7 +609,7 @@ class _Drive:
             return None
         if not summary:
             return before
-        after = self._prepare(
+        after = await self._prepare(
             endpoint, capabilities, summarized(self._state.entries, upto_seq, summary)
         )
         await self._record(

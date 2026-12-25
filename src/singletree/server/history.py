@@ -22,8 +22,9 @@ from singletree.events import (
     ToolStarted,
     WorkspaceSnapshotted,
 )
+from singletree.offloop import off_loop
 from singletree.protocols import EventStore, ToolRegistry
-from singletree.state import PendingCall, SessionState, fold
+from singletree.state import PendingCall, SessionState, advance, fold
 
 _PAGE = 500
 
@@ -33,12 +34,20 @@ async def read_after(
 ) -> AsyncIterator[Event]:
     """The session's events after `after_seq`, oldest first, read a page at a time. They end
     at `upto_seq` when it is given, else where the log ends."""
+    async for page in _pages_after(store, session_id, after_seq, upto_seq):
+        for event in page:
+            yield event
+
+
+async def _pages_after(
+    store: EventStore, session_id: str, after_seq: int, upto_seq: int | None
+) -> AsyncIterator[list[Event]]:
     cursor = after_seq
     while upto_seq is None or cursor < upto_seq:
         wanted = _PAGE if upto_seq is None else min(_PAGE, upto_seq - cursor)
         page = await store.read(session_id, after_seq=cursor, limit=wanted)
-        for event in page:
-            yield event
+        if page:
+            yield page
         if len(page) < wanted:
             return
         cursor = page[-1].seq
@@ -56,8 +65,12 @@ async def read_before(store: EventStore, session_id: str, head_seq: int) -> Asyn
 
 
 async def state_at(store: EventStore, session_id: str, head_seq: int) -> SessionState:
-    """What the log means up to `head_seq`."""
-    return fold([event async for event in read_after(store, session_id, upto_seq=head_seq)])
+    """What the log means up to `head_seq`. Each page is folded in as it is read, so the log
+    is never held whole and no step of the work is longer than a page."""
+    state = SessionState()
+    async for page in _pages_after(store, session_id, 0, head_seq):
+        state = advance(state, page)
+    return state
 
 
 async def pending_calls(
@@ -75,7 +88,7 @@ async def pending_calls(
             return None
         newest_first.append(event)
         if isinstance(event.data, RunStarted):
-            run = fold(reversed(newest_first)).run
+            run = (await off_loop(len(newest_first), lambda: fold(reversed(newest_first)))).run
             assert run is not None  # it starts with `run.started` and holds no `run.completed`
             return run.calls
     return None

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 
 import pytest
@@ -25,6 +26,7 @@ from engine_kit import (
 from pydantic import JsonValue
 
 from singletree.bus.memory import MemoryBus
+from singletree.config import EndpointConfig
 from singletree.events import (
     Appended,
     ApprovalRequested,
@@ -36,19 +38,23 @@ from singletree.events import (
     CheckCompleted,
     Delta,
     ErrorInfo,
+    EventData,
     Features,
     GuardIntervened,
+    MessageDelivered,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
     Ref,
     RunCompleted,
+    RunStarted,
     SessionConfig,
     Timing,
     ToolCompleted,
     ToolRequested,
     ToolStarted,
     Usage,
+    UserMessage,
     WorkspaceSnapshotted,
 )
 from singletree.protocols import (
@@ -1238,3 +1244,63 @@ async def test_a_crash_during_an_idempotent_tool_runs_it_again_as_a_second_attem
     assert kit.tools.ran == ["c1", "c1"]
     assert [(c.call_id, c.ok) for c in await kit.of(ToolCompleted)] == [("c1", True)]
     assert (await finished(kit)).status == "completed"
+
+
+# ---- a long session
+
+
+class RenderedWhere(ScriptedStepRunner):
+    """Notes the thread each request was rendered on."""
+
+    def __init__(self, steps: Sequence[ScriptedStep]) -> None:
+        super().__init__(steps)
+        self.threads: list[int] = []
+
+    def prepare(
+        self,
+        *,
+        endpoint: EndpointConfig,
+        capabilities: Capabilities,
+        config: SessionConfig,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec],
+        refs: RefTable,
+        chars_per_token: float,
+    ) -> PreparedStep:
+        self.threads.append(threading.get_ident())
+        return super().prepare(
+            endpoint=endpoint,
+            capabilities=capabilities,
+            config=config,
+            transcript=transcript,
+            tools=tools,
+            refs=refs,
+            chars_per_token=chars_per_token,
+        )
+
+
+async def test_the_request_for_a_long_transcript_is_rendered_off_the_event_loop() -> None:
+    """Rendering takes time in proportion to the transcript, and every other session of the
+    process waits for the event loop meanwhile."""
+    steps = RenderedWhere([step(text="Hello."), step(text="Hello again.")])
+    kit = await Kit(steps, models=models(context_window=1_000_000)).open()
+    await kit.say("hi")
+    await kit.drive()
+    earlier_turns: list[EventData] = []
+    for n in range(300):
+        earlier_turns += [
+            UserMessage(message_id=f"old{n}", text="and another thing"),
+            RunStarted(run_id=f"old{n}"),
+            MessageDelivered(message_id=f"old{n}"),
+            RunCompleted(run_id=f"old{n}", status="completed"),
+        ]
+    await kit.store.append(kit.session_id, earlier_turns)
+
+    await kit.say("hi again")
+    result = await kit.drive()
+
+    here = threading.get_ident()
+    assert result.outcome == "idle"
+    assert len(steps.transcripts[-1]) == 303
+    assert steps.threads[0] == here
+    assert steps.threads[-1] != here

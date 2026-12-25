@@ -57,7 +57,13 @@ one effect, appends its events, applies them to the state and loops. Tests drive
 the log held before it: the fold fills mutable builders and freezes them into the state once,
 at the end. `advance(state, events)` does the same from an existing state; the driver uses it
 for the events it reads and for the ones it appends. A drive reads the log it starts from 500
-events at a time.
+events at a time and folds each page as it arrives, so it never holds the log whole.
+
+Work that grows with a log or a transcript and cannot be done in pages runs on a worker thread
+(`offloop.off_loop`): rendering the request for a transcript of more than 256 entries, folding
+a log that a fork or an import copies, and writing such a log out for the store. At 20,000
+events no request and no engine step keeps the event loop for more than a few tens of
+milliseconds, apart from a full garbage collection, which can take about 100 ms then.
 
 State holds: the session config, the model-visible transcript (`TranscriptItem`s), undelivered
 user messages, the open run (id, step count, usage, start time, checks, pending tool calls with
