@@ -49,7 +49,8 @@ class _SchedulerCollector(Collector):
     """Reads `scheduler.stats()` at scrape time.
 
     The stats are a nested JSON value whose shape belongs to the scheduler, so each number in it
-    becomes one sample labelled with its dotted path, e.g. `stat="endpoints.default.waiting"`.
+    becomes one sample labelled with its dotted path, e.g. `stat="default.waiting"`. The
+    metrics are served without a key, so the stats must name no tenant and no session.
     """
 
     def __init__(self, scheduler: InferenceScheduler) -> None:

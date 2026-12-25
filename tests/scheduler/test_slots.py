@@ -9,6 +9,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from singletree.config import EndpointConfig
+from singletree.metrics import Metrics
 from singletree.protocols import Capabilities, NotFound, QueueFull, SlotLease
 from singletree.scheduler.slots import SlotScheduler
 from singletree.testing import NullModelClient, StaticModels
@@ -41,6 +42,18 @@ def load(scheduler: SlotScheduler) -> tuple[object, object]:
     stats = scheduler.stats()["default"]
     assert isinstance(stats, dict)
     return stats["running"], stats["waiting"]
+
+
+def tenant_load(scheduler: SlotScheduler) -> dict[str, object]:
+    """What the stats say about tenants: how many have calls, and the most one of them has."""
+    stats = scheduler.stats()["default"]
+    assert isinstance(stats, dict)
+    return {name: value for name, value in stats.items() if "tenant" in name}
+
+
+def spread(tenants: list[str]) -> tuple[int, int]:
+    """How many tenants a list of calls belongs to, and the most calls one of them has."""
+    return len(set(tenants)), max((tenants.count(tenant) for tenant in tenants), default=0)
 
 
 class Calls:
@@ -392,9 +405,11 @@ async def test_cancelled_waiter_leaves_no_trace() -> None:
     cancelled.cancel()
     assert load(scheduler) == (1, 1)  # true at once, before the cancelled task has run
     await settle()
-    assert scheduler.stats()["default"]["tenants"] == {
-        "a": {"running": 1, "waiting": 0},
-        "c": {"running": 0, "waiting": 1},
+    assert tenant_load(scheduler) == {
+        "tenants_running": 1,
+        "tenants_waiting": 1,
+        "max_running_per_tenant": 1,
+        "max_waiting_per_tenant": 1,
     }
 
     await calls.finish()
@@ -498,12 +513,13 @@ def check_invariants(scheduler: SlotScheduler, clients: list[Client]) -> None:
     # No lost wake-up: a slot is never free while somebody waits for one.
     assert len(holders) == min(SLOTS, len(holders) + len(waiters))
     assert load(scheduler) == (len(holders), len(waiters))
-    assert scheduler.stats()["default"]["tenants"] == {
-        tenant: {
-            "running": sum(client.tenant == tenant for client in holders),
-            "waiting": sum(client.tenant == tenant for client in waiters),
-        }
-        for tenant in sorted({client.tenant for client in holders + waiters})
+    tenants_running, most_running = spread([client.tenant for client in holders])
+    tenants_waiting, most_waiting = spread([client.tenant for client in waiters])
+    assert tenant_load(scheduler) == {
+        "tenants_running": tenants_running,
+        "tenants_waiting": tenants_waiting,
+        "max_running_per_tenant": most_running,
+        "max_waiting_per_tenant": most_waiting,
     }
 
 
@@ -574,7 +590,8 @@ async def test_slots_are_never_leaked_under_random_cancellation(ops: list[Op]) -
     assert all(client.state == "gone" for client in clients)
     assert all(client.served for client in clients if not client.task.cancelled())
     stats = scheduler.stats()["default"]
-    assert (stats["running"], stats["waiting"], stats["tenants"]) == (0, 0, {})
+    assert (stats["running"], stats["waiting"]) == (0, 0)
+    assert set(tenant_load(scheduler).values()) == {0}
     assert stats["leases_granted"] == sum(client.served for client in clients)
 
 
@@ -582,7 +599,7 @@ async def test_slots_are_never_leaked_under_random_cancellation(ops: list[Op]) -
 
 
 @virtual_time
-async def test_stats_report_load_and_totals_per_endpoint_and_tenant() -> None:
+async def test_stats_report_load_and_totals_per_endpoint_and_name_no_tenant() -> None:
     scheduler = make_scheduler(slots=2)
     calls = Calls(scheduler)
     calls.start("a1", tenant="a", session="s1", service_s=2)
@@ -596,7 +613,10 @@ async def test_stats_report_load_and_totals_per_endpoint_and_tenant() -> None:
             "slots": 2,
             "running": 2,
             "waiting": 2,
-            "tenants": {"a": {"running": 2, "waiting": 1}, "b": {"running": 0, "waiting": 1}},
+            "tenants_running": 1,
+            "tenants_waiting": 2,
+            "max_running_per_tenant": 2,
+            "max_waiting_per_tenant": 1,
             "leases_granted": 2,
             "affinity_hits": 0,
             "queue_wait_ms_total": 0.0,
@@ -613,10 +633,35 @@ async def test_stats_report_load_and_totals_per_endpoint_and_tenant() -> None:
             "slots": 2,
             "running": 0,
             "waiting": 0,
-            "tenants": {},
+            "tenants_running": 0,
+            "tenants_waiting": 0,
+            "max_running_per_tenant": 0,
+            "max_waiting_per_tenant": 0,
             "leases_granted": 5,
             "affinity_hits": 1,
             "queue_wait_ms_total": 5000.0,
             "queue_wait_ms_max": 3000.0,
         }
     }
+
+
+@virtual_time
+async def test_the_metrics_of_a_busy_scheduler_name_no_tenant_and_no_session() -> None:
+    """`/metrics` needs no key, so what it serves must not tell one tenant about another."""
+    scheduler = make_scheduler(slots=1)
+    calls = Calls(scheduler)
+    calls.start("held", tenant="acme", session="alpha")
+    calls.start("queued", tenant="rival", session="bravo")
+    calls.start("behind", tenant="rival", session="charlie")
+    await settle()
+
+    text = Metrics(scheduler).render().decode()
+
+    for name in ("acme", "rival", "alpha", "bravo", "charlie"):
+        assert name not in text
+    lines = text.splitlines()
+    assert 'singletree_scheduler_stat{stat="default.running"} 1.0' in lines
+    assert 'singletree_scheduler_stat{stat="default.tenants_running"} 1.0' in lines
+    assert 'singletree_scheduler_stat{stat="default.tenants_waiting"} 1.0' in lines
+    assert 'singletree_scheduler_stat{stat="default.max_waiting_per_tenant"} 2.0' in lines
+    await calls.finish()
