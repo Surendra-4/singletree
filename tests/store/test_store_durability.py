@@ -1,0 +1,126 @@
+"""Migrations, reopening a database, and picking a store from a URL."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+
+import aiosqlite
+import pytest
+
+from singletree.store import open_store
+from singletree.store.memory import MemoryStore
+from singletree.store.migrations import load_migrations
+from singletree.store.postgres import PostgresStore
+from singletree.store.sqlite import SqliteStore
+
+from .conftest import Database, message, queued_session
+
+
+@pytest.mark.parametrize("backend_name", ["sqlite", "postgres"])
+def test_migrations_are_numbered_from_one_without_gaps(backend_name: str) -> None:
+    migrations = load_migrations(backend_name)
+
+    assert [migration.version for migration in migrations] == list(range(1, len(migrations) + 1))
+    assert all(migration.name and migration.sql.strip() for migration in migrations)
+
+
+async def test_migrate_records_each_migration_once(database: Database) -> None:
+    store = await database.open()
+    try:
+        await store.migrate()
+        after_first = await database.dump()
+        await store.migrate()
+
+        assert await database.dump() == after_first
+        assert "initial" in after_first
+        assert await store.get_tenant("ten_missing") is None
+    finally:
+        await store.close()
+
+
+async def test_processes_that_start_together_migrate_once(database: Database) -> None:
+    stores = await asyncio.gather(*(database.open() for _ in range(5)))
+    try:
+        await asyncio.gather(*(store.migrate() for store in stores))
+
+        tenant = await stores[0].create_tenant("acme")
+        assert await stores[4].get_tenant(tenant.id) == tenant
+        assert (await database.dump()).count("initial") == 1
+    finally:
+        await asyncio.gather(*(store.close() for store in stores))
+
+
+async def test_data_and_leases_survive_a_restart(database: Database) -> None:
+    store = await database.open()
+    try:
+        await store.migrate()
+        session = await queued_session(store)
+        key, secret = await store.create_api_key(session.tenant_id)
+        await store.claim("w1", lease_s=30)
+        log = await store.read(session.id)
+        record = await store.get_session(session.id)
+    finally:
+        await store.close()
+
+    reopened = await database.open()
+    try:
+        await reopened.migrate()
+
+        assert await reopened.read(session.id) == log
+        assert await reopened.get_session(session.id) == record
+        assert await reopened.resolve_api_key(secret) == key
+        assert await reopened.claim("w2", lease_s=30) == []
+        assert [e.seq for e in await reopened.append(session.id, [message(2)], writer="w1")] == [3]
+    finally:
+        await reopened.close()
+
+
+async def test_sqlite_store_keeps_its_file_in_wal_mode(tmp_path: Path) -> None:
+    path = tmp_path / "singletree.db"
+    store = await SqliteStore.open(path)
+    try:
+        await store.migrate()
+        async with aiosqlite.connect(path) as db:
+            assert await db.execute_fetchall("PRAGMA journal_mode") == [("wal",)]
+    finally:
+        await store.close()
+
+
+async def test_open_store_picks_the_store_from_the_url(tmp_path: Path) -> None:
+    memory = await open_store("memory://")
+    sqlite = await open_store(f"sqlite:///{tmp_path}/made/on/demand/singletree.db")
+    try:
+        assert isinstance(memory, MemoryStore)
+        assert isinstance(sqlite, SqliteStore)
+        await sqlite.migrate()
+        assert (tmp_path / "made/on/demand/singletree.db").is_file()
+    finally:
+        await sqlite.close()
+
+
+@pytest.mark.postgres
+async def test_open_store_opens_postgresql() -> None:
+    url = os.environ.get("SINGLETREE_TEST_POSTGRES_URL")
+    if url is None:
+        pytest.skip("SINGLETREE_TEST_POSTGRES_URL is not set")
+
+    store = await open_store(url)
+    try:
+        assert isinstance(store, PostgresStore)
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize("url", ["sqlite:///", "sqlite:///:memory:"])
+async def test_open_store_refuses_sqlite_without_a_file(url: str) -> None:
+    with pytest.raises(ValueError, match="memory://"):
+        await open_store(url)
+
+
+async def test_open_store_does_not_repeat_a_password_it_cannot_use() -> None:
+    with pytest.raises(ValueError, match="'mysql'") as refused:
+        await open_store("mysql://admin:hunter2@db.example/singletree")
+
+    assert "hunter2" not in str(refused.value)
