@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from singletree.metrics import Metrics
 from singletree.server.errors import ApiError, error_response
 
+_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -22,7 +23,8 @@ _SECURITY_HEADERS = {
 
 
 class RequestMetrics:
-    """Counts each request under its route template, so ids in paths do not multiply series."""
+    """Counts each request under its route template and a known method, so neither ids in
+    paths nor made-up methods can multiply the series."""
 
     def __init__(self, app: ASGIApp, *, metrics: Metrics) -> None:
         self._app = app
@@ -43,9 +45,9 @@ class RequestMetrics:
         try:
             await self._app(scope, receive, record_status)
         finally:
-            route = scope.get("route")
-            template = getattr(route, "path", "unmatched")
-            self._metrics.http_requests.labels(scope["method"], template, str(status)).inc()
+            method = scope["method"] if scope["method"] in _METHODS else "other"
+            template = getattr(scope.get("route"), "path", "unmatched")
+            self._metrics.http_requests.labels(method, template, str(status)).inc()
 
 
 class SecurityHeaders:

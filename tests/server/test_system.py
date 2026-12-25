@@ -143,6 +143,20 @@ async def test_metrics_count_requests_by_route_template(harness: Harness) -> Non
     assert "singletree_stream_connections 0.0" in lines
 
 
+async def test_made_up_methods_share_one_series(harness: Harness) -> None:
+    for method in ("BREW", "WHEN", "PROPFIND"):
+        await harness.client.request(method, "/v1/sessions")
+        await harness.client.request(method, "/nowhere")
+
+    lines = (await harness.client.get("/metrics")).text.splitlines()
+
+    counted = [line for line in lines if line.startswith("singletree_http_requests_total{")]
+    assert counted == [
+        'singletree_http_requests_total{method="other",route="/v1/sessions",status="405"} 3.0',
+        'singletree_http_requests_total{method="other",route="unmatched",status="404"} 3.0',
+    ]
+
+
 async def test_metrics_expose_the_scheduler_stats(harness: Harness) -> None:
     lines = (await harness.client.get("/metrics")).text.splitlines()
 
