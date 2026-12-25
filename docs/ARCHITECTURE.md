@@ -62,7 +62,8 @@ Decision order, first match wins:
 2. **Cancel requested.** Close every started tool call with `tool.completed(ok=false,
    error.kind="cancelled")`, then `run.completed(status="cancelled")`.
 3. **Budget used up** (steps, tokens, seconds from `Budgets`):
-   `run.completed(status="budget_exhausted")`.
+   `run.completed(status="budget_exhausted")`. A usable final answer that arrived on the last
+   allowed step is not cut off: rule 5 decides it first.
 4. **A tool call is pending** (handled one at a time, in the model's order):
    - `invalid` is set: `tool.completed(ok=false, error=invalid)`.
    - decision `deny`: `tool.completed(ok=false, error.kind="denied")`.

@@ -106,9 +106,13 @@ def decide(state: SessionState, *, now: datetime, specs: Mapping[str, ToolSpec])
         return Idle()
     if state.cancel_requested:
         return Append(_end(run, now, "cancelled"))
-    used_up = _used_up(run, state.config.budgets, now)
-    if used_up is not None:
-        return Append(_end(run, now, "budget_exhausted", error=used_up))
+    answered = not run.calls and run.answer is not None and run.answer.usable
+    if not answered:
+        # An answer given on the last allowed step is still an answer, so the budget only
+        # ends runs that would need more work.
+        used_up = _used_up(run, state.config.budgets, now)
+        if used_up is not None:
+            return Append(_end(run, now, "budget_exhausted", error=used_up))
     if run.calls:
         return _next_call(state, run, specs)
     if run.answer is not None:

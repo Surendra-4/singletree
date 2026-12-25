@@ -173,6 +173,13 @@ def test_a_used_up_budget_ends_the_run_before_any_pending_call(budgets: Budgets,
     assert closed == ToolCompleted(call_id="c1", ok=False, error=done.error)
 
 
+def test_a_final_answer_on_the_last_allowed_step_completes_the_run() -> None:
+    state = running(*model_step("g1", text="All done."), config=quiet(budgets=Budgets(max_steps=1)))
+    (done,) = appended(state)
+    assert isinstance(done, RunCompleted)
+    assert (done.status, done.final_text, done.error) == ("completed", "All done.", None)
+
+
 def test_a_budget_with_room_left_does_not_end_the_run() -> None:
     state = running(
         *model_step("g1", call("c1", "read_file", path="a.py")),
