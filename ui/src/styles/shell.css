@@ -482,31 +482,14 @@
   line-height: 34px;
   letter-spacing: -0.02em;
 }
-/* Under the composer: what the agent works in, and tasks to start from. */
-.starters {
+.empty .hint {
   margin-top: 14px;
   color: var(--ink-3);
   font-size: 13.5px;
   text-align: center;
 }
-.starters ul {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  margin-top: 12px;
-}
-.starters button {
-  padding: 4px 10px;
-  border-radius: var(--r-md);
-  color: var(--ink-2);
-  text-wrap: balance;
-}
-.starters button:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-/* A panel of the composer opens over this room. */
-.empty:has(.composer .popup-panel) .starters {
+/* A panel of the composer opens over the hint. */
+.empty:has(.composer .popup-panel) .hint {
   visibility: hidden;
 }
 .empty .notice {

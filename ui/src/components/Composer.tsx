@@ -41,7 +41,6 @@ const NEAR_LIMIT = 0.9;
 export function Composer({
   inputRef,
   kind,
-  draft = "",
   maxChars,
   blocked,
   checks,
@@ -53,8 +52,6 @@ export function Composer({
   inputRef: RefObject<HTMLTextAreaElement | null>;
   /** `task` opens a new session, in the middle of the screen. `message` sits in the dock. */
   kind: "task" | "message";
-  /** The text the box starts with. */
-  draft?: string;
   /** The server's limit on a message. Null while it is not known. */
   maxChars: number | null;
   /** Nothing can be sent right now, whatever the text. */
@@ -71,7 +68,7 @@ export function Composer({
   /** The controls between the completion checks and the send button. */
   children: ReactNode;
 }) {
-  const [text, setText] = useState(draft);
+  const [text, setText] = useState("");
   const [delivery, setDelivery] = useState<Delivery>("after_turn");
   const [draftChecks, setDraftChecks] = useState<Check[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -82,13 +79,10 @@ export function Composer({
   const ready = message !== "" && !over && !blocked && !sending;
   const chosen = DELIVERY.find((option) => option.value === delivery) ?? DELIVERY[0];
 
-  // Where there is a keyboard the composer is ready to be typed into, after any text it starts
-  // with. A touch screen would answer the focus by covering half of itself with its keyboard.
+  // Where there is a keyboard the composer is ready to be typed into. A touch screen would
+  // answer the focus by covering half of itself with its keyboard.
   useEffect(() => {
-    const area = inputRef.current;
-    if (!area || !matchMedia("(hover: hover)").matches) return;
-    area.focus();
-    area.setSelectionRange(area.value.length, area.value.length);
+    if (matchMedia("(hover: hover)").matches) inputRef.current?.focus();
   }, [inputRef]);
 
   // Grow with the text up to a third of the window, then scroll inside.
