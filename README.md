@@ -148,9 +148,9 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - Qwen3.5-4B on CPU passed 10 of 12 suite tasks in a first single-attempt run. The 0.8B model
   passed 3 of 30.
 - 81 to 87% of prompt tokens came from the model server's cache.
-- With the JSON action enforced by the server, 437 tool calls needed no repair. 13 calls from
-  the 0.8B model were invalid, all with `timeout_s: 0`; such a value now falls back to the
-  default.
+- With the JSON action enforced by the server, none of 437 tool calls needed repair. 13 of
+  them, all from the 0.8B model, were well formed but invalid (`timeout_s: 0`); such a value
+  now falls back to the default.
 - One SQLite process held 2,000 connected users with no errors, completing 25 runs a second
   (47 at 300 users). Beyond that, run PostgreSQL and add processes: three API and three worker
   processes completed 89 runs a second for 2,000 users with no errors.

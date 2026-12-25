@@ -27,9 +27,10 @@ What the logs of those runs show:
   server's cache, because the prompt only grows at its end and a session keeps its slot.
 - **Time to first token** on this CPU: median 1.25 s, 90th percentile 3.2 s (0.8B); median
   6.2 s, 90th percentile 23 s (4B).
-- **Schema-constrained calls.** With the JSON action enforced by the server, 437 tool calls
-  across both models needed no repair. 13 calls from the 0.8B model were invalid, all with
-  `timeout_s: 0`; such a value now falls back to the default. Without enforcement, in a
+- **Schema-constrained calls.** With the JSON action enforced by the server, none of the 437
+  tool calls across both models needed repair. 13 of them, all from the 0.8B model, were well
+  formed but invalid: `timeout_s: 0`. Such a value now falls back to the default. Without
+  enforcement, in a
   separate 20-call test of the 0.8B model, 4 replies needed repair and none was unreadable.
 - **Reference grounding.** In a live test the 0.8B model asked for a file that did not exist,
   and decoding forced the name onto one that did. No run in the suite failed because grounding
