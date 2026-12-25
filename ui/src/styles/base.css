@@ -273,35 +273,6 @@ kbd {
   text-decoration-color: var(--ink-3);
 }
 
-.dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.dot.live {
-  background: var(--accent-mark);
-  animation: pulse 1.5s ease-in-out infinite;
-}
-.dot.needs {
-  background: var(--warn);
-}
-.dot.up {
-  background: var(--ok);
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(0.62);
-    opacity: 0.45;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

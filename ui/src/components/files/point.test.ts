@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventData } from "../../api/types";
-import { call, ev, log } from "../../state/fixtures.test-util";
-import { foldEvents } from "../../state/transcript";
+import { call, ev, foldEvents, log } from "../../state/fixtures.test-util";
 import { describePoint, noChanges, noFiles } from "./point";
 
 /** A run of two steps: the first edits a file, the second answers. */

@@ -2,6 +2,7 @@
 // its fields, as the server sends them.
 
 import type { EventData, SessionConfig, SessionEvent, ToolCall, Usage } from "../api/types";
+import { applyEvents, emptyTranscript, type Transcript } from "./transcript";
 
 const config: SessionConfig = {
   model: "default",
@@ -180,3 +181,7 @@ export const call = (
   name,
   args,
 });
+
+/** The transcript of a whole log. */
+export const foldEvents = (events: readonly SessionEvent[]): Transcript =>
+  applyEvents(emptyTranscript, events);

@@ -17,10 +17,8 @@ import { createLoader } from "./loader";
 import {
   loadChecks,
   loadConnection,
-  loadTimelineOpen,
   saveChecks,
   saveConnection,
-  saveTimelineOpen,
   takeSettingsNotice,
 } from "./settings";
 import {
@@ -33,7 +31,7 @@ import {
 } from "./transcript";
 import { workspaceOf } from "./workspace";
 
-export type Route = { view: "new" } | { view: "session"; id: string };
+type Route = { view: "new" } | { view: "session"; id: string };
 
 export interface OutboxMessage {
   messageId: string;
@@ -45,16 +43,12 @@ export interface OutboxMessage {
 export interface OpenSession {
   id: string;
   record: SessionRecord | null;
-  /** The durable log, gapless from seq 1. The scrubber folds prefixes of it. */
-  events: SessionEvent[];
-  /** The fold of `events` plus live output. */
+  /** The fold of the session's log, plus live output. */
   transcript: Transcript;
   stream: StreamState;
   /** Messages posted from this tab that the log has not shown yet. */
   outbox: OutboxMessage[];
   checks: Check[];
-  /** The event the scrubber is parked on; null means following the head. */
-  scrubSeq: number | null;
   /** Events up to here were history when the session was opened and are not announced. */
   announceAfter: number;
 }
@@ -83,7 +77,6 @@ interface AppState {
   olderCursor: string | null;
   route: Route;
   open: OpenSession | null;
-  timelineOpen: boolean;
   files: FilesPanel;
   /** A request is waiting to be tried again because the server said it is busy. */
   busy: boolean;
@@ -116,8 +109,6 @@ interface AppState {
   stop: () => Promise<void>;
   approve: (callId: string, decision: "allow" | "deny", scope: "once" | "session") => Promise<void>;
   setChecks: (checks: Check[]) => void;
-  setTimelineOpen: (open: boolean) => void;
-  scrubTo: (seq: number | null) => void;
   /**
    * Open the files panel on the files as they were at event `at`, or as they are now for null.
    * A `path` is a changed file to open, so it brings the changes tab forward. Without one the
@@ -181,7 +172,7 @@ const isEvent = (item: SessionEvent | Delta): item is SessionEvent => "seq" in i
 
 // Declared before the store it reads from: the callbacks only run when a request is made.
 let waitingOnBusyServer = 0;
-export const api: Api = createApi(() => useApp.getState().connection, {
+const api: Api = createApi(() => useApp.getState().connection, {
   onBusy: (waiting) => {
     waitingOnBusyServer += waiting ? 1 : -1;
     useApp.setState({ busy: waitingOnBusyServer > 0 });
@@ -216,7 +207,6 @@ export const useApp = create<AppState>()((set, get) => {
     if (open?.id !== id || batch.length === 0) return;
 
     let transcript = open.transcript;
-    let events = open.events;
     const fresh: SessionEvent[] = [];
     let skipped: { expected: number; got: number } | null = null;
     let at = 0;
@@ -229,12 +219,14 @@ export const useApp = create<AppState>()((set, get) => {
       const run = batch.slice(at, end);
       if (durable) {
         const eventsInRun = run.filter(isEvent);
-        transcript = applyEvents(transcript, eventsInRun);
+        let head = transcript.lastSeq;
         for (const event of eventsInRun) {
-          const expected = events.length + fresh.length + 1;
-          if (event.seq === expected) fresh.push(event);
-          else if (event.seq > expected) skipped ??= { expected, got: event.seq };
+          if (event.seq === head + 1) {
+            fresh.push(event);
+            head += 1;
+          } else if (event.seq > head + 1) skipped ??= { expected: head + 1, got: event.seq };
         }
+        transcript = applyEvents(transcript, eventsInRun);
       } else {
         transcript = applyDeltas(
           transcript,
@@ -243,11 +235,9 @@ export const useApp = create<AppState>()((set, get) => {
       }
       at = end;
     }
-    if (fresh.length > 0) events = events.concat(fresh);
-
     const said = announce(fresh, open.announceAfter);
     set({
-      open: { ...open, transcript, events },
+      open: { ...open, transcript },
       ...(said ? { announcement: said } : {}),
     });
     if (fresh.some((e) => e.data.type === "run.completed" || e.data.type === "run.started")) {
@@ -288,12 +278,10 @@ export const useApp = create<AppState>()((set, get) => {
       open: {
         id,
         record: known,
-        events: [],
         transcript: emptyTranscript,
         stream: CONNECTING,
         outbox: [],
         checks: loadChecks(id),
-        scrubSeq: null,
         announceAfter: known?.head_seq ?? Number.MAX_SAFE_INTEGER,
       },
     });
@@ -373,7 +361,6 @@ export const useApp = create<AppState>()((set, get) => {
     olderCursor: null,
     route: { view: "new" },
     open: null,
-    timelineOpen: loadTimelineOpen(),
     files: { open: false, at: null, tab: "changes", path: null },
     busy: false,
     announcement: "",
@@ -509,7 +496,7 @@ export const useApp = create<AppState>()((set, get) => {
         delivery,
         failed: null,
       };
-      set({ open: { ...open, outbox: [...open.outbox, message], scrubSeq: null } });
+      set({ open: { ...open, outbox: [...open.outbox, message] } });
       void post(open.id, message);
     },
 
@@ -559,21 +546,6 @@ export const useApp = create<AppState>()((set, get) => {
       if (!open) return;
       saveChecks(open.id, checks);
       set({ open: { ...open, checks } });
-    },
-
-    setTimelineOpen: (timelineOpen) => {
-      saveTimelineOpen(timelineOpen);
-      set({ timelineOpen });
-      const open = get().open;
-      if (!timelineOpen && open) set({ open: { ...open, scrubSeq: null } });
-    },
-
-    scrubTo: (seq) => {
-      const open = get().open;
-      if (!open) return;
-      const head = open.events.length;
-      const scrubSeq = seq === null || seq >= head ? null : Math.max(1, seq);
-      if (scrubSeq !== open.scrubSeq) set({ open: { ...open, scrubSeq } });
     },
 
     showFiles: (at, path) => {

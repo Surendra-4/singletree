@@ -9,18 +9,6 @@ export interface DiffLine {
   after: number | null;
 }
 
-interface DiffHunk {
-  lines: DiffLine[];
-  /** Unchanged lines left out between the previous hunk (or the start) and this one. */
-  skippedBefore: number;
-}
-
-export interface DiffHunks {
-  hunks: DiffHunk[];
-  /** Unchanged lines left out after the last hunk. */
-  skippedAfter: number;
-}
-
 // The table of the longest-common-subsequence pass has one cell per pair of lines. Past this
 // size the changed region is shown as one replacement instead.
 const MAX_CELLS = 4_000_000;
@@ -125,10 +113,10 @@ export function diffStats(lines: DiffLine[]): { added: number; removed: number }
   return { added, removed };
 }
 
-/** Groups the changed lines with `context` unchanged lines around them. */
-export function toHunks(lines: DiffLine[], context = 3): DiffHunks {
-  const hunks: DiffHunk[] = [];
-  let current: DiffHunk | null = null;
+/** The changed lines in groups, each with up to `context` unchanged lines around it. */
+export function toHunks(lines: DiffLine[], context = 3): DiffLine[][] {
+  const hunks: DiffLine[][] = [];
+  let current: DiffLine[] | null = null;
   // Index just past the last line already placed in a hunk.
   let shown = 0;
   // Index just past the last changed line seen.
@@ -137,25 +125,21 @@ export function toHunks(lines: DiffLine[], context = 3): DiffHunks {
   lines.forEach((line, index) => {
     if (line.kind === "same") {
       if (current !== null && index < lastChange + context) {
-        current.lines.push(line);
+        current.push(line);
         shown = index + 1;
       }
       return;
     }
     if (current === null || index - context > shown) {
-      const from = Math.max(shown, index - context);
-      current = { lines: lines.slice(from, index), skippedBefore: from - shown };
+      current = lines.slice(Math.max(shown, index - context), index);
       hunks.push(current);
     } else {
-      for (let k = shown; k < index; k += 1) {
-        const gap = lines[k];
-        if (gap !== undefined) current.lines.push(gap);
-      }
+      current.push(...lines.slice(shown, index));
     }
-    current.lines.push(line);
+    current.push(line);
     shown = index + 1;
     lastChange = index + 1;
   });
 
-  return { hunks, skippedAfter: lines.length - shown };
+  return hunks;
 }

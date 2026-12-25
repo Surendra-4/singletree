@@ -10,7 +10,7 @@ import type {
   ToolRequested,
 } from "../api/types";
 import type { OutboxMessage } from "./app";
-import { call, ev, log } from "./fixtures.test-util";
+import { call, ev, foldEvents, log } from "./fixtures.test-util";
 import {
   type AgentBlock,
   type Block,
@@ -19,7 +19,7 @@ import {
   type Part,
   type ToolEntry,
 } from "./thread";
-import { applyDeltas, applyEvents, foldEvents } from "./transcript";
+import { applyDeltas, applyEvents } from "./transcript";
 
 // ---------------------------------------------------------------------------- events
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ToolCall } from "../../api/types";
-import { call, ev, log } from "../../state/fixtures.test-util";
+import { call, ev, foldEvents, log } from "../../state/fixtures.test-util";
 import type { Changes } from "../../state/thread";
-import { foldEvents, type ToolItem } from "../../state/transcript";
+import type { ToolItem } from "../../state/transcript";
 import type { FileStat } from "../../state/workspace";
 import { callDetail, shownChanges } from "./detail";
 
