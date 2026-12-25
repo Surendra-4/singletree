@@ -262,7 +262,6 @@ async def test_capabilities_offer_both_protocols_and_follow_the_endpoint() -> No
     capabilities = await ScriptedClient(endpoint).capabilities()
 
     assert capabilities.json_schema
-    assert capabilities.native_tools
     assert (capabilities.context_window, capabilities.slots) == (2048, 3)
 
 

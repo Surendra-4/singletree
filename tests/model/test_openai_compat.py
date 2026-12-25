@@ -233,7 +233,6 @@ async def test_a_server_without_props_is_a_generic_one() -> None:
     await client.complete(REQUEST)
 
     assert capabilities.backend == "unknown"
-    assert capabilities.native_tools
     assert not capabilities.json_schema
     assert not capabilities.slot_pinning
     assert "cache_prompt" not in server.bodies[0]

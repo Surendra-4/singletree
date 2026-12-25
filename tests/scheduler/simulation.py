@@ -50,9 +50,7 @@ class NaiveScheduler:
         async with self._queue:
             slot = self._free.pop(self._rng.randrange(len(self._free)))
             try:
-                yield SlotLease(
-                    endpoint=endpoint, slot_id=slot, queue_ms=(clock() - queued_at) * 1000
-                )
+                yield SlotLease(slot_id=slot, queue_ms=(clock() - queued_at) * 1000)
             finally:
                 self._free.append(slot)
 

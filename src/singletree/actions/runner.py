@@ -96,10 +96,10 @@ class DefaultStepRunner:
 
 def choose_protocol(wanted: Protocol_, capabilities: Capabilities) -> Literal["native", "json"]:
     """`auto` takes the JSON action where the server enforces its schema, else native tool
-    calls, and the JSON action again for a server that has no tool calls at all."""
+    calls."""
     if wanted != "auto":
         return wanted
-    return "json" if capabilities.json_schema or not capabilities.native_tools else "native"
+    return "json" if capabilities.json_schema else "native"
 
 
 def _action_sink(on_delta: DeltaSink) -> DeltaSink:

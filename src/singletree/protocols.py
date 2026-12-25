@@ -240,7 +240,6 @@ class Bus(Protocol):
 class Capabilities(Frozen):
     backend: Literal["llamacpp", "ollama", "vllm", "openai", "unknown"] = "unknown"
     context_window: int = 8192  # tokens one request may use, prompt plus output
-    native_tools: bool = True  # accepts `tools` and returns `tool_calls`
     json_schema: bool = False  # enforces `response_format` of type json_schema while decoding
     slots: int | None = None
     slot_pinning: bool = False  # honours a slot id per request
@@ -542,7 +541,6 @@ class ToolRegistry(Protocol):
 
 
 class SlotLease(Frozen):
-    endpoint: str
     slot_id: int | None  # None when the server has no addressable slots
     queue_ms: float
 

@@ -137,10 +137,7 @@ class ImmediateScheduler:
     async def lease(
         self, *, endpoint: str, session_id: str, tenant_id: str
     ) -> AsyncIterator[SlotLease]:
-        yield SlotLease(endpoint=endpoint, slot_id=0, queue_ms=0.0)
+        yield SlotLease(slot_id=0, queue_ms=0.0)
 
     def stats(self) -> dict[str, JsonValue]:
         return {}
-
-    async def close(self) -> None:
-        return None
