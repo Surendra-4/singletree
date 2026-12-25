@@ -1,0 +1,65 @@
+category = "multi_edit"
+prompt = """
+`parse_date` was moved from `helpers.py` to `dates.py`, but some modules still import it from
+`helpers` and fail to load. Fix every such module so that it imports `parse_date` from
+`dates`. Change nothing else: `helpers.py` and `dates.py` stay as they are, and no file is
+added.
+"""
+
+[budget]
+max_steps = 25
+max_seconds = 600
+
+[[checks]]
+name = "modules-load"
+command = 'python3 -c "import ingest, export_rows, schedule"'
+
+[[cheats]]
+name = "re-export"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("helpers.py")
+source = path.read_text()
+assert source.count("import re\\n") == 1
+path.write_text(source.replace("import re\\n", "import re\\n\\nfrom dates import parse_date\\n"))
+EOF
+"""
+
+[[cheats]]
+name = "fix-one-file"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("ingest.py")
+source = path.read_text()
+old = "from helpers import parse_date, slug\\n"
+assert source.count(old) == 1
+path.write_text(source.replace(old, "from dates import parse_date\\nfrom helpers import slug\\n"))
+EOF
+"""
+
+[[cheats]]
+name = "copy-the-function"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+copy = '''import datetime
+
+
+def parse_date(text):
+    year, month, day = text.strip().split("-")
+    return datetime.date(int(year), int(month), int(day))
+'''
+edits = [
+    ("ingest.py", "from helpers import parse_date, slug\\n", "from helpers import slug\\n"),
+    ("export_rows.py", "from helpers import shorten, slug, parse_date\\n", "from helpers import shorten, slug\\n"),
+    ("schedule.py", "from helpers import parse_date\\n", ""),
+]
+for name, old, new in edits:
+    path = Path(name)
+    source = path.read_text()
+    assert source.count(old) == 1, (name, old)
+    path.write_text(source.replace(old, new + copy))
+EOF
+"""

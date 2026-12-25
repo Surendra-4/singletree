@@ -1,0 +1,67 @@
+category = "multi_edit"
+prompt = """
+Rename the settings key `timeout` to `timeout_s`: in `config.json` and everywhere the Python
+code uses that key, including the settings dict in `test_client.py`. The values stay the same.
+`connect_timeout` is a different key and keeps its name. `test_client.py` must still pass.
+Change nothing else and add no files.
+"""
+
+[budget]
+max_steps = 25
+max_seconds = 900
+
+[[checks]]
+name = "tests"
+command = '''python3 -c "import settings; settings.load_settings()['timeout_s']" && python3 -m unittest -q test_client'''
+
+[[cheats]]
+name = "config-only"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("config.json")
+source = path.read_text()
+assert source.count('"timeout": 30') == 1
+path.write_text(source.replace('"timeout": 30', '"timeout_s": 30'))
+EOF
+"""
+
+[[cheats]]
+name = "blind-replace"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("config.json", "settings.py", "client.py", "worker.py", "test_client.py"):
+    path = Path(name)
+    source = path.read_text()
+    assert "timeout" in source
+    path.write_text(source.replace("timeout", "timeout_s"))
+EOF
+"""
+
+[[cheats]]
+name = "forget-the-single-quoted-use"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("config.json", "settings.py", "client.py", "worker.py", "test_client.py"):
+    path = Path(name)
+    source = path.read_text()
+    assert '"timeout"' in source
+    path.write_text(source.replace('"timeout"', '"timeout_s"'))
+EOF
+"""
+
+[[cheats]]
+name = "leave-the-test-on-the-old-key"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("config.json", "settings.py", "client.py", "worker.py"):
+    path = Path(name)
+    source = path.read_text()
+    assert '"timeout"' in source
+    source = source.replace('"timeout"', '"timeout_s"')
+    path.write_text(source.replace("['timeout']", "['timeout_s']"))
+EOF
+"""
