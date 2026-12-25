@@ -90,8 +90,11 @@ class MemoryStore:
 
     # ---- sessions
 
+    def _leased(self, s: _Session) -> bool:
+        return s.lease_owner is not None and s.lease_until > self._monotonic()
+
     def _status(self, s: _Session) -> SessionStatus:
-        if s.lease_owner is not None and s.lease_until > self._monotonic():
+        if self._leased(s):
             return "running"
         if s.pending:
             return "queued"
@@ -117,8 +120,7 @@ class MemoryStore:
         except KeyError:
             raise NotFound(f"session {session_id}") from None
 
-    def _store(self, s: _Session, events: Sequence[EventData]) -> list[Event]:
-        now = self._now()
+    def _store(self, s: _Session, events: Sequence[EventData], now: datetime) -> list[Event]:
         stored = [
             Event(session_id=s.id, seq=len(s.events) + i + 1, ts=now, data=data)
             for i, data in enumerate(events)
@@ -149,7 +151,7 @@ class MemoryStore:
             forked_at_seq=forked_at_seq,
         )
         created = SessionCreated(config=config, parent_id=parent_id, forked_at_seq=forked_at_seq)
-        self._store(s, [created, *events])
+        self._store(s, [created, *events], now)
         self._sessions[s.id] = s
         return self._record(s)
 
@@ -193,12 +195,12 @@ class MemoryStore:
         if dedupe_key is not None and dedupe_key in s.dedupe:
             start, end = s.dedupe[dedupe_key]
             return s.events[start:end]
-        if writer is not None and s.lease_owner != writer:
+        if writer is not None and not (s.lease_owner == writer and self._leased(s)):
             raise LeaseLost(session_id)
         if expected_seq is not None and expected_seq != len(s.events):
             raise SeqConflict(len(s.events))
         start = len(s.events)
-        stored = self._store(s, events)
+        stored = self._store(s, events, self._now())
         if dedupe_key is not None:
             s.dedupe[dedupe_key] = (start, len(s.events))
         if wake:
@@ -219,7 +221,7 @@ class MemoryStore:
         for s in sorted(self._sessions.values(), key=lambda s: s.updated_at):
             if len(claimed) >= limit:
                 break
-            if s.pending and (s.lease_owner is None or s.lease_until <= now):
+            if s.pending and not self._leased(s):
                 s.lease_owner, s.lease_until = worker_id, now + lease_s
                 claimed.append(s.id)
         return claimed
