@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import contextlib
 import re
+import signal
 import sys
 import tomllib
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
@@ -160,12 +161,31 @@ async def _ablate(args: argparse.Namespace) -> int:
 _Work = Callable[[argparse.Namespace], Coroutine[None, None, int]]
 
 
+_TERMINATED = 128 + signal.SIGTERM
+
+
+async def _stoppable(work: Coroutine[None, None, int]) -> int:
+    """Run a command so that SIGTERM cancels it. A bench runs for hours under `nohup`, and
+    `kill` must leave no sandbox behind: cancelling unwinds every attempt's cleanup."""
+    task = asyncio.ensure_future(work)
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    try:
+        return await task
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+
+
 def _command(work: _Work) -> Callable[[argparse.Namespace], int]:
-    """Wrap an async command so that bad input ends in a message and exit code 2."""
+    """Wrap an async command so that bad input ends in a message and exit code 2, and
+    SIGTERM in a clean stop."""
 
     def command(args: argparse.Namespace) -> int:
         try:
-            return asyncio.run(work(args))
+            return asyncio.run(_stoppable(work(args)))
+        except asyncio.CancelledError:
+            sys.stderr.write("singletree bench: stopped by SIGTERM\n")
+            return _TERMINATED
         except (SingletreeError, ValueError, OSError) as error:
             sys.stderr.write(f"singletree bench: {error}\n")
             return 2

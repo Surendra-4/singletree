@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -109,6 +111,31 @@ def test_bench_refuses_to_mix_results_or_run_on_bad_input(
         assert args.func(args) == 2
         assert message in capsys.readouterr().err
     assert not (tmp_path / "other" / "attempts.jsonl").exists()
+
+
+def test_sigterm_stops_a_bench_and_leaves_no_sandbox_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks = micro_suite(tmp_path / "suite", 4)
+    config = tmp_path / "server.toml"
+    config.write_text("")
+
+    def solves(task: Task, session: SessionConfig) -> bool:
+        os.kill(os.getpid(), signal.SIGTERM)
+        return True
+
+    async def build_runtime(server: ServerConfig) -> Runtime:
+        runtime, _ = fake_runtime(tmp_path / "runtime", tasks, solves=solves, work_s=0.01)
+        return runtime
+
+    monkeypatch.setattr(cli, "build_runtime", build_runtime)
+    suite, out = str(tmp_path / "suite"), str(tmp_path / "out")
+    args = parse("bench", "run", "--config", str(config), "--suite", suite, "--out", out)
+
+    assert args.func(args) == 128 + signal.SIGTERM
+
+    assert "stopped by SIGTERM" in capsys.readouterr().err
+    assert list((tmp_path / "runtime" / "sandboxes").iterdir()) == []
 
 
 @pytest.mark.parametrize(
