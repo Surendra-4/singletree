@@ -4,8 +4,10 @@ import json
 
 import pytest
 
+from singletree.config import Limits
 from singletree.events import (
     CancelRequested,
+    Check,
     ErrorInfo,
     Event,
     EventData,
@@ -23,7 +25,7 @@ from singletree.events import (
 )
 from singletree.server import history, transfer
 
-from .harness import Harness, launch
+from .harness import Harness, api_config, launch
 
 NDJSON = {"Content-Type": "application/x-ndjson"}
 
@@ -414,18 +416,74 @@ async def test_importing_a_forks_export_makes_a_root_session(harness: Harness) -
     )
 
 
-async def test_importing_a_log_that_stops_inside_a_run_asks_for_a_cancel(harness: Harness) -> None:
+async def test_importing_a_log_that_stops_inside_a_run_asks_for_a_cancel_and_wakes_nobody(
+    harness: Harness,
+) -> None:
     session_id = await parent_session(harness)
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    await harness.a_worker_was_woken()  # forget what happened before the import
 
     imported = (
         await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
     ).json()
 
     assert imported["head_seq"] == 9
-    assert imported["status"] == "queued"
+    assert imported["status"] == "idle"
     assert (await harness.log(imported["id"]))[-1] == CancelRequested(reason="import")
+    assert not await harness.a_worker_was_woken()
+    assert await harness.store.claim("w1", lease_s=30, limit=10) == []
+
+
+async def test_an_import_never_starts_the_work_its_log_holds(harness: Harness) -> None:
+    """A message that no run picked up, with a completion check: importing it must not run
+    anything. The session is idle, and counts as idle, until its owner posts a message. Then
+    the engine finds both messages in the log."""
+    left_behind = UserMessage(
+        message_id="m1", text="do it", checks=(Check(name="proof", command="make proof"),)
+    )
+    session_id = await harness.session([left_behind])
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    stranger = await harness.other_tenant()
+    await harness.a_worker_was_woken()  # forget what happened before the import
+
+    imported = (await stranger.post("/v1/sessions/import", content=exported, headers=NDJSON)).json()
+
+    assert imported["status"] == "idle"
+    assert (await stranger.get(f"/v1/sessions/{imported['id']}")).json()["status"] == "idle"
+    assert await harness.store.count_active(imported["tenant_id"]) == 0
+    assert not await harness.a_worker_was_woken()
+    assert await harness.store.claim("w1", lease_s=30, limit=10) == []
+
+    posted = await stranger.post(
+        f"/v1/sessions/{imported['id']}/messages", json={"text": "go on", "message_id": "m2"}
+    )
+
+    assert posted.status_code == 202
+    assert (await stranger.get(f"/v1/sessions/{imported['id']}")).json()["status"] == "queued"
     assert await harness.a_worker_was_woken()
+    assert await harness.store.claim("w1", lease_s=30, limit=10) == [imported["id"]]
+    assert await harness.log(imported["id"]) == [
+        SessionCreated(config=SessionConfig()),
+        left_behind,
+        UserMessage(message_id="m2", text="go on"),
+    ]
+
+
+async def test_a_cancel_does_not_start_what_an_imported_log_left_undelivered(
+    harness: Harness,
+) -> None:
+    session_id = await harness.session([UserMessage(message_id="m1", text="do it")])
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    imported = (
+        await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
+    ).json()
+
+    response = await harness.client.post(f"/v1/sessions/{imported['id']}/cancel")
+
+    assert response.json() == {"seq": 3}
+    assert (await harness.log(imported["id"]))[-1] == CancelRequested()
+    assert (await harness.client.get(f"/v1/sessions/{imported['id']}")).json()["status"] == "idle"
+    assert not await harness.a_worker_was_woken()
 
 
 async def test_import_tolerates_blank_lines_and_unusual_characters(harness: Harness) -> None:
@@ -505,7 +563,7 @@ async def test_import_refuses_a_body_a_page_of_another_site_could_post(
     harness: Harness, content_type: str | None
 ) -> None:
     """A browser sends these without a preflight, so on a server without keys any web page
-    could import a log, and an imported log can start a run."""
+    could import a log."""
     session_id = await parent_session(harness)
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
     headers = {} if content_type is None else {"Content-Type": content_type}
@@ -530,4 +588,58 @@ async def test_an_import_over_the_size_limit_is_413(monkeypatch: pytest.MonkeyPa
 
         assert response.status_code == 413
         assert response.json()["error"]["kind"] == "body_too_large"
+        assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1
+
+
+async def test_an_import_with_more_events_than_a_session_may_hold_is_413() -> None:
+    limits = Limits(max_session_events=9, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await parent_session(harness, RunCompleted(run_id="r2", status="completed"))
+        fits = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+        await harness.store.append(session_id, [UserMessage(message_id="m3", text="one more")])
+        too_long = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+        accepted = await harness.client.post("/v1/sessions/import", content=fits, headers=NDJSON)
+        refused = await harness.client.post("/v1/sessions/import", content=too_long, headers=NDJSON)
+        # Counted, not read: a log that is too long is not looked into at all.
+        unread = await harness.client.post(
+            "/v1/sessions/import", content="{oops\n" * 10, headers=NDJSON
+        )
+
+        assert accepted.status_code == 201
+        assert accepted.json()["head_seq"] == 9
+        for response in (refused, unread):
+            assert response.status_code == 413
+            error = response.json()["error"]
+            assert error["kind"] == "too_many_events"
+            assert error["message"] == "the log has 10 events; a session holds at most 9"
+        assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 2
+
+
+async def test_a_copy_is_refused_for_what_is_wrong_with_it_before_the_tenants_session_limit() -> (
+    None
+):
+    """An import: its length (413), then its form (422), then the limit on sessions (429). A
+    fork: `at_seq` (422), then that limit."""
+    limits = Limits(max_session_events=9, max_sessions_per_tenant=1, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await parent_session(harness, RunCompleted(run_id="r2", status="completed"))
+        fits = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+        async def imported(body: str) -> tuple[int, str]:
+            answer = await harness.client.post("/v1/sessions/import", content=body, headers=NDJSON)
+            return answer.status_code, answer.json()["error"]["kind"]
+
+        async def forked(at_seq: int) -> tuple[int, str]:
+            answer = await harness.client.post(
+                f"/v1/sessions/{session_id}/fork", json={"at_seq": at_seq}
+            )
+            return answer.status_code, answer.json()["error"]["kind"]
+
+        assert await imported(fits + fits) == (413, "too_many_events")
+        assert await imported(fits + "{oops\n") == (413, "too_many_events")
+        assert await imported("{oops\n") == (422, "invalid_request")
+        assert await imported(fits) == (429, "too_many_sessions")
+        assert await forked(99) == (422, "invalid_request")
+        assert await forked(6) == (429, "too_many_sessions")
         assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1

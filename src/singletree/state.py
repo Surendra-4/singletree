@@ -3,13 +3,20 @@
 `fold` turns a log into the `SessionState` the engine decides from. It is pure and total, so
 every worker that reads the same log holds the same state. That is what makes a session
 resumable by any worker from any point.
+
+The state is immutable, and a log can be as long as the server allows. So the fold does not
+make a new state per event: it fills the builders at the end of this file in one pass over the
+events and freezes them once. Every event costs the same small amount of work, whatever the
+log held before it, and that holds for a log nobody wrote in good faith as well.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from bisect import bisect_right
+from collections import deque
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
@@ -155,20 +162,28 @@ class SessionState:
 
 
 def fold(events: Iterable[Event]) -> SessionState:
-    """The state a log describes. `fold(a + b)` equals applying `b` to `fold(a)` one by one."""
-    state = SessionState()
-    for event in events:
-        state = apply(state, event)
-    return state
+    """The state a log describes. `fold(a + b)` equals `advance(fold(a), b)`."""
+    return advance(SessionState(), events)
 
 
-def apply(state: SessionState, event: Event) -> SessionState:
-    """The state after one more event.
+def advance(state: SessionState, events: Iterable[Event]) -> SessionState:
+    """The state after more events, in one pass over them.
 
     An event that does not fit the state (a result for a call that is not open, say) changes
     nothing but `seq`, so a log cut at any point, as a fork or a crash leaves it, still folds.
     """
-    return replace(_apply(_waited(state, event.ts), event), seq=event.seq, last_ts=event.ts)
+    building = _Fold(state)
+    for event in events:
+        _waited(building, event.ts)
+        _apply(building, event)
+        building.seq, building.last_ts = event.seq, event.ts
+    return building.freeze()
+
+
+def apply(state: SessionState, event: Event) -> SessionState:
+    """The state after one more event. For many events use `advance`: this builds a whole
+    state each time it is called."""
+    return advance(state, (event,))
 
 
 def approval(pending: PendingCall, grants: frozenset[str]) -> Literal["allow", "deny", "open"]:
@@ -224,22 +239,18 @@ def _stubbed(outcome: ToolOutcome) -> ToolOutcome:
     )
 
 
-def _waited(state: SessionState, now: datetime) -> SessionState:
+# ---------------------------------------------------------------------------- what an event means
+
+
+def _waited(state: _Fold, now: datetime) -> None:
     """Count the time since the last event as waiting when the run was blocked on a person:
     someone who takes an hour to approve a call has not used up the run's time budget."""
     run = state.run
-    if run is None or state.last_ts is None or not run.calls:
-        return state
-    head = run.calls[0]
-    blocked = (
-        head.decision == "ask"
-        and head.approval_requested
-        and approval(head, state.grants) == "open"
-    )
-    if not blocked:
-        return state
-    gap = max((now - state.last_ts).total_seconds(), 0.0)
-    return replace(state, run=replace(run, waited_s=run.waited_s + gap))
+    if run is None or state.last_ts is None:
+        return
+    tool = run.calls.awaited()
+    if tool is not None and not state.granted(tool):
+        run.waited_s += max((now - state.last_ts).total_seconds(), 0.0)
 
 
 _RunEvent = (
@@ -256,119 +267,101 @@ _RunEvent = (
 )
 
 
-def _apply(state: SessionState, event: Event) -> SessionState:
+def _apply(state: _Fold, event: Event) -> None:
     data = event.data
     match data:
         case SessionCreated():
-            return replace(state, config=data.config)
+            state.config = data.config
         case UserMessage():
-            return replace(state, queued=(*state.queued, data))
+            state.queued.add(data)
         case MessageDelivered():
-            return _deliver(state, event.seq, data.message_id)
+            _deliver(state, event.seq, data.message_id)
         case RunStarted():
-            run = OpenRun(run_id=data.run_id, started_at=event.ts)
-            return replace(state, run=run, runs=state.runs + 1, cancel_requested=False)
+            state.run = _Run(OpenRun(run_id=data.run_id, started_at=event.ts))
+            state.runs += 1
+            state.cancel_requested = False
         case RunCompleted():
-            return replace(state, run=None, cancel_requested=False)
+            state.run = None
+            state.cancel_requested = False
         case CancelRequested():
             # A cancel with no run open has nothing to stop, and must not stop the next run.
-            return replace(state, cancel_requested=state.run is not None)
+            state.cancel_requested = state.run is not None
         case WorkspaceSnapshotted():
-            return replace(state, last_snapshot_id=data.snapshot_id or state.last_snapshot_id)
+            state.last_snapshot_id = data.snapshot_id or state.last_snapshot_id
         case ContextCompacted():
-            return _compact(state, data)
+            _compact(state, data)
         case _:
-            if state.run is None:
-                return state
-            return _apply_in_run(state, state.run, event.seq, data)
+            if state.run is not None:
+                _apply_in_run(state, state.run, event.seq, data)
 
 
-def _apply_in_run(state: SessionState, run: OpenRun, seq: int, data: _RunEvent) -> SessionState:
+def _apply_in_run(state: _Fold, run: _Run, seq: int, data: _RunEvent) -> None:
     match data:
         case ModelRequested():
-            return replace(state, run=replace(run, model_call=data))
+            run.model_call = data
         case ModelCompleted():
-            return _model_completed(state, run, seq, data)
+            _model_completed(state, run, seq, data)
         case ModelFailed():
-            return replace(state, run=_model_failed(run, data.error))
+            _model_failed(run, data.error)
         case ToolRequested():
-            return _tool_requested(state, run, seq, data)
+            _tool_requested(state, run, seq, data)
         case ApprovalRequested():
-            asked = _with_call(run, data.call_id, lambda p: replace(p, approval_requested=True))
-            return replace(state, run=asked)
+            run.calls.asked(data.call_id)
         case ApprovalResolved():
-            return _approval_resolved(state, run, data)
+            _approval_resolved(state, run, data)
         case ToolStarted():
-            started = _with_call(run, data.call_id, lambda p: replace(p, attempt=data.attempt))
-            return replace(state, run=started)
+            run.calls.started(data.call_id, data.attempt)
         case ToolCompleted():
-            return _tool_completed(state, run, seq, data)
+            _tool_completed(state, run, seq, data)
         case GuardIntervened():
-            note = Entry(seq, HarnessNote(text=data.note))
-            return replace(state, run=_intervened(run, data), entries=(*state.entries, note))
+            _intervened(run, data)
+            state.entries.add(Entry(seq, HarnessNote(text=data.note)))
         case CheckCompleted():
-            return replace(state, run=replace(run, check_results=(*run.check_results, data)))
+            run.check_results.append(data)
 
 
-def _deliver(state: SessionState, seq: int, message_id: str) -> SessionState:
-    message = next((m for m in state.queued if m.message_id == message_id), None)
+def _deliver(state: _Fold, seq: int, message_id: str) -> None:
+    message = state.queued.take(message_id)
     if message is None:
-        return state
+        return
     run = state.run
     if run is not None:
-        # A later message can restate a check: one command per name, the newest.
-        checks = {check.name: check for check in (*run.checks, *message.checks)}
-        run = replace(run, checks=tuple(checks.values()), messages=run.messages + 1)
-    turn = Entry(seq, UserTurn(message_id=message.message_id, text=message.text))
-    return replace(
-        state,
-        queued=tuple(m for m in state.queued if m is not message),
-        entries=(*state.entries, turn),
-        run=run,
-    )
+        run.restate(message.checks)
+        run.messages += 1
+    state.entries.add(Entry(seq, UserTurn(message_id=message.message_id, text=message.text)))
 
 
-def _compact(state: SessionState, data: ContextCompacted) -> SessionState:
+def _compact(state: _Fold, data: ContextCompacted) -> None:
     if data.strategy == "elide":
-        return replace(state, entries=elided(state.entries, data.elided_call_ids))
-    if data.summary is None or data.summarized_upto_seq is None:
-        return state
-    return replace(state, entries=summarized(state.entries, data.summarized_upto_seq, data.summary))
+        state.entries.elide(data.elided_call_ids)
+    elif data.summary is not None and data.summarized_upto_seq is not None:
+        state.entries.summarize(data.summarized_upto_seq, data.summary)
 
 
-def _model_completed(
-    state: SessionState, run: OpenRun, seq: int, data: ModelCompleted
-) -> SessionState:
-    chars_per_token = _corrected(state.chars_per_token, run.model_call, data)
+def _model_completed(state: _Fold, run: _Run, seq: int, data: ModelCompleted) -> None:
+    state.chars_per_token = _corrected(state.chars_per_token, run.model_call, data)
     answer = None if data.calls else Answer(text=data.text, error=data.parse_error)
     empty = answer is not None and not answer.usable
     all_invalid = bool(data.calls) and all(c.invalid is not None for c in data.calls)
-    forced_answer = run.forced_answer
-    if forced_answer == "due":
-        forced_answer = None if answer is not None and answer.usable else "missed"
-    proposed = tuple(
-        PendingCall(call=c.call, model_call_id=data.call_id, repairs=c.repairs, invalid=c.invalid)
-        for c in data.calls
-    )
-    run = replace(
-        run,
-        steps=run.steps + 1,
-        usage=Usage(
-            prompt_tokens=run.usage.prompt_tokens + data.usage.prompt_tokens,
-            completion_tokens=run.usage.completion_tokens + data.usage.completion_tokens,
-            cached_tokens=run.usage.cached_tokens + data.usage.cached_tokens,
-        ),
-        calls=(*run.calls, *proposed),
-        model_call=None,
-        answer=answer,
-        empty_streak=run.empty_streak + 1 if empty else 0,
-        invalid_streak=run.invalid_streak + 1 if all_invalid else 0,
-        repair_noted=run.repair_noted and all_invalid,
-        fault_streak=0,
-        last_fault=None,
-        forced_answer=forced_answer,
-    )
-    entries = state.entries
+    if run.forced_answer == "due":
+        run.forced_answer = None if answer is not None and answer.usable else "missed"
+    for c in data.calls:
+        run.calls.add(
+            PendingCall(
+                call=c.call, model_call_id=data.call_id, repairs=c.repairs, invalid=c.invalid
+            )
+        )
+    run.steps += 1
+    run.prompt_tokens += data.usage.prompt_tokens
+    run.completion_tokens += data.usage.completion_tokens
+    run.cached_tokens += data.usage.cached_tokens
+    run.model_call = None
+    run.answer = answer
+    run.empty_streak = run.empty_streak + 1 if empty else 0
+    run.invalid_streak = run.invalid_streak + 1 if all_invalid else 0
+    run.repair_noted = run.repair_noted and all_invalid
+    run.fault_streak = 0
+    run.last_fault = None
     if data.calls or data.text.strip():
         step = AssistantStep(
             call_id=data.call_id,
@@ -376,8 +369,7 @@ def _model_completed(
             reasoning=data.reasoning,
             calls=tuple(c.call for c in data.calls),
         )
-        entries = (*entries, Entry(seq, step))
-    return replace(state, run=run, entries=entries, chars_per_token=chars_per_token)
+        state.entries.add(Entry(seq, step))
 
 
 def _corrected(
@@ -392,96 +384,86 @@ def _corrected(
     return min(max(measured, _MIN_CHARS_PER_TOKEN), _MAX_CHARS_PER_TOKEN)
 
 
-def _model_failed(run: OpenRun, error: ErrorInfo) -> OpenRun:
+def _model_failed(run: _Run, error: ErrorInfo) -> None:
+    run.model_call = None
     if error.kind == "interrupted":  # the harness stopped the call; the model did not fail
-        return replace(run, model_call=None)
-    return replace(run, model_call=None, fault_streak=run.fault_streak + 1, last_fault=error)
+        return
+    run.fault_streak += 1
+    run.last_fault = error
 
 
-def _tool_requested(
-    state: SessionState, run: OpenRun, seq: int, data: ToolRequested
-) -> SessionState:
+def _tool_requested(state: _Fold, run: _Run, seq: int, data: ToolRequested) -> None:
     if data.origin == "model":
-        decided = _with_call(
-            run,
-            data.call.call_id,
-            lambda p: replace(p, decision=data.decision, rule=data.rule),
-        )
-        return replace(state, run=decided)
+        run.calls.decided(data.call.call_id, data.decision, data.rule)
+        return
     # A harness call is shown to the model as a step it took, so every tool result in the
     # transcript follows an assistant step that asked for it, whatever the protocol.
-    pending = PendingCall(call=data.call, origin="harness", decision=data.decision, rule=data.rule)
+    run.calls.add(
+        PendingCall(call=data.call, origin="harness", decision=data.decision, rule=data.rule)
+    )
     step = AssistantStep(call_id=data.call.call_id, calls=(data.call,))
-    return replace(
-        state,
-        run=replace(run, calls=(*run.calls, pending)),
-        entries=(*state.entries, Entry(seq, step)),
-        briefed=True,
-    )
+    state.entries.add(Entry(seq, step))
+    state.briefed = True
 
 
-def _approval_resolved(state: SessionState, run: OpenRun, data: ApprovalResolved) -> SessionState:
-    pending = _find(run, data.call_id)
+def _approval_resolved(state: _Fold, run: _Run, data: ApprovalResolved) -> None:
+    pending = run.calls.proposed(data.call_id)
     if pending is None:
-        return state
-    grants = state.grants
+        return
     if data.decision == "allow" and data.scope == "session":
-        grants = grants | {pending.call.name}
-    resolved = _with_call(run, data.call_id, lambda p: replace(p, resolution=data))
-    return replace(state, run=resolved, grants=grants)
+        state.grant(pending.call.name)
+    run.calls.resolved(data.call_id, data)
 
 
-def _tool_completed(
-    state: SessionState, run: OpenRun, seq: int, data: ToolCompleted
-) -> SessionState:
-    pending = _find(run, data.call_id)
+def _tool_completed(state: _Fold, run: _Run, seq: int, data: ToolCompleted) -> None:
+    pending = run.calls.proposed(data.call_id)
     if pending is None:
-        return state
+        return
     output = data.output or (data.error.message if data.error is not None else "")
-    actions = run.actions
     if pending.origin == "model" and pending.invalid is None:
-        action = Action(
-            description=describe(pending.call),
-            signature=_signature(pending.call, data.ok, output),
-            ok=data.ok,
-        )
-        actions = (*actions, action)[-ACTION_WINDOW:]
-    index = run.calls.index(pending)
+        run.acted(_Done(pending.call, data.ok, output))
+    run.calls.remove(data.call_id)
     outcome = ToolOutcome(call_id=data.call_id, name=pending.call.name, ok=data.ok, output=output)
-    return replace(
-        state,
-        run=replace(run, calls=(*run.calls[:index], *run.calls[index + 1 :]), actions=actions),
-        entries=(*state.entries, Entry(seq, outcome)),
-        refs=_merged(state.refs, data.refs),
-    )
+    state.entries.add(Entry(seq, outcome))
+    state.refs.add(data.refs)
 
 
-def _intervened(run: OpenRun, data: GuardIntervened) -> OpenRun:
+def _intervened(run: _Run, data: GuardIntervened) -> None:
     match data.kind:
         case "stall":
             # Start counting afresh, so the next trigger needs new evidence after the note.
             # The event itself says whether it took the tools away, so a log recorded with that
             # switched off, or before it existed, folds to the requests it was recorded with.
-            forced = "due" if data.detail.get("final_only") is True else run.forced_answer
-            return replace(
-                run, stall_triggers=run.stall_triggers + 1, actions=(), forced_answer=forced
-            )
+            run.stall_triggers += 1
+            run.actions = []
+            if data.detail.get("final_only") is True:
+                run.forced_answer = "due"
         case "repair_limit":
-            return replace(run, repair_noted=True)
+            run.repair_noted = True
         case "check_failed":
-            return replace(run, check_rounds=run.check_rounds + 1, check_results=(), answer=None)
+            run.check_rounds += 1
+            run.check_results = []
+            run.answer = None
         case "empty_output":
-            return replace(run, answer=None)
+            run.answer = None
 
 
-def _find(run: OpenRun, call_id: str) -> PendingCall | None:
-    return next((p for p in run.calls if p.call.call_id == call_id), None)
+@dataclass(frozen=True, slots=True)
+class _Done:
+    """A finished tool call of the model that has not been made into an `Action` yet. Only the
+    last few calls of a run are ever compared, so the hashing waits until the state is frozen
+    and is done for those alone."""
 
+    call: ToolCall
+    ok: bool
+    output: str
 
-def _with_call(run: OpenRun, call_id: str, change: Callable[[PendingCall], PendingCall]) -> OpenRun:
-    return replace(
-        run, calls=tuple(change(p) if p.call.call_id == call_id else p for p in run.calls)
-    )
+    def action(self) -> Action:
+        return Action(
+            description=describe(self.call),
+            signature=_signature(self.call, self.ok, self.output),
+            ok=self.ok,
+        )
 
 
 def _signature(call: ToolCall, ok: bool, output: str) -> str:
@@ -489,13 +471,541 @@ def _signature(call: ToolCall, ok: bool, output: str) -> str:
     return hashlib.sha256(f"{call.name}\n{canonical(call.args)}\n{result}".encode()).hexdigest()
 
 
-def _merged(table: RefTable, refs: Sequence[Ref]) -> RefTable:
-    if not refs:
-        return table
-    merged = dict(table)
-    for kind in dict.fromkeys(ref.kind for ref in refs):
-        known = merged.get(kind, ())
-        seen = set(known)
-        fresh = dict.fromkeys(r.value for r in refs if r.kind == kind and r.value not in seen)
-        merged[kind] = (*known, *fresh)
-    return merged
+# ---------------------------------------------------------------------------- builders
+#
+# A state while it is folded. Each builder starts from the frozen value, takes changes in
+# place and gives back a frozen value. What they share: no change reads through everything the
+# builder holds, so a long log costs its length and not its length squared.
+
+
+class _Fold:
+    """A SessionState being built. A field added to `SessionState` is added here and in
+    `freeze`."""
+
+    __slots__ = (
+        "_grants",
+        "_new_grants",
+        "briefed",
+        "cancel_requested",
+        "chars_per_token",
+        "config",
+        "entries",
+        "last_snapshot_id",
+        "last_ts",
+        "queued",
+        "refs",
+        "run",
+        "runs",
+        "seq",
+    )
+
+    def __init__(self, state: SessionState) -> None:
+        self.seq = state.seq
+        self.config = state.config
+        self.entries = _Transcript(state.entries)
+        self.queued = _Queue(state.queued)
+        self.run = None if state.run is None else _Run(state.run)
+        self.runs = state.runs
+        self.refs = _Refs(state.refs)
+        self._grants = state.grants
+        self._new_grants: set[str] = set()
+        self.cancel_requested = state.cancel_requested
+        self.last_snapshot_id = state.last_snapshot_id
+        self.last_ts = state.last_ts
+        self.chars_per_token = state.chars_per_token
+        self.briefed = state.briefed
+
+    def granted(self, tool: str) -> bool:
+        return tool in self._new_grants or tool in self._grants
+
+    def grant(self, tool: str) -> None:
+        self._new_grants.add(tool)
+
+    def freeze(self) -> SessionState:
+        return SessionState(
+            seq=self.seq,
+            config=self.config,
+            entries=self.entries.freeze(),
+            queued=self.queued.freeze(),
+            run=None if self.run is None else self.run.freeze(),
+            runs=self.runs,
+            refs=self.refs.freeze(),
+            grants=self._grants | self._new_grants if self._new_grants else self._grants,
+            cancel_requested=self.cancel_requested,
+            last_snapshot_id=self.last_snapshot_id,
+            last_ts=self.last_ts,
+            chars_per_token=self.chars_per_token,
+            briefed=self.briefed,
+        )
+
+
+class _Run:
+    """An OpenRun being built. A field added to `OpenRun` is added here and in `freeze`."""
+
+    __slots__ = (
+        "_checks",
+        "_named_checks",
+        "_usage",
+        "actions",
+        "answer",
+        "cached_tokens",
+        "calls",
+        "check_results",
+        "check_rounds",
+        "completion_tokens",
+        "empty_streak",
+        "fault_streak",
+        "forced_answer",
+        "invalid_streak",
+        "last_fault",
+        "messages",
+        "model_call",
+        "prompt_tokens",
+        "repair_noted",
+        "run_id",
+        "stall_triggers",
+        "started_at",
+        "steps",
+        "waited_s",
+    )
+
+    def __init__(self, run: OpenRun) -> None:
+        self.run_id = run.run_id
+        self.started_at = run.started_at
+        self.messages = run.messages
+        self.steps = run.steps
+        self._usage = run.usage
+        self.prompt_tokens = run.usage.prompt_tokens
+        self.completion_tokens = run.usage.completion_tokens
+        self.cached_tokens = run.usage.cached_tokens
+        self._checks = run.checks
+        self._named_checks: dict[str, Check] | None = None  # by name, once a message came
+        self.check_results = list(run.check_results)
+        self.check_rounds = run.check_rounds
+        self.waited_s = run.waited_s
+        self.calls = _Calls(run.calls)
+        self.model_call = run.model_call
+        self.answer = run.answer
+        self.empty_streak = run.empty_streak
+        self.invalid_streak = run.invalid_streak
+        self.repair_noted = run.repair_noted
+        self.fault_streak = run.fault_streak
+        self.last_fault = run.last_fault
+        self.actions: list[Action | _Done] = list(run.actions)
+        self.stall_triggers = run.stall_triggers
+        self.forced_answer = run.forced_answer
+
+    def restate(self, checks: Iterable[Check]) -> None:
+        """Take the checks of a delivered message. A later message can restate a check: one
+        command per name, the newest, in the place the name first had."""
+        if self._named_checks is None:
+            self._named_checks = {check.name: check for check in self._checks}
+        for check in checks:
+            self._named_checks[check.name] = check
+
+    def acted(self, done: _Done) -> None:
+        self.actions.append(done)
+        del self.actions[:-ACTION_WINDOW]
+
+    def freeze(self) -> OpenRun:
+        named = self._named_checks
+        usage = self._usage
+        if (self.prompt_tokens, self.completion_tokens, self.cached_tokens) != (
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            usage.cached_tokens,
+        ):
+            usage = Usage(
+                prompt_tokens=self.prompt_tokens,
+                completion_tokens=self.completion_tokens,
+                cached_tokens=self.cached_tokens,
+            )
+        return OpenRun(
+            run_id=self.run_id,
+            started_at=self.started_at,
+            messages=self.messages,
+            steps=self.steps,
+            usage=usage,
+            checks=self._checks if named is None else tuple(named.values()),
+            check_results=tuple(self.check_results),
+            check_rounds=self.check_rounds,
+            waited_s=self.waited_s,
+            calls=self.calls.freeze(),
+            model_call=self.model_call,
+            answer=self.answer,
+            empty_streak=self.empty_streak,
+            invalid_streak=self.invalid_streak,
+            repair_noted=self.repair_noted,
+            fault_streak=self.fault_streak,
+            last_fault=self.last_fault,
+            actions=tuple(
+                done if isinstance(done, Action) else done.action() for done in self.actions
+            ),
+            stall_triggers=self.stall_triggers,
+            forced_answer=self.forced_answer,
+        )
+
+
+class _Noted:
+    """What the log last said about every pending call with one id, and when: each `*_at`
+    is the count of such notes when that one was made, 0 for none."""
+
+    __slots__ = (
+        "asked_at",
+        "attempt",
+        "decided_at",
+        "decision",
+        "latest",
+        "resolution",
+        "resolved_at",
+        "rule",
+        "started_at",
+    )
+
+    def __init__(self) -> None:
+        self.latest = self.decided_at = self.asked_at = self.resolved_at = self.started_at = 0
+        self.decision: Decision | None = None
+        self.rule = ""
+        self.resolution: ApprovalResolved | None = None
+        self.attempt = 0
+
+
+class _Calls:
+    """The pending calls of a run, in the order they were proposed.
+
+    Events name a call by its id, and nothing keeps an id from being pending many times over
+    (a model can repeat one, and so can an imported log). An event that changes "the calls
+    with this id" is therefore noted once per id, and a call takes the notes made after it
+    was added when it is read: the event costs the same however many calls share the id.
+    Calls are found by id through an index, and a removed call leaves a gap instead of moving
+    the others.
+    """
+
+    __slots__ = ("_added_at", "_by_id", "_calls", "_first", "_noted", "_notes")
+
+    def __init__(self, calls: tuple[PendingCall, ...]) -> None:
+        self._calls: list[PendingCall | None] = []  # None where a call was removed
+        self._added_at: list[int] = []  # per slot: the count of notes when its call was added
+        self._first = 0  # no pending call lies before this slot
+        self._by_id: dict[str, deque[int]] = {}  # call id -> the slots of its pending calls
+        self._noted: dict[str, _Noted] = {}
+        self._notes = 0
+        for pending in calls:
+            self.add(pending)
+
+    def add(self, pending: PendingCall) -> None:
+        self._by_id.setdefault(pending.call.call_id, deque()).append(len(self._calls))
+        self._calls.append(pending)
+        self._added_at.append(self._notes)
+
+    def proposed(self, call_id: str) -> PendingCall | None:
+        """The first pending call with this id as it was added, without the notes made since:
+        what was asked for, by whom, and whether it can run at all do not change."""
+        slots = self._by_id.get(call_id)
+        return self._calls[slots[0]] if slots else None
+
+    def remove(self, call_id: str) -> None:
+        """Drop the first pending call with this id, which must exist."""
+        self._calls[self._by_id[call_id].popleft()] = None
+
+    def awaited(self) -> str | None:
+        """The tool of the call that is handled next, when that call needs an approval, the
+        user was asked for it and has not answered. None when the run is not held up so."""
+        while self._first < len(self._calls) and self._calls[self._first] is None:
+            self._first += 1
+        if self._first == len(self._calls):
+            return None
+        pending, noted = self._with_notes(self._first)
+        decision, asked, resolution = (
+            pending.decision,
+            pending.approval_requested,
+            pending.resolution,
+        )
+        if noted is not None:
+            added_at = self._added_at[self._first]
+            if noted.decided_at > added_at:
+                decision = noted.decision
+            asked = asked or noted.asked_at > added_at
+            if noted.resolved_at > added_at:
+                resolution = noted.resolution
+        return pending.call.name if decision == "ask" and asked and resolution is None else None
+
+    def decided(self, call_id: str, decision: Decision, rule: str) -> None:
+        if (noted := self._note(call_id)) is not None:
+            noted.decided_at, noted.decision, noted.rule = self._notes, decision, rule
+
+    def asked(self, call_id: str) -> None:
+        if (noted := self._note(call_id)) is not None:
+            noted.asked_at = self._notes
+
+    def resolved(self, call_id: str, resolution: ApprovalResolved) -> None:
+        if (noted := self._note(call_id)) is not None:
+            noted.resolved_at, noted.resolution = self._notes, resolution
+
+    def started(self, call_id: str, attempt: int) -> None:
+        if (noted := self._note(call_id)) is not None:
+            noted.started_at, noted.attempt = self._notes, attempt
+
+    def freeze(self) -> tuple[PendingCall, ...]:
+        return tuple(
+            self._frozen(slot)
+            for slot in range(self._first, len(self._calls))
+            if self._calls[slot] is not None
+        )
+
+    def _note(self, call_id: str) -> _Noted | None:
+        """Where to write down a change to every pending call with this id. None when no
+        call with it is pending: then the event changes nothing."""
+        if not self._by_id.get(call_id):
+            return None
+        noted = self._noted.get(call_id)
+        if noted is None:
+            noted = self._noted[call_id] = _Noted()
+        self._notes += 1
+        noted.latest = self._notes
+        return noted
+
+    def _with_notes(self, slot: int) -> tuple[PendingCall, _Noted | None]:
+        """The call in this slot as it was added, and the notes for its id if any of them
+        was made after that."""
+        pending = self._calls[slot]
+        assert pending is not None
+        noted = self._noted.get(pending.call.call_id)
+        if noted is None or noted.latest <= self._added_at[slot]:
+            return pending, None
+        return pending, noted
+
+    def _frozen(self, slot: int) -> PendingCall:
+        pending, noted = self._with_notes(slot)
+        if noted is None:
+            return pending
+        added_at = self._added_at[slot]
+        decided = noted.decided_at > added_at
+        return replace(
+            pending,
+            decision=noted.decision if decided else pending.decision,
+            rule=noted.rule if decided else pending.rule,
+            approval_requested=pending.approval_requested or noted.asked_at > added_at,
+            resolution=noted.resolution if noted.resolved_at > added_at else pending.resolution,
+            attempt=noted.attempt if noted.started_at > added_at else pending.attempt,
+        )
+
+
+class _Queue:
+    """User messages the model has not been shown yet, oldest first.
+
+    A delivery names a message by id. It takes the first message with that id out of the
+    queue, wherever the queue holds that very message. Both are looked up in an index made on
+    the first delivery, so delivering a long queue costs one step per message.
+    """
+
+    __slots__ = ("_by_id", "_messages", "_places", "_start")
+
+    def __init__(self, queued: tuple[UserMessage, ...]) -> None:
+        self._start = queued
+        # None while the queue is still exactly `_start`; a taken message leaves a None.
+        self._messages: list[UserMessage | None] | None = None
+        self._by_id: dict[str, deque[int]] | None = None  # message id -> slots, oldest first
+        self._places: dict[int, list[int]] = {}  # id() of a queued message -> its slots
+
+    def add(self, message: UserMessage) -> None:
+        messages = self._changed()
+        if self._by_id is not None:
+            self._index(self._by_id, len(messages), message)
+        messages.append(message)
+
+    def take(self, message_id: str) -> UserMessage | None:
+        messages = self._changed()
+        if self._by_id is None:
+            self._by_id = {}
+            for slot, queued in enumerate(messages):
+                if queued is not None:
+                    self._index(self._by_id, slot, queued)
+        slots = self._by_id.get(message_id)
+        while slots and messages[slots[0]] is None:
+            slots.popleft()
+        if not slots:
+            return None
+        message = messages[slots[0]]
+        assert message is not None
+        for slot in self._places.pop(id(message)):
+            messages[slot] = None
+        return message
+
+    def freeze(self) -> tuple[UserMessage, ...]:
+        if self._messages is None:
+            return self._start
+        return tuple(message for message in self._messages if message is not None)
+
+    def _changed(self) -> list[UserMessage | None]:
+        if self._messages is None:
+            self._messages = list(self._start)
+        return self._messages
+
+    def _index(self, by_id: dict[str, deque[int]], slot: int, message: UserMessage) -> None:
+        by_id.setdefault(message.message_id, deque()).append(slot)
+        self._places.setdefault(id(message), []).append(slot)
+
+
+class _Refs:
+    """The reference table: per kind, the values tool results have shown, oldest first."""
+
+    __slots__ = ("_kinds", "_start")
+
+    def __init__(self, table: RefTable) -> None:
+        self._start = table
+        # kind -> its values in order and as a set, or None for a kind that is still as in
+        # `_start`. The whole of it is None until a tool result brings references.
+        self._kinds: dict[str, tuple[list[str], set[str]] | None] | None = None
+
+    def add(self, refs: Sequence[Ref]) -> None:
+        if not refs:
+            return
+        if self._kinds is None:
+            self._kinds = dict.fromkeys(self._start)
+        for ref in refs:
+            known = self._kinds.get(ref.kind)
+            if known is None:
+                start = self._start.get(ref.kind, ())
+                known = self._kinds[ref.kind] = (list(start), set(start))
+            values, seen = known
+            if ref.value not in seen:
+                seen.add(ref.value)
+                values.append(ref.value)
+
+    def freeze(self) -> RefTable:
+        if self._kinds is None:
+            return self._start
+        return {
+            kind: self._start[kind] if known is None else tuple(known[0])
+            for kind, known in self._kinds.items()
+        }
+
+
+class _Placed:
+    """A transcript entry and where it stands: places compare as the entries are ordered."""
+
+    __slots__ = ("entry", "place")
+
+    def __init__(self, place: tuple[int, int], entry: Entry) -> None:
+        self.place = place
+        self.entry: Entry | None = entry  # None once a summary has replaced it
+
+
+class _Transcript:
+    """The transcript entries while they are folded.
+
+    Until the log compacts the transcript it only grows at its end, and is kept as a list.
+
+    Compaction rewrites it. `elided` and `summarized` above define what comes out; done as
+    they are written, each rewrite reads every entry, and a log may hold as many rewrites as
+    entries. From the first compaction on, the entries are therefore kept so that a rewrite
+    costs what it changes:
+
+    - What the user said is never removed, changed or moved, so it is a list that only grows,
+      with the highest seq so far beside each entry: where a summary's range ends among them
+      is a binary search.
+    - Everything else is a queue. A summary replaces all of it that lies before the end of its
+      range, which is the front of the queue, and goes to the front itself.
+    - Tool outputs that are not elided yet are indexed by call id.
+
+    Each entry carries a place, a pair that orders it among all entries: (n, 0) for the n-th
+    entry added, and for a summary the place of the entry it was put before with the second
+    number one lower. `freeze` merges the two sequences by place.
+    """
+
+    __slots__ = (
+        "_added",
+        "_next",
+        "_outputs",
+        "_rest",
+        "_said",
+        "_said_at",
+        "_said_upto",
+        "_start",
+    )
+
+    def __init__(self, entries: tuple[Entry, ...]) -> None:
+        self._start = entries
+        self._added: list[Entry] = []
+        self._rest: deque[_Placed] | None = None  # None until the first compaction
+        self._said: list[Entry] = []
+        self._said_at: list[int] = []  # the first number of each one's place
+        self._said_upto: list[int] = []  # the highest seq among `_said` up to each one
+        self._outputs: dict[str, list[_Placed]] = {}  # call id -> outputs not elided yet
+        self._next = 0
+
+    def add(self, entry: Entry) -> None:
+        if self._rest is None:
+            self._added.append(entry)
+        else:
+            self._put(self._rest, entry)
+
+    def elide(self, call_ids: Sequence[str]) -> None:
+        if not call_ids:
+            return
+        self._compactable()
+        for call_id in call_ids:
+            for placed in self._outputs.pop(call_id, ()):
+                entry = placed.entry
+                if entry is not None:
+                    assert isinstance(entry.item, ToolOutcome)
+                    placed.entry = Entry(entry.seq, _stubbed(entry.item))
+
+    def summarize(self, upto_seq: int, text: str) -> None:
+        rest = self._compactable()
+        # The range ends before the first entry with a higher seq. Among what the user said
+        # that is `limit`; an earlier one among the rest is found while the rest is dropped.
+        said = bisect_right(self._said_upto, upto_seq)
+        limit = (self._said_at[said], 0) if said < len(self._said) else None
+        end = limit
+        while rest and (limit is None or rest[0].place < limit):
+            first = rest[0]
+            assert first.entry is not None
+            if first.entry.seq > upto_seq:
+                end = first.place
+                break
+            rest.popleft()
+            first.entry = None
+        if end is None:
+            place = (self._next, 0)
+            self._next += 1
+        else:
+            place = (end[0], end[1] - 1)
+        rest.appendleft(_Placed(place, Entry(upto_seq, Summary(text=text))))
+
+    def freeze(self) -> tuple[Entry, ...]:
+        if self._rest is None:
+            return (*self._start, *self._added) if self._added else self._start
+        merged: list[Entry] = []
+        said = 0
+        for placed in self._rest:
+            while said < len(self._said) and (self._said_at[said], 0) < placed.place:
+                merged.append(self._said[said])
+                said += 1
+            assert placed.entry is not None
+            merged.append(placed.entry)
+        merged.extend(self._said[said:])
+        return tuple(merged)
+
+    def _compactable(self) -> deque[_Placed]:
+        if self._rest is None:
+            self._rest = deque()
+            for entry in (*self._start, *self._added):
+                self._put(self._rest, entry)
+        return self._rest
+
+    def _put(self, rest: deque[_Placed], entry: Entry) -> None:
+        at = self._next
+        self._next += 1
+        item = entry.item
+        if isinstance(item, UserTurn):
+            upto = max(self._said_upto[-1], entry.seq) if self._said_upto else entry.seq
+            self._said.append(entry)
+            self._said_at.append(at)
+            self._said_upto.append(upto)
+            return
+        placed = _Placed((at, 0), entry)
+        rest.append(placed)
+        if isinstance(item, ToolOutcome) and not item.elided:
+            self._outputs.setdefault(item.call_id, []).append(placed)

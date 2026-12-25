@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from singletree.events import WorkspaceSnapshotted
+from singletree.events import UserMessage, WorkspaceSnapshotted
+from singletree.server import history
 
-from .harness import Harness
+from .harness import CountingStore, Harness, launch
 
 
 async def session_with_two_snapshots(harness: Harness) -> str:
@@ -204,3 +205,26 @@ async def test_a_snapshot_the_log_does_not_record_is_404(harness: Harness, path:
 
     assert response.status_code == 404
     assert response.json() == {"error": {"kind": "not_found", "message": "no snapshot snap9"}}
+
+
+async def test_a_snapshot_is_looked_for_from_the_end_of_the_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(history, "_PAGE", 4)
+    store = CountingStore()
+    async with launch(store=store) as harness:
+        session_id = await harness.session(
+            [UserMessage(message_id=f"m{n}", text="hi") for n in range(40)]
+        )
+        harness.sandboxes.workspaces[session_id] = {"a.txt": b"one"}
+        assert await harness.sandboxes.snapshot(session_id) == "snap1"
+        await harness.store.append(session_id, [WorkspaceSnapshotted(snapshot_id="snap1")])
+
+        found = await harness.client.get(f"/v1/sessions/{session_id}/files?snapshot=snap1")
+        read_for_it = store.events_read
+        missing = await harness.client.get(f"/v1/sessions/{session_id}/files?snapshot=snap9")
+
+        assert found.json() == {"entries": [{"path": "a.txt", "is_dir": False, "size": 0}]}
+        assert read_for_it == 4
+        assert missing.status_code == 404
+        assert store.events_read - read_for_it == 42

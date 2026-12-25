@@ -27,9 +27,9 @@ This page says what protects whom, and what does not.
 | The model changes things without consent | Permission mode `ask` holds every mutating tool call for approval; `readonly` denies them. `auto` relies on the sandbox alone. |
 | Nobody can tell what happened | The session log records every model call, tool call, approval and decision, append-only. |
 | One tenant uses up the model server | Model calls are scheduled fairly across tenants. A request rate limit per key answers 429. The queue of model calls waiting for a slot is bounded; a call that finds it full is retried by the engine. |
-| One tenant has more sessions at work than its share | A cap on active sessions per tenant (`limits.max_active_sessions_per_tenant`, default 8). It is enforced where sessions are claimed for work, so import, fork and approvals cannot exceed it. <!-- core --> |
-| A session's log grows without end | A session holds at most `limits.max_session_events` events (default 20,000); what would pass that is refused with the error kinds `session_full` and `too_many_events`. Folding a log into its state takes time linear in its length. <!-- core --> |
-| An imported log starts work by itself | An imported session never starts work until its owner sends a message. <!-- core --> |
+| One tenant has more sessions at work than its share | A cap on working sessions per tenant (`limits.max_active_sessions_per_tenant`, default 8). It is enforced where workers claim sessions: a session gets a worker only while its tenant has fewer sessions at work than the cap, however it was woken (a message, an approval, a cancel, a fork). The others stay queued, and the sessions of other tenants are claimed past them. On PostgreSQL the count is exact with any number of worker processes. A message that would start work for a tenant at its cap is refused early with 429 `too_many_active_sessions`. |
+| A session's log grows without end, or is long enough to stall the server | Once a log holds `limits.max_session_events` events (default 20,000) the session takes no more messages: 409 `session_full`, start a new session. The run in progress may finish; its budgets bound what it adds. An import of more events is refused with 413 `too_many_events` before any of them is parsed. Turning a log into its state takes time in proportion to its length, whatever the events are. Logs are read 500 events at a time, an approval and a cancel read only the open run, and work on a whole log (a fork, an import, a long prompt) runs off the event loop. |
+| An imported log starts work by itself | Import never starts work, whatever the log holds: the session is created idle and no worker is woken, so a message in it that no run picked up is not delivered and its completion checks do not run. It stays idle until its owner acts on it: a message, or an approval or a cancel for a run the log left open. |
 | One tenant fills the store with sessions or holds the server's connections | A tenant keeps at most `limits.max_sessions_per_tenant` sessions (default 500): create, fork and import answer 429 `too_many_sessions` beyond that. It has at most `limits.max_streams_per_tenant` event streams open (default 64, per server process): one more answers 429 `too_many_streams`, and a stream gives its place back however it ends. |
 | One key starts containers without end | At most `sandbox.max_running` containers run at once (default 64), counted from the Docker daemon's list. One more is started only after the one unused longest, in which no command runs, has been stopped. When all are in use, a file request answers 503 `sandbox_busy` and a tool call fails as for any sandbox outage. |
 | A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A session, message or import that asks for more is refused with 422 naming the field. The token budget and the number of check rounds have no bound of their own: every token and every round costs a model step. |
@@ -50,11 +50,21 @@ Read this list before exposing a deployment to people you do not know.
   daemon.
 - **No disk quota.** Nothing limits the disk a tenant's workspaces and snapshots use, and a
   session can fill the disk that holds them. Snapshot blobs of deleted sessions are removed
-  with the session, but old snapshots of a live session are kept. <!-- core -->
-- **Very large events.** The number of events in a session is limited, the memory one very
-  large event takes is not. <!-- core -->
+  with the session, but old snapshots of a live session are kept.
+- **Large logs in memory.** The number of events in a session is limited. Their size is
+  limited only by the limits on request bodies, so a log can be as large as an import may be
+  (32 MiB). A fork holds the log it copies in memory, and a worker holds the transcript of
+  every session it drives.
+- **Pauses for garbage collection.** A request that copies a long log (a fork or an import of
+  20,000 events) leaves the server process a full garbage collection to do, and that stops
+  every request of the process for about a tenth of a second.
+- **The cap on working sessions after an outage.** A lease that ran out does not count against
+  its tenant. A worker that could not reach the store for longer than `lease_s` and then
+  extends its leases again, after other sessions of the tenant were claimed in their place,
+  leaves that tenant with more sessions at work than its cap, up to twice as many, until
+  those runs end.
 - **Import trusts the file.** An imported log is taken with the settings written in it, its
-  permission mode and its session-wide approval grants among them. <!-- core --> Only its
+  permission mode and its session-wide approval grants among them. Only its
   budgets and the timeouts of its checks are held to the server's bounds.
 - **Runaway processes.** A process that leaves its process group survives a command timeout
   until the session's container stops (on idle, when it is stopped to make room for another,

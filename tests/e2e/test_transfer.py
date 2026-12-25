@@ -1,8 +1,18 @@
 from __future__ import annotations
 
-from singletree.events import CancelRequested, RunCompleted, ToolCompleted, WorkspaceSnapshotted
+import asyncio
 
-from .stack import Client, of, seq_of, tool
+from singletree.events import (
+    CancelRequested,
+    Check,
+    MessageDelivered,
+    RunCompleted,
+    ToolCompleted,
+    UserMessage,
+    WorkspaceSnapshotted,
+)
+
+from .stack import Client, Server, of, seq_of, tool
 
 
 async def test_a_fork_has_the_log_and_the_files_of_its_fork_point_and_leaves_the_parent_alone(
@@ -123,3 +133,41 @@ async def test_an_exported_session_imports_as_an_equal_log_that_replays_and_goes
     events = await client.ask(imported, "!say hello again")
     assert of(events, RunCompleted)[-1].final_text == "hello again"
     await client.replays(imported)
+
+
+async def test_an_import_runs_nothing_until_its_owner_posts_a_message(
+    client: Client, server: Server
+) -> None:
+    """An exported log is text, and anyone can write one: here it holds a message that no run
+    picked up, with a completion check, which is a shell command. Importing it must not run
+    that command. The owner's next message does start the work the log holds."""
+    (created,) = await client.log(await client.create_session())
+    left_behind = UserMessage(
+        message_id="m1",
+        text="!say first",
+        checks=(Check(name="proof", command="touch proof.txt"),),
+    )
+    lines = [created, created.model_copy(update={"seq": 2, "data": left_behind})]
+
+    answer = await client.http.post(
+        "/v1/sessions/import",
+        content="".join(event.model_dump_json() + "\n" for event in lines),
+        headers={"Content-Type": "application/x-ndjson"},
+    )
+
+    assert answer.status_code == 201, answer.text
+    imported = answer.json()["id"]
+    proof = server.workspace(imported) / "proof.txt"
+    for _ in range(10):  # long enough for an idle worker to have started on it
+        await asyncio.sleep(0.05)
+        assert await client.status(imported) == "idle"
+        assert not proof.exists()
+    assert len(await client.log(imported)) == 2
+
+    events = await client.ask(imported, "!say second")
+
+    assert [delivered.message_id for delivered in of(events, MessageDelivered)][:1] == ["m1"]
+    assert len(of(events, MessageDelivered)) == 2
+    (completed,) = of(events, RunCompleted)
+    assert (completed.status, completed.verified) == ("completed", True)
+    assert proof.exists()

@@ -132,7 +132,8 @@ max_sessions_per_tenant = 500
 # more gets 429 with Retry-After.
 max_streams_per_tenant = 64
 # Sessions one tenant may have queued or running at once. Posting a message beyond that gets
-# 429 with Retry-After.
+# 429 with Retry-After. Workers never drive more than this many of one tenant's sessions at
+# once either, whatever woke them: the others stay queued.
 max_active_sessions_per_tenant = 8
 # Model calls that may wait for a free slot on one endpoint before new ones are refused.
 max_queue_per_endpoint = 256
@@ -140,6 +141,9 @@ max_queue_per_endpoint = 256
 requests_per_minute = 300
 # Longest user message, in characters. Longer ones get 413.
 max_message_chars = 64000
+# Events one session's log may hold. A session that has reached this takes no more messages
+# (409, start a new session), and a longer log is not imported.
+max_session_events = 20000
 # The most a session may ask for in its budgets, and a message for the timeout of a check.
 # A request that asks for more gets 422. Each is ten times what a session gets by default; set
 # one below that default and sessions that do not say otherwise get the lower value.

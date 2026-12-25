@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -45,9 +46,13 @@ class MemoryStore:
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        max_leased_per_tenant: int | None = None,
     ) -> None:
+        """`max_leased_per_tenant` is how many sessions of one tenant `claim` lets workers
+        hold at once; None is any number."""
         self._now = now
         self._monotonic = monotonic
+        self._max_leased_per_tenant = max_leased_per_tenant
         self._sessions: dict[str, _Session] = {}
         self._tenants: dict[str, Tenant] = {}
         self._keys: dict[str, ApiKey] = {}  # secret hash -> key
@@ -230,13 +235,19 @@ class MemoryStore:
 
     async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
         now = self._monotonic()
+        cap = self._max_leased_per_tenant
+        leased = Counter(s.tenant_id for s in self._sessions.values() if self._leased(s))
         claimed: list[str] = []
         for s in sorted(self._sessions.values(), key=lambda s: s.updated_at):
             if len(claimed) >= limit:
                 break
-            if s.pending and not self._leased(s):
-                s.lease_owner, s.lease_until = worker_id, now + lease_s
-                claimed.append(s.id)
+            if not s.pending or self._leased(s):
+                continue
+            if cap is not None and leased[s.tenant_id] >= cap:
+                continue  # it waits for one of its tenant's sessions; others go past it
+            s.lease_owner, s.lease_until = worker_id, now + lease_s
+            leased[s.tenant_id] += 1
+            claimed.append(s.id)
         return claimed
 
     async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:

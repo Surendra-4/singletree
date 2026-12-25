@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from singletree.config import Limits
@@ -52,3 +53,43 @@ async def test_a_tenant_at_its_cap_of_active_sessions_gets_429_until_one_finishe
         )
         (completed,) = of(await client.finished(other), RunCompleted)
         assert completed.final_text == "my turn"
+
+
+async def test_forks_of_a_working_session_wait_until_their_tenant_is_under_its_cap(
+    tmp_path: Path,
+) -> None:
+    """A fork inside a run wakes a worker to close that run. However many a tenant makes, they
+    queue behind its cap like any other work, instead of each taking a worker at once."""
+    limits = Limits(max_active_sessions_per_tenant=1, requests_per_minute=100_000)
+    async with (
+        serving(config_for(tmp_path, limits=limits)) as server,
+        Client(server.url) as client,
+    ):
+        busy = await client.create_session(model=SLOW)
+        async with client.stream(busy) as stream:
+            await client.say(busy, LONG_ANSWER)
+            await stream.until_delta()
+            at_seq = len(await client.log(busy))
+            forks = []
+            for _ in range(3):
+                created = await client.http.post(
+                    f"/v1/sessions/{busy}/fork", json={"at_seq": at_seq}
+                )
+                assert created.status_code == 201, created.text
+                forks.append(created.json()["id"])
+
+            for _ in range(10):  # long enough for an idle worker to have taken them
+                await asyncio.sleep(0.05)
+                assert await client.status(busy) == "running"
+                assert [await client.status(fork) for fork in forks] == ["queued"] * 3
+
+            await client.http.post(f"/v1/sessions/{busy}/cancel")
+            await stream.until(RunCompleted)
+
+        for fork in forks:
+            (cut_short,) = of(await client.finished(fork), RunCompleted)
+            assert cut_short.status == "cancelled"
+        await eventually(
+            lambda: asyncio.gather(*(client.status(fork) for fork in forks)),
+            lambda statuses: statuses == ["idle"] * 3,
+        )

@@ -44,7 +44,9 @@ class Clock:
 class Database:
     """A fresh database that holds no schema yet."""
 
-    open: Callable[[], Awaitable[EventStore]]  # a new store on it, as another process would get
+    # A new store on it, as another process would get. The argument is the most sessions of
+    # one tenant it leases at once, when it has such a cap.
+    open: Callable[..., Awaitable[EventStore]]
     dump: Callable[[], Awaitable[str]]  # every row of every table, as text
     elapse: Callable[[float], Awaitable[None]]  # let this much lease time pass
 
@@ -71,7 +73,10 @@ async def _sqlite_database(directory: Path) -> AsyncIterator[Database]:
             rows = [await db.execute_fetchall(f"SELECT * FROM {name}") for (name,) in tables]
         return repr(rows)
 
-    yield Database(lambda: SqliteStore.open(path, now=clock.now), dump, clock.advance)
+    def open_store(cap: int | None = None) -> Awaitable[EventStore]:
+        return SqliteStore.open(path, now=clock.now, max_leased_per_tenant=cap)
+
+    yield Database(open_store, dump, clock.advance)
 
 
 @contextlib.asynccontextmanager
@@ -91,10 +96,13 @@ async def _postgres_database() -> AsyncIterator[Database]:
         rows = [await admin.fetch(f"SELECT t::text FROM {name} AS t") for (name,) in tables]
         return repr(rows)
 
+    def open_store(cap: int | None = None) -> Awaitable[EventStore]:
+        return PostgresStore.open(dsn, pool_size=6, max_leased_per_tenant=cap)
+
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
         try:
-            yield Database(lambda: PostgresStore.open(dsn, pool_size=6), dump, asyncio.sleep)
+            yield Database(open_store, dump, asyncio.sleep)
         finally:
             await admin.execute(f"DROP SCHEMA {schema} CASCADE")
     finally:
@@ -106,6 +114,7 @@ def _database(kind: str, directory: Path) -> contextlib.AbstractAsyncContextMana
 
 
 _POSTGRES = pytest.param("postgres", marks=pytest.mark.postgres)
+CAP = 2  # sessions of one tenant that a `capped` store leases at once
 
 
 @pytest.fixture(params=["sqlite", _POSTGRES])
@@ -114,24 +123,44 @@ async def database(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncItera
         yield database
 
 
-@pytest.fixture(params=["memory", "sqlite", _POSTGRES])
-async def backend(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[Backend]:
-    if request.param == "memory":
+@pytest.fixture
+async def postgres(request: pytest.FixtureRequest) -> AsyncIterator[Database]:
+    """A PostgreSQL database, for what only several processes on one database can show."""
+    async with _postgres_database() as database:
+        yield database
+
+
+@contextlib.asynccontextmanager
+async def _backend(kind: str, directory: Path, cap: int | None) -> AsyncIterator[Backend]:
+    if kind == "memory":
         clock = Clock()
-        memory = MemoryStore(now=clock.now, monotonic=clock.monotonic)
+        memory = MemoryStore(now=clock.now, monotonic=clock.monotonic, max_leased_per_tenant=cap)
 
         async def dump() -> str:
             return repr(vars(memory))
 
         yield Backend(memory, dump, clock.advance)
         return
-    async with _database(request.param, tmp_path) as database:
-        store = await database.open()
+    async with _database(kind, directory) as database:
+        store = await database.open(cap)
         try:
             await store.migrate()
             yield Backend(store, database.dump, database.elapse)
         finally:
             await store.close()
+
+
+@pytest.fixture(params=["memory", "sqlite", _POSTGRES])
+async def backend(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[Backend]:
+    async with _backend(request.param, tmp_path, None) as backend:
+        yield backend
+
+
+@pytest.fixture(params=["memory", "sqlite", _POSTGRES])
+async def capped(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[Backend]:
+    """A store that leases at most CAP sessions of one tenant at once."""
+    async with _backend(request.param, tmp_path, CAP) as backend:
+        yield backend
 
 
 def message(name: object) -> UserMessage:

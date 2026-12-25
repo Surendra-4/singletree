@@ -49,6 +49,7 @@ from singletree.events import (
     ToolStarted,
     WorkspaceSnapshotted,
 )
+from singletree.offloop import off_loop
 from singletree.protocols import (
     Capabilities,
     DeltaKind,
@@ -72,11 +73,12 @@ from singletree.protocols import (
     ToolOutput,
     ToolSpec,
 )
-from singletree.state import Entry, SessionState, apply, elided, summarized
+from singletree.state import Entry, SessionState, advance, elided, summarized
 
 logger = logging.getLogger(__name__)
 
 Sleep = Callable[[float], Awaitable[None]]
+_PAGE = 500  # events read from the store at a time
 
 
 class _Watch(Enum):
@@ -193,10 +195,19 @@ class _Drive:
     # ---- the log
 
     async def _reload(self) -> None:
-        events = await self._deps.store.read(self._session_id, after_seq=self._state.seq)
-        for event in events:
-            self._state = apply(self._state, event)
-        self._stale = self._stale or bool(events)
+        """Fold in what the log holds beyond this drive's head. A drive starts with the whole
+        log to read, so it is read and folded a page at a time: a long log in one piece would
+        keep every other session of this process waiting."""
+        state = self._state
+        while True:
+            page = await self._deps.store.read(self._session_id, after_seq=state.seq, limit=_PAGE)
+            if page:
+                state = advance(state, page)
+            if len(page) < _PAGE:
+                break
+        if state is not self._state:
+            self._state = state
+            self._stale = True
 
     async def _try_append(self, events: Sequence[EventData]) -> bool:
         """Append against the head this drive decided from. False means external input got
@@ -208,8 +219,7 @@ class _Drive:
         except SeqConflict:
             await self._reload()
             return False
-        for event in stored:
-            self._state = apply(self._state, event)
+        self._state = advance(self._state, stored)
         await self._deps.bus.publish(self._session_id, Appended(seq=stored[-1].seq))
         return True
 
@@ -504,17 +514,23 @@ class _Drive:
 
     # ---- the context budget
 
-    def _prepare(
+    async def _prepare(
         self, endpoint: EndpointConfig, capabilities: Capabilities, entries: Sequence[Entry]
     ) -> PreparedStep:
-        return self._deps.steps.prepare(
-            endpoint=endpoint,
-            capabilities=capabilities,
-            config=self._state.config,
-            transcript=[entry.item for entry in entries],
-            tools=self._offered(),
-            refs=self._state.refs,
-            chars_per_token=self._state.chars_per_token,
+        """Render the request for these entries. The work grows with the transcript, so a
+        long one is rendered off the event loop, like the fold of a long log."""
+        state, tools = self._state, self._offered()
+        return await off_loop(
+            len(entries),
+            lambda: self._deps.steps.prepare(
+                endpoint=endpoint,
+                capabilities=capabilities,
+                config=state.config,
+                transcript=[entry.item for entry in entries],
+                tools=tools,
+                refs=state.refs,
+                chars_per_token=state.chars_per_token,
+            ),
         )
 
     def _offered(self) -> list[ToolSpec]:
@@ -531,7 +547,7 @@ class _Drive:
         the budget. None means no request can be made now and the driver must decide again."""
         budget = context.token_budget(capabilities, endpoint)
         mode = self._state.config.features.compaction
-        prepared = self._prepare(endpoint, capabilities, self._state.entries)
+        prepared = await self._prepare(endpoint, capabilities, self._state.entries)
         if mode != "off" and prepared.est_prompt_tokens > context.COMPACT_ABOVE * budget:
             prepared = await self._elide(endpoint, capabilities, prepared)
             if (
@@ -571,7 +587,7 @@ class _Drive:
         call_ids = context.elidable(self._state.transcript, keep)
         if not call_ids:
             return before
-        after = self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
+        after = await self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
         await self._record(
             ContextCompacted(
                 strategy="elide",
@@ -600,7 +616,7 @@ class _Drive:
             return None
         if not summary:
             return before
-        after = self._prepare(
+        after = await self._prepare(
             endpoint, capabilities, summarized(self._state.entries, upto_seq, summary)
         )
         await self._record(

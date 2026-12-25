@@ -53,6 +53,18 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
 one effect, appends its events, applies them to the state and loops. Tests drive the engine with
 `testing.ScriptedStepRunner`, a fake sandbox and `MemoryStore`.
 
+`fold` makes one pass over the events. Each event costs the same small amount of work whatever
+the log held before it: the fold fills mutable builders and freezes them into the state once,
+at the end. `advance(state, events)` does the same from an existing state; the driver uses it
+for the events it reads and for the ones it appends. A drive reads the log it starts from 500
+events at a time and folds each page as it arrives, so it never holds the log whole.
+
+Work that grows with a log or a transcript and cannot be done in pages runs on a worker thread
+(`offloop.off_loop`): rendering the request for a transcript of more than 256 entries, folding
+a log that a fork or an import copies, and writing such a log out for the store. At 20,000
+events no request and no engine step keeps the event loop for more than a few tens of
+milliseconds, apart from a full garbage collection, which can take about 100 ms then.
+
 State holds: the session config, the model-visible transcript (`TranscriptItem`s), undelivered
 user messages, the open run (id, step count, usage, start time, checks, pending tool calls with
 their decision and progress, guard counters), the reference table, session-scoped approval
@@ -292,6 +304,17 @@ drives a grace period, then cancel them and release with `seen_seq=0` so another
 A drive that raises is logged and its session queued again. Five failed drives of one session in
 a row park it as waiting at its head, so it runs again only when new input arrives.
 
+`claim` is where a tenant is held to `limits.max_active_sessions_per_tenant`. Whatever woke a
+session (a message, an approval, a cancel, a fork), a worker gets its lease only while the
+tenant has fewer leased, unexpired sessions than that. A session over the cap stays `queued`
+until one of the tenant's other sessions is released, and sessions of other tenants are claimed
+past it. The stores are opened with the cap. In PostgreSQL a claim takes an advisory lock for
+its transaction, so claims of different workers run one after the other and the cap is exact;
+appends, heartbeats and releases do not take that lock. A lease that ran out does not count, so
+a worker that was cut off for longer than `lease_s` and then extends its lease again can put a
+tenant over the cap until that drive ends. `POST /messages` still answers 429 early when the
+tenant is at its cap.
+
 ## Server (`server/`)
 
 Base path `/v1`. Auth is `Authorization: Bearer <key>`; a key maps to one tenant and every query
@@ -355,7 +378,9 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | status and kind | when |
 |---|---|
 | 403 `cross_origin` | `auth = "none"` and the request's `Origin` is another site's |
+| 409 `session_full` | a message for a session whose log holds `limits.max_session_events` events |
 | 413 `file_too_large` | a file of the workspace or of a snapshot is over 1 MB |
+| 413 `too_many_events` | an import of more events than `limits.max_session_events` |
 | 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
 | 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; an import with either. The message names each field and its limit |
@@ -379,11 +404,31 @@ Configuration options behind the above, with their defaults:
 | `sandbox.max_running` | 64 | sandboxes running at once |
 | `limits.max_sessions_per_tenant` | 500 | sessions a tenant keeps, in any state |
 | `limits.max_streams_per_tenant` | 64 | event streams a tenant has open, per server process |
+| `limits.max_session_events` | 20000 | events one session's log may hold |
 | `limits.max_steps` | 400 | the most `budgets.max_steps` may be (default budget 40) |
 | `limits.max_run_seconds` | 18000 | the most `budgets.max_seconds` may be (default budget 1800) |
 | `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
 | `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
+
+No request reads a log in one piece. Routes read 500 events at a time, and from the end of the
+log where the answer is there: an approval and a cancel read back to the `run.started` of the
+open run, and a snapshot id is looked for newest first. A cancel with no run open reads the
+whole log, to find a message that no run has picked up.
+
+A session's log is bounded. Once it holds `limits.max_session_events` events (20,000 unless
+configured) `POST /messages` answers 409 with kind `session_full`, in every delivery mode: start
+a new session. The run in progress may finish, so approvals and cancel still work; the run's own
+budgets bound what it adds. Import refuses a log with more events than that with 413 and kind
+`too_many_events`, before it parses any of them. A fork is never longer than its parent.
+
+A request is refused for the cheapest reason first, and for what is wrong with the request
+itself before what passes with time. A message: its size (413), its checks (422), the session's
+event limit (409), the tenant's cap on working sessions (429). An import: its content type
+(415), its number of events (413), its form and its settings (422), the tenant's limit on
+sessions (429). A fork: `at_seq` (422), the tenant's limit on sessions (429), then whether the
+workspace was recorded there (409). The `message_id` stays an idempotency key on a full
+session: a message that is already in the log gets its first answer again, not 409.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
@@ -394,6 +439,21 @@ goes on only when the last such call has completed and the event right after `at
 engine stopped before recording), and wherever the record it would use holds no snapshot (the
 workspace was over the size limit, or recording failed), the fork is refused with 409 and kind
 `workspace_not_recorded`, so a fork never starts from files older than the point it claims.
+A fork that had to append `cancel.requested` is woken, so that the engine closes the run; it
+waits its turn under the tenant's cap like any other session.
+
+Import never starts work. The session is created with the imported events, plus
+`cancel.requested` if they stop inside a run, and no worker is woken, whatever the log holds:
+a message that no run picked up stays undelivered and its completion checks do not run. The
+next message the owner posts wakes the session, and the engine goes on from the log as it is.
+So does an approval or a cancel for a run the log left open.
+
+A session's `status` says where it stands in the work queue, not what its log would suggest:
+`running` (a worker holds its lease), `queued` (woken, waiting for a worker or for its tenant
+to get under its cap), `waiting` (stopped at an approval) or `idle` (nothing will happen until
+new input arrives). An imported session is `idle` until its owner acts on it. A cancel with no
+run open is recorded when a message is still undelivered, and wakes nobody: with no run to
+stop, a cancel must not be what starts one.
 
 ## Replay and bench (`replay/`, `bench/`)
 

@@ -9,9 +9,10 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
-from singletree.protocols import DirEntry, EventStore
+from singletree.events import WorkspaceSnapshotted
+from singletree.protocols import DirEntry, EventStore, SessionRecord
 from singletree.server.errors import ApiError, invalid, not_found
-from singletree.server.history import snapshot_ids
+from singletree.server.history import read_before
 from singletree.server.schemas import Diff, FileList
 from singletree.server.state import API_PREFIX, Owned, State
 
@@ -26,7 +27,7 @@ async def list_files(session: Owned, state: State, snapshot: str | None = None) 
     if snapshot is None:
         sandbox = await sandboxes.get(session.id, session.tenant_id)
         return FileList(entries=tuple(await sandbox.walk()))
-    await _require_snapshots(state.runtime.store, session.id, snapshot)
+    await _require_snapshots(state.runtime.store, session, snapshot)
     recorded = await sandboxes.diff(session.id, None, snapshot)
     return FileList(entries=tuple(_tree(change.path for change in recorded)))
 
@@ -51,7 +52,7 @@ async def read_file(
             raise _too_large(relative, f"{entry.size} bytes")
         data = await sandbox.read_file(relative, max_bytes=_MAX_FILE_BYTES)
     else:
-        await _require_snapshots(state.runtime.store, session.id, snapshot)
+        await _require_snapshots(state.runtime.store, session, snapshot)
         # One byte more than the limit tells a longer file without reading all of it: a
         # snapshot can hold files up to the snapshot size limit.
         data = await sandboxes.read_snapshot_file(
@@ -71,16 +72,21 @@ async def diff(
 ) -> Diff:
     """What changed between two snapshots, or everything in `to` when `from` is left out."""
     wanted = [to] if from_ is None else [from_, to]
-    await _require_snapshots(state.runtime.store, session.id, *wanted)
+    await _require_snapshots(state.runtime.store, session, *wanted)
     return Diff(changes=tuple(await state.runtime.sandboxes.diff(session.id, from_, to)))
 
 
-async def _require_snapshots(store: EventStore, session_id: str, *wanted: str) -> None:
-    """Only snapshot ids the session's own log records reach the sandbox provider."""
-    recorded = snapshot_ids(await store.read(session_id))
-    for snapshot_id in wanted:
-        if snapshot_id not in recorded:
-            raise not_found(f"snapshot {snapshot_id}")
+async def _require_snapshots(store: EventStore, session: SessionRecord, *wanted: str) -> None:
+    """Only snapshot ids the session's own log records reach the sandbox provider. The log is
+    read from its end and only until they are found: the snapshots asked for are mostly the
+    newest ones."""
+    missing = set(wanted)
+    async for event in read_before(store, session.id, session.head_seq):
+        if isinstance(event.data, WorkspaceSnapshotted) and event.data.snapshot_id is not None:
+            missing.discard(event.data.snapshot_id)
+            if not missing:
+                return
+    raise not_found(f"snapshot {next(wanted_id for wanted_id in wanted if wanted_id in missing)}")
 
 
 def _too_large(relative: str, size: str) -> ApiError:

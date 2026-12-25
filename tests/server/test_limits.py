@@ -7,10 +7,25 @@ import httpx
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import ValidationError
 from starlette.types import Message
 
 from singletree.config import Limits
-from singletree.events import Appended, CancelRequested, Event, SessionConfig
+from singletree.events import (
+    Appended,
+    ApprovalRequested,
+    CancelRequested,
+    Event,
+    EventData,
+    MessageDelivered,
+    ModelCompleted,
+    ProposedCall,
+    RunStarted,
+    SessionConfig,
+    ToolCall,
+    ToolRequested,
+    UserMessage,
+)
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.state import FAILED_AUTH_PER_MINUTE, state_of
 from singletree.store.memory import MemoryStore
@@ -371,3 +386,113 @@ async def test_a_streamed_body_over_the_limit_is_413() -> None:
         assert response.status_code == 413
         assert response.json()["error"]["kind"] == "body_too_large"
         assert len(await harness.log(session_id)) == 1
+
+
+# ---- the length of a session
+
+
+def test_the_event_limit_of_a_session_is_20000_and_cannot_be_switched_off() -> None:
+    assert Limits().max_session_events == 20_000
+    with pytest.raises(ValidationError):
+        Limits(max_session_events=0)
+
+
+@pytest.mark.parametrize("delivery", ["after_turn", "next_step", "interrupt"])
+async def test_a_session_at_its_event_limit_takes_no_more_messages(delivery: str) -> None:
+    limits = Limits(max_session_events=4, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await harness.session([UserMessage(message_id="m1", text="one")])
+        url = f"/v1/sessions/{session_id}/messages"
+
+        for text in ("two", "three"):
+            accepted = await harness.client.post(url, json={"text": text, "delivery": delivery})
+            assert accepted.status_code == 202
+        refused = await harness.client.post(url, json={"text": "four", "delivery": delivery})
+
+        assert refused.status_code == 409
+        error = refused.json()["error"]
+        assert error["kind"] == "session_full"
+        assert "event limit of 4" in error["message"]
+        assert "start a new session" in error["message"]
+        assert len(await harness.log(session_id)) == 4
+
+
+async def test_a_repeated_message_gets_its_first_answer_though_the_session_filled_up_since() -> (
+    None
+):
+    """The message id is an idempotency key. A client whose first answer was lost repeats the
+    message, and must not be told to start a new session for a message that was taken."""
+    limits = Limits(max_session_events=3, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await harness.session()
+        url = f"/v1/sessions/{session_id}/messages"
+        first = await harness.client.post(url, json={"text": "one", "message_id": "m1"})
+        await harness.client.post(url, json={"text": "two", "message_id": "m2"})
+        await harness.a_worker_was_woken()  # forget the two that were accepted
+
+        again = await harness.client.post(url, json={"text": "one", "message_id": "m1"})
+        new = await harness.client.post(url, json={"text": "three", "message_id": "m3"})
+        unnamed = await harness.client.post(url, json={"text": "three"})
+
+        assert first.status_code == 202
+        assert (again.status_code, again.json()) == (202, first.json())
+        assert again.json() == {"message_id": "m1", "seq": 2}
+        for refused in (new, unnamed):
+            assert refused.status_code == 409
+            assert refused.json()["error"]["kind"] == "session_full"
+        assert len(await harness.log(session_id)) == 3
+        assert not await harness.a_worker_was_woken()
+
+
+async def test_a_run_in_a_full_session_can_still_be_answered_and_cancelled() -> None:
+    """The limit stops new work, not the run in progress: that one may finish."""
+    listing = ToolCall(call_id="c1", name="run", args={"command": "ls"})
+    waiting: list[EventData] = [
+        UserMessage(message_id="m1", text="list the files"),
+        RunStarted(run_id="r1"),
+        MessageDelivered(message_id="m1"),
+        ModelCompleted(call_id="g1", calls=(ProposedCall(call=listing),)),
+        ToolRequested(call=listing, decision="ask"),
+        ApprovalRequested(call_id="c1", summary="run: ls"),
+    ]
+    limits = Limits(max_session_events=7, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await harness.session(waiting)
+        url = f"/v1/sessions/{session_id}"
+
+        message = await harness.client.post(f"{url}/messages", json={"text": "more"})
+        approval = await harness.client.post(
+            f"{url}/approvals", json={"call_id": "c1", "decision": "allow"}
+        )
+        cancel = await harness.client.post(f"{url}/cancel")
+
+        assert message.status_code == 409
+        assert (approval.status_code, cancel.status_code) == (202, 202)
+        assert len(await harness.log(session_id)) == 9
+
+
+async def test_a_message_is_refused_for_what_is_wrong_with_it_before_what_passes_with_time() -> (
+    None
+):
+    """Its checks (422), then the session's event limit (409), then the tenant's cap (429):
+    a client told to wait must not find, after waiting, that the message could never go."""
+    limits = Limits(
+        max_session_events=2,
+        max_active_sessions_per_tenant=1,
+        max_check_timeout_s=10,
+        requests_per_minute=10_000,
+    )
+    async with launch(config=api_config(limits=limits)) as harness:
+        busy, idle = await harness.session(), await harness.session()
+        full = await harness.session([UserMessage(message_id="m1", text="one")])
+        slow_check = [{"name": "tests", "command": "true", "timeout_s": 99}]
+
+        async def post(session_id: str, **more: object) -> tuple[int, str]:
+            url = f"/v1/sessions/{session_id}/messages"
+            answer = await harness.client.post(url, json={"text": "go", **more})
+            return answer.status_code, answer.json().get("error", {}).get("kind", "")
+
+        assert await post(busy) == (202, "")  # the tenant is at its cap from here on
+        assert await post(full, checks=slow_check) == (422, "invalid_request")
+        assert await post(full) == (409, "session_full")
+        assert await post(idle) == (429, "too_many_active_sessions")

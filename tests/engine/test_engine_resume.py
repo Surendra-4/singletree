@@ -9,6 +9,7 @@ from functools import reduce
 import pytest
 from engine_kit import FakeSandbox, Ids, Kit, ScriptedStep, call, step
 
+from singletree.engine import driver
 from singletree.events import (
     Check,
     CheckCompleted,
@@ -120,7 +121,12 @@ async def test_the_recorded_session_exercises_what_it_claims_to() -> None:
     ]
 
 
-async def test_resuming_from_any_prefix_of_the_log_ends_like_the_uninterrupted_session() -> None:
+@pytest.mark.parametrize("page", [500, 3], ids=["one page", "pages of three"])
+async def test_resuming_from_any_prefix_of_the_log_ends_like_the_uninterrupted_session(
+    page: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drive reads the log it resumes from a page at a time, however long it is."""
+    monkeypatch.setattr(driver, "_PAGE", page)
     recorded = await uninterrupted()
     expected_transcript = shape(fold(recorded).transcript)
     expected = ending(recorded)
