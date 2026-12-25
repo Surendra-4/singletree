@@ -24,11 +24,13 @@ from engine_kit import (
 )
 from pydantic import JsonValue
 
+from singletree.bus.memory import MemoryBus
 from singletree.events import (
     Appended,
     ApprovalRequested,
     ApprovalResolved,
     Budgets,
+    BusItem,
     CancelRequested,
     Check,
     CheckCompleted,
@@ -51,6 +53,7 @@ from singletree.events import (
 )
 from singletree.protocols import (
     AssistantStep,
+    Capabilities,
     DeltaSink,
     DriveResult,
     ExecResult,
@@ -61,6 +64,8 @@ from singletree.protocols import (
     PreparedStep,
     QueueFull,
     RefTable,
+    SandboxError,
+    SandboxUnavailable,
     SlotLease,
     Step,
     ToolContext,
@@ -70,7 +75,7 @@ from singletree.protocols import (
     TranscriptItem,
     UserTurn,
 )
-from singletree.testing import ImmediateScheduler, ScriptedStepRunner
+from singletree.testing import ImmediateScheduler, NullModelClient, ScriptedStepRunner
 
 OPENING = ["session.created", "user.message", "run.started", "message.delivered"]
 MODEL_STEP = ["model.requested", "model.completed"]
@@ -293,6 +298,45 @@ async def test_no_snapshot_for_reading_tools_or_when_snapshots_are_off() -> None
     assert [snapshot.call_id for snapshot in await kit.of(WorkspaceSnapshotted)] == ["c2"]
     kit = await driven(script, quiet(Features(env_brief=False, snapshots=False)))
     assert await kit.of(WorkspaceSnapshotted) == []
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        (None, "too_large"),
+        (SandboxError("the disk is full"), "failed"),
+        (SandboxUnavailable("the Docker daemon is not running"), "failed"),
+    ],
+    ids=["too_large", "failed", "unavailable"],
+)
+async def test_a_snapshot_that_could_not_be_taken_is_recorded_as_missing(
+    monkeypatch: pytest.MonkeyPatch, outcome: Exception | None, reason: str
+) -> None:
+    script = [
+        step(call("c1", "write_file", path="a.py", content="x")),
+        step(call("c2", "write_file", path="a.py", content="y")),
+        step(text="Done."),
+    ]
+    kit = await Kit(script).open()
+    take = kit.sandboxes.snapshot
+
+    async def only_the_first(session_id: str) -> str | None:
+        if not kit.sandboxes.snapshots:
+            return await take(session_id)
+        if outcome is not None:
+            raise outcome
+        return None
+
+    monkeypatch.setattr(kit.sandboxes, "snapshot", only_the_first)
+    await kit.say("go")
+    await kit.drive()
+
+    assert await kit.of(WorkspaceSnapshotted) == [
+        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=1),
+        WorkspaceSnapshotted(snapshot_id=None, call_id="c2", reason=reason),
+    ]
+    assert (await kit.state()).last_snapshot_id == "snap_1"
+    assert (await finished(kit)).status == "completed"
 
 
 async def test_a_tool_that_raises_is_a_failed_call_and_the_run_goes_on() -> None:
@@ -604,6 +648,49 @@ async def test_a_cancel_that_arrives_when_no_run_is_open_stops_nothing() -> None
     assert [done.status for done in await kit.of(RunCompleted)] == ["completed"]
 
 
+async def test_a_cancel_the_bus_never_announced_still_stops_the_model_call() -> None:
+    steps = GatedSteps([step(text="never said")])
+    kit = await Kit(steps, poll_s=0.01).open()
+    await kit.say("go")
+    driving = asyncio.create_task(kit.drive())
+    await steps.entered.wait()
+
+    await kit.send(CancelRequested(), announce=False)
+    await asyncio.wait_for(driving, 1)
+
+    assert steps.cancelled == 1
+    assert (await finished(kit)).status == "cancelled"
+
+
+class DeafBus(MemoryBus):
+    """Every subscription ends at once, as when the bus drops a reader that fell behind."""
+
+    @contextlib.asynccontextmanager
+    async def subscribe(self, session_id: str) -> AsyncIterator[AsyncIterator[BusItem]]:
+        async def ended() -> AsyncIterator[BusItem]:
+            return
+            yield
+
+        yield ended()
+
+
+async def test_a_drive_whose_subscription_ended_says_so_and_follows_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    steps = GatedSteps([step(text="never said")])
+    kit = await Kit(steps, bus=DeafBus(), poll_s=0.01).open()
+    await kit.say("go")
+    driving = asyncio.create_task(kit.drive())
+    await steps.entered.wait()
+
+    await kit.send(CancelRequested())
+    await asyncio.wait_for(driving, 1)
+
+    assert (await finished(kit)).status == "cancelled"
+    warnings = [r for r in caplog.records if "bus subscription ended" in r.getMessage()]
+    assert len(warnings) == 1
+
+
 # ---- budgets
 
 
@@ -773,6 +860,25 @@ async def test_a_check_that_times_out_fails() -> None:
     assert (await finished(kit)).verified is False
 
 
+async def test_a_check_the_sandbox_could_not_run_fails_and_the_outage_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def down(session_id: str, tenant_id: str) -> FakeSandbox:
+        raise SandboxUnavailable("the Docker daemon is not running")
+
+    kit = await Kit([step(text="Done.")]).open(quiet(budgets=Budgets(max_check_rounds=0)))
+    monkeypatch.setattr(kit.sandboxes, "get", down)
+    await kit.say("make the tests pass", checks=[TESTS])
+    await kit.drive()
+
+    assert await kit.of(CheckCompleted) == [
+        CheckCompleted(name="tests", ok=False, output="the Docker daemon is not running")
+    ]
+    logged = [r for r in caplog.records if "completion check could not run" in r.getMessage()]
+    assert [record.levelname for record in logged] == ["ERROR"]
+    assert (await finished(kit)).verified is False
+
+
 # ---- model faults
 
 
@@ -826,6 +932,21 @@ async def test_an_error_the_model_layer_did_not_classify_is_a_bug_and_ends_the_d
         await kit.drive()
 
     assert await kit.of(ModelFailed) == []
+
+
+async def test_a_model_server_that_cannot_be_probed_is_a_fault_like_any_other() -> None:
+    class Unreachable(NullModelClient):
+        async def capabilities(self) -> Capabilities:
+            raise ModelError("connection", "the model server is unreachable", retryable=True)
+
+    kit = await Kit([], models=models(client=Unreachable())).open()
+    await kit.say("go")
+    await kit.drive()
+
+    assert kit.sleeps == [0.5, 1.0, 2.0]
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("failed", "connection")
 
 
 async def test_a_full_inference_queue_is_a_retryable_fault() -> None:
