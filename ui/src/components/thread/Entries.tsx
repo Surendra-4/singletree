@@ -12,8 +12,8 @@ import { useRewind } from "../../state/rewind";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
-import { isClosedCall, Tick } from "./Line";
 import { callDetail } from "./detail";
+import { isClosedCall, Tick } from "./Line";
 import { Worded } from "./Worded";
 import { callMark, callProblem, noteWords, repairWords, stepProblem, stepTitle } from "./words";
 
