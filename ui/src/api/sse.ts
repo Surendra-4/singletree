@@ -85,7 +85,7 @@ const defaultBackoff = (attempt: number) =>
   Math.min(10_000, 400 * 2 ** (attempt - 1)) * (0.75 + Math.random() * 0.5);
 
 /** HTTP statuses that will not get better by asking again. */
-const FATAL = new Set([400, 401, 403, 404]);
+const FATAL = new Set([400, 401, 403, 404, 422]);
 
 export function openEventStream(options: StreamOptions): StreamHandle {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -143,7 +143,7 @@ export function openEventStream(options: StreamOptions): StreamHandle {
           const reason =
             response.status === 404
               ? "This session no longer exists on the server."
-              : response.status === 400
+              : response.status === 400 || response.status === 422
                 ? "The server rejected the stream request."
                 : "The server refused the API key.";
           options.onState({ phase: "failed", attempt, reason });

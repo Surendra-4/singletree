@@ -4,7 +4,7 @@
 //
 //   PORT        port to listen on (127.0.0.1 only), default 8787
 //   MOCK_SPEED  divides every simulated wait, default 1
-//   MOCK_KEY    when set, /v1 needs `Authorization: Bearer <MOCK_KEY>` and meta reports auth "key"
+//   MOCK_KEY    when set, /v1 needs `Authorization: Bearer <MOCK_KEY>` and meta reports auth "api_key"
 //
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
@@ -54,7 +54,7 @@ const MODELS = [
 const META = {
   version: "0.1.0-mock",
   models: MODELS,
-  auth: KEY ? "key" : "none",
+  auth: KEY ? "api_key" : "none",
   default_config: mergeConfig(),
   limits: { max_message_chars: MAX_MESSAGE_CHARS, max_active_sessions: 8, events_page_size: 500 },
 };
@@ -931,7 +931,7 @@ async function postFork(parent, req) {
   const base = snapshots.length > 0 ? parent.snapshots.get(snapshots.at(-1)) : parent.initial;
   const session = newSession({
     id: nextId("ses"),
-    title: `${parent.title || "Untitled session"} (fork)`,
+    title: parent.title,
     config: parent.config,
     workspace: new Map(base),
     parent_id: parent.id,

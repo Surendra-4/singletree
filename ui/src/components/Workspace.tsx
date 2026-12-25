@@ -281,7 +281,9 @@ export function Workspace({
                         >
                           <Icon name="file" size={14} />
                           <span className="files-name">{row.name}</span>
-                          <span className="files-size num">{formatBytes(row.size)}</span>
+                          {snapshot === null && (
+                            <span className="files-size num">{formatBytes(row.size)}</span>
+                          )}
                         </button>
                       )}
                     </li>

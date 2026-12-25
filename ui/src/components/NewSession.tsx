@@ -185,7 +185,9 @@ export function NewSession({
             {modelInfo && (
               <p className="setting-explain facts num">
                 <span>{modelInfo.backend}</span>
-                <span>{modelInfo.context_window.toLocaleString()} token context</span>
+                {modelInfo.context_window !== null && (
+                  <span>{modelInfo.context_window.toLocaleString()} token context</span>
+                )}
                 {modelInfo.slots !== null && (
                   <span>
                     {modelInfo.slots} slot{modelInfo.slots === 1 ? "" : "s"} shared by everyone on

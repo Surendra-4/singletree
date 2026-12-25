@@ -702,6 +702,12 @@ body,
     padding-block: 9px 7px;
     row-gap: 0;
   }
+  .work-title {
+    flex: 1 1 0;
+  }
+  .work-head > .composer-fill {
+    display: none;
+  }
   .work-facts {
     order: 9;
     flex-basis: 100%;
