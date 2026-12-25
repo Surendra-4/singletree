@@ -174,7 +174,7 @@ describe("a fork", () => {
     forks();
     server.answers.set("POST /v1/sessions/ses_2/messages", () => refusal(500, "internal"));
     expect(await app().forkAndSend(7, "Accept dotted dates too.")).toBeNull();
-    await vi.waitFor(() => expect(app().open?.outbox[0]?.failed).toBe("the server's own words"));
+    await vi.waitFor(() => expect(app().open?.outbox[0]?.failed).toBe("The server's own words."));
     expect(app().route).toEqual({ view: "session", id: "ses_2" });
     expect(app().open).toMatchObject({
       id: "ses_2",
@@ -189,5 +189,29 @@ describe("a fork", () => {
     const [first, second] = posted("/v1/sessions/ses_2/messages");
     expect(second?.body).toEqual(first?.body);
     expect(app().open?.outbox).toMatchObject([{ failed: null }]);
+  });
+});
+
+describe("a refused key", () => {
+  it("is remembered from any request, and forgotten when the server answers the list again", async () => {
+    server.answers.set("GET /v1/sessions", () => refusal(401, "unauthorized"));
+    await app().refreshSessions();
+    expect(app().keyRefused).toBe(true);
+    expect(app().sessionsLoad).toEqual({
+      state: "error",
+      message: "The server refused the API key. Check it in Connection.",
+    });
+
+    server.answers.set("GET /v1/sessions", () => json(200, { sessions: [], next_before: null }));
+    await app().refreshSessions();
+    expect(app()).toMatchObject({ keyRefused: false, sessionsLoad: { state: "ready" } });
+  });
+
+  it("is what an address is told after many requests without a valid key", async () => {
+    server.answers.set("GET /v1/sessions", () => refusal(429, "auth_rate_limited"));
+    await app().refreshSessions();
+    expect(app().keyRefused).toBe(true);
+    expect(server.requests.filter((request) => request.path === "/v1/sessions")).toHaveLength(1);
+    useApp.setState({ keyRefused: false });
   });
 });

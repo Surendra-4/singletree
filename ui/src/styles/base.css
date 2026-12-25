@@ -36,6 +36,8 @@ h1,
 h2,
 h3,
 h4,
+h5,
+h6,
 p,
 ul,
 ol,
@@ -51,7 +53,9 @@ fieldset {
 h1,
 h2,
 h3,
-h4 {
+h4,
+h5,
+h6 {
   font: inherit;
   text-wrap: balance;
 }
@@ -219,6 +223,9 @@ kbd {
 .input:focus-visible {
   outline-offset: -1px;
 }
+.input:user-invalid {
+  border-color: var(--bad);
+}
 .input::placeholder {
   color: var(--ink-3);
   opacity: 1;
@@ -261,6 +268,19 @@ kbd {
   color: color-mix(in srgb, var(--bg) 78%, transparent);
 }
 
+/* What takes up the room between the two ends of a row of controls. */
+.spacer {
+  flex: 1;
+}
+
+/* Lines added and lines removed, as counts. */
+.plus {
+  color: var(--ok);
+}
+.minus {
+  color: var(--bad);
+}
+
 .link {
   color: var(--ink-2);
   text-decoration: underline;
@@ -272,34 +292,10 @@ kbd {
   color: var(--ink);
   text-decoration-color: var(--ink-3);
 }
-
-.dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.dot.live {
-  background: var(--accent-mark);
-  animation: pulse 1.5s ease-in-out infinite;
-}
-.dot.needs {
-  background: var(--warn);
-}
-.dot.up {
-  background: var(--ok);
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(0.62);
-    opacity: 0.45;
-  }
+/* A link that is a button is 24 px high to the pointer and takes no more room than its line. */
+:where(button.link) {
+  margin: -3px 0;
+  padding: 3px 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

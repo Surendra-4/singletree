@@ -14,6 +14,7 @@ const DEFAULT_CONFIG = Object.freeze({
     grounding: "constrain",
     repair: true,
     stall_guard: true,
+    final_on_stall: true,
     env_brief: true,
     compaction: "elide_then_summarize",
     verify_completion: true,

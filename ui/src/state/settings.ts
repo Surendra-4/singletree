@@ -10,7 +10,6 @@ const KEYS = {
   connection: "singletree.connection",
   theme: "singletree.theme",
   checks: "singletree.checks",
-  timeline: "singletree.timeline",
   rail: "singletree.rail",
   singleKeys: "singletree.singleKeys",
 } as const;
@@ -106,14 +105,6 @@ export function saveChecks(sessionId: string, checks: Check[]): void {
   if (checks.length > 0) all[sessionId] = checks;
   else delete all[sessionId];
   write(KEYS.checks, all);
-}
-
-export function loadTimelineOpen(): boolean {
-  return read(KEYS.timeline, false, isBoolean);
-}
-
-export function saveTimelineOpen(open: boolean): void {
-  write(KEYS.timeline, open);
 }
 
 export function loadRailOpen(): boolean {

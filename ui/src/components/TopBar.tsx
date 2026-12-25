@@ -6,11 +6,11 @@ import type { SessionRecord } from "../api/types";
 import { type OpenSession, useApp, workspace } from "../state/app";
 import { changesAt } from "../state/points";
 import { useResource } from "../state/useResource";
+import { useFocusAfterEdit } from "./focus";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
 import { titleOf } from "./Rail";
-import { Ring } from "./Ring";
-import { TitleInput, useFocusAfterRename } from "./TitleInput";
+import { TitleInput } from "./TitleInput";
 
 /** How many files the session has changed so far. Null while that is not known. */
 function useChangedCount(open: OpenSession): number | null {
@@ -38,8 +38,7 @@ function SessionBar({
   const [renaming, setRenaming] = useState(false);
   const titleButton = useRef<HTMLButtonElement>(null);
   const changed = useChangedCount(open);
-  useFocusAfterRename(renaming, titleButton);
-  const { stream } = open;
+  useFocusAfterEdit(renaming, titleButton);
 
   return (
     <>
@@ -58,14 +57,6 @@ function SessionBar({
           </button>
         </h1>
       )}
-      {stream.phase === "reconnecting" && (
-        <span className="bar-note" role="status" title={stream.reason ?? undefined}>
-          <Ring state="live" size={8} />
-          {stream.busy
-            ? "The server is busy, retrying"
-            : `Reconnecting${stream.attempt > 1 ? `, attempt ${stream.attempt}` : ""}`}
-        </span>
-      )}
       <span className="spacer" />
       <button
         type="button"
@@ -79,7 +70,7 @@ function SessionBar({
       </button>
       <Popup
         kind="menu"
-        label="Session"
+        label="Session menu"
         place="below-end"
         trigger={(props) => (
           <button type="button" className="icon-btn" aria-label="Session menu" {...props}>
@@ -142,7 +133,7 @@ export function TopBar({
           ref={menuRef}
           type="button"
           className="icon-btn menu"
-          aria-label={menu === "drawer" ? "Open the session list" : "Show the sidebar"}
+          aria-label={menu === "drawer" ? "Open the sidebar" : "Show the sidebar"}
           onClick={onMenu}
         >
           <Icon name={menu === "drawer" ? "menu" : "sidebar"} size={18} />
@@ -154,7 +145,7 @@ export function TopBar({
         <SessionBar open={open} record={open.record} onDelete={onDelete} />
       ) : (
         // No record yet, or none to come: the dock says why when the stream has failed.
-        <h1>{open.stream.phase === "failed" ? "Session" : "Loading…"}</h1>
+        <h1>{open.stream.phase === "failed" ? "Session" : "Loading"}</h1>
       )}
     </header>
   );

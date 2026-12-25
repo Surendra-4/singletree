@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventData } from "../api/types";
-import { call, ev, log } from "./fixtures.test-util";
-import { changesAt, changesIn, filesAt, recordedAt } from "./points";
-import { foldEvents } from "./transcript";
+import { call, ev, foldEvents, log } from "./fixtures.test-util";
+import { changesAt, filesAt, recordedAt } from "./points";
 
 /** A run that edits a file (recorded as `first`) and then writes one (recorded as `second`). */
 const run = (
@@ -134,32 +133,16 @@ describe("what a session has changed by a point", () => {
     expect(changesAt(fork, null)).toEqual({ state: "range", from: null, to: "snap_1b" });
   });
 
+  it("compares with the files a log recorded before its first message", () => {
+    const seeded = foldEvents(log(ev.created(), ev.snapshot("snap_0", null), ...run(1)));
+    expect(changesAt(seeded, 2)).toEqual({ state: "unchanged" });
+    expect(changesAt(seeded, null)).toEqual({ state: "range", from: "snap_0", to: "snap_1b" });
+    const untouched = foldEvents(log(ev.created(), ev.snapshot("snap_0", null)));
+    expect(changesAt(untouched, null)).toEqual({ state: "unchanged" });
+  });
+
   it("has no answer where the point was not recorded", () => {
     const events = log(ev.created(), ...run(1, undefined, ev.snapshot(null, "t1b", "too_large")));
     expect(changesAt(foldEvents(events), null)).toEqual({ state: "too_large", seq: 14 });
-  });
-});
-
-describe("what one answer changed", () => {
-  it("compares the record before its first event with the one at its last", () => {
-    expect(changesIn(session, 2, 15)).toEqual({ state: "range", from: null, to: "snap_1b" });
-    expect(changesIn(session, 16, 29)).toEqual({ state: "range", from: "snap_1b", to: "snap_2b" });
-  });
-
-  it("follows an answer that is still being written", () => {
-    expect(changesIn(session, 16, 20)).toEqual({ state: "unchanged" });
-    expect(changesIn(session, 16, 23)).toEqual({ state: "range", from: "snap_1b", to: "snap_2a" });
-    expect(changesIn(session, 2, 6)).toEqual({ state: "nothing_yet" });
-  });
-
-  it("has no answer when either end was not recorded", () => {
-    const events = log(
-      ev.created(),
-      ...run(1, undefined, ev.snapshot(null, "t1b", "failed")),
-      ...run(2),
-    );
-    const transcript = foldEvents(events);
-    expect(changesIn(transcript, 2, 15)).toEqual({ state: "failed", seq: 14 });
-    expect(changesIn(transcript, 16, 29)).toEqual({ state: "failed", seq: 14 });
   });
 });

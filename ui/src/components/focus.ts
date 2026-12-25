@@ -1,0 +1,16 @@
+import { type RefObject, useEffect, useRef } from "react";
+
+/**
+ * When a field that is edited in place goes away it takes the focus with it. This gives the
+ * focus to `target`, the control the field stood in for, unless the user has put it somewhere
+ * else.
+ */
+export function useFocusAfterEdit(editing: boolean, target: RefObject<HTMLElement | null>): void {
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (wasEditing.current && !editing && document.activeElement === document.body) {
+      target.current?.focus();
+    }
+    wasEditing.current = editing;
+  }, [editing, target]);
+}

@@ -2,16 +2,13 @@
 // harness notes, calls and model calls that went wrong, and the facts of a run.
 
 import type { Delivery } from "../../api/types";
-import { formatDuration, formatTokens } from "../../format";
+import { formatDuration, formatTokens, sentence } from "../../format";
 import type { NoteEntry, Part, RunResult, Status, StepEntry, ToolEntry } from "../../state/thread";
 import type { RingState } from "../Ring";
 
 const plain = (text: string): Part => ({ text, code: false });
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** End a message from the log like a sentence, whether or not it came as one. */
-const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 export function statusParts(status: Status): Part[] {
   switch (status.kind) {
@@ -90,6 +87,12 @@ export function factsLine(result: RunResult): string {
 export function noteWords(note: NoteEntry["note"]): { text: string; detail: string | null } {
   switch (note.type) {
     case "guard": {
+      if (note.finalOnly) {
+        return {
+          text: "The harness took the tools away and asked for the final answer: the agent was still repeating itself.",
+          detail: note.text || null,
+        };
+      }
       const text = {
         stall: "The harness stepped in: the agent was repeating itself.",
         repair_limit: "The harness stepped in: too many calls in a row were not valid.",

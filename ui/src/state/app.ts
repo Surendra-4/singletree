@@ -10,6 +10,7 @@ import type {
   Delta,
   Meta,
   PartialSessionConfig,
+  RunStatus,
   SessionEvent,
   SessionRecord,
 } from "../api/types";
@@ -17,12 +18,11 @@ import { createLoader } from "./loader";
 import {
   loadChecks,
   loadConnection,
-  loadTimelineOpen,
   saveChecks,
   saveConnection,
-  saveTimelineOpen,
   takeSettingsNotice,
 } from "./settings";
+import { callLabel } from "./thread";
 import {
   applyDeltas,
   applyEvents,
@@ -33,7 +33,7 @@ import {
 } from "./transcript";
 import { workspaceOf } from "./workspace";
 
-export type Route = { view: "new" } | { view: "session"; id: string };
+type Route = { view: "new" } | { view: "session"; id: string };
 
 export interface OutboxMessage {
   messageId: string;
@@ -45,18 +45,18 @@ export interface OutboxMessage {
 export interface OpenSession {
   id: string;
   record: SessionRecord | null;
-  /** The durable log, gapless from seq 1. The scrubber folds prefixes of it. */
-  events: SessionEvent[];
-  /** The fold of `events` plus live output. */
+  /** The fold of the session's log, plus live output. */
   transcript: Transcript;
   stream: StreamState;
   /** Messages posted from this tab that the log has not shown yet. */
   outbox: OutboxMessage[];
   checks: Check[];
-  /** The event the scrubber is parked on; null means following the head. */
-  scrubSeq: number | null;
-  /** Events up to here were history when the session was opened and are not announced. */
-  announceAfter: number;
+  /**
+   * The head of the log when the session was opened. What the stream replays up to there is
+   * history: it is not announced, and the thread waits for all of it before it draws. Until
+   * the server has said where the log ended, everything counts as history.
+   */
+  historyEnd: number;
 }
 
 export type FilesTab = "changes" | "all";
@@ -83,10 +83,15 @@ interface AppState {
   olderCursor: string | null;
   route: Route;
   open: OpenSession | null;
-  timelineOpen: boolean;
   files: FilesPanel;
   /** A request is waiting to be tried again because the server said it is busy. */
   busy: boolean;
+  /**
+   * The server refused the API key, on a request or by ending the stream. Nothing works until
+   * the connection is changed: the list is not polled meanwhile, and the place to change it
+   * opens.
+   */
+  keyRefused: boolean;
   /** Text for the polite status line: run start and finish, approvals waiting. */
   announcement: string;
   /** The last action that failed, shown until dismissed or the next success. */
@@ -116,8 +121,6 @@ interface AppState {
   stop: () => Promise<void>;
   approve: (callId: string, decision: "allow" | "deny", scope: "once" | "session") => Promise<void>;
   setChecks: (checks: Check[]) => void;
-  setTimelineOpen: (open: boolean) => void;
-  scrubTo: (seq: number | null) => void;
   /**
    * Open the files panel on the files as they were at event `at`, or as they are now for null.
    * A `path` is a changed file to open, so it brings the changes tab forward. Without one the
@@ -158,20 +161,44 @@ function titleFrom(text: string): string {
   return line.length > 64 ? `${line.slice(0, 61).trimEnd()}…` : line;
 }
 
-function announce(events: readonly SessionEvent[], after: number): string | null {
+const RUN_ENDED: Record<RunStatus, string> = {
+  completed: "The run completed.",
+  failed: "The run failed.",
+  cancelled: "The run was stopped.",
+  stalled: "The run stalled.",
+  budget_exhausted: "The run used up its budget.",
+};
+
+/** A call that waits, as the status line says it: "the agent wants to run pytest -q". */
+function waitingCall(transcript: Transcript, callId: string): string {
+  const at = transcript.index.get(`tool:${callId}`);
+  const item = at === undefined ? undefined : transcript.items[at];
+  if (item?.kind !== "tool") return "a call waits";
+  const words = callLabel(item)
+    .map((part) => part.text)
+    .join("");
+  return `the agent ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+}
+
+/**
+ * What the polite status line says for the events that are new in `transcript`: the newest of
+ * a run's start, an approval that waits, a run's end.
+ */
+function announce(
+  events: readonly SessionEvent[],
+  after: number,
+  transcript: Transcript,
+): string | null {
   let text: string | null = null;
   for (const { seq, data } of events) {
     if (seq <= after) continue;
-    if (data.type === "run.started") text = "Run started.";
-    else if (data.type === "approval.requested") text = `Approval needed: ${data.summary}.`;
-    else if (data.type === "run.completed") {
-      const verified =
-        data.verified === true
-          ? ", checks passed"
-          : data.verified === false
-            ? ", checks failed"
-            : "";
-      text = `Run ${data.status.replace("_", " ")}${verified}.`;
+    if (data.type === "run.started") text = "The run started.";
+    else if (data.type === "approval.requested") {
+      text = `Approval needed: ${waitingCall(transcript, data.call_id)}.`;
+    } else if (data.type === "run.completed") {
+      if (data.status !== "completed" || data.verified === null) text = RUN_ENDED[data.status];
+      else if (data.verified) text = "The run completed. Its completion checks passed.";
+      else text = "The run completed, but a completion check still fails.";
     }
   }
   return text;
@@ -181,11 +208,12 @@ const isEvent = (item: SessionEvent | Delta): item is SessionEvent => "seq" in i
 
 // Declared before the store it reads from: the callbacks only run when a request is made.
 let waitingOnBusyServer = 0;
-export const api: Api = createApi(() => useApp.getState().connection, {
+const api: Api = createApi(() => useApp.getState().connection, {
   onBusy: (waiting) => {
     waitingOnBusyServer += waiting ? 1 : -1;
     useApp.setState({ busy: waitingOnBusyServer > 0 });
   },
+  onRefused: () => useApp.setState({ keyRefused: true }),
 });
 
 /** What the files panel and the "files changed" rows show: see `workspace.ts` and `loader.ts`. */
@@ -216,7 +244,6 @@ export const useApp = create<AppState>()((set, get) => {
     if (open?.id !== id || batch.length === 0) return;
 
     let transcript = open.transcript;
-    let events = open.events;
     const fresh: SessionEvent[] = [];
     let skipped: { expected: number; got: number } | null = null;
     let at = 0;
@@ -229,12 +256,14 @@ export const useApp = create<AppState>()((set, get) => {
       const run = batch.slice(at, end);
       if (durable) {
         const eventsInRun = run.filter(isEvent);
-        transcript = applyEvents(transcript, eventsInRun);
+        let head = transcript.lastSeq;
         for (const event of eventsInRun) {
-          const expected = events.length + fresh.length + 1;
-          if (event.seq === expected) fresh.push(event);
-          else if (event.seq > expected) skipped ??= { expected, got: event.seq };
+          if (event.seq === head + 1) {
+            fresh.push(event);
+            head += 1;
+          } else if (event.seq > head + 1) skipped ??= { expected: head + 1, got: event.seq };
         }
+        transcript = applyEvents(transcript, eventsInRun);
       } else {
         transcript = applyDeltas(
           transcript,
@@ -243,11 +272,9 @@ export const useApp = create<AppState>()((set, get) => {
       }
       at = end;
     }
-    if (fresh.length > 0) events = events.concat(fresh);
-
-    const said = announce(fresh, open.announceAfter);
+    const said = announce(fresh, open.historyEnd, transcript);
     set({
-      open: { ...open, transcript, events },
+      open: { ...open, transcript },
       ...(said ? { announcement: said } : {}),
     });
     if (fresh.some((e) => e.data.type === "run.completed" || e.data.type === "run.started")) {
@@ -288,22 +315,23 @@ export const useApp = create<AppState>()((set, get) => {
       open: {
         id,
         record: known,
-        events: [],
         transcript: emptyTranscript,
         stream: CONNECTING,
         outbox: [],
         checks: loadChecks(id),
-        scrubSeq: null,
-        announceAfter: known?.head_seq ?? Number.MAX_SAFE_INTEGER,
+        historyEnd: known?.head_seq ?? Number.MAX_SAFE_INTEGER,
       },
     });
     api
       .getSession(id)
-      .then((record) => patchOpen(id, () => ({ record, announceAfter: record.head_seq })))
+      .then((record) => patchOpen(id, () => ({ record, historyEnd: record.head_seq })))
       .catch((error: unknown) => {
         // A missing session or a refused key is reported by the stream, in its own state.
-        const reported = error instanceof ApiError && [401, 404].includes(error.status);
-        if (!reported && get().open?.id === id) fail(error);
+        const reported = error instanceof ApiError && (error.refused || error.status === 404);
+        if (reported || get().open?.id !== id) return;
+        fail(error);
+        // Where the log ended stays unknown: what the stream has brought by now is the history.
+        patchOpen(id, (open) => ({ historyEnd: open.transcript.lastSeq }));
       });
     stream = openEventStream({
       url: api.streamUrl(id),
@@ -311,11 +339,13 @@ export const useApp = create<AppState>()((set, get) => {
       afterSeq: 0,
       onEvent: (event) => enqueue(id, event),
       onDelta: (delta) => enqueue(id, delta),
-      onState: (state) =>
+      onState: (state) => {
         patchOpen(id, (open) => ({
           stream: state,
           transcript: state.phase === "open" ? markLiveStale(open.transcript) : open.transcript,
-        })),
+        }));
+        if (state.cause === "refused") set({ keyRefused: true });
+      },
     });
   };
 
@@ -373,9 +403,9 @@ export const useApp = create<AppState>()((set, get) => {
     olderCursor: null,
     route: { view: "new" },
     open: null,
-    timelineOpen: loadTimelineOpen(),
     files: { open: false, at: null, tab: "changes", path: null },
     busy: false,
+    keyRefused: false,
     announcement: "",
     notice: null,
 
@@ -387,12 +417,14 @@ export const useApp = create<AppState>()((set, get) => {
       const reset = takeSettingsNotice();
       if (reset) set({ notice: reset });
       pollTimer = setInterval(() => {
-        if (document.visibilityState === "visible") void get().refreshSessions();
+        if (document.visibilityState === "visible" && !get().keyRefused) {
+          void get().refreshSessions();
+        }
       }, 5000);
     },
 
     connect: () => {
-      set({ metaLoad: { state: "loading" } });
+      set({ metaLoad: { state: "loading" }, keyRefused: false });
       api
         .meta()
         .then((meta) => set({ meta, metaLoad: { state: "ready" } }))
@@ -436,10 +468,12 @@ export const useApp = create<AppState>()((set, get) => {
         const listed = new Set(page.sessions.map((s) => s.id));
         older = older.filter((s) => !listed.has(s.id));
         const sessions = [...page.sessions, ...older];
+        // The server answered, so it accepts the key: the poll that a refusal stopped goes on.
         set({
           sessions,
           sessionsLoad: { state: "ready" },
           olderCursor: older.length > 0 ? get().olderCursor : page.next_before,
+          keyRefused: false,
         });
         const open = get().open;
         const record = open && sessions.find((s) => s.id === open.id);
@@ -509,7 +543,7 @@ export const useApp = create<AppState>()((set, get) => {
         delivery,
         failed: null,
       };
-      set({ open: { ...open, outbox: [...open.outbox, message], scrubSeq: null } });
+      set({ open: { ...open, outbox: [...open.outbox, message] } });
       void post(open.id, message);
     },
 
@@ -559,21 +593,6 @@ export const useApp = create<AppState>()((set, get) => {
       if (!open) return;
       saveChecks(open.id, checks);
       set({ open: { ...open, checks } });
-    },
-
-    setTimelineOpen: (timelineOpen) => {
-      saveTimelineOpen(timelineOpen);
-      set({ timelineOpen });
-      const open = get().open;
-      if (!timelineOpen && open) set({ open: { ...open, scrubSeq: null } });
-    },
-
-    scrubTo: (seq) => {
-      const open = get().open;
-      if (!open) return;
-      const head = open.events.length;
-      const scrubSeq = seq === null || seq >= head ? null : Math.max(1, seq);
-      if (scrubSeq !== open.scrubSeq) set({ open: { ...open, scrubSeq } });
     },
 
     showFiles: (at, path) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventData, RunStatus } from "../../api/types";
-import { call, ev, log } from "../../state/fixtures.test-util";
+import { call, ev, foldEvents, log } from "../../state/fixtures.test-util";
 import {
   type AgentBlock,
   buildThread,
@@ -8,7 +8,6 @@ import {
   type StepEntry,
   type ToolEntry,
 } from "../../state/thread";
-import { foldEvents } from "../../state/transcript";
 import {
   callMark,
   callProblem,
@@ -186,9 +185,18 @@ describe("the facts of a run", () => {
 
 describe("harness notes", () => {
   it("say what a guard did and keep what it told the model for those who ask", () => {
-    expect(noteWords({ type: "guard", guard: "stall", text: "You ran it three times." })).toEqual({
+    const stall = { type: "guard", guard: "stall", text: "You ran it three times." } as const;
+    expect(noteWords({ ...stall, finalOnly: false })).toEqual({
       text: "The harness stepped in: the agent was repeating itself.",
       detail: "You ran it three times.",
+    });
+  });
+
+  it("say when the stall guard took the tools away", () => {
+    const text = "You ran it three times. No tools are available in your next step.";
+    expect(noteWords({ type: "guard", guard: "stall", finalOnly: true, text })).toEqual({
+      text: "The harness took the tools away and asked for the final answer: the agent was still repeating itself.",
+      detail: text,
     });
   });
 

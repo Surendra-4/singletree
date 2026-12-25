@@ -1,6 +1,7 @@
 import { type FormEvent, type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "../../state/app";
 import type { UserBlock } from "../../state/thread";
+import { useFocusAfterEdit } from "../focus";
 import { Icon } from "../Icon";
 import { CopyButton } from "./CopyButton";
 import { useThread } from "./context";
@@ -50,23 +51,28 @@ function Editor({ block, seq, onClose }: { block: UserBlock; seq: number; onClos
     event.preventDefault();
     void send();
   };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") onClose();
-    else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+  // The editor takes Escape wherever in it the focus is: see the order in `App`.
+  const onEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    onClose();
+  };
+  const onEnter = (event: KeyboardEvent) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
     }
   };
 
   return (
-    <form className="edit" onSubmit={onSubmit}>
+    <form className="edit" onSubmit={onSubmit} onKeyDown={onEscape}>
       <textarea
         ref={area}
         rows={1}
         value={text}
         aria-label="Edit message"
         onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
+        onKeyDown={onEnter}
       />
       <div className="edit-foot">
         <p>
@@ -98,6 +104,8 @@ export const UserBubble = memo(function UserBubble({
   const { release } = useThread();
   const [editing, setEditing] = useState(false);
   const [all, setAll] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  useFocusAfterEdit(editing, editButton);
   const long = isLong(block.text);
   const { editSeq } = block;
 
@@ -130,10 +138,11 @@ export const UserBubble = memo(function UserBubble({
           <div className="acts">
             {editSeq !== null && (
               <button
+                ref={editButton}
                 type="button"
                 className="icon-btn"
                 aria-label="Edit message"
-                title="Edit and send again, in a new session with the files as they were"
+                title="Edit and send again. The new session starts with the files as they were before this message."
                 onClick={edit}
               >
                 <Icon name="pencil" />
@@ -158,7 +167,7 @@ export const UserBubble = memo(function UserBubble({
         <p className="user-meta failed" role="alert">
           <span>Not sent. {block.failure}</span>
           <button type="button" className="link" onClick={() => retry(block.messageId)}>
-            Retry
+            Try again
           </button>
           <button type="button" className="link" onClick={() => discard(block.messageId)}>
             Discard

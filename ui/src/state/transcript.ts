@@ -1,7 +1,6 @@
 // The one place that turns a session's event log into what the transcript shows.
 //
-// `applyEvents` and `applyDeltas` are pure: the same log always folds to the same transcript,
-// which is what lets the scrubber show the session "as of event N" by folding a prefix.
+// `applyEvents` and `applyDeltas` are pure: the same log always folds to the same transcript.
 // Durable events are applied strictly in seq order: a seq at or below the last one seen is
 // ignored (a reconnect repeats events), and applying stops at a seq that skips ahead, which the
 // server's stream never does.
@@ -108,6 +107,8 @@ type Note =
   | {
       type: "guard";
       guard: "stall" | "repair_limit" | "check_failed" | "empty_output";
+      /** The note took the tools away from the next step and asked for the final answer. */
+      finalOnly: boolean;
       text: string;
     }
   | {
@@ -514,7 +515,12 @@ function ingest(draft: Draft, event: SessionEvent): void {
         key,
         seq,
         ts,
-        note: { type: "guard", guard: data.kind, text: data.note },
+        note: {
+          type: "guard",
+          guard: data.kind,
+          finalOnly: data.detail.final_only === true,
+          text: data.note,
+        },
       });
       break;
 
@@ -618,10 +624,6 @@ export function markLiveStale(state: Transcript): Transcript {
   return { ...state, stale };
 }
 
-export function foldEvents(events: readonly SessionEvent[]): Transcript {
-  return applyEvents(emptyTranscript, events);
-}
-
 /** The session's status as the log implies it, for the open session (the list uses the record). */
 export function statusOf(state: Transcript): SessionStatus {
   if (state.pendingApprovals.length > 0) return "waiting";
@@ -645,16 +647,3 @@ export function snapshotAt(snapshots: readonly Snapshot[], seq: number): Snapsho
 
 export const isRecorded = (snapshot: Snapshot | null): snapshot is RecordedSnapshot =>
   snapshot !== null && snapshot.id !== null;
-
-/** The nearest recorded snapshot before `seq`, skipping the points that were not recorded. */
-export function recordedBefore(
-  snapshots: readonly Snapshot[],
-  seq: number,
-): RecordedSnapshot | null {
-  let found: RecordedSnapshot | null = null;
-  for (const snapshot of snapshots) {
-    if (snapshot.seq >= seq) break;
-    if (isRecorded(snapshot)) found = snapshot;
-  }
-  return found;
-}

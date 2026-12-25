@@ -8,6 +8,7 @@ import { useResource } from "../../state/useResource";
 import { Icon } from "../Icon";
 import { Ring } from "../Ring";
 import { useThread } from "./context";
+import { DetailBlock } from "./DetailBlock";
 import { shownChanges } from "./detail";
 import { endWords, filesChangedWords } from "./words";
 
@@ -59,7 +60,14 @@ function ChangesRow({ changes, at, seen }: { changes: Changes; at: number | null
   );
 }
 
-function Check({ check }: { check: CheckResult }) {
+function Check({
+  check,
+  verified,
+}: {
+  check: CheckResult;
+  /** Every check of the run passed: the answer is verified, and by this check among them. */
+  verified: boolean;
+}) {
   const { release } = useThread();
   const [open, setOpen] = useState(false);
   const what = <code>{check.command ?? check.name}</code>;
@@ -67,7 +75,7 @@ function Check({ check }: { check: CheckResult }) {
     return (
       <span className="check">
         <Icon name="check" />
-        Check passed {what}
+        {verified ? "Verified by" : "Check passed"} {what}
       </span>
     );
   }
@@ -81,7 +89,7 @@ function Check({ check }: { check: CheckResult }) {
         <Icon name="close" />
         Check failed {what}
       </button>
-      {open && <div className="detail">{check.output || "The check printed nothing."}</div>}
+      {open && <DetailBlock>{check.output || "The check printed nothing."}</DetailBlock>}
     </>
   );
 }
@@ -95,13 +103,13 @@ export function After({ block }: { block: AgentBlock }) {
         <div ref={row} className="after">
           {block.changes && <ChangesRow changes={block.changes} at={block.seqEnd} seen={seen} />}
           {block.checks.map((check) => (
-            <Check key={check.key} check={check} />
+            <Check key={check.key} check={check} verified={block.result?.verified === true} />
           ))}
         </div>
       )}
       {end && (
         <p className="end">
-          <Ring state={end.ring} size={8} />
+          <Ring state={end.ring} />
           {end.text}
         </p>
       )}

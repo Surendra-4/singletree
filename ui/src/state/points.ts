@@ -17,7 +17,7 @@ export type NotRecorded =
   /** Nothing had changed the workspace by then, or the session does not record it. */
   | { state: "nothing_yet" };
 
-export type Recorded = { state: "recorded"; snapshot: RecordedSnapshot } | NotRecorded;
+type Recorded = { state: "recorded"; snapshot: RecordedSnapshot } | NotRecorded;
 
 /** Where files are read from: a snapshot, or the workspace as it is now. */
 export type Source =
@@ -76,19 +76,21 @@ function between(from: Snapshot | null, to: Snapshot | null): Changes {
 }
 
 /**
- * What the session has changed by event `at`, or by its end when `at` is null: the workspace
- * there against the one the session began with. A fork began with the files of its fork point;
- * any other session began with an empty workspace.
+ * The record of the files the session began with. A fork began with the files of its fork
+ * point. Any other session began with what its log recorded before its first message, which on
+ * the server is nothing: a workspace starts empty.
  */
-export function changesAt(transcript: Transcript, at: number | null): Changes {
-  const start =
-    transcript.forkedAtSeq === null
-      ? null
-      : snapshotAt(transcript.snapshots, transcript.forkedAtSeq);
-  return between(start, recordAt(transcript, at ?? transcript.lastSeq));
+function startOf(transcript: Transcript): Snapshot | null {
+  const { snapshots, forkedAtSeq, items, queued, lastSeq } = transcript;
+  if (forkedAtSeq !== null) return snapshotAt(snapshots, forkedAtSeq);
+  const firstMessage = Math.min(items[0]?.seq ?? lastSeq + 1, queued[0]?.seq ?? lastSeq + 1);
+  return snapshotAt(snapshots, firstMessage - 1);
 }
 
-/** What the events from `first` to `last` changed, for one answer of the agent. */
-export function changesIn(transcript: Transcript, first: number, last: number): Changes {
-  return between(snapshotAt(transcript.snapshots, first - 1), recordAt(transcript, last));
+/**
+ * What the session has changed by event `at`, or by its end when `at` is null: the workspace
+ * there against the one the session began with.
+ */
+export function changesAt(transcript: Transcript, at: number | null): Changes {
+  return between(startOf(transcript), recordAt(transcript, at ?? transcript.lastSeq));
 }

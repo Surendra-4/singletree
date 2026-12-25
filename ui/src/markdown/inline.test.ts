@@ -209,23 +209,57 @@ describe("safeHref", () => {
   });
 });
 
-describe("parseInline on hostile input", () => {
-  it("stays fast on long runs of unclosed markers and leaves them as text", () => {
-    const started = performance.now();
-    for (const piece of ["*a ", "**a ", "_a ", "[a ", "~~a ", "[a](", "![", "<h", "[[a ", "\\"]) {
-      const source = piece.repeat(20000);
-      expect(plain(parseInline(source))).toBe(source.replace(/\\\\/g, "\\"));
-    }
-    expect(performance.now() - started).toBeLessThan(3000);
-  });
+/**
+ * The processor time this process has used, in ms. The clock would also count the time other
+ * processes had the machine, which on a busy one is most of it.
+ */
+function cpuMs(): number {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+}
 
-  it("stays fast on long runs that mix openers with code spans and links", () => {
-    const started = performance.now();
-    for (const piece of ["`a ", "[` ", "*a `b ", "[x] [", "[a](b ", "`` ` ", "http://", "*[_`~<"]) {
-      expect(() => parseInline(piece.repeat(20000))).not.toThrow();
-    }
-    expect(performance.now() - started).toBeLessThan(3000);
-  });
+/**
+ * What the passes below may cost. They take about two seconds. A parser that went back over
+ * its input for every marker would take minutes, so the bound has room for a slow machine.
+ */
+const FAST_MS = 8000;
+/** How long the clock may run meanwhile, where the test runner would stop at five seconds. */
+const PATIENCE_MS = 120_000;
+
+describe("parseInline on hostile input", () => {
+  it(
+    "stays fast on long runs of unclosed markers and leaves them as text",
+    () => {
+      const started = cpuMs();
+      for (const piece of ["*a ", "**a ", "_a ", "[a ", "~~a ", "[a](", "![", "<h", "[[a ", "\\"]) {
+        const source = piece.repeat(20000);
+        expect(plain(parseInline(source))).toBe(source.replace(/\\\\/g, "\\"));
+      }
+      expect(cpuMs() - started).toBeLessThan(FAST_MS);
+    },
+    PATIENCE_MS,
+  );
+
+  it(
+    "stays fast on long runs that mix openers with code spans and links",
+    () => {
+      const started = cpuMs();
+      for (const piece of [
+        "`a ",
+        "[` ",
+        "*a `b ",
+        "[x] [",
+        "[a](b ",
+        "`` ` ",
+        "http://",
+        "*[_`~<",
+      ]) {
+        expect(() => parseInline(piece.repeat(20000))).not.toThrow();
+      }
+      expect(cpuMs() - started).toBeLessThan(FAST_MS);
+    },
+    PATIENCE_MS,
+  );
 
   it("stops nesting at a fixed depth", () => {
     const depth = 500;

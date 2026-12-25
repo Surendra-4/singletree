@@ -224,7 +224,10 @@ export interface AgentBlock {
   seqEnd: number | null;
   /** What happened, in log order, without the answer and the last round of checks. */
   entries: Entry[];
-  /** The work line. Null when the agent called no tool and did no reasoning. */
+  /**
+   * The work line. A block that only answered says so, which gives its run's facts a line to
+   * unfold from. Null when the agent called no tool, did no reasoning and wrote no whole answer.
+   */
   summary: Summary | null;
   /**
    * How long the work took: from the delivery of the block's message to the run's end or to
@@ -365,6 +368,10 @@ function writtenPath({ name, state, args }: ToolItem): string | null {
 const changesWorkspace = (item: ToolItem): boolean =>
   writtenPath(item) !== null || item.snapshotId !== null || item.notRecorded !== null;
 
+/** A call in words, in the tense of where it stands: "Read `a.py`", "Wants to run `pytest -q`". */
+export const callLabel = (item: ToolItem): Part[] =>
+  sentence(clause(item.name, tenseOf(item), [subjectOf(item)]));
+
 function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | null): ToolEntry {
   return {
     kind: "tool",
@@ -372,7 +379,7 @@ function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | nul
     seq: item.seq,
     item,
     outcome: outcomeOf(item),
-    label: sentence(clause(item.name, tenseOf(item), [subjectOf(item)])),
+    label: callLabel(item),
     byHarness: item.origin === "harness",
     stepNo: step?.stepNo ?? null,
     thought,
@@ -397,9 +404,13 @@ const MAX_CLAUSES = 3;
  * The work line. Past the third clause it says how many more steps there were: the steps that
  * proposed the calls it leaves out.
  */
-function summarize(stretches: readonly Stretch[], reasoned: boolean): Summary | null {
-  if (stretches.length === 0 && !reasoned) return null;
-  const parts: Part[] = stretches.length === 0 ? [plain("Thought")] : [];
+function summarize(
+  stretches: readonly Stretch[],
+  reasoned: boolean,
+  answered: boolean,
+): Summary | null {
+  if (stretches.length === 0 && !reasoned && !answered) return null;
+  const parts: Part[] = stretches.length > 0 ? [] : [plain(reasoned ? "Thought" : "Answered")];
   for (const stretch of stretches.slice(0, MAX_CLAUSES)) {
     if (parts.length > 0) parts.push(plain(", "));
     parts.push(...clause(stretch.name, stretch.tense, stretch.subjects));
@@ -436,6 +447,9 @@ function answeringStep(items: readonly Item[]): StepItem | null {
   }
   return null;
 }
+
+/** The step's model call ran to its end: it is not still writing, and nothing cut it off. */
+const wroteItAll = (step: StepItem): boolean => !step.streaming && step.error === null;
 
 function stepEntry(item: StepItem, answers: boolean): StepEntry | null {
   const text = answers ? "" : item.text;
@@ -622,7 +636,7 @@ function agentBlock(
     seqStart: items[0]?.seq ?? null,
     seqEnd,
     entries: worked,
-    summary: summarize(stretches, reasoned),
+    summary: summarize(stretches, reasoned, answerStep !== null && wroteItAll(answerStep)),
     elapsedMs: elapsed(segment.startTs, segment.endTs),
     answer: answerStep && {
       key: answerStep.key,

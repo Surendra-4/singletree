@@ -56,12 +56,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.approval-file .plus {
-  color: var(--ok);
-}
-.approval-file .minus {
-  color: var(--bad);
-}
 .approval pre.approval-change {
   padding: 6px 0;
 }
@@ -81,9 +75,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.btns .spacer {
-  flex: 1;
 }
 
 @media (max-width: 760px) {

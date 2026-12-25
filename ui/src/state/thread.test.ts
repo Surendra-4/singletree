@@ -10,7 +10,7 @@ import type {
   ToolRequested,
 } from "../api/types";
 import type { OutboxMessage } from "./app";
-import { call, ev, log } from "./fixtures.test-util";
+import { call, ev, foldEvents, log } from "./fixtures.test-util";
 import {
   type AgentBlock,
   type Block,
@@ -19,7 +19,7 @@ import {
   type Part,
   type ToolEntry,
 } from "./thread";
-import { applyDeltas, applyEvents, foldEvents } from "./transcript";
+import { applyDeltas, applyEvents } from "./transcript";
 
 // ---------------------------------------------------------------------------- events
 
@@ -107,12 +107,11 @@ const checked = (name: string, ok: boolean): EventData => ({
   duration_ms: 1700,
 });
 
-const guard = (kind: "stall" | "check_failed" | "empty_output", note: string): EventData => ({
-  type: "guard.intervened",
-  kind,
-  note,
-  detail: {},
-});
+const guard = (
+  kind: "stall" | "check_failed" | "empty_output",
+  note: string,
+  detail: Record<string, boolean | number> = {},
+): EventData => ({ type: "guard.intervened", kind, note, detail });
 
 const ended = (over: Partial<RunCompleted> = {}): EventData => ({
   type: "run.completed",
@@ -193,7 +192,7 @@ describe("a question and its answer", () => {
     expect(bubble(blocks, "m1")).toMatchObject({ text: "go", seq: 4, sentAt: at(2) });
     expect(lastAgent(blocks)).toMatchObject({
       entries: [],
-      summary: null,
+      summary: { text: "Answered" },
       answer: { key: "e5", text: "Hello.", streaming: false },
       status: null,
       changes: null,
@@ -221,6 +220,8 @@ describe("a question and its answer", () => {
       { kind: "step", text: "", error: { kind: "cancelled" } },
       { kind: "note", note: { type: "cancel" } },
     ]);
+    // An answer that was cut off is not one the agent gave: the line does not say "Answered".
+    expect(block.summary).toBeNull();
   });
 
   it("says “Thought” when the agent reasoned and called no tool", () => {
@@ -389,7 +390,7 @@ describe("the work line", () => {
     expect(toolEntry(block, "t1")).toMatchObject({ byHarness: false, stepNo: 1 });
   });
 
-  it("has no work line for a block whose only call was the harness's", () => {
+  it("says only that it answered for a block whose only call was the harness's", () => {
     const listing = call("t0", "list_files", { path: "." });
     const block = lastAgent(
       thread(
@@ -403,7 +404,7 @@ describe("the work line", () => {
         ),
       ),
     );
-    expect(block.summary).toBeNull();
+    expect(block.summary?.text).toBe("Answered");
     expect(listed(block.entries)).toEqual(["Listed the workspace"]);
   });
 
@@ -693,8 +694,28 @@ describe("harness notes", () => {
     );
     expect(block.entries[1]).toMatchObject({
       kind: "note",
-      note: { type: "guard", guard: "stall", text: "You have read a.py three times." },
+      note: {
+        type: "guard",
+        guard: "stall",
+        finalOnly: false,
+        text: "You have read a.py three times.",
+      },
     });
+  });
+
+  it("marks the stall note that took the tools away", () => {
+    const block = lastAgent(
+      thread(
+        log(
+          ...opening(),
+          ...toolStep(1, read("t1", "a.py")),
+          guard("stall", "Give your final answer now.", { trigger: 2, final_only: true }),
+          ...answer(2, "Done."),
+          ended(),
+        ),
+      ),
+    );
+    expect(block.entries[1]).toMatchObject({ note: { guard: "stall", finalOnly: true } });
   });
 });
 

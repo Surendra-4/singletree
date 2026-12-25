@@ -4,18 +4,11 @@
 .ring {
   display: inline-block;
   flex: none;
+  width: 8px;
+  height: 8px;
   border: 2px solid currentColor;
   border-radius: 50%;
   color: var(--ink-3);
-}
-.ring-8 {
-  width: 8px;
-  height: 8px;
-}
-.ring-14 {
-  width: 14px;
-  height: 14px;
-  border-width: 3px;
 }
 .ring[data-state="live"] {
   color: var(--accent-mark);
