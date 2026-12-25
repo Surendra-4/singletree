@@ -108,8 +108,12 @@ describe("the status line", () => {
     const waiting = { kind: "waiting_for_slot", stepNo: 1, since: null } as const;
     const words = (ahead: number) => statusParts({ ...waiting, ahead });
     expect(words(0)).toEqual([{ text: "Waiting for a model slot", code: false }]);
-    expect(words(1)).toEqual([{ text: "Waiting for a model slot, 1 ahead when it joined", code: false }]);
-    expect(words(2)).toEqual([{ text: "Waiting for a model slot, 2 ahead when it joined", code: false }]);
+    expect(words(1)).toEqual([
+      { text: "Waiting for a model slot, 1 ahead when it joined", code: false },
+    ]);
+    expect(words(2)).toEqual([
+      { text: "Waiting for a model slot, 2 ahead when it joined", code: false },
+    ]);
     // Nothing works on the run meanwhile, and nobody has to act.
     expect(statusRing({ ...waiting, ahead: 2 })).toBe("idle");
   });
