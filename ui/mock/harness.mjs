@@ -411,9 +411,12 @@ export function planCommand(command) {
     };
   }
   if (/pytest/.test(command)) {
+    // With the slow tests the run takes two minutes: time to look at an agent at work.
+    const slow = /--runslow\b/.test(command) ? 1200 : 0;
     return {
       chunks: [
         head,
+        ...Array.from({ length: slow }, () => ({ text: "", ms: 100 })),
         { text: ".....", ms: 420 },
         { text: `${" ".repeat(68)}[100%]\n`, ms: 120 },
         { text: "5 passed in 0.08s\n", ms: 40 },
