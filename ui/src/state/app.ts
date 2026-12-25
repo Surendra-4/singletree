@@ -80,6 +80,12 @@ interface AppState {
   files: FilesPanel;
   /** A request is waiting to be tried again because the server said it is busy. */
   busy: boolean;
+  /**
+   * The server refused the API key, on a request or by ending the stream. Nothing works until
+   * the connection is changed: the list is not polled meanwhile, and the place to change it
+   * opens.
+   */
+  keyRefused: boolean;
   /** Text for the polite status line: run start and finish, approvals waiting. */
   announcement: string;
   /** The last action that failed, shown until dismissed or the next success. */
@@ -177,6 +183,7 @@ const api: Api = createApi(() => useApp.getState().connection, {
     waitingOnBusyServer += waiting ? 1 : -1;
     useApp.setState({ busy: waitingOnBusyServer > 0 });
   },
+  onRefused: () => useApp.setState({ keyRefused: true }),
 });
 
 /** What the files panel and the "files changed" rows show: see `workspace.ts` and `loader.ts`. */
@@ -299,11 +306,13 @@ export const useApp = create<AppState>()((set, get) => {
       afterSeq: 0,
       onEvent: (event) => enqueue(id, event),
       onDelta: (delta) => enqueue(id, delta),
-      onState: (state) =>
+      onState: (state) => {
         patchOpen(id, (open) => ({
           stream: state,
           transcript: state.phase === "open" ? markLiveStale(open.transcript) : open.transcript,
-        })),
+        }));
+        if (state.cause === "refused") set({ keyRefused: true });
+      },
     });
   };
 
@@ -363,6 +372,7 @@ export const useApp = create<AppState>()((set, get) => {
     open: null,
     files: { open: false, at: null, tab: "changes", path: null },
     busy: false,
+    keyRefused: false,
     announcement: "",
     notice: null,
 
@@ -374,12 +384,14 @@ export const useApp = create<AppState>()((set, get) => {
       const reset = takeSettingsNotice();
       if (reset) set({ notice: reset });
       pollTimer = setInterval(() => {
-        if (document.visibilityState === "visible") void get().refreshSessions();
+        if (document.visibilityState === "visible" && !get().keyRefused) {
+          void get().refreshSessions();
+        }
       }, 5000);
     },
 
     connect: () => {
-      set({ metaLoad: { state: "loading" } });
+      set({ metaLoad: { state: "loading" }, keyRefused: false });
       api
         .meta()
         .then((meta) => set({ meta, metaLoad: { state: "ready" } }))

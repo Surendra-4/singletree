@@ -107,6 +107,8 @@ type Note =
   | {
       type: "guard";
       guard: "stall" | "repair_limit" | "check_failed" | "empty_output";
+      /** The note took the tools away from the next step and asked for the final answer. */
+      finalOnly: boolean;
       text: string;
     }
   | {
@@ -513,7 +515,12 @@ function ingest(draft: Draft, event: SessionEvent): void {
         key,
         seq,
         ts,
-        note: { type: "guard", guard: data.kind, text: data.note },
+        note: {
+          type: "guard",
+          guard: data.kind,
+          finalOnly: data.detail.final_only === true,
+          text: data.note,
+        },
       });
       break;
 

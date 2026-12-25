@@ -46,6 +46,7 @@ export function App() {
   const sessionId = useApp((s) => (s.route.view === "session" ? (s.open?.id ?? null) : null));
   const title = useApp((s) => (s.open?.record ? titleOf(s.open.record) : null));
   const filesOpen = useApp((s) => s.files.open);
+  const keyRefused = useApp((s) => s.keyRefused);
   const announcement = useApp((s) => s.announcement);
 
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -67,6 +68,13 @@ export function App() {
   const railShown = drawer ? drawerOpen : railOpen;
 
   useEffect(() => boot(), [boot]);
+
+  // Nothing works until the server has a key it accepts, so the place to enter one opens.
+  useEffect(() => {
+    if (!keyRefused) return;
+    setDrawerOpen(false);
+    setDialog({ kind: "connection" });
+  }, [keyRefused]);
 
   useEffect(() => {
     document.title = sessionId !== null && title ? `${title} · Singletree` : "Singletree";
@@ -98,6 +106,10 @@ export function App() {
     [drawer],
   );
 
+  // Escape goes to the innermost thing that has the focus and a use for it, which then keeps
+  // the key to itself: a dialog or a popup, a field edited in place (a title, the search, a
+  // message), the files panel. What is left arrives here and closes what lies on top: the
+  // drawer, then the files sheet under it. With neither open it is the approval card's key.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector("dialog[open], .popup-panel")) return;
@@ -208,7 +220,6 @@ export function App() {
       </main>
 
       {files !== "closed" && (
-        // The panel is the landmark: a second one around it would name the same thing twice.
         <div className="files" inert={drawer && drawerOpen}>
           <FilesPanel />
         </div>

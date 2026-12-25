@@ -224,7 +224,10 @@ export interface AgentBlock {
   seqEnd: number | null;
   /** What happened, in log order, without the answer and the last round of checks. */
   entries: Entry[];
-  /** The work line. Null when the agent called no tool and did no reasoning. */
+  /**
+   * The work line. A block that only answered says so, which gives its run's facts a line to
+   * unfold from. Null when the agent called no tool, did no reasoning and gave no answer.
+   */
   summary: Summary | null;
   /**
    * How long the work took: from the delivery of the block's message to the run's end or to
@@ -397,9 +400,13 @@ const MAX_CLAUSES = 3;
  * The work line. Past the third clause it says how many more steps there were: the steps that
  * proposed the calls it leaves out.
  */
-function summarize(stretches: readonly Stretch[], reasoned: boolean): Summary | null {
-  if (stretches.length === 0 && !reasoned) return null;
-  const parts: Part[] = stretches.length === 0 ? [plain("Thought")] : [];
+function summarize(
+  stretches: readonly Stretch[],
+  reasoned: boolean,
+  answered: boolean,
+): Summary | null {
+  if (stretches.length === 0 && !reasoned && !answered) return null;
+  const parts: Part[] = stretches.length > 0 ? [] : [plain(reasoned ? "Thought" : "Answered")];
   for (const stretch of stretches.slice(0, MAX_CLAUSES)) {
     if (parts.length > 0) parts.push(plain(", "));
     parts.push(...clause(stretch.name, stretch.tense, stretch.subjects));
@@ -622,7 +629,7 @@ function agentBlock(
     seqStart: items[0]?.seq ?? null,
     seqEnd,
     entries: worked,
-    summary: summarize(stretches, reasoned),
+    summary: summarize(stretches, reasoned, answerStep !== null && !answerStep.streaming),
     elapsedMs: elapsed(segment.startTs, segment.endTs),
     answer: answerStep && {
       key: answerStep.key,

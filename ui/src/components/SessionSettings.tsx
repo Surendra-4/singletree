@@ -2,7 +2,7 @@
 // features and the budgets of a run. Only what is changed here is sent; the server fills in
 // the rest from its own defaults.
 
-import type { Budgets, Features, SessionConfig } from "../api/types";
+import type { Budgets, Features, Limits, SessionConfig } from "../api/types";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
 
@@ -14,7 +14,8 @@ export interface SettingsDraft {
 
 export const NO_SETTINGS: SettingsDraft = { title: "", features: {}, budgets: {} };
 
-type Toggle = "repair" | "stall_guard" | "env_brief" | "verify_completion" | "snapshots";
+type Toggle =
+  "repair" | "stall_guard" | "final_on_stall" | "env_brief" | "verify_completion" | "snapshots";
 
 const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
   {
@@ -28,6 +29,12 @@ const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
     label: "Stall guard",
     explain:
       "Notice when the model repeats a step or keeps failing, and ask it for a different approach.",
+  },
+  {
+    key: "final_on_stall",
+    label: "Final answer on a second stall",
+    explain:
+      "When the stall guard has to step in a second time, take the tools away and ask for the final answer.",
   },
   {
     key: "env_brief",
@@ -86,10 +93,21 @@ const CHOICES: {
 
 type Budget = "max_steps" | "max_tokens" | "max_seconds";
 
-const BUDGETS: { key: Budget; label: string; explain: string }[] = [
-  { key: "max_steps", label: "Steps", explain: "Model calls a run may make." },
-  { key: "max_tokens", label: "Tokens", explain: "Prompt and completion tokens a run may use." },
-  { key: "max_seconds", label: "Seconds", explain: "How long a run may take." },
+/** `bound` is the server's limit on the budget. Tokens have none: steps bound them. */
+const BUDGETS: { key: Budget; label: string; explain: string; bound: keyof Limits | null }[] = [
+  { key: "max_steps", label: "Steps", explain: "Model calls a run may make.", bound: "max_steps" },
+  {
+    key: "max_tokens",
+    label: "Tokens",
+    explain: "Prompt and completion tokens a run may use.",
+    bound: null,
+  },
+  {
+    key: "max_seconds",
+    label: "Seconds",
+    explain: "How long a run may take.",
+    bound: "max_run_seconds",
+  },
 ];
 
 function Select<Key extends Choice>({
@@ -128,13 +146,13 @@ function Select<Key extends Choice>({
 
 export function SessionSettings({
   defaults,
+  limits,
   draft,
-  place,
   onChange,
 }: {
   defaults: SessionConfig;
+  limits: Limits;
   draft: SettingsDraft;
-  place: "above-start" | "below-start";
   onChange: (draft: SettingsDraft) => void;
 }) {
   const features = { ...defaults.features, ...draft.features };
@@ -161,7 +179,7 @@ export function SessionSettings({
     <Popup
       kind="dialog"
       label="Session settings"
-      place={place}
+      place="below-start"
       trigger={(props) => (
         <button
           type="button"
@@ -226,13 +244,17 @@ export function SessionSettings({
             <label key={item.key} className="switch-row">
               <span className="text">
                 {item.label}
-                <span className="explain">{item.explain}</span>
+                <span className="explain">
+                  {item.explain}
+                  {item.bound && ` At most ${limits[item.bound].toLocaleString()} on this server.`}
+                </span>
               </span>
               <input
                 className="input"
                 type="number"
                 inputMode="numeric"
                 min={1}
+                max={item.bound ? limits[item.bound] : undefined}
                 step={1}
                 placeholder={String(defaults.budgets[item.key])}
                 value={draft.budgets[item.key] ?? ""}

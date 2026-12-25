@@ -228,7 +228,7 @@ describe("event stream", () => {
     expect(client.events).toEqual([]);
   });
 
-  it("stays away for as long as the stream's retry field asks, and calls it busy", async () => {
+  it("stays away for as long as the stream's retry field asks, and says the server is busy", async () => {
     const server = fakeServer();
     const client = open(server);
     await settle();
@@ -236,7 +236,10 @@ describe("event stream", () => {
     await settle();
     server.drop();
     await settle();
-    expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", busy: true });
+    expect(client.states.at(-1)).toMatchObject({
+      phase: "reconnecting",
+      reason: "The server is busy.",
+    });
 
     await vi.advanceTimersByTimeAsync(650);
     expect(server.requests).toHaveLength(1);
@@ -251,7 +254,10 @@ describe("event stream", () => {
     server.queue.push(() => new Response("", { status: 503, headers: { "Retry-After": "2" } }));
     const client = open(server);
     await settle();
-    expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", busy: true });
+    expect(client.states.at(-1)).toMatchObject({
+      phase: "reconnecting",
+      reason: "The server is busy.",
+    });
     await vi.advanceTimersByTimeAsync(1900);
     expect(server.requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(200);
@@ -269,7 +275,7 @@ describe("event stream", () => {
     const refusals = [
       { status: 403, kind: "cross_origin", reason: /only from its own pages/ },
       { status: 421, kind: "host_not_allowed", reason: /does not answer to this host name/ },
-      { status: 403, kind: "forbidden", reason: /^The server refused the API key\.$/ },
+      { status: 403, kind: "forbidden", reason: /^The server rejected the stream request\.$/ },
     ];
     for (const { status, kind, reason } of refusals) {
       const server = fakeServer();
@@ -290,8 +296,8 @@ describe("event stream", () => {
     await settle();
     expect(client.states.at(-1)).toMatchObject({
       phase: "reconnecting",
-      busy: false,
-      reason: "Too many sessions are open at once with this key. Close a tab that shows one.",
+      reason:
+        "The server has as many of your sessions open as it allows at once. Close a tab that shows one.",
     });
     await vi.advanceTimersByTimeAsync(2000);
     expect(client.states.at(-1)).toMatchObject({ phase: "open" });
@@ -303,8 +309,57 @@ describe("event stream", () => {
     server.queue.push(() => refusal(503, "sandbox_busy", { "Retry-After": "1" }));
     const client = open(server);
     await settle();
-    expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", busy: true });
+    expect(client.states.at(-1)).toMatchObject({
+      phase: "reconnecting",
+      reason: "The server is busy.",
+    });
     client.handle.close();
+  });
+
+  it("stops for good when the server refuses the key, however it says so", async () => {
+    const refused = { phase: "failed", cause: "refused" };
+    for (const [status, kind] of [
+      [401, "unauthorized"],
+      [429, "auth_rate_limited"],
+    ] as const) {
+      const server = fakeServer();
+      server.queue.push(() => refusal(status, kind, { "Retry-After": "2" }));
+      const client = open(server);
+      await settle();
+      expect(client.states.at(-1)).toMatchObject(refused);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(server.requests).toHaveLength(1);
+    }
+  });
+
+  it("stops for good when an open stream ends with the error frame of a revoked key", async () => {
+    const server = fakeServer();
+    const client = open(server);
+    await settle();
+    server.send(
+      `${eventFrame(1)}event: error\ndata: {"error":{"kind":"unauthorized","message":"send a valid API key"}}\n\n`,
+    );
+    await settle();
+    expect(client.events.map((event) => event.seq)).toEqual([1]);
+    expect(client.states.at(-1)).toMatchObject({
+      phase: "failed",
+      cause: "refused",
+      reason: "The server refused the API key. Check it in Connection.",
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it("says a session is gone when the server no longer has it", async () => {
+    const server = fakeServer();
+    server.queue.push(() => refusal(404, "not_found"));
+    const client = open(server);
+    await settle();
+    expect(client.states.at(-1)).toMatchObject({
+      phase: "failed",
+      cause: "gone",
+      reason: "This session no longer exists on the server.",
+    });
   });
 
   it("makes no further requests after close", async () => {

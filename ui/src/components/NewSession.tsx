@@ -88,8 +88,8 @@ export function NewSession({
               />
               <SessionSettings
                 defaults={meta.default_config}
+                limits={meta.limits}
                 draft={settings}
-                place="below-start"
                 onChange={setSettings}
               />
             </>

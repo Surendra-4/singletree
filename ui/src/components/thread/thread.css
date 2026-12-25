@@ -1,11 +1,9 @@
-/* The conversation: one centered column of bubbles and agent blocks. --dock is how far the
-   dock reaches up into the pane: the last block and the jump button stay clear of that. */
+/* The conversation: one centered column of bubbles and agent blocks. Its pane fills the shell's
+   stage and scrolls inside. The dock reaches --dock-rise up over the pane's end: the last block
+   and the jump button stay clear of that. */
 
 .thread-pane {
   position: relative;
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
 }
 .thread-pane > .scroll {
   position: absolute;
@@ -16,7 +14,7 @@
 .thread {
   width: var(--column);
   margin: 0 auto;
-  padding: 12px 0 calc(var(--dock, 28px) + 64px);
+  padding: 12px 0 calc(var(--dock-rise) + 64px);
 }
 
 /* A block that is off screen is not laid out or painted until it comes near. Painting stops at
@@ -611,7 +609,7 @@ button.check:hover {
 .jump {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--dock, 28px) + 12px);
+  bottom: calc(var(--dock-rise) + 12px);
   display: inline-flex;
   align-items: center;
   gap: 6px;

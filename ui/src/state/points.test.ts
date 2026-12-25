@@ -133,6 +133,14 @@ describe("what a session has changed by a point", () => {
     expect(changesAt(fork, null)).toEqual({ state: "range", from: null, to: "snap_1b" });
   });
 
+  it("compares with the files a log recorded before its first message", () => {
+    const seeded = foldEvents(log(ev.created(), ev.snapshot("snap_0", null), ...run(1)));
+    expect(changesAt(seeded, 2)).toEqual({ state: "unchanged" });
+    expect(changesAt(seeded, null)).toEqual({ state: "range", from: "snap_0", to: "snap_1b" });
+    const untouched = foldEvents(log(ev.created(), ev.snapshot("snap_0", null)));
+    expect(changesAt(untouched, null)).toEqual({ state: "unchanged" });
+  });
+
   it("has no answer where the point was not recorded", () => {
     const events = log(ev.created(), ...run(1, undefined, ev.snapshot(null, "t1b", "too_large")));
     expect(changesAt(foldEvents(events), null)).toEqual({ state: "too_large", seq: 14 });

@@ -32,6 +32,9 @@ class Recorder {
     this.undelivered = [];
     this.run = null;
     this.push(E.sessionCreated(this.config));
+    // The mock gives a session files to start with, which no call made. The log says so, like
+    // every other change of the workspace.
+    if (this.workspace.size > 0 && this.config.features.snapshots) this.snapshot(null);
   }
 
   uid(prefix) {
@@ -738,29 +741,43 @@ function stalledSession(boot) {
     });
     r.exec(call, { ms: 240, ok: false, output: BUILD_FAILURE, error: failed });
   };
-  const stall = (repeats) =>
-    r.push(
-      E.guardIntervened(
-        "stall",
-        `You have run \`python build.py\` ${repeats} times in a row and it failed the same way each time (ModuleNotFoundError: No module named 'yaml'). Running it again will not change the result. Try a different approach, for example reading site.yaml without the yaml module.`,
-        { tool: "run", args: { command: "python build.py" }, repeats },
-      ),
-      3,
-    );
+  // The stall guard, as `engine/guards.py` words it: a first note, then one that takes the
+  // tools away, then the end of the run when the model still gives no answer.
+  const finding =
+    'You ran run({"command":"python build.py"}) 3 times in a row with the same result.';
   runOnce("Run it to check.");
   runOnce("It failed. Run it again to confirm.");
   runOnce("Try once more.");
-  stall(3);
-  runOnce("The script should work. Running it again.");
-  stall(4);
-  runOnce("Run the build.");
-  r.finish({
-    status: "stalled",
-    error: errorInfo(
-      "stalled",
-      "The run repeated the same failing action after two warnings and was stopped.",
+  r.push(
+    E.guardIntervened(
+      "stall",
+      `${finding} That is not making progress. Take a different approach.`,
+      { trigger: 1 },
     ),
+    3,
+  );
+  runOnce("The script should work. Running it again.");
+  runOnce("Still the same error. Once more.");
+  runOnce("Run the build.");
+  r.push(
+    E.guardIntervened(
+      "stall",
+      `${finding} You are repeating yourself. No tools are available in your next step. Give your final answer now: say what is done and what is not done.`,
+      { trigger: 2, final_only: true },
+    ),
+    3,
+  );
+  const noAnswer = errorInfo(
+    "stalled",
+    "The model kept repeating itself, was asked for its final answer with no tools available, and did not give one.",
+  );
+  const [again] = r.step({
+    reasoning: "Run the build.",
+    calls: [{ name: "run", args: { command: "python build.py" } }],
+    ms: 1100,
   });
+  r.reject(again, noAnswer);
+  r.finish({ status: "stalled", error: noAnswer });
   return r.build();
 }
 

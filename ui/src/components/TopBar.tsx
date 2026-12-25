@@ -9,7 +9,6 @@ import { useResource } from "../state/useResource";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
 import { titleOf } from "./Rail";
-import { Ring } from "./Ring";
 import { TitleInput, useFocusAfterRename } from "./TitleInput";
 
 /** How many files the session has changed so far. Null while that is not known. */
@@ -39,7 +38,6 @@ function SessionBar({
   const titleButton = useRef<HTMLButtonElement>(null);
   const changed = useChangedCount(open);
   useFocusAfterRename(renaming, titleButton);
-  const { stream } = open;
 
   return (
     <>
@@ -57,14 +55,6 @@ function SessionBar({
             {titleOf(record)}
           </button>
         </h1>
-      )}
-      {stream.phase === "reconnecting" && (
-        <span className="bar-note" role="status" title={stream.reason ?? undefined}>
-          <Ring state="live" />
-          {stream.busy
-            ? "The server is busy, retrying"
-            : `Reconnecting${stream.attempt > 1 ? `, attempt ${stream.attempt}` : ""}`}
-        </span>
       )}
       <span className="spacer" />
       <button

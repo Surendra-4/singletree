@@ -1,6 +1,7 @@
 // Every HTTP call the interface makes, in one module. Routes and bodies follow the "Server"
 // table in docs/ARCHITECTURE.md; switching from the mock to a real server is a base-URL change.
 
+import { sentence } from "../format";
 import type {
   ApiErrorBody,
   Check,
@@ -20,42 +21,52 @@ export interface Connection {
 }
 
 /**
- * What the interface says about a failure the server names by `kind`. A kind that is not here
- * is reported with the server's own message.
+ * What the interface says about a failure the server names by `kind`, where the server's own
+ * message would not tell the user what to do. A kind that is not here is reported with the
+ * server's message.
  */
 const NOTICES: ReadonlyMap<string, string> = new Map([
   ["overloaded", "The server is busy."],
-  ["sandbox_busy", "The sandbox is busy."],
+  ["rate_limited", "Requests are coming faster than the server allows."],
+  [
+    "sandbox_busy",
+    "The server is running as many sandboxes as it may at once, so it cannot read this session's files right now.",
+  ],
+  [
+    "too_many_active_sessions",
+    "As many of your sessions are working as the server allows at once. This one can start when another finishes.",
+  ],
   [
     "session_full",
-    "This session has reached the server's limit on events. Start a new session to go on.",
+    "This session's log has reached the server's limit on events, so it takes no more messages. Start a new session to go on.",
   ],
-  ["too_many_events", "That log has more events than the server takes in one session."],
   [
     "too_many_sessions",
-    "The server holds as many sessions for this key as it allows. Delete one you no longer need, then try again.",
+    "The server keeps as many sessions for you as it allows. Delete one you no longer need, then try again.",
   ],
   [
     "too_many_streams",
-    "Too many sessions are open at once with this key. Close a tab that shows one.",
+    "The server has as many of your sessions open as it allows at once. Close a tab that shows one.",
   ],
   [
     "host_not_allowed",
-    "The server does not answer to this host name. Use one of its own addresses, or add this one to its allowed_hosts.",
+    "The server does not answer to this host name. Use one of its own addresses, or add this name to its allowed_hosts.",
   ],
   [
     "cross_origin",
-    "The server takes requests only from its own pages. Open the interface at the server's address, or add this origin to its cors_origins.",
+    "This server asks for no key, so it takes requests only from its own pages. Open the interface at the server's own address, or add this page's origin to its cors_origins.",
   ],
   [
     "workspace_not_recorded",
     "The workspace was not recorded at that point, so a fork cannot start there. Fork from another step.",
   ],
-  ["file_too_large", "This file is too large to show."],
+  ["not_pending", "That call is no longer waiting for approval."],
 ]);
 
 /** Limits that hold until the user frees something: asking again later does not help. */
 const HELD = new Set(["too_many_sessions", "too_many_streams"]);
+
+export const KEY_REFUSED = "The server refused the API key. Check it in Connection.";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -72,9 +83,18 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter;
   }
 
+  /**
+   * The request carried no API key the server accepts. The server answers 401, and 429 once an
+   * address has sent many such requests; a request with a valid key gets neither.
+   */
+  get refused(): boolean {
+    return this.status === 401 || this.kind === "auth_rate_limited";
+  }
+
   /** The server has too much to do right now and the same request can work a little later. */
   get busy(): boolean {
-    if (this.status === 429) return !HELD.has(this.kind);
+    if (this.refused || HELD.has(this.kind)) return false;
+    if (this.status === 429) return true;
     return this.status === 503 && (this.kind === "overloaded" || this.kind === "sandbox_busy");
   }
 
@@ -101,18 +121,22 @@ export async function errorOf(response: Response): Promise<ApiError> {
   );
 }
 
-/** A sentence for the user: what went wrong and, where the status says so, what to do. */
+/** The server writes its messages as clauses: "no session ses_1". */
+const ownWords = (message: string): string | null => {
+  const text = sentence(message);
+  return text === "." ? null : text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+/** A sentence for the user: what went wrong and, where the failure says so, what to do. */
 export function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 401) return "The server refused the API key. Check it in Connection.";
-    const said = error.notice ?? error.message;
-    if (error.busy) {
-      const wait = error.retryAfter ? ` Try again in ${Math.ceil(error.retryAfter)} s.` : "";
-      return `${said || "The server is busy."}${wait}`;
-    }
-    return said || `The server answered ${error.status}.`;
+  if (!(error instanceof ApiError)) return error instanceof Error ? error.message : String(error);
+  if (error.refused) return KEY_REFUSED;
+  const said = error.notice ?? ownWords(error.message);
+  if (error.busy) {
+    const wait = error.retryAfter ? ` Try again in ${Math.ceil(error.retryAfter)} s.` : "";
+    return `${said ?? "The server is busy."}${wait}`;
   }
-  return error instanceof Error ? error.message : String(error);
+  return said ?? `The server answered ${error.status}.`;
 }
 
 export interface MessageInput {
@@ -134,6 +158,8 @@ export interface ApiOptions {
   fetchImpl?: typeof fetch;
   /** Called with true while a request waits to be tried again on a busy server, then false. */
   onBusy?: (waiting: boolean) => void;
+  /** Called when the server refuses the API key of a request. */
+  onRefused?: () => void;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -182,7 +208,9 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
       throw new Error("Could not reach the server. Check the URL in Connection.", { cause });
     });
     if (response.ok) return response;
-    throw await errorOf(response);
+    const error = await errorOf(response);
+    if (error.refused) options.onRefused?.();
+    throw error;
   }
 
   /**

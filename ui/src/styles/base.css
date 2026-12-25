@@ -219,6 +219,9 @@ kbd {
 .input:focus-visible {
   outline-offset: -1px;
 }
+.input:user-invalid {
+  border-color: var(--bad);
+}
 .input::placeholder {
   color: var(--ink-3);
   opacity: 1;

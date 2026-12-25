@@ -51,8 +51,11 @@ function Editor({ block, seq, onClose }: { block: UserBlock; seq: number; onClos
     void send();
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") onClose();
-    else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Escape") {
+      // The editor takes the key: nothing behind it reacts to the same press.
+      event.stopPropagation();
+      onClose();
+    } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
     }

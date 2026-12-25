@@ -60,9 +60,9 @@ function Panel({ sessionId }: { sessionId: string }) {
   usePanelFocus(panel);
   const id = useId();
 
+  // With the focus inside it the panel takes Escape: see the order in `App`.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
-    if (document.querySelector("dialog[open]")) return;
+    if (event.key !== "Escape") return;
     event.stopPropagation();
     closeFiles();
   };

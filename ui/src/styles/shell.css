@@ -352,15 +352,6 @@
   margin-left: -8px;
   font-weight: 600;
 }
-.bar-note {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 8px;
-  margin-left: 10px;
-  color: var(--ink-3);
-  font-size: 13px;
-}
 .bar .spacer {
   flex: 1;
 }
@@ -385,7 +376,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* What the pane shows: the thread, or the new-session screen. */
+/* What the pane shows: the thread, or the new-session screen. The stage has the height the bar
+   and the dock leave, and its one child fills it and scrolls inside itself. */
 .stage {
   display: grid;
   flex: 1;
@@ -396,21 +388,35 @@
   min-height: 0;
 }
 
-/* The dock lies in the flow under the stage and reaches 28 px up into it, where it fades. */
+/* The dock lies in the flow under the stage and reaches --dock-rise up over its end, where it
+   fades out. What scrolls in the stage keeps its last line clear of that. */
 .dock {
   position: relative;
   display: grid;
   flex: none;
   justify-items: center;
   gap: 10px;
-  margin-top: -28px;
-  padding: 28px 0 18px;
-  background: linear-gradient(to bottom, transparent, var(--bg) 28px);
+  margin-top: calc(-1 * var(--dock-rise));
+  padding: var(--dock-rise) 0 18px;
+  background: linear-gradient(to bottom, transparent, var(--bg) var(--dock-rise));
   pointer-events: none;
 }
 .dock > * {
   width: var(--column);
   pointer-events: auto;
+}
+
+/* A state that passes by itself, said in one quiet line: the stream is reconnecting. */
+.dock-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0 16px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.dock-note .ring {
+  margin-top: 6px;
 }
 
 .notice {
@@ -485,6 +491,8 @@
 
 /* ---------- Files panel slot ---------- */
 
+/* The slot gives the panel its place: a column of its own with a line to its left, or under
+   760 px a sheet over the whole screen, below the drawer and its scrim. */
 .files {
   display: flex;
   grid-column: 3;
@@ -502,7 +510,7 @@
 .app[data-files="sheet"] .files {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 25;
   border: 0;
   background: var(--bg);
 }

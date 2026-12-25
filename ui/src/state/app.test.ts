@@ -174,7 +174,7 @@ describe("a fork", () => {
     forks();
     server.answers.set("POST /v1/sessions/ses_2/messages", () => refusal(500, "internal"));
     expect(await app().forkAndSend(7, "Accept dotted dates too.")).toBeNull();
-    await vi.waitFor(() => expect(app().open?.outbox[0]?.failed).toBe("the server's own words"));
+    await vi.waitFor(() => expect(app().open?.outbox[0]?.failed).toBe("The server's own words."));
     expect(app().route).toEqual({ view: "session", id: "ses_2" });
     expect(app().open).toMatchObject({
       id: "ses_2",
