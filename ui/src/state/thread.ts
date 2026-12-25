@@ -159,6 +159,8 @@ export interface Answer {
   key: string;
   text: string;
   streaming: boolean;
+  /** The limit on the model's output cut it off: this is as much of it as there is. */
+  cut: boolean;
 }
 
 /**
@@ -635,6 +637,7 @@ function agentBlock(
       key: answerStep.key,
       text: answerStep.text,
       streaming: answerStep.streaming,
+      cut: answerStep.finishReason === "length",
     },
     status: live && statusOf(live, items, worked, checks),
     changes: lastChange && {
