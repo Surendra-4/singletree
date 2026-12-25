@@ -2,6 +2,10 @@
 
 Two connections share the database file in WAL mode. Every write goes through one of them, one
 transaction at a time; reads use the other, see only committed data and never wait for a writer.
+The writing connection lives on a thread of its own, and a transaction is one call on that
+thread, from BEGIN to COMMIT. Sent statement by statement from the event loop, each statement
+would wait for the loop to come round to it, and with a busy loop that wait, not SQLite, would
+decide how many appends a second the server can make.
 Commits survive a crash of the process. With `synchronous = NORMAL` a power failure can drop the
 last few commits but cannot corrupt the file.
 
@@ -12,9 +16,10 @@ restarts.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import sqlite3
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -41,6 +46,12 @@ PRAGMA busy_timeout = {_BUSY_TIMEOUT_S * 1000};
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
 """
+# The first condition repeats the one of the index `sessions_active` word for word, which is
+# what lets SQLite use it; the second leaves out the leases that have run out.
+COUNT_ACTIVE = (
+    "SELECT count(*) FROM sessions WHERE tenant_id = ?"
+    " AND (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > ?)"
+)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -99,36 +110,64 @@ def _record(row: sqlite3.Row, now: int) -> SessionRecord:
     )
 
 
-async def _connect(path: Path) -> aiosqlite.Connection:
+async def _open_reader(path: Path) -> aiosqlite.Connection:
+    """Open the reading connection. The writer was opened first, so the file is in WAL mode."""
     db = await aiosqlite.connect(path, isolation_level=None)
     try:
         db.row_factory = sqlite3.Row
         await db.executescript(_PRAGMAS)
-        await _use_wal(db)
     except BaseException:
         await db.close()
         raise
     return db
 
 
-async def _use_wal(db: aiosqlite.Connection) -> None:
+def _open_writer(path: Path) -> sqlite3.Connection:
+    """Open the writing connection. It belongs to the thread this runs on."""
+    db = sqlite3.connect(path, isolation_level=None)
+    try:
+        db.row_factory = sqlite3.Row
+        db.executescript(_PRAGMAS)
+        _use_wal(db)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def _use_wal(db: sqlite3.Connection) -> None:
     """Put the file in WAL mode. Connections that open a new file at the same moment find it
     locked in a way SQLite does not wait for, so this retries."""
-    async with asyncio.timeout(_BUSY_TIMEOUT_S):
-        while True:
-            try:
-                ((mode,),) = await db.execute_fetchall("PRAGMA journal_mode = WAL")
-            except sqlite3.OperationalError as error:
-                if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
-                    raise
-                mode = None
-            if mode == "wal":
-                return
-            await asyncio.sleep(0.01)
+    deadline = time.monotonic() + _BUSY_TIMEOUT_S
+    while True:
+        try:
+            ((mode,),) = db.execute("PRAGMA journal_mode = WAL").fetchall()
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
+                raise
+            mode = None
+        if mode == "wal":
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError("the database file stayed locked while it was put in WAL mode")
+        time.sleep(0.01)
 
 
-async def _insert_events(db: aiosqlite.Connection, events: Sequence[Event]) -> None:
-    await db.executemany(
+def _transaction[T](db: sqlite3.Connection, work: Callable[[sqlite3.Connection], T]) -> T:
+    """Run `work` between BEGIN and COMMIT. If it raises, what it wrote is rolled back, so the
+    connection never carries half an operation into the next one."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        result = work(db)
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    return result
+
+
+def _insert_events(db: sqlite3.Connection, events: Sequence[Event]) -> None:
+    db.executemany(
         "INSERT INTO events (session_id, seq, ts, data) VALUES (?, ?, ?, ?)",
         [(e.session_id, e.seq, _micros(e.ts), e.data.model_dump_json()) for e in events],
     )
@@ -137,14 +176,15 @@ async def _insert_events(db: aiosqlite.Connection, events: Sequence[Event]) -> N
 class SqliteStore:
     def __init__(
         self,
-        writer: aiosqlite.Connection,
+        writer: sqlite3.Connection,
+        write_thread: ThreadPoolExecutor,
         reader: aiosqlite.Connection,
         now: Callable[[], datetime],
     ) -> None:
         self._writer = writer
+        self._write_thread = write_thread  # the only thread that touches `writer`
         self._reader = reader
         self._now = now
-        self._write_lock = asyncio.Lock()
 
     @classmethod
     async def open(
@@ -152,60 +192,69 @@ class SqliteStore:
     ) -> SqliteStore:
         """Open the database file, creating it and its directory if needed."""
         await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
-        writer = await _connect(path)
+        loop = asyncio.get_running_loop()
+        write_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sqlite-writer")
         try:
-            reader = await _connect(path)
+            writer = await loop.run_in_executor(write_thread, _open_writer, path)
+            try:
+                reader = await _open_reader(path)
+            except BaseException:
+                await loop.run_in_executor(write_thread, writer.close)
+                raise
         except BaseException:
-            await writer.close()
+            write_thread.shutdown(wait=False)
             raise
-        return cls(writer, reader, now)
+        return cls(writer, write_thread, reader, now)
 
     async def close(self) -> None:
         try:
             await self._reader.close()
         finally:
-            await self._writer.close()
-
-    @contextlib.asynccontextmanager
-    async def _transaction(self) -> AsyncIterator[aiosqlite.Connection]:
-        """A write transaction. Any exit by exception, cancellation included, rolls it back, so
-        the connection never carries half an operation into the next one."""
-        async with self._write_lock:
             try:
-                await self._writer.execute("BEGIN IMMEDIATE")
-                yield self._writer
-                await self._writer.commit()
-            except BaseException:
-                await self._writer.rollback()
-                raise
+                await self._on_writer(sqlite3.Connection.close)
+            finally:
+                self._write_thread.shutdown(wait=False)
+
+    async def _on_writer[T](self, work: Callable[[sqlite3.Connection], T]) -> T:
+        """Run `work` on the writer's thread, after the writes queued before it. Once queued
+        it runs to its end, even if the caller is cancelled while it waits."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._write_thread, work, self._writer)
+
+    async def _transact[T](self, work: Callable[[sqlite3.Connection], T]) -> T:
+        """Run `work` on the writer's thread as one transaction."""
+        return await self._on_writer(lambda db: _transaction(db, work))
 
     async def _write(self, sql: str, *parameters: object) -> list[sqlite3.Row]:
         """Run one writing statement, which is a transaction by itself."""
-        async with self._write_lock:
-            return list(await self._writer.execute_fetchall(sql, parameters))
+        return await self._on_writer(lambda db: db.execute(sql, parameters).fetchall())
 
     async def _read(self, sql: str, *parameters: object) -> list[sqlite3.Row]:
         return list(await self._reader.execute_fetchall(sql, parameters))
 
     async def migrate(self) -> None:
         migrations = await asyncio.to_thread(load_migrations, "sqlite")
-        async with self._transaction() as db:
-            await db.execute(
+        applied_at = _micros(self._now())
+
+        def migrate(db: sqlite3.Connection) -> None:
+            db.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations ("
                 "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL"
                 ") STRICT"
             )
-            rows = await db.execute_fetchall("SELECT version FROM schema_migrations")
+            rows = db.execute("SELECT version FROM schema_migrations").fetchall()
             applied = {row["version"] for row in rows}
             for migration in migrations:
                 if migration.version in applied:
                     continue
                 for statement in _statements(migration.sql):
-                    await db.execute(statement)
-                await db.execute(
+                    db.execute(statement)
+                db.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-                    (migration.version, migration.name, _micros(self._now())),
+                    (migration.version, migration.name, applied_at),
                 )
+
+        await self._transact(migrate)
 
     # ---- tenants and keys
 
@@ -301,23 +350,27 @@ class SqliteStore:
             Event(session_id=record.id, seq=seq, ts=now, data=data)
             for seq, data in enumerate((created, *events), start=1)
         ]
-        async with self._transaction() as db:
-            await db.execute(
+        session = (
+            record.id,
+            tenant_id,
+            title,
+            config.model_dump_json(),
+            record.head_seq,
+            _micros(now),
+            _micros(now),
+            parent_id,
+            forked_at_seq,
+        )
+
+        def create(db: sqlite3.Connection) -> None:
+            db.execute(
                 "INSERT INTO sessions (id, tenant_id, title, config, head_seq, created_at,"
                 " updated_at, parent_id, forked_at_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    record.id,
-                    tenant_id,
-                    title,
-                    config.model_dump_json(),
-                    record.head_seq,
-                    _micros(now),
-                    _micros(now),
-                    parent_id,
-                    forked_at_seq,
-                ),
+                session,
             )
-            await _insert_events(db, log)
+            _insert_events(db, log)
+
+        await self._transact(create)
         return record
 
     async def get_session(
@@ -372,30 +425,25 @@ class SqliteStore:
         wake: bool = False,
         dedupe_key: str | None = None,
     ) -> list[Event]:
-        async with self._transaction() as db:
-            rows = list(
-                await db.execute_fetchall(
-                    "SELECT head_seq, lease_owner, lease_until FROM sessions WHERE id = ?",
-                    (session_id,),
-                )
-            )
-            if not rows:
+        def append(db: sqlite3.Connection) -> list[Event]:
+            session = db.execute(
+                "SELECT head_seq, lease_owner, lease_until FROM sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if session is None:
                 raise NotFound(f"session {session_id}")
-            session = rows[0]
             head: int = session["head_seq"]
             if dedupe_key is not None:
-                earlier = list(
-                    await db.execute_fetchall(
-                        "SELECT first_seq, last_seq FROM appends"
-                        " WHERE session_id = ? AND dedupe_key = ?",
-                        (session_id, dedupe_key),
-                    )
-                )
-                if earlier:
-                    repeated = await db.execute_fetchall(
+                earlier = db.execute(
+                    "SELECT first_seq, last_seq FROM appends"
+                    " WHERE session_id = ? AND dedupe_key = ?",
+                    (session_id, dedupe_key),
+                ).fetchone()
+                if earlier is not None:
+                    repeated = db.execute(
                         "SELECT * FROM events WHERE session_id = ? AND seq BETWEEN ? AND ?"
                         " ORDER BY seq",
-                        (session_id, earlier[0]["first_seq"], earlier[0]["last_seq"]),
+                        (session_id, earlier["first_seq"], earlier["last_seq"]),
                     )
                     return [_event(row) for row in repeated]
             now = self._now()
@@ -409,19 +457,21 @@ class SqliteStore:
                 Event(session_id=session_id, seq=seq, ts=now, data=data)
                 for seq, data in enumerate(events, start=head + 1)
             ]
-            await _insert_events(db, stored)
-            await db.execute(
+            _insert_events(db, stored)
+            db.execute(
                 "UPDATE sessions SET head_seq = ?, updated_at = ?, pending = pending OR ?"
                 " WHERE id = ?",
                 (head + len(stored), _micros(now), wake, session_id),
             )
             if dedupe_key is not None:
-                await db.execute(
+                db.execute(
                     "INSERT INTO appends (session_id, dedupe_key, first_seq, last_seq)"
                     " VALUES (?, ?, ?, ?)",
                     (session_id, dedupe_key, head + 1, head + len(stored)),
                 )
             return stored
+
+        return await self._transact(append)
 
     async def read(
         self, session_id: str, *, after_seq: int = 0, limit: int | None = None
@@ -476,11 +526,6 @@ class SqliteStore:
         )
 
     async def count_active(self, tenant_id: str) -> int:
-        rows = await self._read(
-            "SELECT count(*) FROM sessions WHERE tenant_id = ?"
-            " AND (pending = 1 OR lease_until > ?)",
-            tenant_id,
-            _micros(self._now()),
-        )
+        rows = await self._read(COUNT_ACTIVE, tenant_id, _micros(self._now()))
         count: int = rows[0][0]
         return count
