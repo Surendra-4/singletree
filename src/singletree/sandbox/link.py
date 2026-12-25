@@ -39,9 +39,8 @@ _ENTRIES = TypeAdapter(list[DirEntry])
 class GuestLost(SandboxUnavailable):
     """The guest started on an operation and ended without a reply."""
 
-    def __init__(self, detail: str, *, timed_out: bool = False) -> None:
+    def __init__(self, detail: str) -> None:
         super().__init__(f"The sandbox gave no answer: {detail}")
-        self.timed_out = timed_out
 
 
 class GuestSandbox(ABC):
@@ -74,6 +73,12 @@ class GuestSandbox(ABC):
     async def exec(
         self, command: str, *, timeout_s: float, max_output_chars: int = 65_536
     ) -> ExecResult:
+        """Run a command. A command the guest saw end, time out or die by a signal is a result.
+
+        A guest that ends without a reply, or gives none after the command's own timeout, raises
+        `GuestLost`: how the command ended is unknown, and a made-up result would tell the
+        model that its command failed when the sandbox did.
+        """
         request: dict[str, JsonValue] = {
             "op": "exec",
             "command": command,
@@ -81,21 +86,12 @@ class GuestSandbox(ABC):
             "max_output": max_output_chars,
             "reap": self._reap,
         }
-        try:
-            reply, _ = await self._ask(
-                request,
-                wait_s=timeout_s + _EXEC_GRACE_S,
-                reply_limit=2 * _ESCAPED * max_output_chars + _HEADER_ROOM,
-                repeatable=False,
-            )
-        except GuestLost as lost:
-            return ExecResult(
-                exit_code=None,
-                stdout="",
-                stderr="The sandbox stopped answering while the command ran. "
-                "The command was killed and its output is lost.",
-                timed_out=lost.timed_out,
-            )
+        reply, _ = await self._ask(
+            request,
+            wait_s=timeout_s + _EXEC_GRACE_S,
+            reply_limit=2 * _ESCAPED * max_output_chars + _HEADER_ROOM,
+            repeatable=False,
+        )
         with _well_formed():
             return ExecResult.model_validate({k: v for k, v in reply.items() if k != "ok"})
 
@@ -116,6 +112,11 @@ class GuestSandbox(ABC):
     async def walk(self, path: str = ".", *, max_entries: int = 2000) -> list[DirEntry]:
         request: dict[str, JsonValue] = {"op": "walk", "path": path, "max_entries": max_entries}
         reply, _ = await self._ask(request, reply_limit=_LISTING_ROOM)
+        if reply.get("unreadable"):
+            logger.warning(
+                "directories could not be read and are listed without their contents",
+                extra={"path": path, "directories": reply["unreadable"]},
+            )
         with _well_formed():
             return _ENTRIES.validate_python(reply.get("entries"))
 
@@ -148,7 +149,11 @@ class GuestSandbox(ABC):
                     on_kill=self._abandon,
                 )
             except TimeoutError:
-                raise GuestLost(f"nothing within {wait_s:.0f} s", timed_out=True) from None
+                logger.warning(
+                    "sandbox guest gave no reply in time",
+                    extra={"op": request["op"], "wait_s": wait_s},
+                )
+                raise GuestLost(f"nothing within {wait_s:.0f} s") from None
             answer = _decode(run)
             if answer is not None:
                 reply, body = answer

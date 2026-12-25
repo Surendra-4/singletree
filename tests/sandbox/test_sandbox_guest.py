@@ -104,6 +104,7 @@ def test_a_listing_ends_when_its_paths_add_up_to_too_much_text(
         (tmp_path / f"{index}-{'x' * 98}").write_text("")
     monkeypatch.setattr(guest, "_LISTING_CHARS", 250)
 
-    listed = guest.walk(str(tmp_path), ".", max_entries=1000)
+    listed, unreadable = guest.walk(str(tmp_path), ".", max_entries=1000)
 
     assert [entry["path"][0] for entry in listed] == ["0", "1", "2"]
+    assert unreadable == 0

@@ -224,7 +224,14 @@ class PostgresStore:
         return None if row is None else _api_key(row)
 
     async def revoke_api_key(self, key_id: str) -> None:
-        await self._fetch("DELETE FROM api_keys WHERE id = $1", key_id)
+        if not await self._fetch("DELETE FROM api_keys WHERE id = $1 RETURNING id", key_id):
+            raise NotFound(f"key {key_id}")
+
+    async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
+        rows = await self._fetch(
+            "SELECT * FROM api_keys WHERE tenant_id = $1 ORDER BY created_at, id", tenant_id
+        )
+        return [_api_key(row) for row in rows]
 
     # ---- sessions
 

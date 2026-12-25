@@ -25,7 +25,7 @@ from singletree.config import SandboxConfig
 from singletree.protocols import Sandbox, SandboxError, SandboxUnavailable
 from singletree.sandbox import subproc
 from singletree.sandbox.guest import MOUNT
-from singletree.sandbox.link import GUEST_ARGS, GuestSandbox
+from singletree.sandbox.link import GUEST_ARGS, GuestLost, GuestSandbox
 from singletree.sandbox.snapshots import remove_tree
 from singletree.sandbox.workspaces import WorkspaceProvider, is_session_id
 
@@ -69,6 +69,12 @@ def _failure(run: subproc.Completed, doing: str) -> SandboxUnavailable:
 
 def _is_gone(run: subproc.Completed) -> bool:
     return run.returncode != 0 and any(marker in run.stderr for marker in _GONE)
+
+
+def _require(run: subproc.Completed, doing: str) -> None:
+    """Raise unless the command worked or what it acts on was already gone."""
+    if run.returncode != 0 and not _is_gone(run):
+        raise _failure(run, doing)
 
 
 def _touch(marker: Path, when: float) -> None:
@@ -171,7 +177,8 @@ class DockerSandbox(GuestSandbox):
             running, _, spec = state.stdout.decode().strip().partition(" ")
             if spec != self._spec:
                 # Made with other limits or another image: never reuse it as it is.
-                await _docker("rm", "--force", self.name)
+                removed = await _docker("rm", "--force", self.name)
+                _require(removed, f"remove the outdated sandbox container {self.name}")
                 continue
             if running != "true":
                 started = await _docker("start", self.name)
@@ -183,9 +190,7 @@ class DockerSandbox(GuestSandbox):
     async def _abandon(self) -> None:
         """Kill the container: what runs in it is unknown now. The next use starts it clean."""
         self._up = False
-        killed = await _docker("kill", self.name)
-        if killed.returncode != 0 and not _is_gone(killed):
-            raise _failure(killed, f"kill the sandbox container {self.name}")
+        _require(await _docker("kill", self.name), f"kill the sandbox container {self.name}")
 
     async def _recover(self, run: subproc.Completed) -> bool:
         if _is_gone(run):
@@ -223,7 +228,10 @@ class DockerSandboxProvider(WorkspaceProvider):
         except SandboxError as refusal:
             problems = [f"the sandbox refused a harmless operation ({refusal})"]
         finally:
-            await _docker("rm", "--force", sandbox.name)
+            removed = await _docker("rm", "--force", sandbox.name)
+            if removed.returncode != 0 and not _is_gone(removed):
+                # Not a reason to refuse to start, but the container is left behind.
+                logger.warning("%s", _failure(removed, f"remove the container {sandbox.name}"))
             await asyncio.to_thread(remove_tree, workspace)
         if problems:
             raise SandboxUnavailable(
@@ -231,11 +239,15 @@ class DockerSandboxProvider(WorkspaceProvider):
             )
 
     async def _problems(self, sandbox: DockerSandbox, workspace: Path) -> list[str]:
-        probe = await sandbox.exec(_PROBE, timeout_s=30)
-        if probe.exit_code != 0:
+        try:
+            probe = await sandbox.exec(_PROBE, timeout_s=30)
+            why = None if probe.exit_code == 0 else probe.stderr.strip()
+        except GuestLost as lost:
+            why = str(lost)
+        if why is not None:
             return [
                 "a command could not run in the container, which needs a POSIX shell and "
-                f"python3 in the image ({probe.stderr.strip()})"
+                f"python3 in the image ({why})"
             ]
         facts = dict(line.split("=", 1) for line in probe.stdout.splitlines() if "=" in line)
         uid = str(os.getuid())
@@ -267,9 +279,12 @@ class DockerSandboxProvider(WorkspaceProvider):
         try:
             seen = await asyncio.to_thread((workspace / "probe").read_bytes)
         except OSError as error:
-            seen = str(error).encode()
-        if seen != b"written in the container":
-            problems.append("files written in the container cannot be read by the harness")
+            problems.append(
+                f"files written in the container cannot be read by the harness ({error})"
+            )
+        else:
+            if seen != b"written in the container":
+                problems.append("a file written in the container reads differently on the host")
         return problems
 
     async def get(self, session_id: str, tenant_id: str) -> Sandbox:
@@ -322,8 +337,7 @@ class DockerSandboxProvider(WorkspaceProvider):
         marker = self._marker(session_id)
         self._sandboxes.pop(session_id, None)
         removed = await _docker("rm", "--force", _NAME_PREFIX + session_id)
-        if removed.returncode != 0 and not _is_gone(removed):
-            raise _failure(removed, f"remove the sandbox container of {session_id}")
+        _require(removed, f"remove the sandbox container of {session_id}")
         await self._delete_files(session_id)
         await asyncio.to_thread(marker.unlink, missing_ok=True)
 
@@ -349,6 +363,8 @@ class DockerSandboxProvider(WorkspaceProvider):
         if not names:
             return
         inspected = await _docker("inspect", "--format", "{{.Name}} {{len .ExecIDs}}", *names)
+        # A container removed since it was listed is no failure: the others are still reported.
+        _require(inspected, "inspect the sandbox containers")
         resting = [
             name.removeprefix("/")
             for name, _, commands in (
@@ -358,9 +374,7 @@ class DockerSandboxProvider(WorkspaceProvider):
         ]
         if not resting:
             return
-        stopped = await _docker("stop", "-t", "1", *resting)
-        if stopped.returncode != 0 and not _is_gone(stopped):
-            raise _failure(stopped, "stop idle sandbox containers")
+        _require(await _docker("stop", "-t", "1", *resting), "stop idle sandbox containers")
         for name in resting:
             sandbox = self._sandboxes.get(name.removeprefix(_NAME_PREFIX))
             if sandbox is not None:

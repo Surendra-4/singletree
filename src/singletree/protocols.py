@@ -132,6 +132,9 @@ class EventStore(Protocol):
 
     async def resolve_api_key(self, secret: str) -> ApiKey | None: ...
     async def revoke_api_key(self, key_id: str) -> None: ...
+    async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
+        """The tenant's keys that have not been revoked, oldest first."""
+        ...
 
     async def create_session(
         self,

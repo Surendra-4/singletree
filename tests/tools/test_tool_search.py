@@ -34,7 +34,7 @@ def grep_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SandboxProvide
     """A process sandbox whose PATH has grep and no ripgrep, whatever the host has installed."""
     tools = tmp_path / "bin"
     tools.mkdir()
-    for name in ("grep", "mkdir", "mkfifo", "ln"):
+    for name in ("grep", "mkdir", "mkfifo", "ln", "chmod"):
         found = shutil.which(name)
         assert found is not None
         (tools / name).symlink_to(found)
@@ -128,9 +128,29 @@ async def test_max_results_cuts_the_list_and_says_there_is_more(ctx: ToolContext
     assert result.output.splitlines() == [
         ".hidden/notes.txt:1: needle hidden",
         "a:b.txt:1: needle in an odd name",
-        "[The first 2 matches; there are more. Narrow the pattern or the path.]",
+        "[The first 2 of 5 matches; there are more. "
+        "Narrow the pattern, the path or the glob to see the rest.]",
     ]
     assert refs(result) == [("file", ".hidden/notes.txt"), ("file", "a:b.txt")]
+
+
+async def test_a_file_that_could_not_be_searched_is_named_next_to_the_matches(
+    ctx: ToolContext,
+) -> None:
+    await ctx.sandbox.exec(
+        "mkdir part && echo needle > part/open.txt && echo needle > part/locked.txt"
+        " && chmod 000 part/locked.txt",
+        timeout_s=30,
+    )
+
+    result = await call(ctx, "search", pattern="needle", path="part")
+
+    lines = result.output.splitlines()
+    assert result.ok
+    assert lines[:2] == ["part/open.txt:1: needle", "[1 matches]"]
+    assert lines[2].startswith("[The search did not cover every file: ")
+    assert "part/locked.txt" in lines[2]
+    assert "Permission denied" in lines[2]
 
 
 async def test_no_match_is_an_answer_not_a_failure(ctx: ToolContext) -> None:

@@ -79,6 +79,16 @@ def _tenant(row: sqlite3.Row) -> Tenant:
     return Tenant(id=row["id"], name=row["name"], created_at=_moment(row["created_at"]))
 
 
+def _api_key(row: sqlite3.Row) -> ApiKey:
+    return ApiKey(
+        id=row["id"],
+        tenant_id=row["tenant_id"],
+        label=row["label"],
+        prefix=row["prefix"],
+        created_at=_moment(row["created_at"]),
+    )
+
+
 def _event(row: sqlite3.Row) -> Event:
     return Event(
         session_id=row["session_id"],
@@ -306,19 +316,17 @@ class SqliteStore:
 
     async def resolve_api_key(self, secret: str) -> ApiKey | None:
         rows = await self._read("SELECT * FROM api_keys WHERE secret_hash = ?", hash_secret(secret))
-        if not rows:
-            return None
-        row = rows[0]
-        return ApiKey(
-            id=row["id"],
-            tenant_id=row["tenant_id"],
-            label=row["label"],
-            prefix=row["prefix"],
-            created_at=_moment(row["created_at"]),
-        )
+        return _api_key(rows[0]) if rows else None
 
     async def revoke_api_key(self, key_id: str) -> None:
-        await self._write("DELETE FROM api_keys WHERE id = ?", key_id)
+        if not await self._write("DELETE FROM api_keys WHERE id = ? RETURNING id", key_id):
+            raise NotFound(f"key {key_id}")
+
+    async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
+        rows = await self._read(
+            "SELECT * FROM api_keys WHERE tenant_id = ? ORDER BY created_at, id", tenant_id
+        )
+        return [_api_key(row) for row in rows]
 
     # ---- sessions
 

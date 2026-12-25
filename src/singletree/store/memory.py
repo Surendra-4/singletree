@@ -89,7 +89,14 @@ class MemoryStore:
         return self._keys.get(hash_secret(secret))
 
     async def revoke_api_key(self, key_id: str) -> None:
-        self._keys = {h: k for h, k in self._keys.items() if k.id != key_id}
+        kept = {h: k for h, k in self._keys.items() if k.id != key_id}
+        if len(kept) == len(self._keys):
+            raise NotFound(f"key {key_id}")
+        self._keys = kept
+
+    async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
+        keys = [k for k in self._keys.values() if k.tenant_id == tenant_id]
+        return sorted(keys, key=lambda k: k.created_at)
 
     # ---- sessions
 

@@ -216,6 +216,32 @@ async def test_bus_recovers_after_the_database_was_unreachable(postgres: Postgre
         await relay.stop()
 
 
+async def test_output_a_flush_could_not_store_is_stored_by_a_later_one_and_logged_once(
+    postgres: Postgres, caplog: pytest.LogCaptureFixture
+) -> None:
+    relay = Relay(postgres.dsn)
+    await relay.start()
+    bus = await PostgresBus.open(relay.dsn, flush_s=FLUSH_S)
+    session_id = new_id("ses")
+    failed_to_store = Heard("bus could not store in-flight output")
+    logging.getLogger("singletree.bus.postgres").addHandler(failed_to_store)
+    try:
+        await relay.stop()
+        await bus.publish(session_id, text("c1", "kept"))
+        await asyncio.wait_for(failed_to_store.event.wait(), WAIT_S)
+        await asyncio.sleep(5 * FLUSH_S)  # time for more flushes to fail
+
+        await relay.start()
+
+        await inflight_becomes(bus, session_id, [text("c1", "kept")])
+        failures = [r for r in caplog.records if "could not store in-flight output" in r.message]
+        assert len(failures) == 1
+    finally:
+        logging.getLogger("singletree.bus.postgres").removeHandler(failed_to_store)
+        await bus.close()
+        await relay.stop()
+
+
 def output(piece: str) -> Delta:
     """A delta the bus only passes on: tool output is not kept for late readers."""
     return Delta(kind="tool_output", call_id="t1", text=piece)

@@ -149,14 +149,15 @@ async def test_background_processes_live_on_between_commands(box: Sandbox) -> No
     assert checked.stdout == "alive\n"
 
 
-async def test_a_command_that_kills_the_guest_resets_the_container(box: Sandbox) -> None:
+async def test_a_command_that_kills_the_guest_is_a_sandbox_fault_and_resets_the_container(
+    box: Sandbox,
+) -> None:
     await box.write_file("kept.txt", b"kept")
 
-    result = await box.exec("sleep 65 & kill -9 -1", timeout_s=30)
+    with pytest.raises(SandboxUnavailable, match="gave no answer"):
+        await box.exec("sleep 65 & kill -9 -1", timeout_s=30)
     left = await box.exec(PROCESSES, timeout_s=30)
 
-    assert result.exit_code is None
-    assert "stopped answering" in result.stderr
     assert "sleep 65" not in left.stdout
     assert await box.read_file("kept.txt") == b"kept"
 

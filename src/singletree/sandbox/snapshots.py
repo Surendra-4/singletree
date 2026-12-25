@@ -117,6 +117,17 @@ class SnapshotStore:
         try:
             self._scan(root, "", 1, scan)
         except _OverLimit:
+            # From here on a fork or rewind of this session finds no workspace to restore.
+            logger.warning(
+                "workspace over the snapshot limit, not recorded",
+                extra={
+                    "workspace": workspace.name,
+                    "bytes_read": self._max_bytes - scan.budget,
+                    "max_bytes": self._max_bytes,
+                    "entries_seen": len(scan.nodes),
+                    "max_entries": _MAX_ENTRIES,
+                },
+            )
             return None
         finally:
             os.close(root)

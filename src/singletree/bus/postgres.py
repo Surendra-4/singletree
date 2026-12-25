@@ -220,38 +220,54 @@ class PostgresBus:
                 )
 
     async def _flush_loop(self) -> None:
+        failing = False  # a database that stays down is reported once, not once per interval
         while True:
             await self._has_unflushed.wait()
             await asyncio.sleep(self._flush_s)
             try:
                 await self._flush()
             except Exception:  # whatever went wrong, later output must still be flushed
-                log.warning("bus could not store in-flight output", exc_info=True)
+                if not failing:
+                    log.warning(
+                        "bus could not store in-flight output; it will try again", exc_info=True
+                    )
+                failing = True
+            else:
+                failing = False
 
     async def _flush(self) -> None:
-        """Write the merged text of every call that streamed since the last flush."""
+        """Write the merged text of every call that streamed since the last flush. Calls whose
+        text could not be written stay marked, so the next flush writes them."""
         async with self._inflight_lock:
             self._has_unflushed.clear()
             calls, self._unflushed = self._unflushed, set()
-            rows = [
-                (session_id, call_id, kind, "".join(parts).replace("\x00", "\ufffd"))
-                for session_id, call_id in calls
-                for kind, parts in self._calls[session_id, call_id].parts.items()
-            ]
-            async with self._acquire() as conn:
-                # Not for no rows (every call since the last flush has ended): asyncpg prepares
-                # the statement and then sends nothing more, which leaves the session inside
-                # an open transaction, holding a lock on the table, until its next use.
-                if rows:
-                    await conn.executemany(
-                        "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
-                        " VALUES ($1, $2, $3, $4, clock_timestamp())"
-                        " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
-                        " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
-                        rows,
-                    )
-                if time.monotonic() - self._purged_at >= _PURGE_EVERY_S:
-                    await self._purge(conn)
+            try:
+                await self._store(calls)
+            except BaseException:
+                self._unflushed |= calls
+                self._has_unflushed.set()
+                raise
+
+    async def _store(self, calls: set[tuple[str, str]]) -> None:
+        rows = [
+            (session_id, call_id, kind, "".join(parts).replace("\x00", "\ufffd"))
+            for session_id, call_id in calls
+            for kind, parts in self._calls[session_id, call_id].parts.items()
+        ]
+        async with self._acquire() as conn:
+            # Not for no rows (every call since the last flush has ended): asyncpg prepares
+            # the statement and then sends nothing more, which leaves the session inside
+            # an open transaction, holding a lock on the table, until its next use.
+            if rows:
+                await conn.executemany(
+                    "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
+                    " VALUES ($1, $2, $3, $4, clock_timestamp())"
+                    " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
+                    " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
+                    rows,
+                )
+            if time.monotonic() - self._purged_at >= _PURGE_EVERY_S:
+                await self._purge(conn)
 
     async def _purge(self, conn: PoolConnectionProxy[asyncpg.Record]) -> None:
         """Drop the output of calls that never ended: their worker crashed or lost its lease."""

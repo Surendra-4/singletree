@@ -230,13 +230,19 @@ def test_unknown_snapshot_ids_are_not_found(store: SnapshotStore, snapshot_id: s
         store.diff(None, snapshot_id)
 
 
-def test_a_workspace_over_the_limit_is_not_snapshotted(tmp_path: Path, workspace: Path) -> None:
+def test_a_workspace_over_the_limit_is_not_snapshotted_and_that_is_logged(
+    tmp_path: Path, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     store = SnapshotStore(tmp_path / "snapshots", 1000, now_ns=later)
     (workspace / "a.bin").write_bytes(b"x" * 600)
     assert store.take(workspace) is not None
+    assert "workspace over the snapshot limit, not recorded" not in caplog.messages
 
     (workspace / "b.bin").write_bytes(b"x" * 600)
     assert store.take(workspace) is None
+    (refusal,) = [r for r in caplog.records if r.message.startswith("workspace over the snapshot")]
+    assert (refusal.levelname, refusal.workspace) == ("WARNING", "workspace")
+    assert (refusal.bytes_read, refusal.max_bytes) == (600, 1000)
 
     (workspace / "b.bin").unlink()
     (workspace / "a.bin").write_bytes(b"x" * 1001)

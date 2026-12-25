@@ -153,13 +153,10 @@ def stat_entry(root: str, path: str) -> dict[str, object] | None:
 def _children(directory: str) -> list[tuple[str, os.stat_result]]:
     """A directory's entries in name order, not following links.
 
-    Empty when the directory cannot be opened (unreadable, or replaced by something else since
-    it was listed), so one bad directory does not fail a whole listing.
+    Raises OSError when the directory cannot be opened: it is unreadable, or was replaced by
+    something else since it was listed.
     """
-    try:
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        return []
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     found: list[tuple[str, os.stat_result]] = []
     try:
         with os.scandir(fd) as entries:
@@ -176,31 +173,42 @@ def printable(name: str) -> str:
     return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
-def walk(root: str, path: str, max_entries: int) -> list[dict[str, object]]:
+def walk(root: str, path: str, max_entries: int) -> tuple[list[dict[str, object]], int]:
     """List what is under a directory, nearest levels first, up to `max_entries`.
 
     Breadth-first, so a cut-off listing still shows every shallow entry. Links are listed and
     never entered, and neither are `.git` and `node_modules`. The listing also ends once its
     paths add up to a fixed amount of text, so no tree can make the reply unbounded.
+
+    The directory asked for must be readable. One further down that is not costs the listing
+    its contents, not the rest: it is listed itself, and counted in the second value returned.
     """
     relative, real = resolve(root, path)
+    entries: list[dict[str, object]] = []
+    unreadable = 0
+    room = _LISTING_CHARS
+    pending = deque([("" if relative == "." else relative + "/", real)])
     with _explained("list", relative):
         if not stat.S_ISDIR(os.stat(real).st_mode):
             raise Refused(f"{relative} is a file, not a directory.")
-    entries: list[dict[str, object]] = []
-    room = _LISTING_CHARS
-    pending = deque([("" if relative == "." else relative + "/", real)])
-    while pending and len(entries) < max_entries and room > 0:
-        prefix, directory = pending.popleft()
-        for name, status in _children(directory):
-            if len(entries) == max_entries or room <= 0:
-                break
-            shown = prefix + printable(name)
-            room -= len(shown)
-            entries.append(_entry(shown, status))
-            if stat.S_ISDIR(status.st_mode) and name not in _SKIPPED_DIRS:
-                pending.append((shown + "/", os.path.join(directory, name)))
-    return entries
+        while pending and len(entries) < max_entries and room > 0:
+            prefix, directory = pending.popleft()
+            try:
+                children = _children(directory)
+            except OSError:
+                if directory == real:
+                    raise
+                unreadable += 1
+                continue
+            for name, status in children:
+                if len(entries) == max_entries or room <= 0:
+                    break
+                shown = prefix + printable(name)
+                room -= len(shown)
+                entries.append(_entry(shown, status))
+                if stat.S_ISDIR(status.st_mode) and name not in _SKIPPED_DIRS:
+                    pending.append((shown + "/", os.path.join(directory, name)))
+    return entries, unreadable
 
 
 class _Capture(threading.Thread):
@@ -327,7 +335,8 @@ def _serve(
     if op == "stat":
         return {"ok": True, "entry": stat_entry(root, path)}, b""
     if op == "walk":
-        return {"ok": True, "entries": walk(root, path, int(_number(request, "max_entries")))}, b""
+        entries, unreadable = walk(root, path, int(_number(request, "max_entries")))
+        return {"ok": True, "entries": entries, "unreadable": unreadable}, b""
     raise ValueError(f"unknown operation {op}")
 
 

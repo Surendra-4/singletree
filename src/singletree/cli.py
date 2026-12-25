@@ -92,6 +92,12 @@ def add_keys_commands(subparsers: Subparsers) -> None:
     create.add_argument("--label", metavar="L", default="", help="a note to tell keys apart")
     _add_config_option(create)
     create.set_defaults(func=_create_key)
+    listing = commands.add_parser(
+        "list", help="print a tenant's keys: id, label, start of the secret, creation time"
+    )
+    listing.add_argument("--tenant", metavar="ID", required=True)
+    _add_config_option(listing)
+    listing.set_defaults(func=_list_keys)
     revoke = commands.add_parser("revoke", help="make an API key stop working")
     revoke.add_argument("key_id", metavar="ID")
     _add_config_option(revoke)
@@ -163,7 +169,20 @@ async def _create_key(args: argparse.Namespace) -> None:
     sys.stdout.write(f"{secret}\n")
 
 
+async def _list_keys(args: argparse.Namespace) -> None:
+    """One key per line, tab-separated. The start of a secret is all that is stored of it."""
+    async with _open_store(args) as store:
+        if await store.get_tenant(args.tenant) is None:
+            raise NotFound(f"tenant {args.tenant}")
+        keys = await store.list_api_keys(args.tenant)
+    for key in keys:
+        created = key.created_at.isoformat(timespec="seconds")
+        sys.stdout.write(f"{key.id}\t{key.label}\t{key.prefix}...\t{created}\n")
+
+
 async def _revoke_key(args: argparse.Namespace) -> None:
+    """An id that names no key is an error (`main` reports it): saying "no longer works" for a
+    mistyped id would leave the real key working."""
     async with _open_store(args) as store:
         await store.revoke_api_key(args.key_id)
     sys.stderr.write(f"key {args.key_id} no longer works\n")

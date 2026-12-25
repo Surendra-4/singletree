@@ -74,8 +74,8 @@ async def _search(args: SearchArgs, ctx: ToolContext) -> ToolOutput:
         )
     if not matches and result.exit_code == 1:
         return ToolOutput(ok=True, output="No matches.")
+    reason = (result.stderr.strip().splitlines() or ["no reason given"])[-1][:_TEXT_LIMIT]
     if not matches:
-        reason = (result.stderr.strip().splitlines() or ["no reason given"])[-1][:_TEXT_LIMIT]
         raise ToolFailure(
             "search_failed",
             f"The search failed: {reason}. Check that the pattern is a valid regular expression.",
@@ -83,11 +83,17 @@ async def _search(args: SearchArgs, ctx: ToolContext) -> ToolOutput:
     shown = matches[: args.max_results]
     lines = [f"{match.path}:{match.line}: {match.text[:_TEXT_LIMIT]}" for match in shown]
     if len(matches) > len(shown) or result.truncated:
+        # The command's output was cut too when `truncated`, so the real total is not known.
+        found = f"{len(shown)}" if result.truncated else f"{len(shown)} of {len(matches)}"
         lines.append(
-            f"[The first {len(shown)} matches; there are more. Narrow the pattern or the path.]"
+            f"[The first {found} matches; there are more. "
+            "Narrow the pattern, the path or the glob to see the rest.]"
         )
     else:
         lines.append(f"[{len(shown)} matches]")
+    if result.exit_code not in (0, 1):
+        # Matches were printed and the command still failed: part of the tree went unsearched.
+        lines.append(f"[The search did not cover every file: {reason}]")
     files = dict.fromkeys(match.path for match in shown)
     return ToolOutput(
         ok=True,
