@@ -41,6 +41,17 @@ whole output limit (now capped at 600 characters); four full tool outputs overfl
 window (old outputs are now elided down to the newest before giving up); the note after a
 failed completion check was empty when the check printed nothing.
 
+### One session through the whole stack
+
+After the last merge, a session was run over HTTP against the real stack: llama.cpp with
+Qwen3.5-0.8B, one server process (API and worker), SQLite, and the Docker sandbox. Two turns:
+"create notes.txt with this line, read it and tell me what it says", then "add a second line
+and tell me how many lines it has". Both runs completed in three steps each (33.5 s and
+27.1 s). Every call was a schema-enforced JSON action and none needed repair; the path
+arguments of the second and later calls were restricted to the files the session had seen. In
+the second turn 5,256 of 5,813 prompt tokens came from the cache. The exported log (38 events)
+replayed identically with `singletree replay`.
+
 ## Load
 
 A scripted model that emits 30 tokens a second and 45 tokens per run (so a run takes 1.5 s when
