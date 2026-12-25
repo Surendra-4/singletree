@@ -276,12 +276,18 @@ export interface SessionEvent {
   data: EventData;
 }
 
-/** A piece of in-flight output. Never stored: a reader that missed it still gets the final event. */
+/**
+ * A piece of in-flight output. Never stored: a reader that missed it still gets the final event.
+ * A `status` says where a model call stands: `queued` when it has to wait for a slot of the model
+ * server, `started` when it then gets one, `done` when it has ended.
+ */
 export interface Delta {
   type: "delta";
   kind: "text" | "reasoning" | "status";
   call_id: string;
   text: string;
+  /** With `queued`: how many calls were waiting already. It is not sent again as they go. */
+  ahead?: number;
 }
 
 export interface SessionRecord {

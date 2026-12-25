@@ -759,6 +759,31 @@ describe("the status of an open run", () => {
     expect(writing.answer).toEqual({ key: "e5", text: "The ans", streaming: true });
   });
 
+  it("is “waiting for a slot” while the model call is queued, then “thinking” and “writing”", () => {
+    const requested = foldEvents(log(...opening(), ev.modelRequested("c1", "r1", 1)));
+    const queued = applyDeltas(requested, [{ ...delta("status", "c1", "queued"), ahead: 2 }]);
+    const waiting = lastAgent(buildThread(queued, []));
+    expect(waiting.status).toEqual({
+      kind: "waiting_for_slot",
+      ahead: 2,
+      stepNo: 1,
+      since: at(5),
+    });
+    expect(waiting).toMatchObject({ entries: [], answer: null });
+
+    const started = applyDeltas(queued, [delta("status", "c1", "started")]);
+    expect(lastAgent(buildThread(started, []))).toEqual(lastAgent(buildThread(requested, [])));
+    const writing = applyDeltas(started, [delta("text", "c1", "The ans")]);
+    expect(lastAgent(buildThread(writing, [])).status?.kind).toBe("writing");
+  });
+
+  it("is “stopping”, not waiting, once a queued model call is asked to stop", () => {
+    const events = log(...opening(), ev.modelRequested("c1", "r1", 1), ev.cancel());
+    const queued = applyDeltas(foldEvents(events.slice(0, 5)), [delta("status", "c1", "queued")]);
+    const stopping = applyEvents(queued, events);
+    expect(lastAgent(buildThread(stopping, [])).status?.kind).toBe("stopping");
+  });
+
   it("is “waiting for a slot” after the model server's queue was full, until the next call", () => {
     const refused = [
       ...opening(),
@@ -767,6 +792,7 @@ describe("the status of an open run", () => {
     ];
     expect(lastAgent(thread(log(...refused))).status).toEqual({
       kind: "waiting_for_slot",
+      ahead: 0,
       stepNo: 1,
       since: at(6),
     });
