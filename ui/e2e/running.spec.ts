@@ -161,19 +161,38 @@ test("the reader's place is kept while output streams, and Jump to latest return
   await log.hover();
   await page.mouse.wheel(0, -400);
   await expect(jump).toBeVisible();
-  const place = await log.evaluate((element) => element.scrollTop);
   expect(await paragraphs.count()).toBeLessThan(37);
 
-  // The rest arrives below, and the reader stays where they were.
+  // A paragraph the reader now has in front of them, and where on the screen it is.
+  const frame = await log.boundingBox();
+  let watched = -1;
+  for (let at = 0; at < 12 && watched < 0; at += 1) {
+    const box = await paragraphs.nth(at).boundingBox();
+    const inside =
+      box && frame && box.y >= frame.y && box.y + box.height <= frame.y + frame.height;
+    if (inside) watched = at;
+  }
+  expect(watched, "a paragraph is in view").toBeGreaterThanOrEqual(0);
+  const where = async () => (await paragraphs.nth(watched).boundingBox())?.y ?? Number.NaN;
+  // The scroll has come to rest once two looks in a row find it in the same place.
+  let top = await where();
+  await expect(async () => {
+    const now = await where();
+    const still = now === top;
+    top = now;
+    expect(still).toBe(true);
+  }).toPass();
+
+  // The rest arrives below, and what the reader looks at stays where it is.
   await slowAnswerEnded(page);
-  expect(await log.evaluate((element) => element.scrollTop)).toBe(place);
+  await runEnded(page);
+  expect(Math.abs((await where()) - top)).toBeLessThanOrEqual(1);
   await expect(paragraphs.last()).not.toBeInViewport();
   await expect(jump).toBeVisible();
 
   await jump.click();
   await expect(jump).toHaveCount(0);
   await expect(paragraphs.last()).toBeInViewport();
-  await runEnded(page);
   await expect(log.getByRole("button", { name: "Copy answer" })).toBeInViewport();
 });
 

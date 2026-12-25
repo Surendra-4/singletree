@@ -280,7 +280,10 @@ test("a stream the server is too busy to open is retried, and the page says so m
     data: { count: 2, retry_after: 1, path: "/stream" },
   });
   await sessionRow(page, "Summarise the repo layout").click();
-  const note = page.getByRole("main").getByRole("status").filter({ hasText: /^Reconnecting/ });
+  const note = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /^Reconnecting/ });
   await expect(note).toContainText("The server is busy.");
   await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
   await expect(note).toHaveCount(0);
