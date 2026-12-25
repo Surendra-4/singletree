@@ -37,9 +37,13 @@ def load_config(path: Path | None) -> ServerConfig:
         config = ServerConfig.model_validate(data)
     except ValidationError as error:
         raise ConfigError(_describe(error)) from error
-    problems = _range_problems(config)
-    if problems:
-        raise ConfigError("invalid configuration:\n" + "\n".join(f"  {p}" for p in problems))
+    # The one rule the models cannot state field by field: a session names its endpoint.
+    names = [endpoint.name for endpoint in config.endpoints]
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ConfigError(
+            f"invalid configuration:\n  endpoints: more than one is named {', '.join(repeated)}"
+        )
     return config
 
 
@@ -113,26 +117,3 @@ def _shown_input(loc: Sequence[int | str], value: object) -> str:
     if "database_url" in loc or not isinstance(value, str | int | float | bool):
         return ""
     return f" (got {value!r})"
-
-
-def _range_problems(config: ServerConfig) -> list[str]:
-    positive = {
-        "lease_s": config.lease_s,
-        "worker_concurrency": config.worker_concurrency,
-        "limits.max_active_sessions_per_tenant": config.limits.max_active_sessions_per_tenant,
-        "limits.max_queue_per_endpoint": config.limits.max_queue_per_endpoint,
-        "limits.requests_per_minute": config.limits.requests_per_minute,
-        "limits.max_message_chars": config.limits.max_message_chars,
-    }
-    problems = [
-        f"{option}: must be greater than 0 (got {value})"
-        for option, value in positive.items()
-        if value <= 0
-    ]
-    if not 0 < config.port < 65536:
-        problems.append(f"port: must be between 1 and 65535 (got {config.port})")
-    names = [endpoint.name for endpoint in config.endpoints]
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    if repeated:
-        problems.append(f"endpoints: more than one is named {', '.join(repeated)}")
-    return problems
