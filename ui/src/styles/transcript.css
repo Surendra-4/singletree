@@ -1,0 +1,672 @@
+/* The transcript: a numbered margin, then the text column. Markers (chevrons, note icons) hang
+   in the margin so every line of text starts on the same edge. */
+
+.transcript-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.transcript {
+  height: 100%;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding-block: 20px 28px;
+  outline-offset: -2px;
+}
+.transcript-rows {
+  position: relative;
+  width: min(var(--column), 100%);
+  margin-inline: auto;
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: var(--gutter) minmax(0, 1fr);
+  width: 100%;
+  padding-inline: var(--pad);
+}
+.row-user {
+  padding-block: 4px 2px;
+}
+.row-opens {
+  padding-top: 36px;
+}
+.row-opens::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  inset-inline: var(--pad);
+  border-top: 1px solid var(--rule);
+}
+.row-step {
+  padding-block: 6px;
+}
+.row-note,
+.row-tool {
+  padding-block: 1px;
+}
+.row-run {
+  padding-block: 10px 6px;
+}
+.row-fork,
+.row-queued,
+.row-outbox {
+  padding-block: 8px;
+}
+
+/* Margin numbers */
+
+.section {
+  display: block;
+  max-width: calc(var(--gutter) - 22px);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  color: var(--ink-3);
+  border-radius: 2px;
+}
+.section:hover {
+  color: var(--spot);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.section-run {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--ink);
+}
+.row-tool .section {
+  line-height: 30px;
+}
+
+/* The user's message opens a run, set as its heading. */
+
+.msg-text {
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg-text.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+  overflow: hidden;
+}
+.msg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.msg.is-pending .msg-text {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.msg-fail {
+  color: var(--red);
+}
+
+/* The model's step */
+
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.step-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 24px;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+.flag {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.flag .icon {
+  translate: 0 2px;
+}
+.flag-fail {
+  color: var(--red);
+}
+.flag-spot {
+  color: var(--spot);
+}
+.flag-wait {
+  color: var(--amber);
+}
+
+.reasoning-toggle,
+.tool-row,
+.note-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 22px);
+  margin-inline-start: -22px;
+  padding-inline: 4px 8px;
+  border-radius: var(--radius);
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+button.reasoning-toggle:hover,
+button.tool-row:hover,
+button.note-row:hover {
+  background: var(--paper-2);
+}
+.tool-chevron {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 12px;
+  color: var(--ink-3);
+  transition: rotate var(--t-fast) var(--ease-out);
+}
+[aria-expanded="true"] > .tool-chevron {
+  rotate: 90deg;
+}
+.reasoning-toggle {
+  min-height: 24px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+.reasoning-label {
+  flex: none;
+  color: var(--ink-2);
+}
+.reasoning-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reasoning-text {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Tool call: one line */
+
+.tool-row {
+  height: 30px;
+  font-size: var(--text-sm);
+}
+.tool-verb {
+  flex: none;
+  font-weight: 500;
+}
+.tool-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  color: var(--ink-2);
+}
+.tool-aside {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.tool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+  font-size: var(--text-xs);
+}
+.tool-ok .tool-status {
+  color: var(--ink-3);
+}
+.tool.is-harness .tool-verb {
+  color: var(--spot);
+}
+
+.tool-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-block: 4px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.detail-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+.detail-block h4 {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+.detail-block.is-harness h4,
+.detail-block.is-harness li {
+  color: var(--spot);
+}
+.detail-block.is-fail h4 {
+  color: var(--red);
+}
+.detail-block p,
+.repairs li {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.repairs li {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+}
+.detail-aside {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.args {
+  display: grid;
+  gap: 4px;
+}
+.args > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+.args dt {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.args dd,
+.output {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output {
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  tab-size: 4;
+}
+.detail-foot {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.detail-foot .link-btn {
+  font-size: inherit;
+}
+
+/* Approval: sits under the line of the call it is about. */
+
+.approval {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-block: 4px 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--amber-rule);
+  border-radius: var(--radius);
+  background: var(--amber-tint);
+}
+.approval-ask {
+  display: flex;
+  gap: 10px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+}
+.approval-ask .icon {
+  margin-top: 2px;
+  color: var(--amber);
+}
+.approval-ask strong {
+  font-weight: 500;
+}
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-inline-start: 26px;
+}
+.approval-past {
+  margin-block: 2px 6px;
+  font-size: var(--text-sm);
+  color: var(--amber);
+}
+
+/* Harness notes: quiet, in the spot colour. */
+
+.note-row {
+  min-height: 26px;
+  padding-block: 3px;
+  align-items: baseline;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--spot);
+}
+.note-row > .icon {
+  width: 12px;
+  translate: 0 2px;
+}
+.note-ok .note-row > .icon {
+  color: var(--green);
+}
+.note-fail .note-row > .icon {
+  color: var(--red);
+}
+.note-text {
+  min-width: 0;
+}
+.note-aside {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.note-row > .tool-chevron {
+  align-self: center;
+}
+.note-detail {
+  margin-block: 4px 10px;
+}
+
+/* Run footer: what the run cost and whether it is verified. */
+
+.runfoot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.runfoot-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: -22px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.runfoot-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  font-size: var(--text-xs);
+}
+.runfoot-facts > div {
+  display: flex;
+  gap: 6px;
+}
+.runfoot-facts dt {
+  color: var(--ink-3);
+}
+.runfoot-facts dd {
+  color: var(--ink);
+}
+
+.forkmark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: -22px;
+  padding-block: 8px;
+  border-block: 1px solid var(--spot-rule);
+  font-size: var(--text-sm);
+  color: var(--spot);
+}
+
+.jump {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding-inline: 10px 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 15px;
+  background: var(--paper);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  translate: -50% 0;
+}
+.jump:hover {
+  background: var(--paper-2);
+}
+
+/* Markdown from the model */
+
+.md {
+  font-size: var(--text-lg);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.md > * + * {
+  margin-top: 10px;
+}
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  line-height: 1.35;
+}
+.md > * + :is(h3, h4, h5, h6) {
+  margin-top: 20px;
+}
+.md h3 {
+  font-size: var(--text-xl);
+}
+.md h4,
+.md h5,
+.md h6 {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+.md strong {
+  font-weight: 700;
+}
+.md ul,
+.md ol {
+  padding-inline-start: 22px;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li + li,
+.md li > ul,
+.md li > ol {
+  margin-top: 3px;
+}
+.md li::marker {
+  color: var(--ink-3);
+}
+.md blockquote {
+  padding-inline-start: 18px;
+  color: var(--ink-2);
+  font-style: italic;
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin-block: 16px;
+}
+.md :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--paper-3);
+  font-size: 0.86em;
+}
+.md-code {
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.md-code figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding-inline: 12px 4px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper-2);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.md-copy {
+  height: 22px;
+  padding-inline: 8px;
+  border-radius: 3px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.md-copy:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.md-code pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: var(--text-code);
+  line-height: 1.55;
+  tab-size: 4;
+}
+.md-table {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+.md th,
+.md td {
+  padding: 5px 16px 5px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: top;
+}
+.md th {
+  border-bottom-color: var(--rule-strong);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+/* The stream caret follows the last line of text. */
+.step.is-streaming .md > :is(p, h3, h4, h5, h6):last-child::after,
+.step.is-streaming .md > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-inline-start: 2px;
+  background: var(--spot);
+  vertical-align: -0.14em;
+  animation: var(--motion-caret) 1s steps(2, jump-none) infinite;
+}
+@keyframes caret {
+  to {
+    opacity: 0.25;
+  }
+}
+
+/* Diff */
+
+.diff {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: 1.55;
+}
+.diff-body {
+  display: grid;
+  min-width: max-content;
+}
+.diff-line {
+  display: grid;
+  grid-template-columns: 38px 38px 18px minmax(0, 1fr);
+}
+.diff-no {
+  padding-inline-end: 8px;
+  text-align: end;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.diff-sign {
+  text-align: center;
+  color: var(--ink-3);
+  user-select: none;
+}
+.diff-text {
+  padding-inline-end: 12px;
+  white-space: pre;
+  tab-size: 4;
+}
+.diff-add {
+  background: var(--green-tint);
+}
+.diff-add .diff-sign {
+  color: var(--green);
+}
+.diff-del {
+  background: var(--red-tint);
+}
+.diff-del .diff-sign {
+  color: var(--red);
+}
+.diff-skip {
+  padding: 2px 12px 2px 94px;
+  background: var(--paper-2);
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+}
+.diff-empty {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+@media (max-width: 860px) {
+  .args > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .approval-actions {
+    padding-inline-start: 0;
+  }
+  .tool-aside {
+    display: none;
+  }
+}
+
+.approval-ask code {
+  font-size: var(--text-code);
+  overflow-wrap: anywhere;
+}
