@@ -8,10 +8,16 @@ import secrets
 from pathlib import Path
 
 import pytest
-from sandbox_support import FakeClock, docker, eventually
+from sandbox_support import FakeClock, docker, eventually, remove_containers
 
 from singletree.config import SandboxConfig
-from singletree.protocols import DirEntry, Sandbox, SandboxError, SandboxUnavailable
+from singletree.protocols import (
+    DirEntry,
+    Sandbox,
+    SandboxBusy,
+    SandboxError,
+    SandboxUnavailable,
+)
 from singletree.sandbox import docker as docker_driver
 from singletree.sandbox.docker import DockerSandbox, DockerSandboxProvider
 
@@ -287,6 +293,42 @@ async def test_a_second_server_process_shares_the_container_and_its_idle_clock(
         assert (await box.exec("echo back", timeout_s=30)).stdout == "back\n"
     finally:
         await other.close()
+
+
+async def test_no_more_containers_run_at_once_than_the_limit(
+    docker_config: SandboxConfig, root: Path, clock: FakeClock
+) -> None:
+    provider = DockerSandboxProvider(
+        docker_config.model_copy(update={"max_running": 2}), clock=clock
+    )
+    ids = [f"t{secrets.token_hex(6)}" for _ in range(3)]
+    wait = "touch started; while [ ! -e go ]; do sleep 0.05; done; rm started go"
+    try:
+        first, second, third = [await provider.get(session_id, "tenant_1") for session_id in ids]
+        for box in (first, second, first):  # the second is now the one unused longest
+            clock.advance(10)
+            await box.exec("touch /tmp/scratch", timeout_s=30)
+
+        clock.advance(10)
+        assert (await third.exec("echo room", timeout_s=30)).stdout == "room\n"
+        assert [running(session_id) for session_id in ids] == [True, False, True]
+
+        working = [asyncio.create_task(box.exec(wait, timeout_s=60)) for box in (first, third)]
+        await eventually(lambda: all((root / i / "started").exists() for i in (ids[0], ids[2])))
+        with pytest.raises(SandboxBusy):
+            await second.stat("a.txt")
+        assert [running(session_id) for session_id in ids] == [True, False, True]
+
+        await third.write_file("go", b"")
+        await working[1]
+        clock.advance(10)
+        assert (await second.exec("ls /tmp", timeout_s=30)).stdout == ""  # started afresh
+        assert [running(session_id) for session_id in ids] == [True, True, False]
+        await first.write_file("go", b"")
+        assert (await working[0]).exit_code == 0
+    finally:
+        await provider.close()
+        remove_containers(root)
 
 
 async def test_a_container_stopped_or_removed_behind_our_back_comes_back(

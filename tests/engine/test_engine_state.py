@@ -139,6 +139,7 @@ _EVENTS = st.one_of(
         GuardIntervened,
         kind=st.sampled_from(["stall", "repair_limit", "check_failed", "empty_output"]),
         note=st.just("a note"),
+        detail=st.sampled_from([{}, {"final_only": True}]),
     ),
     st.builds(CheckCompleted, name=st.sampled_from(["tests", "lint"]), ok=st.booleans()),
     st.builds(CancelRequested),

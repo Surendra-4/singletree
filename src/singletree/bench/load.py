@@ -795,7 +795,9 @@ def add_load_command(commands: argparse._SubParsersAction[argparse.ArgumentParse
             "Drive a running server with virtual users and report throughput and latency per "
             "level. The server's model must be the scripted backend: the users post its "
             "directives. Raise the server's limits first (limits.requests_per_minute, "
-            "limits.max_active_sessions_per_tenant), or they are what gets measured."
+            "limits.max_active_sessions_per_tenant, and limits.max_sessions_per_tenant and "
+            "limits.max_streams_per_tenant to the users of one key), or they are what gets "
+            "measured."
         ),
     )
     load.add_argument(

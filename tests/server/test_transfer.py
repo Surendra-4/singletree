@@ -614,3 +614,32 @@ async def test_an_import_with_more_events_than_a_session_may_hold_is_413() -> No
             assert error["kind"] == "too_many_events"
             assert error["message"] == "the log has 10 events; a session holds at most 9"
         assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 2
+
+
+async def test_a_copy_is_refused_for_what_is_wrong_with_it_before_the_tenants_session_limit() -> (
+    None
+):
+    """An import: its length (413), then its form (422), then the limit on sessions (429). A
+    fork: `at_seq` (422), then that limit."""
+    limits = Limits(max_session_events=9, max_sessions_per_tenant=1, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await parent_session(harness, RunCompleted(run_id="r2", status="completed"))
+        fits = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+        async def imported(body: str) -> tuple[int, str]:
+            answer = await harness.client.post("/v1/sessions/import", content=body, headers=NDJSON)
+            return answer.status_code, answer.json()["error"]["kind"]
+
+        async def forked(at_seq: int) -> tuple[int, str]:
+            answer = await harness.client.post(
+                f"/v1/sessions/{session_id}/fork", json={"at_seq": at_seq}
+            )
+            return answer.status_code, answer.json()["error"]["kind"]
+
+        assert await imported(fits + fits) == (413, "too_many_events")
+        assert await imported(fits + "{oops\n") == (413, "too_many_events")
+        assert await imported("{oops\n") == (422, "invalid_request")
+        assert await imported(fits) == (429, "too_many_sessions")
+        assert await forked(99) == (422, "invalid_request")
+        assert await forked(6) == (429, "too_many_sessions")
+        assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1

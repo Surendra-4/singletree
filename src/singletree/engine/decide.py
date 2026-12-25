@@ -106,6 +106,10 @@ def decide(state: SessionState, *, now: datetime, specs: Mapping[str, ToolSpec])
         return Idle()
     if state.cancel_requested:
         return Append(_end(run, now, "cancelled"))
+    if run.forced_answer == "missed":
+        # Asked for its answer with no tools on offer, the model gave none. Whatever calls it
+        # wrote instead are closed, not run: it was already going in circles.
+        return Append(_end(run, now, "stalled", error=guards.NO_FINAL_ANSWER))
     answered = not run.calls and run.answer is not None and run.answer.usable
     if not answered:
         # An answer given on the last allowed step is still an answer, so the budget only
@@ -213,7 +217,9 @@ def _toward_model(
     invalid = guards.invalid_calls(run)
     if invalid is not None:
         return _act_on(invalid, run, now, "failed")
-    stalled = guards.stall(run) if features.stall_guard else None
+    stalled = None
+    if features.stall_guard:
+        stalled = guards.stall(run, final_on_stall=features.final_on_stall)
     if stalled is not None:
         return _act_on(stalled, run, now, "stalled")
     fault = run.last_fault

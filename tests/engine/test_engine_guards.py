@@ -2,24 +2,45 @@
 
 from __future__ import annotations
 
-from engine_kit import SPECS, T0, bad_call, call, model_step, quiet, running, then
+import pytest
+from engine_kit import (
+    SPECS,
+    T0,
+    bad_call,
+    call,
+    log,
+    model_requested,
+    model_step,
+    quiet,
+    running,
+    then,
+)
 from pydantic import JsonValue
 
 from singletree.engine import guards
-from singletree.engine.decide import Append, CallModel, decide
+from singletree.engine.decide import Append, CallModel, RunCheck, decide
 from singletree.events import (
+    Check,
+    CheckCompleted,
     ErrorInfo,
     EventData,
     Features,
     GuardIntervened,
+    MessageDelivered,
     ModelCompleted,
+    ModelFailed,
+    ProposedCall,
     RunCompleted,
+    RunStarted,
+    SessionConfig,
+    SessionCreated,
     ToolCall,
     ToolCompleted,
     ToolRequested,
     ToolStarted,
+    UserMessage,
 )
-from singletree.state import OpenRun, SessionState
+from singletree.state import OpenRun, SessionState, fold
 
 
 def tool_step(
@@ -49,11 +70,24 @@ def settle(state: SessionState) -> tuple[SessionState, EventData]:
     return then(state, *effect.events), effect.events[-1]
 
 
+def stall(state: SessionState) -> GuardIntervened | ErrorInfo | None:
+    return guards.stall(open_run(state), final_on_stall=True)
+
+
+def asked_for_the_answer(config: SessionConfig | None = None) -> SessionState:
+    """A run that stalled twice: the second note took the tools away for the next step."""
+    state, _ = settle(running(*repeats(3), config=config))
+    state, second = settle(then(state, *repeats(3, start=4)))
+    assert isinstance(second, GuardIntervened)
+    assert second.detail == {"trigger": 2, "final_only": True}
+    return state
+
+
 # ---- stall guard
 
 
 def test_the_same_call_with_the_same_result_three_times_is_a_stall() -> None:
-    verdict = guards.stall(open_run(running(*repeats(3))))
+    verdict = stall(running(*repeats(3)))
     assert isinstance(verdict, GuardIntervened)
     assert verdict.kind == "stall"
     assert verdict.note == (
@@ -63,44 +97,155 @@ def test_the_same_call_with_the_same_result_three_times_is_a_stall() -> None:
 
 
 def test_two_repeats_or_changing_results_are_not_a_stall() -> None:
-    assert guards.stall(open_run(running(*repeats(2)))) is None
+    assert stall(running(*repeats(2))) is None
     changing = [e for n in range(1, 4) for e in tool_step(n, output=f"line {n}", path="a.py")]
-    assert guards.stall(open_run(running(*changing))) is None
+    assert stall(running(*changing)) is None
 
 
 def test_two_calls_taking_turns_over_six_steps_is_a_stall() -> None:
     turns = [e for n in range(1, 7) for e in tool_step(n, path="a.py" if n % 2 else "b.py")]
-    verdict = guards.stall(open_run(running(*turns)))
+    verdict = stall(running(*turns))
     assert isinstance(verdict, GuardIntervened)
     assert 'read_file({"path":"a.py"}) and read_file({"path":"b.py"})' in verdict.note
-    assert guards.stall(open_run(running(*turns[:-5]))) is None
+    assert stall(running(*turns[:-5])) is None
 
 
 def test_four_failed_calls_in_a_row_is_a_stall() -> None:
     failures = [
         e for n in range(1, 5) for e in tool_step(n, ok=False, output=f"no {n}", path=f"{n}.py")
     ]
-    verdict = guards.stall(open_run(running(*failures)))
+    verdict = stall(running(*failures))
     assert isinstance(verdict, GuardIntervened)
     assert verdict.note.startswith("Your last 4 tool calls failed.")
-    assert guards.stall(open_run(running(*failures[:-5]))) is None
+    assert stall(running(*failures[:-5])) is None
 
 
-def test_the_first_two_stalls_get_a_note_and_the_third_ends_the_run() -> None:
-    state = running(*repeats(3))
-    state, first = settle(state)
+def test_the_first_stall_gets_a_note_and_the_second_asks_for_the_final_answer() -> None:
+    state, first = settle(running(*repeats(3)))
     assert isinstance(first, GuardIntervened)
     assert first.detail == {"trigger": 1}
+    assert open_run(state).forced_answer is None
     assert decide(state, now=T0, specs=SPECS) == CallModel()  # the count starts afresh
 
     state, second = settle(then(state, *repeats(3, start=4)))
     assert isinstance(second, GuardIntervened)
+    assert second.kind == "stall"
+    assert second.detail == {"trigger": 2, "final_only": True}
+    assert second.note == (
+        'You ran read_file({"path":"a.py"}) 3 times in a row with the same result. '
+        "You are repeating yourself. No tools are available in your next step. "
+        "Give your final answer now: say what is done and what is not done."
+    )
+    assert open_run(state).forced_answer == "due"
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+
+
+def test_a_usable_answer_to_that_step_concludes_the_run_the_normal_way() -> None:
+    state = then(asked_for_the_answer(), *model_step("g7", text="I read a.py. Nothing else."))
+    assert open_run(state).forced_answer is None
+    _, done = settle(state)
+    assert isinstance(done, RunCompleted)
+    assert (done.status, done.final_text, done.error) == (
+        "completed",
+        "I read a.py. Nothing else.",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        ModelCompleted(call_id="g7", text="  "),
+        ModelCompleted(
+            call_id="g7",
+            text="{'final': ",
+            parse_error=ErrorInfo(kind="parse_error", message="unexpected end of input"),
+        ),
+    ],
+)
+def test_an_unusable_reply_to_that_step_ends_the_run_as_stalled(reply: ModelCompleted) -> None:
+    state = then(asked_for_the_answer(), model_requested("g7"), reply)
+    assert open_run(state).forced_answer == "missed"
+    effect = decide(state, now=T0, specs=SPECS)
+    assert isinstance(effect, Append)
+    (done,) = effect.events
+    assert isinstance(done, RunCompleted)
+    assert (done.status, done.final_text, done.error) == ("stalled", "", guards.NO_FINAL_ANSWER)
+
+
+@pytest.mark.parametrize("proposed", [call("c7", "read_file", path="a.py"), bad_call("c7")])
+def test_tool_calls_in_that_step_are_closed_unrun_and_the_run_ends_as_stalled(
+    proposed: ProposedCall,
+) -> None:
+    state = then(asked_for_the_answer(), *model_step("g7", proposed, text="One more look."))
+    effect = decide(state, now=T0, specs=SPECS)
+    assert isinstance(effect, Append)
+    closed, done = effect.events
+    assert closed == ToolCompleted(call_id="c7", ok=False, error=guards.NO_FINAL_ANSWER)
+    assert isinstance(done, RunCompleted)
+    assert (done.status, done.final_text, done.steps) == ("stalled", "", 7)
+
+
+def test_a_model_call_that_failed_is_tried_again_still_without_tools() -> None:
+    flaky = ErrorInfo(kind="http_503", message="the server is loading", retryable=True)
+    state = then(
+        asked_for_the_answer(), model_requested("g7"), ModelFailed(call_id="g7", error=flaky)
+    )
+    assert open_run(state).forced_answer == "due"
+    assert decide(state, now=T0, specs=SPECS) == CallModel(backoff_s=0.5)
+    crashed = then(asked_for_the_answer(), model_requested("g7"))
+    crashed, _ = settle(crashed)  # closed as interrupted
+    assert open_run(crashed).forced_answer == "due"
+    assert decide(crashed, now=T0, specs=SPECS) == CallModel()
+
+
+def test_a_failed_check_gives_the_tools_back_and_the_next_stall_ends_the_run() -> None:
+    tests = Check(name="tests", command="pytest -q")
+    state = fold(
+        log(
+            SessionCreated(config=quiet()),
+            UserMessage(message_id="m1", text="go", checks=(tests,)),
+            RunStarted(run_id="run_1"),
+            MessageDelivered(message_id="m1"),
+            *repeats(3),
+        )
+    )
+    state, _ = settle(state)
+    state, _ = settle(then(state, *repeats(3, start=4)))
+    state = then(state, *model_step("g7", text="Done."))
+    assert decide(state, now=T0, specs=SPECS) == RunCheck(tests)
+
+    state, note = settle(then(state, CheckCompleted(name="tests", ok=False, exit_code=1)))
+    assert isinstance(note, GuardIntervened)
+    assert note.kind == "check_failed"
+    assert open_run(state).forced_answer is None
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+
+    state, done = settle(then(state, *repeats(3, start=8)))
+    assert isinstance(done, RunCompleted)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("stalled", "stalled")
+    assert done.error.message.startswith('You ran read_file({"path":"a.py"}) 3 times')
+    assert state.run is None
+
+
+def test_with_final_on_stall_off_the_second_stall_is_a_note_like_the_first() -> None:
+    config = quiet(Features(env_brief=False, final_on_stall=False))
+    state, first = settle(running(*repeats(3), config=config))
+    assert isinstance(first, GuardIntervened)
+    assert first.detail == {"trigger": 1}
+
+    state, second = settle(then(state, *repeats(3, start=4)))
+    assert isinstance(second, GuardIntervened)
     assert second.detail == {"trigger": 2}
+    assert second.note == first.note
+    assert open_run(state).forced_answer is None
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
 
     state, done = settle(then(state, *repeats(3, start=7)))
     assert isinstance(done, RunCompleted)
     assert done.error is not None
-    assert (done.status, done.error.kind) == ("stalled", "stalled")
+    assert (done.status, done.error.kind, done.steps) == ("stalled", "stalled", 9)
     assert state.run is None
 
 

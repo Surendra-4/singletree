@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from singletree.events import SessionConfig, UserMessage
-from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, SqliteStore
+from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, COUNT_SESSIONS, SqliteStore
 
 
 @pytest.fixture
@@ -122,3 +122,18 @@ async def test_a_claim_reads_only_the_active_sessions(store: SqliteStore, tmp_pa
     assert reads
     assert all("USING" in step and "INDEX" in step for step in reads), plan
     assert len(await store.claim("w1", lease_s=30, limit=5)) == 3
+
+
+async def test_counting_a_tenants_sessions_reads_an_index_and_no_session(
+    store: SqliteStore, tmp_path: Path
+) -> None:
+    """Every created session is counted against its tenant's limit first."""
+    await store.create_session("tenant_1", SessionConfig())
+    await store.create_session("tenant_1", SessionConfig())
+    await store.create_session("tenant_2", SessionConfig())
+
+    with contextlib.closing(sqlite3.connect(tmp_path / "singletree.db")) as db:
+        plan = db.execute(f"EXPLAIN QUERY PLAN {COUNT_SESSIONS}", ("tenant_1",)).fetchall()
+
+    assert "USING COVERING INDEX sessions_by_tenant" in plan[0][-1]
+    assert await store.count_sessions("tenant_1") == 2

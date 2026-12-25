@@ -27,8 +27,9 @@ _DOCUMENT_HEADERS = {
 }
 
 
-def add_root_routes(app: FastAPI) -> None:
-    """Register `/`: the UI with single-page-app fallback if it was built, else a JSON pointer.
+def add_root_routes(app: FastAPI, *, api_docs: bool) -> None:
+    """Register `/`: the UI with single-page-app fallback if it was built, else a JSON pointer,
+    which names the API reference when the deployment serves it (`api_docs`).
 
     Call this after every other route is registered: the UI route matches any path.
     """
@@ -38,7 +39,8 @@ def add_root_routes(app: FastAPI) -> None:
 
         @app.get("/", include_in_schema=False)
         async def pointer() -> dict[str, str]:
-            return {"name": "singletree", "version": __version__, "api": "/v1", "docs": "/docs"}
+            where = {"name": "singletree", "version": __version__, "api": "/v1"}
+            return where | {"docs": "/docs"} if api_docs else where
 
         return
 

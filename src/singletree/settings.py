@@ -12,7 +12,7 @@ import os
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
-from typing import get_origin
+from typing import get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
@@ -101,7 +101,8 @@ def _is_list_option(name: str, path: Sequence[str]) -> bool:
         if not (isinstance(annotation, type) and issubclass(annotation, BaseModel)):
             raise ConfigError(f"{name}: {'.'.join(path[: depth + 1])} has no options of its own")
         model = annotation
-    return get_origin(annotation) is tuple
+    # A list option that may also be left unset is annotated as a tuple or None.
+    return any(get_origin(kind) is tuple for kind in (annotation, *get_args(annotation)))
 
 
 def _parse_list(name: str, raw: str) -> list[object]:

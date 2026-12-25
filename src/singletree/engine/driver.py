@@ -471,7 +471,7 @@ class _Drive:
                     prepared,
                     client,
                     config=self._state.config,
-                    tools=self._tools,
+                    tools=self._offered(),
                     refs=self._state.refs,
                     slot_id=lease.slot_id,
                     new_call_id=lambda: self._deps.new_id("call"),
@@ -519,7 +519,7 @@ class _Drive:
     ) -> PreparedStep:
         """Render the request for these entries. The work grows with the transcript, so a
         long one is rendered off the event loop, like the fold of a long log."""
-        state = self._state
+        state, tools = self._state, self._offered()
         return await off_loop(
             len(entries),
             lambda: self._deps.steps.prepare(
@@ -527,11 +527,18 @@ class _Drive:
                 capabilities=capabilities,
                 config=state.config,
                 transcript=[entry.item for entry in entries],
-                tools=self._tools,
+                tools=tools,
                 refs=state.refs,
                 chars_per_token=state.chars_per_token,
             ),
         )
+
+    def _offered(self) -> list[ToolSpec]:
+        """The tools the next model step may use: none when the stall guard has asked for the
+        final answer. It is read from the folded log, so a call retried after a fault or
+        resumed by another worker is prepared and read the same way."""
+        run = self._state.run
+        return [] if run is not None and run.forced_answer == "due" else self._tools
 
     async def _fit(
         self, endpoint: EndpointConfig, client: ModelClient, capabilities: Capabilities

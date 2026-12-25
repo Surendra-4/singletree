@@ -18,9 +18,10 @@ from singletree.runtime import Runtime
 from singletree.scheduler import Worker
 from singletree.server import files, sessions, stream, system, transfer
 from singletree.server.errors import install_error_handlers
+from singletree.server.hostcheck import HostCheck, allowed_hosts
 from singletree.server.middleware import BodyLimit, RequestMetrics, SecurityHeaders
 from singletree.server.ratelimit import RateLimiter
-from singletree.server.state import LOCAL_TENANT_NAME, AppState
+from singletree.server.state import FAILED_AUTH_PER_MINUTE, LOCAL_TENANT_NAME, AppState
 from singletree.server.static import add_root_routes
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         runtime=runtime,
         metrics=Metrics(runtime.scheduler),
         limiter=RateLimiter(config.limits.requests_per_minute),
+        failed_auth=RateLimiter(FAILED_AUTH_PER_MINUTE),
     )
     serves_api = config.role != "worker"
 
@@ -69,7 +71,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             finally:
                 await runtime.close()
 
-    app = FastAPI(title="Singletree", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Singletree",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if config.api_docs else None,
+        redoc_url="/redoc" if config.api_docs else None,
+        openapi_url="/openapi.json" if config.api_docs else None,
+    )
     app.state.singletree = state
     install_error_handlers(app)
     app.include_router(system.ops_router)
@@ -77,7 +86,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         for module in (transfer, sessions, stream, files):
             app.include_router(module.router)
         app.include_router(system.api_router)
-        add_root_routes(app)
+        add_root_routes(app, api_docs=config.api_docs)
 
     # The middleware added last runs first.
     app.add_middleware(
@@ -85,6 +94,14 @@ def create_app(runtime: Runtime) -> FastAPI:
         default=config.limits.max_message_chars * _BYTES_PER_MESSAGE_CHAR + _BODY_OVERHEAD_BYTES,
         by_path={transfer.IMPORT_PATH: transfer.MAX_IMPORT_BYTES},
     )
+    hosts = allowed_hosts(config)
+    if hosts or config.auth == "none":
+        app.add_middleware(
+            HostCheck,
+            hosts=hosts,
+            same_origin=config.auth == "none",
+            cors_origins=config.cors_origins,
+        )
     app.add_middleware(SecurityHeaders)
     app.add_middleware(RequestMetrics, metrics=state.metrics)
     if config.cors_origins:

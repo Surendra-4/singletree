@@ -9,15 +9,24 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from singletree.config import Limits
 from singletree.events import CancelRequested, Event, EventData, SessionConfig, SessionCreated
 from singletree.offloop import off_loop
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
+from singletree.server.bounds import refuse_log_over
 from singletree.server.errors import ApiError, describe_validation, invalid
 from singletree.server.history import fork_point, read_after
 from singletree.server.schemas import Fork
-from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.server.state import (
+    API_PREFIX,
+    Auth,
+    Owned,
+    State,
+    require_session,
+    require_session_room,
+)
 from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
@@ -43,6 +52,7 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
     runtime = state.runtime
     if body.at_seq > session.head_seq:
         raise invalid(f"at_seq: the log ends at {session.head_seq}")
+    await require_session_room(state, session.tenant_id)
     following = read_after(runtime.store, session.id, upto_seq=body.at_seq + 1)
     log = [event async for event in following]
     point = fork_point(log, body.at_seq, runtime.tools)
@@ -100,8 +110,11 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
             "unsupported_media_type",
             f"send the log with Content-Type: {IMPORT_MEDIA_TYPES[0]}",
         )
-    limit = state.runtime.config.limits.max_session_events
-    config, events = await asyncio.to_thread(_imported, await request.body(), limit)
+    # What is wrong with the log itself comes first, cheapest first: its length, then its
+    # form, then settings over this server's bounds. Then whether the tenant has room for it.
+    limits = state.runtime.config.limits
+    config, events = await asyncio.to_thread(_imported, await request.body(), limits)
+    await require_session_room(state, who.tenant_id)
     record = await state.runtime.store.create_session(who.tenant_id, config, events=events)
     state.metrics.sessions_created.inc()
     return record
@@ -154,12 +167,13 @@ def _not_recorded(what_happened: str) -> ApiError:
     )
 
 
-def _imported(body: bytes, max_events: int) -> tuple[SessionConfig, list[EventData]]:
+def _imported(body: bytes, limits: Limits) -> tuple[SessionConfig, list[EventData]]:
     """What an import stores after `session.created`: the events of the log and, when the log
     stops inside a run, a request to cancel it. Nothing here was carrying that run out, and
     its workspace is not here either, so the engine closes it before anything else once the
     session is woken. Parsing and folding a long log takes long: this runs on a thread."""
-    config, log = parse_export(body, max_events=max_events)
+    config, log = parse_export(body, max_events=limits.max_session_events)
+    refuse_log_over(config, log, limits)
     events: list[EventData] = [event.data for event in log]
     if fold(log).run is not None:
         events.append(CancelRequested(reason="import"))

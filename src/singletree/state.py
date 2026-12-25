@@ -135,6 +135,9 @@ class OpenRun:
     last_fault: ErrorInfo | None = None
     actions: tuple[Action, ...] = ()  # the last ACTION_WINDOW finished calls since a stall note
     stall_triggers: int = 0
+    # The stall guard asked for the final answer: "due" while the next model step must give it
+    # and is offered no tools, "missed" once that step came back as anything else.
+    forced_answer: Literal["due", "missed"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +343,8 @@ def _model_completed(state: _Fold, run: _Run, seq: int, data: ModelCompleted) ->
     answer = None if data.calls else Answer(text=data.text, error=data.parse_error)
     empty = answer is not None and not answer.usable
     all_invalid = bool(data.calls) and all(c.invalid is not None for c in data.calls)
+    if run.forced_answer == "due":
+        run.forced_answer = None if answer is not None and answer.usable else "missed"
     for c in data.calls:
         run.calls.add(
             PendingCall(
@@ -427,8 +432,12 @@ def _intervened(run: _Run, data: GuardIntervened) -> None:
     match data.kind:
         case "stall":
             # Start counting afresh, so the next trigger needs new evidence after the note.
+            # The event itself says whether it took the tools away, so a log recorded with that
+            # switched off, or before it existed, folds to the requests it was recorded with.
             run.stall_triggers += 1
             run.actions = []
+            if data.detail.get("final_only") is True:
+                run.forced_answer = "due"
         case "repair_limit":
             run.repair_noted = True
         case "check_failed":
@@ -546,6 +555,7 @@ class _Run:
         "completion_tokens",
         "empty_streak",
         "fault_streak",
+        "forced_answer",
         "invalid_streak",
         "last_fault",
         "messages",
@@ -583,6 +593,7 @@ class _Run:
         self.last_fault = run.last_fault
         self.actions: list[Action | _Done] = list(run.actions)
         self.stall_triggers = run.stall_triggers
+        self.forced_answer = run.forced_answer
 
     def restate(self, checks: Iterable[Check]) -> None:
         """Take the checks of a delivered message. A later message can restate a check: one
@@ -631,6 +642,7 @@ class _Run:
                 done if isinstance(done, Action) else done.action() for done in self.actions
             ),
             stall_triggers=self.stall_triggers,
+            forced_answer=self.forced_answer,
         )
 
 
