@@ -663,6 +663,9 @@ button.step[aria-expanded="true"] {
   font-size: 13.5px;
 }
 .check .icon {
+  color: var(--ink-3);
+}
+.check.verified .icon {
   color: var(--ok);
 }
 .check.failed .icon {

@@ -65,7 +65,11 @@ function Check({
   verified,
 }: {
   check: CheckResult;
-  /** Every check of the run passed: the answer is verified, and by this check among them. */
+  /**
+   * Every check of the run passed: the answer is verified, and by this check among them. A
+   * check can also pass in a run that another check fails, or that ends before its last check.
+   * That is said in other words and without the green of a verified answer.
+   */
   verified: boolean;
 }) {
   const { opened } = useThread();
@@ -73,7 +77,7 @@ function Check({
   const what = <code>{check.command ?? check.name}</code>;
   if (check.ok) {
     return (
-      <span className="check">
+      <span className={verified ? "check verified" : "check"}>
         <Icon name="check" />
         {verified ? "Verified by" : "Check passed"} {what}
       </span>
