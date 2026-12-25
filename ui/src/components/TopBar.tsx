@@ -5,6 +5,7 @@ import { type RefObject, useRef, useState } from "react";
 import type { SessionRecord } from "../api/types";
 import { type OpenSession, useApp, workspace } from "../state/app";
 import { changesAt } from "../state/points";
+import { useRewind } from "../state/rewind";
 import { useResource } from "../state/useResource";
 import { useFocusAfterEdit } from "./focus";
 import { Icon } from "./Icon";
@@ -62,7 +63,8 @@ function SessionBar({
         type="button"
         className="tool"
         aria-pressed={filesOpen}
-        onClick={() => (filesOpen ? closeFiles() : showFiles(null))}
+        // A view that is rewound has its files at the point it is rewound to.
+        onClick={() => (filesOpen ? closeFiles() : showFiles(useRewind.getState().at))}
       >
         <Icon name="panel" size={18} />
         <span className="words">Files</span>

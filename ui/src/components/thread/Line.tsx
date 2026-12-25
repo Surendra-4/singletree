@@ -19,7 +19,11 @@ export const isClosedCall = (entry: Entry): entry is ToolEntry =>
   entry.outcome !== "waiting" &&
   entry.outcome !== "running";
 
-function Tick({ entry, here }: { entry: ToolEntry; here: boolean }) {
+/**
+ * The tick of one call. `here` marks the call whose end the view is rewound to. It stands in
+ * the stack of its block, and level with its own line in a work list that is unfolded.
+ */
+export function Tick({ entry, here }: { entry: ToolEntry; here: boolean }) {
   const to = useRewind((s) => s.to);
   const tone = tickTone(entry) ?? undefined;
   const { afterSeq } = entry;

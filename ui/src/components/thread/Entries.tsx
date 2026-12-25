@@ -12,6 +12,7 @@ import { useRewind } from "../../state/rewind";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
+import { isClosedCall, Tick } from "./Line";
 import { callDetail } from "./detail";
 import { Worded } from "./Worded";
 import { callMark, callProblem, noteWords, repairWords, stepProblem, stepTitle } from "./words";
@@ -22,6 +23,7 @@ const SIGN = { same: " ", add: "+", del: "−" } as const;
 function Row({
   seq,
   future,
+  tick,
   quiet,
   words,
   meta,
@@ -30,6 +32,8 @@ function Row({
   seq: number;
   /** The view is rewound to a point before this line. */
   future: boolean;
+  /** The line's mark on the line beside the conversation, for a call. */
+  tick?: ReactNode;
   /** A harness note: smaller and lighter than what the agent did. */
   quiet?: boolean;
   words: ReactNode;
@@ -53,6 +57,7 @@ function Row({
   };
   return (
     <div ref={row} data-seq={seq} data-future={future || undefined}>
+      {tick}
       <button type="button" className={className} aria-expanded={open} onClick={toggle}>
         <span>{words}</span>
         {meta && <span className="meta">{meta}</span>}
@@ -145,7 +150,16 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
   );
 }
 
-const ToolRow = memo(function ToolRow({ entry, future }: { entry: ToolEntry; future: boolean }) {
+const ToolRow = memo(function ToolRow({
+  entry,
+  future,
+  here,
+}: {
+  entry: ToolEntry;
+  future: boolean;
+  /** The view is rewound to the end of this call. */
+  here: boolean;
+}) {
   const mark = callMark(entry);
   const { durationMs, repairs } = entry.item;
   // A call that never ran took no time, and so did one the run was ended before: no duration.
@@ -155,6 +169,7 @@ const ToolRow = memo(function ToolRow({ entry, future }: { entry: ToolEntry; fut
       <Row
         seq={entry.seq}
         future={future}
+        tick={isClosedCall(entry) && <Tick entry={entry} here={here} />}
         words={
           <>
             <Worded parts={entry.label} />
@@ -233,10 +248,18 @@ function CheckRow({ entry, future }: { entry: CheckEntry; future: boolean }) {
   );
 }
 
-function row(entry: Entry, future: boolean): ReactElement {
+function row(entry: Entry, until: number | null): ReactElement {
+  const future = until !== null && entry.seq > until;
   switch (entry.kind) {
     case "tool":
-      return <ToolRow key={entry.key} entry={entry} future={future} />;
+      return (
+        <ToolRow
+          key={entry.key}
+          entry={entry}
+          future={future}
+          here={until !== null && entry.afterSeq === until}
+        />
+      );
     case "step":
       return <StepRow key={entry.key} entry={entry} future={future} />;
     case "note":
@@ -254,9 +277,5 @@ export const Entries = memo(function Entries({
   /** The event the view is rewound to, when it lies in this block: what follows it is marked. */
   until: number | null;
 }) {
-  return (
-    <div className="steps">
-      {entries.map((entry) => row(entry, until !== null && entry.seq > until))}
-    </div>
-  );
+  return <div className="steps">{entries.map((entry) => row(entry, until))}</div>;
 });

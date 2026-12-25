@@ -253,12 +253,14 @@ button.status:hover {
 .work[data-open="true"] .fold {
   grid-template-rows: 1fr;
 }
-/* Hidden overflow is what folds the list away. The room around it is for the focus ring of a
-   row, which reaches past the column. */
+/* What is clipped above and below is what folds the list away. To the sides nothing is: the
+   focus ring of a row reaches past the column, and a call's tick stands out on the line beside
+   the conversation (line.css). */
 .fold > div {
+  min-height: 0;
   margin: 0 -8px;
   padding: 0 8px 4px;
-  overflow: hidden;
+  overflow: visible clip;
 }
 /* When the reader opens the list, its lines settle in one after the other and the run's facts
    after them. A long list takes no longer than a short one: every line past the fifth comes

@@ -122,7 +122,14 @@ test.describe("beside the conversation", () => {
   }) => {
     await twoTurns(page);
     // Only the calls the workspace was recorded after are points: the three that wrote a file.
-    await expect(thread(page).getByRole("button", { name: /^Rewind to step \d/ })).toHaveCount(3);
+    const ticks = thread(page).getByRole("button", { name: /^Rewind to step \d/ });
+    await expect(ticks).toHaveCount(3);
+    // With a block's work unfolded its ticks stand beside their own steps: still one for each.
+    await thread(page)
+      .getByRole("button", { name: /^Edited a\.txt, wrote b\.txt · / })
+      .click();
+    await expect(thread(page).getByRole("button", { name: /^Edited a\.txt \d/ })).toBeVisible();
+    await expect(ticks).toHaveCount(3);
     await tick(page, "step 1: edited a.txt").click();
 
     await expect(bar(page)).toContainText("Rewound to step 1 of the second run");

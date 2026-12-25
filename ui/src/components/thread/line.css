@@ -49,9 +49,16 @@
   transition: filter 0.26s var(--ease);
 }
 
+/* A block's stack of ticks is its first child, and what comes next starts the block as it does
+   without one. */
+.thread > .agent > .ticks:first-child + * {
+  margin-top: 0;
+}
+
 @media (max-width: 760px) {
   .node,
   .ticks,
+  .steps .tick,
   .now {
     display: none;
   }
@@ -158,9 +165,6 @@
   .ticks[data-dense] {
     --pitch: 4px;
   }
-  .thread > .agent > .ticks:first-child + * {
-    margin-top: 0;
-  }
   .tick {
     position: relative;
     display: block;
@@ -203,6 +207,29 @@
   }
   .tick:focus-visible {
     outline-offset: 1px;
+  }
+  /* In a work list that is unfolded each tick stands level with its own step, and the stack
+     steps aside: it comes back when the list has folded away again. A block at work keeps its
+     newest ticks above the ring. */
+  .steps > [data-seq] {
+    position: relative;
+  }
+  .steps .tick {
+    position: absolute;
+    top: 0;
+    left: -48px;
+    height: 26px;
+  }
+  .agent:not([data-at-work]) > .ticks {
+    transition: visibility 0s 0.2s;
+  }
+  .agent:not([data-at-work]) > .ticks:has(~ .work[data-open="true"]),
+  .agent:not([data-at-work]) > .work[data-open="true"] ~ .ticks {
+    visibility: hidden;
+    transition-delay: 0s;
+  }
+  .agent[data-at-work] .steps .tick {
+    display: none;
   }
 
   /* ---------- The ring ---------- */
