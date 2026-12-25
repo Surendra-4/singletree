@@ -126,7 +126,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await filesButton(page).click();
       await panel
         .getByRole("list", { name: "Changed files" })
-        .getByRole("button", { name: /^src\/dates\.py/ })
+        .getByRole("button", { name: /dates\.py/ })
         .click();
       await expect(panel.getByRole("region", { name: /^Changes in src\/dates\.py/ })).toBeVisible();
       await shot("20-files-changes");

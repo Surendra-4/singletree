@@ -262,7 +262,7 @@ test("a session that does not record its workspace says so, and All files still 
   await expect(panel.getByRole("region", { name: "Contents of a.txt" })).toBeVisible();
 });
 
-test("before the agent has changed a file the panel says there are no changes yet", async ({
+test("before the agent has changed a file the panel says that the files are as they began", async ({
   page,
 }) => {
   await startSession(page, "!say Nothing to do.");
@@ -270,7 +270,7 @@ test("before the agent has changed a file the panel says there are no changes ye
   await filesButton(page).click();
   const panel = filesPanel(page);
   await expect(
-    panel.getByText("No changes yet. The files the agent changes are listed here."),
+    panel.getByText("No changes. The files are as they were when the session began."),
   ).toBeVisible();
   await expect(panel.getByRole("tab", { name: "Changes", exact: true })).toBeVisible();
 });

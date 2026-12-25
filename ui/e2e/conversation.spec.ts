@@ -234,9 +234,14 @@ test("harness notes read as sentences and open to what the harness told the agen
   ).toBeVisible();
 
   await openSession(page, "Port the build script to Python");
-  await openWork(page, /^Read build\.sh, wrote build\.py, ran python build\.py 5 times/);
-  await openEntry(page, /^The harness stepped in: the agent was repeating itself\./, 0);
-  await expect(log.getByText(/You have run `python build\.py` 3 times in a row/)).toBeVisible();
+  await openWork(page, /^Read build\.sh, wrote build\.py, ran python build\.py/);
+  await openEntry(page, /^The harness stepped in: the agent was repeating itself\./);
+  await expect(log.getByText(/3 times in a row with the same result\. That is not making/)).toBeVisible();
+  await openEntry(
+    page,
+    /^The harness took the tools away and asked for the final answer: the agent was still repeating itself\./,
+  );
+  await expect(log.getByText(/No tools are available in your next step\./)).toBeVisible();
 });
 
 test("a call that read-only permissions denied is marked denied and says why", async ({ page }) => {
@@ -300,20 +305,21 @@ test("a run that failed says so with the reason", async ({ page }) => {
   await runEnded(page);
   await expect(thread(page).getByRole("button", { name: "Copy answer" })).toHaveCount(0);
 
-  await openWork(page, /^Details/);
+  await openWork(page, /^Details · /);
   await openEntry(page, /^Model call failed/);
   await expect(
     thread(page).getByText("The model server did not answer in time.", { exact: true }),
   ).toBeVisible();
 });
 
-test("a run that stalled says that the agent kept repeating itself", async ({ page }) => {
+test("a run that stalled says so, with what the harness did about it", async ({ page }) => {
   await openSession(page, "Port the build script to Python");
   await expect(
     thread(page).getByText(
-      "The run stalled. The run repeated the same failing action after two warnings and was stopped.",
+      "The run stalled. The model kept repeating itself, was asked for its final answer with no tools available, and did not give one.",
     ),
   ).toBeVisible();
+  await expect(thread(page).getByRole("button", { name: "Copy answer" })).toHaveCount(0);
   await expect(sendButton(page)).toBeVisible();
 });
 
@@ -342,7 +348,7 @@ test("a stopped run says it was stopped and keeps what the agent had written", a
   await expect(thread(page).getByText(/This is paragraph 37 of/)).toHaveCount(0);
   await expect(sessionRow(page, "!slow")).toHaveAccessibleName("!slow");
 
-  await openWork(page, /^Details/);
+  await openWork(page, /^(Answered|Details) · /);
   await expect(thread(page).getByText("You asked the run to stop.")).toBeVisible();
 });
 

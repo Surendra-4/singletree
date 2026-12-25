@@ -67,6 +67,16 @@ test.describe("a server without keys", () => {
     await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
     await expect(rail(page).getByRole("img", { name: "Running" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Model: slow" })).toBeVisible();
+
+    // A real workspace starts empty, and nothing has changed it.
+    await expect(filesButton(page)).toHaveAccessibleName("Files");
+    await filesButton(page).click();
+    const panel = filesPanel(page);
+    await expect(
+      panel.getByText("No changes yet. The files the agent changes are listed here."),
+    ).toBeVisible();
+    await panel.getByRole("tab", { name: "All files" }).click();
+    await expect(panel.getByText("The workspace is empty.")).toBeVisible();
   });
 
   test("a file the agent writes is in the answer, in the work and in the files panel with its real diff", async ({
@@ -367,10 +377,21 @@ test.describe("a server with API keys", () => {
     }
   });
 
-  test("without a key and with a wrong key the server's refusal is said plainly; the right key works", async ({
+  test("a missing key opens the connection dialog, a wrong key is refused, and the right key works", async ({
     page,
   }) => {
     await page.goto("/#/new");
+    // Nothing works without a key, so the place to enter one opens by itself and says why.
+    const dialog = page.getByRole("dialog", { name: "Connection" });
+    await expect(dialog.getByRole("status")).toHaveText("The server asks for an API key.");
+
+    await dialog.getByLabel("API key").fill("st_this_is_not_a_key");
+    await dialog.getByRole("button", { name: "Test connection" }).click();
+    await expect(dialog.getByRole("status")).toHaveText(REFUSED);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("The server refused this API key.");
+
+    await dialog.getByRole("button", { name: "Cancel" }).click();
     const refused = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
     await expect(refused).toBeVisible();
     await expect(
@@ -380,20 +401,13 @@ test.describe("a server with API keys", () => {
     await expect(sendButton(page)).toBeDisabled();
 
     await refused.getByRole("button", { name: "Connection" }).click();
-    const dialog = page.getByRole("dialog", { name: "Connection" });
-    await dialog.getByLabel("API key").fill("st_this_is_not_a_key");
-    await dialog.getByRole("button", { name: "Test connection" }).click();
-    await expect(dialog.getByRole("status")).toHaveText(REFUSED);
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await expect(refused).toBeVisible();
-
-    await refused.getByRole("button", { name: "Connection" }).click();
     await dialog.getByLabel("API key").fill(key.secret);
     await dialog.getByRole("button", { name: "Test connection" }).click();
     await expect(dialog.getByRole("status")).toHaveText(
       /^Connected to Singletree .+ key accepted\.$/,
     );
     await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
     await expect(refused).toHaveCount(0);
     await expect(
       rail(page).getByRole("button", { name: /^Connection: .*connected/ }),
@@ -410,7 +424,7 @@ test.describe("a server with API keys", () => {
     ).toContainText("with a key");
   });
 
-  test("a key revoked while a session is open stops its stream, and the notice leads to the connection dialog", async ({
+  test("a key revoked while a session is open stops its stream and opens the connection dialog", async ({
     page,
   }) => {
     await page.addInitScript((apiKey) => {
@@ -423,22 +437,22 @@ test.describe("a server with API keys", () => {
 
     revokeKey(key.id);
     // The server ends the stream at its next keepalive, 15 s apart at most.
-    const stopped = page
-      .getByRole("alert")
-      .filter({ hasText: "The session stream stopped. The server refused the API key." });
-    await expect(stopped).toBeVisible({ timeout: 45_000 });
-    await expect(answer(page, "before the key was revoked")).toBeVisible();
-    await expect(
-      rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
-    ).toBeVisible({
-      timeout: 15_000,
-    });
-
-    await stopped.getByRole("button", { name: "Connection" }).click();
     const dialog = page.getByRole("dialog", { name: "Connection" });
+    await expect(dialog).toBeVisible({ timeout: 45_000 });
+    await expect(dialog.getByRole("status")).toHaveText("The server refused this API key.");
     await expect(dialog.getByLabel("API key")).toHaveValue(key.secret);
     await dialog.getByRole("button", { name: "Test connection" }).click();
     await expect(dialog.getByRole("status")).toHaveText(REFUSED);
+
+    // Behind the dialog the conversation is still there, with the reason it stopped.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED }),
+    ).toBeVisible();
+    await expect(answer(page, "before the key was revoked")).toBeVisible();
+    await expect(
+      rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+    ).toBeVisible();
   });
 });
 

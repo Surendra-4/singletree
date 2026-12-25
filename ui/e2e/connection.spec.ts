@@ -101,59 +101,109 @@ test("a wrong server URL is reported in the dialog and on the page, and the righ
   ).toBeVisible();
 });
 
-test("a wrong API key is refused in plain words and the right key is used for every call", async ({
+test("a server that asks for a key opens the connection dialog; a wrong key is refused, the right one works", async ({
   page,
+  request,
+  mock,
 }) => {
-  // The mock takes any key, so the key is checked here, the way a server with keys checks it.
-  await page.route("**/v1/**", async (route) => {
-    if ((await route.request().headerValue("authorization")) === "Bearer st_right_key") {
-      await route.continue();
-    } else {
-      await route.fulfill({
-        status: 401,
-        contentType: "application/json",
-        body: JSON.stringify({ error: { kind: "unauthorized", message: "invalid API key" } }),
-      });
-    }
-  });
+  // From here on the mock wants `mock-key`, like a server with `auth = "api_key"`.
+  await request.post(`${mock}/__mock/revoke-key`);
   await page.reload();
+
+  // Nothing works without a key, so the place to enter one opens by itself and says why.
+  const dialog = page.getByRole("dialog", { name: "Connection" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("The server asks for an API key.");
+  await expect(dialog.getByLabel("API key")).toBeFocused();
+
+  await dialog.getByLabel("API key").fill("st_wrong_key");
+  await dialog.getByRole("button", { name: "Test connection" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(REFUSED);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  // A wrong key saved is refused again, and the dialog is back.
+  await expect(dialog.getByRole("status")).toHaveText("The server refused this API key.");
+  await expect(dialog.getByLabel("API key")).toHaveValue("st_wrong_key");
+
+  // Closed without a key, the page says what is wrong and how to get back.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   const refused = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
   await expect(refused).toBeVisible();
   await expect(
     rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
   ).toBeVisible();
+  await messageBox(page).fill("!say never sent");
+  await expect(sendButton(page)).toBeDisabled();
 
   await refused.getByRole("button", { name: "Connection" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection" });
-  await dialog.getByLabel("API key").fill("st_wrong_key");
+  await dialog.getByLabel("API key").fill("mock-key");
   await dialog.getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog.getByRole("status")).toHaveText(REFUSED);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Connected to Singletree 0.1.0-mock: 2 models, key accepted.",
+  );
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(refused).toBeVisible();
-
-  await refused.getByRole("button", { name: "Connection" }).click();
-  await dialog.getByLabel("API key").fill("st_right_key");
-  await dialog.getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog.getByRole("status")).toHaveText(/^Connected to Singletree 0\.1\.0-mock/);
-  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
   await expect(refused).toHaveCount(0);
 
   // The key rides on every call, the session's stream included.
   await openSession(page, "Summarise the repo layout");
   await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("singletree.connection"))).toContain(
-    "st_right_key",
-  );
+  await page.reload();
+  await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
+  await expect(dialog).toBeHidden();
 });
 
-test("a session that is not on the server says so and offers the way out", async ({ page }) => {
+test("a key revoked while a session is open stops the session and opens the connection dialog", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "singletree.connection",
+      JSON.stringify({ baseUrl: "", apiKey: "st_old_key" }),
+    );
+  });
+  await page.reload();
+  await openSession(page, "Summarise the repo layout");
+  await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
+
+  expect((await (await request.post(`${mock}/__mock/revoke-key`)).json()).ended).toBe(1);
+  const dialog = page.getByRole("dialog", { name: "Connection" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("The server refused this API key.");
+  await expect(dialog.getByLabel("API key")).toHaveValue("st_old_key");
+
+  // Behind the dialog the conversation is still there, with the reason it stopped.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const stopped = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
+  await expect(stopped).toBeVisible();
+  await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
+  await expect(
+    rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+  ).toBeVisible();
+
+  // A key the server accepts brings the session back.
+  await stopped.getByRole("button", { name: "Connection" }).click();
+  await dialog.getByLabel("API key").fill("mock-key");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(stopped).toHaveCount(0);
+  await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
+  await messageBox(page).fill("!say back again");
+  await messageBox(page).press("Enter");
+  await expect(thread(page).getByText("back again", { exact: true })).toBeVisible();
+});
+
+test("a session that is not on the server says so and leads to a new one", async ({ page }) => {
   await page.goto("/#/s/ses_not_there");
   const notice = page
+    .getByRole("main")
     .getByRole("alert")
     .filter({ hasText: "This session no longer exists on the server." });
   await expect(notice).toBeVisible();
-  await expect(notice.getByRole("button", { name: "Try again" })).toBeVisible();
-  await rail(page).getByRole("button", { name: "New session" }).click();
+  // There is nothing to write to.
+  await messageBox(page).fill("Anyone there?");
+  await expect(sendButton(page)).toBeDisabled();
+  await notice.getByRole("button", { name: "New session" }).click();
   await expect(heading(page, "New session")).toBeVisible();
   await expect(notice).toHaveCount(0);
 });
@@ -207,7 +257,7 @@ test("a message sent to a busy server is tried again quietly until it goes throu
   ).toBeVisible();
 });
 
-test("a stream the server is too busy to open is retried, and the top bar says so meanwhile", async ({
+test("a stream the server is too busy to open is retried, and the page says so meanwhile", async ({
   page,
   request,
   mock,
@@ -216,9 +266,10 @@ test("a stream the server is too busy to open is retried, and the top bar says s
     data: { count: 2, retry_after: 1, path: "/stream" },
   });
   await sessionRow(page, "Summarise the repo layout").click();
-  await expect(page.getByRole("main").getByText("The server is busy, retrying")).toBeVisible();
+  const note = page.getByRole("main").getByRole("status").filter({ hasText: /^Reconnecting/ });
+  await expect(note).toContainText("The server is busy.");
   await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
-  await expect(page.getByRole("main").getByText("The server is busy, retrying")).toHaveCount(0);
+  await expect(note).toHaveCount(0);
 });
 
 test("the session list says when it is no longer being updated, and recovers", async ({ page }) => {
