@@ -709,6 +709,8 @@ describe("the status of an open run", () => {
     expect(shape(blocks)).toEqual(["user:delivered", "agent"]);
     expect(lastAgent(blocks)).toMatchObject({
       key: "a:m:m1",
+      seqStart: null,
+      seqEnd: null,
       entries: [],
       summary: null,
       elapsedMs: null,
@@ -854,6 +856,13 @@ describe("a message delivered in the middle of a run", () => {
       summary: { text: "Edited b.py" },
       answer: { text: "Done." },
     });
+  });
+
+  it("says which events each block spans", () => {
+    const [before, after] = agents(thread(events));
+    expect(before).toMatchObject({ seqStart: 5, seqEnd: 9 });
+    expect(after).toMatchObject({ seqStart: 12, seqEnd: 19 });
+    expect(before?.entries.map((entry) => entry.seq)).toEqual([7]);
   });
 
   it("puts the run's result and its fork point on the last block only", () => {

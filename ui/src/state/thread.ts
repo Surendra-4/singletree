@@ -78,6 +78,8 @@ export interface Thought {
 export interface ToolEntry {
   kind: "tool";
   key: string;
+  /** Where the call was asked for. */
+  seq: number;
   /** The call as the log has it: arguments, repairs, approval, output, error, duration. */
   item: ToolItem;
   outcome: CallOutcome;
@@ -106,6 +108,7 @@ export interface ToolEntry {
 export interface StepEntry {
   kind: "step";
   key: string;
+  seq: number;
   stepNo: number;
   reasoning: string;
   /** What the step said, unless that is the block's answer. */
@@ -120,6 +123,7 @@ export interface StepEntry {
 export interface NoteEntry {
   kind: "note";
   key: string;
+  seq: number;
   note: Exclude<NoteItem["note"], { type: "check" }>;
 }
 
@@ -138,6 +142,7 @@ export interface CheckResult {
 export interface CheckEntry {
   kind: "check";
   key: string;
+  seq: number;
   check: CheckResult;
 }
 
@@ -214,6 +219,9 @@ export interface RunResult {
 export interface AgentBlock {
   kind: "agent";
   key: string;
+  /** The block's first and last event in the log. Null while an open run has logged nothing. */
+  seqStart: number | null;
+  seqEnd: number | null;
   /** What happened, in log order, without the answer and the last round of checks. */
   entries: Entry[];
   /** The work line. Null when the agent called no tool and did no reasoning. */
@@ -361,6 +369,7 @@ function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | nul
   return {
     kind: "tool",
     key: item.key,
+    seq: item.seq,
     item,
     outcome: outcomeOf(item),
     label: sentence(clause(item.name, tenseOf(item), [subjectOf(item)])),
@@ -435,6 +444,7 @@ function stepEntry(item: StepItem, answers: boolean): StepEntry | null {
   return {
     kind: "step",
     key: item.key,
+    seq: item.seq,
     stepNo: item.stepNo,
     reasoning: item.reasoning,
     text,
@@ -536,6 +546,7 @@ function agentBlock(
   let reasoned = false;
   let lastChange: ToolItem | null = null;
   let run: RunItem | null = null;
+  let seqEnd: number | null = null;
 
   const placeStep = () => {
     const entry = unplaced && stepEntry(unplaced, unplaced === answerStep);
@@ -544,6 +555,7 @@ function agentBlock(
   };
 
   for (const item of items) {
+    seqEnd = Math.max(seqEnd ?? 0, item.seq, item.kind === "tool" ? (item.endSeq ?? 0) : 0);
     if (item.kind === "step") {
       placeStep();
       step = item;
@@ -575,7 +587,7 @@ function agentBlock(
       if (changesWorkspace(item)) lastChange = item;
     } else if (item.kind === "note") {
       placeStep();
-      const { key, note } = item;
+      const { key, seq, note } = item;
       if (note.type === "check") {
         const check: CheckResult = {
           key,
@@ -586,9 +598,9 @@ function agentBlock(
           output: note.output,
           durationMs: note.durationMs,
         };
-        entries.push({ kind: "check", key, check });
+        entries.push({ kind: "check", key, seq, check });
       } else {
-        entries.push({ kind: "note", key, note });
+        entries.push({ kind: "note", key, seq, note });
       }
     } else if (item.kind === "run") {
       placeStep();
@@ -607,6 +619,8 @@ function agentBlock(
   return {
     kind: "agent",
     key: segment.key,
+    seqStart: items[0]?.seq ?? null,
+    seqEnd,
     entries: worked,
     summary: summarize(stretches, reasoned),
     elapsedMs: elapsed(segment.startTs, segment.endTs),
