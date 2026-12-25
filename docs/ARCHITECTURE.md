@@ -126,7 +126,9 @@ under 50%, so it is rare and the prefix cache survives between compactions:
    recent outputs. Appends `context.compacted(strategy="elide")`.
 2. `summarize` (only with `elide_then_summarize`, and only if eliding was not enough): one model
    call that summarises the oldest assistant steps and tool outcomes into a `Summary` item.
-3. Still over: `run.completed(status="failed", error.kind="context_overflow")`.
+3. Still over the whole budget (four full-size outputs do not fit an 8K window): `elide` again,
+   keeping the 3 most recent outputs, then 2, then 1.
+4. Still over: `run.completed(status="failed", error.kind="context_overflow")`.
 
 User messages are never elided or summarised: constraints the user stated survive compaction.
 

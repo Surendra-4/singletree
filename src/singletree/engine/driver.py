@@ -487,6 +487,12 @@ class _Drive:
                 if summarised is None:
                     return None
                 prepared = summarised
+            # Four recent outputs of full size are more than a small window holds. Losing the
+            # older of them costs a tool call to see again; not fitting costs the run.
+            keep = context.KEEP_RECENT
+            while prepared.est_prompt_tokens > budget and keep > 1:
+                keep -= 1
+                prepared = await self._elide(endpoint, capabilities, prepared, keep)
         if prepared.est_prompt_tokens > budget:
             await self._model_unavailable(
                 ErrorInfo(
@@ -501,9 +507,13 @@ class _Drive:
         return prepared
 
     async def _elide(
-        self, endpoint: EndpointConfig, capabilities: Capabilities, before: PreparedStep
+        self,
+        endpoint: EndpointConfig,
+        capabilities: Capabilities,
+        before: PreparedStep,
+        keep: int = context.KEEP_RECENT,
     ) -> PreparedStep:
-        call_ids = context.elidable(self._state.transcript)
+        call_ids = context.elidable(self._state.transcript, keep)
         if not call_ids:
             return before
         after = self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
