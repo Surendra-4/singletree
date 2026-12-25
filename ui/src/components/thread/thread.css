@@ -419,11 +419,16 @@ button.step[aria-expanded="true"] {
 .md strong {
   font-weight: 600;
 }
+/* A link in running text is ink like the words around it: its underline is what marks it. */
 .md a {
-  color: var(--accent-text);
+  color: inherit;
   text-decoration: underline;
+  text-decoration-color: var(--ink-3);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+.md a:hover {
+  text-decoration-color: currentColor;
 }
 .md ul {
   padding-left: 22px;

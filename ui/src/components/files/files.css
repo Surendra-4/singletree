@@ -266,7 +266,8 @@
   margin: 11px 0;
   border-radius: var(--r-xs);
   background: var(--surface-2);
-  animation: files-loading 1.2s ease-in-out infinite alternate;
+  /* Shown only once the wait is long enough to be one. */
+  animation: fade-in 0.2s 0.3s backwards;
 }
 .files-loading-lines {
   padding-top: 12px;
@@ -274,12 +275,6 @@
 .files-loading-lines span {
   margin: 5px 0;
 }
-@keyframes files-loading {
-  to {
-    opacity: 0.45;
-  }
-}
-
 /* ---------- The full-screen sheet ---------- */
 
 @media (max-width: 760px) {

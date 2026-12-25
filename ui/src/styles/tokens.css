@@ -34,12 +34,11 @@
      --raised-2 on a raised one, --surface-2 on a --surface one. */
   --hover: var(--surface);
 
-  /* The one accent. --accent fills, --accent-mark draws (dots, the caret, the focus ring),
-     --accent-text is the accent as text. */
+  /* The one accent, for the send button, live state, focus and selection. --accent fills and
+     --accent-mark draws (the ring, the caret, the focus ring). */
   --accent: #1fcbff;
   --accent-hover: #5cdaff;
   --accent-mark: light-dark(#0090d0, #1fcbff);
-  --accent-text: light-dark(#0077b3, #6fdcff);
   --accent-soft: light-dark(#e2f7ff, #0a2532);
   --on-accent: #0f1013;
 
