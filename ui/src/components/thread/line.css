@@ -35,7 +35,8 @@
 }
 
 /* What had not happened at the point. A message keeps its node at full strength, and whatever
-   has the focus can be read. In a block that is split by the point it is all that comes after
+   has the focus can be read, except that a press on the button which rewinds to before a message
+   leaves the focus in that message. In a block that is split by the point it is all that comes after
    the row, or after the work list with the row in it, and what the block is doing now. */
 .thread > [data-future] > :not(.node),
 .agent[data-split] > :not(.work, .here, .ticks:not([data-future])),
@@ -44,7 +45,7 @@
 .facts[data-future] {
   filter: opacity(0.34);
 }
-.thread > [data-future] > :focus-within,
+.thread > [data-future]:has(:focus-visible:not(.node)) > *,
 .agent[data-split] > :not(.work):focus-within,
 .agent[data-split] .status:focus-visible,
 .steps > [data-future]:focus-within {
@@ -84,9 +85,15 @@
      over the gutter and draws its own part of the line, 28 px left of the column. */
   .thread {
     --line-x: calc(var(--gutter) - 28px);
-    /* The part of the line that is running: the accent at half strength. */
+    /* The part of the line that is running, the accent at half strength, and the ticks on it.
+       It is the grey of the rest while the run waits for a model slot or stops, as its ring. */
     --running: color-mix(in srgb, var(--accent-mark) 50%, transparent);
+    --running-tick: var(--accent-mark);
     position: relative;
+  }
+  .thread[data-line="idle"] {
+    --running: var(--line-2);
+    --running-tick: var(--ink-3);
   }
   .thread > :is(.user, .agent, .fork-mark, .held) {
     position: relative;
@@ -264,7 +271,8 @@
   .now > .ring {
     background: var(--bg);
   }
-  .now > .ring[data-state="idle"] {
+  .now > .ring[data-state="idle"],
+  .agent[data-at-work] :is(.status, .pen) > .ring[data-state="idle"] {
     color: var(--ink);
   }
 
@@ -334,7 +342,7 @@
     background: var(--running);
   }
   /* What comes after it has not reached the agent yet: the line ends at the ring. */
-  .thread[data-at-work]
+  .thread[data-line]
     > .user:is([data-state="queued"], [data-state="sending"], [data-state="failed"])::before {
     content: none;
   }
@@ -347,7 +355,7 @@
     margin: 0;
   }
   .agent[data-at-work] .tick:not([data-tone])::before {
-    background: var(--accent-mark);
+    background: var(--running-tick);
   }
 
   /* ---------- The line of a rewound view ---------- */

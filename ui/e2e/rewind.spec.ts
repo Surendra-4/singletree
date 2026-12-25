@@ -11,6 +11,7 @@ import {
   filesButton,
   filesPanel,
   heading,
+  holdAnswers,
   messageBox,
   openApp,
   openSession,
@@ -351,7 +352,9 @@ test.describe("beside the conversation", () => {
 
   test("the ring is on the line while an answer is written with no work before it", async ({
     page,
+    mock,
   }) => {
+    await holdAnswers(page, mock, 3);
     await startSession(page, "!slow");
     await expect(thread(page).getByText(/This is paragraph 3 of/)).toBeVisible();
     // The ring is decoration beside words that say the same. Here there are none but the answer.
@@ -430,6 +433,8 @@ test.describe("on a phone", () => {
     await expect(bar(page)).toContainText("Rewound to the end of the first run");
     await expect(log.getByText(NOTE)).toBeVisible();
     expect(await dimmed(said(page, "Turn two."))).toBe(true);
+    // So is the message itself, though the tap left the focus on its button.
+    expect(await dimmed(log.getByText(/!say Turn two\./))).toBe(true);
     await expectNoSidewaysScroll(page);
     // The files are a sheet over the conversation here, so they wait until they are asked for.
     await expect(filesPanel(page)).toHaveCount(0);

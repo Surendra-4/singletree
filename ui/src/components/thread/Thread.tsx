@@ -22,6 +22,7 @@ import { ThreadProvider } from "./context";
 import { useFollow } from "./follow";
 import { Here, type Next } from "./Line";
 import { UserBubble } from "./UserBubble";
+import { statusRing } from "./words";
 import "./thread.css";
 // After the thread's own styles: where the line is drawn it moves the left edge of a block.
 import "./line.css";
@@ -159,7 +160,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
 
   // At the end of the line sits the ring. While a block is at work the ring is the one in its
   // status line, so this one is drawn for every other state the session can be in.
-  const working = newest?.kind === "agent" && newest.status !== null;
+  const doing = newest?.kind === "agent" ? newest.status : null;
   const status = statusOf(transcript);
 
   // What the block at `index` is, to the row above it.
@@ -214,13 +215,13 @@ function Conversation({ sessionId }: { sessionId: string }) {
           <div
             ref={content}
             className="thread"
-            data-at-work={(working && at === null) || undefined}
+            data-line={doing && at === null ? statusRing(doing) : undefined}
           >
             {rows}
             {blocks.length === 0 && transcript.lastSeq > 0 && (
               <p className="thread-empty">Nothing has been said in this session yet.</p>
             )}
-            {blocks.length > 0 && at === null && !working && (
+            {blocks.length > 0 && at === null && doing === null && (
               <div className="now">
                 <Ring
                   state={status === "idle" ? "idle" : status === "waiting" ? "waiting" : "live"}
