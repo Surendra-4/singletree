@@ -110,6 +110,20 @@ def test_list_options_take_commas_or_json(monkeypatch: pytest.MonkeyPatch) -> No
     )
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("singletree.example, 10.0.0.5", ("singletree.example", "10.0.0.5")), ("[]", ())],
+)
+def test_a_list_option_that_may_be_left_unset_takes_a_list_too(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: tuple[str, ...]
+) -> None:
+    assert load_config(None).allowed_hosts is None
+
+    monkeypatch.setenv("SINGLETREE_ALLOWED_HOSTS", raw)
+
+    assert load_config(None).allowed_hosts == expected
+
+
 def test_empty_and_reserved_variables_are_not_options(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SINGLETREE_PORT", "")
     monkeypatch.setenv("SINGLETREE_CONFIG", "/etc/singletree.toml")

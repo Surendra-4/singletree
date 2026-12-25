@@ -94,8 +94,27 @@ class SandboxUnavailable(SingletreeError):
     """
 
 
+class SandboxBusy(SandboxUnavailable):
+    """Every sandbox the deployment may run at once is in use (`sandbox.max_running`).
+
+    Unlike the other faults of its base class this one passes by itself when a command
+    somewhere ends, so a caller that can wait should try again shortly. Whoever knows only
+    the base class treats it as one more way for the sandbox to be unavailable.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Every sandbox that may run at once is in use.")
+
+
 # ---------------------------------------------------------------------------- store
 
+# Where a session stands in the work queue, which is not always what its log would suggest:
+# - running: a worker holds its lease.
+# - queued: it was woken and waits for a worker, or for its tenant to get under its cap.
+# - waiting: a worker stopped at something only a person can give (an approval).
+# - idle: no worker has it and none will take it until new input wakes it. That is so
+#   whatever the log holds: a session made by import is idle even if its log has a message
+#   that no run picked up, because an import never starts work.
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
 
 
@@ -177,6 +196,10 @@ class EventStore(Protocol):
         """Newest first. `before` is a session id used as the paging cursor."""
         ...
 
+    async def count_sessions(self, tenant_id: str) -> int:
+        """How many sessions the tenant has, whatever their status."""
+        ...
+
     async def delete_session(self, session_id: str) -> None: ...
     async def set_title(self, session_id: str, title: str) -> None: ...
 
@@ -205,7 +228,14 @@ class EventStore(Protocol):
     ) -> list[Event]: ...
 
     async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
-        """Lease up to `limit` sessions that have unprocessed input and no live lease."""
+        """Lease up to `limit` sessions that have unprocessed input and no live lease, the
+        longest waiting first.
+
+        A store opened with a cap on the sessions one tenant may have leased at once never
+        goes over it: a session of a tenant at its cap stays queued until one of that
+        tenant's leases is given back or runs out, and sessions of other tenants are leased
+        past it.
+        """
         ...
 
     async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:

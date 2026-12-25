@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Query
 
-from singletree.events import ApprovalResolved, CancelRequested, Event, UserMessage
+from singletree.events import ApprovalResolved, CancelRequested, UserMessage
 from singletree.ids import new_id
-from singletree.protocols import SessionRecord
-from singletree.server.appends import announce, append_decided
+from singletree.protocols import EventStore, SeqConflict, SessionRecord
+from singletree.server.appends import Input, announce, append_decided
+from singletree.server.bounds import bounded_checks
 from singletree.server.errors import ApiError, retry_after
+from singletree.server.history import pending_calls, state_at
 from singletree.server.schemas import (
     Accepted,
     CreateSession,
@@ -23,8 +24,14 @@ from singletree.server.schemas import (
     SessionList,
 )
 from singletree.server.sessionconfig import complete_config
-from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
-from singletree.state import fold
+from singletree.server.state import (
+    API_PREFIX,
+    Auth,
+    Owned,
+    State,
+    require_session,
+    require_session_room,
+)
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -38,6 +45,7 @@ async def create_session(
     state: State, who: Auth, body: Annotated[CreateSession | None, Body()] = None
 ) -> SessionRecord:
     request = body or CreateSession()
+    await require_session_room(state, who.tenant_id)
     config = await complete_config(state.runtime, request.config)
     record = await state.runtime.store.create_session(who.tenant_id, config, title=request.title)
     state.metrics.sessions_created.inc()
@@ -79,6 +87,9 @@ async def delete_session(session: Owned, state: State) -> None:
 
 @router.post("/sessions/{session_id}/messages", status_code=202)
 async def post_message(body: PostMessage, session: Owned, state: State) -> MessageAccepted:
+    """The refusals come cheapest first, and those that are final for this request before the
+    one that passes by itself: what is wrong with the message (its size, its checks), then
+    the session's event limit, then the tenant's cap on working sessions."""
     store, limits = state.runtime.store, state.runtime.config.limits
     if len(body.text) > limits.max_message_chars:
         raise ApiError(
@@ -86,6 +97,15 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
             "message_too_large",
             f"the message has {len(body.text)} characters; the limit is {limits.max_message_chars}",
         )
+    checks = bounded_checks(body.checks, limits)
+    message_id = body.message_id or new_id("msg")
+    message = UserMessage(
+        message_id=message_id, text=body.text, delivery=body.delivery, checks=checks
+    )
+    if session.head_seq >= limits.max_session_events:
+        # Whatever the delivery mode. A run in progress may still finish: its own budget
+        # bounds what it adds.
+        return await _repeated_or_full(store, session, message, limits.max_session_events)
     starts_work = session.status not in ("queued", "running")
     if starts_work and (
         await store.count_active(session.tenant_id) >= limits.max_active_sessions_per_tenant
@@ -97,15 +117,34 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
             "wait for one to finish",
             headers=retry_after(_ACTIVE_CAP_RETRY_S),
         )
-    message_id = body.message_id or new_id("msg")
-    message = UserMessage(
-        message_id=message_id, text=body.text, delivery=body.delivery, checks=body.checks
-    )
     stored = await store.append(session.id, [message], wake=True, dedupe_key=message_id)
     seq = stored[-1].seq
     await announce(state.runtime, session.id, seq)
     state.metrics.messages_posted.inc()
     return MessageAccepted(message_id=message_id, seq=seq)
+
+
+async def _repeated_or_full(
+    store: EventStore, session: SessionRecord, message: UserMessage, max_events: int
+) -> MessageAccepted:
+    """The answer for a session at its event limit. A client that repeats a message the log
+    already holds (its first answer was lost on the way, say) gets that answer again: the
+    message id is an idempotency key whatever has happened to the session since. Any other
+    message is refused.
+
+    The store tells the two apart in one step. It looks for an earlier append with the key
+    before it compares heads, and no log has head 0: this append can only be a repeat."""
+    try:
+        stored = await store.append(
+            session.id, [message], expected_seq=0, dedupe_key=message.message_id
+        )
+    except SeqConflict:
+        raise ApiError(
+            409,
+            "session_full",
+            f"the session has reached its event limit of {max_events}; start a new session",
+        ) from None
+    return MessageAccepted(message_id=message.message_id, seq=stored[-1].seq)
 
 
 @router.get("/sessions/{session_id}/events")
@@ -122,31 +161,43 @@ async def read_events(
 
 @router.post("/sessions/{session_id}/approvals", status_code=202)
 async def resolve_approval(body: ResolveApproval, session: Owned, state: State) -> Accepted:
-    def decide(events: Sequence[Event]) -> ApprovalResolved:
-        run = fold(events).run
-        waiting = run is not None and any(
+    store = state.runtime.store
+
+    async def decide(head_seq: int) -> Input:
+        calls = await pending_calls(store, session.id, head_seq)
+        waiting = calls is not None and any(
             pending.call.call_id == body.call_id
             and pending.approval_requested
             and pending.resolution is None
-            for pending in run.calls
+            for pending in calls
         )
         if not waiting:
             raise ApiError(409, "not_pending", f"call {body.call_id} is not waiting for approval")
-        return ApprovalResolved(
-            call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
+        return Input(
+            ApprovalResolved(
+                call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
+            )
         )
 
-    return Accepted(seq=await append_decided(state.runtime, session.id, decide))
+    return Accepted(seq=await append_decided(state.runtime, session, decide))
 
 
 @router.post("/sessions/{session_id}/cancel", status_code=202)
 async def cancel(session: Owned, state: State) -> Accepted:
     """Cancelling a session that has nothing in progress appends nothing: a stray
-    `cancel.requested` must not be left in the log to meet the next run."""
+    `cancel.requested` must not be left in the log to meet the next run.
 
-    def decide(events: Sequence[Event]) -> CancelRequested | None:
-        session_state = fold(events)
-        in_progress = session_state.run is not None or bool(session_state.queued)
-        return CancelRequested() if in_progress else None
+    Whether a run is open shows at the end of the log. Only when none is does the whole log
+    have to be read, for a message that no run has picked up. A cancel with no run to stop
+    is recorded and wakes nobody: a worker could do nothing with it but start that message,
+    and a cancel must never be what starts work (an imported session can hold such a message
+    without ever having been woken)."""
+    store = state.runtime.store
 
-    return Accepted(seq=await append_decided(state.runtime, session.id, decide))
+    async def decide(head_seq: int) -> Input | None:
+        if await pending_calls(store, session.id, head_seq) is not None:
+            return Input(CancelRequested())
+        queued = (await state_at(store, session.id, head_seq)).queued
+        return Input(CancelRequested(), wake=False) if queued else None
+
+    return Accepted(seq=await append_decided(state.runtime, session, decide))

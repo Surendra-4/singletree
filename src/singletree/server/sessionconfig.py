@@ -10,18 +10,21 @@ from pathlib import Path
 from pydantic import JsonValue, ValidationError
 
 from singletree.bench.profiles import Profile, ProfileError, apply_profile, load_profile
+from singletree.config import Limits
 from singletree.events import SessionConfig
 from singletree.protocols import ModelRegistry, NotFound
 from singletree.runtime import Runtime
+from singletree.server.bounds import bounded_budgets
 from singletree.server.errors import describe_validation, invalid
 
 logger = logging.getLogger(__name__)
 
 
-def default_config(models: ModelRegistry) -> SessionConfig:
+def default_config(models: ModelRegistry, limits: Limits) -> SessionConfig:
     """SessionConfig's defaults, pointed at the first configured model when none is called
-    `default`, so a session created with no config can always run."""
-    config = SessionConfig()
+    `default`, and with budgets no larger than the deployment allows, so a session created
+    with no config can always run."""
+    config = _within(SessionConfig(), limits)
     names = models.names()
     if not names or config.model in names:
         return config
@@ -30,13 +33,16 @@ def default_config(models: ModelRegistry) -> SessionConfig:
 
 async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) -> SessionConfig:
     """The session's config: what the client set, then the feature profile the bench measured
-    for the model, then the defaults. Refuses a model or tool this server does not have."""
+    for the model, then the defaults. Refuses a model or tool this server does not have, and
+    a budget over the deployment's bound for it."""
+    limits = runtime.config.limits
     try:
         config = SessionConfig.model_validate(partial)
     except ValidationError as error:
         raise invalid(describe_validation(error, prefix="config")) from error
+    config = _within(config, limits)
     if "model" not in config.model_fields_set:
-        config = config.model_copy(update={"model": default_config(runtime.models).model})
+        config = config.model_copy(update={"model": default_config(runtime.models, limits).model})
     try:
         endpoint, _ = runtime.models.get(config.model)
     except NotFound:
@@ -49,6 +55,11 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
         raise invalid(f"config.tools: no tool is named {', '.join(unknown)}")
     profile = await _profile(runtime.config.profiles_dir, endpoint.model)
     return config if profile is None else apply_profile(config, profile)
+
+
+def _within(config: SessionConfig, limits: Limits) -> SessionConfig:
+    budgets = bounded_budgets(config.budgets, limits)
+    return config if budgets is config.budgets else config.model_copy(update={"budgets": budgets})
 
 
 async def _profile(directory: Path | None, model: str) -> Profile | None:

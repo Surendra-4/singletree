@@ -9,14 +9,24 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from singletree.events import CancelRequested, Event, SessionConfig, SessionCreated
+from singletree.config import Limits
+from singletree.events import CancelRequested, Event, EventData, SessionConfig, SessionCreated
+from singletree.offloop import off_loop
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
+from singletree.server.bounds import refuse_log_over
 from singletree.server.errors import ApiError, describe_validation, invalid
 from singletree.server.history import fork_point, read_after
 from singletree.server.schemas import Fork
-from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.server.state import (
+    API_PREFIX,
+    Auth,
+    Owned,
+    State,
+    require_session,
+    require_session_room,
+)
 from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
@@ -42,7 +52,9 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
     runtime = state.runtime
     if body.at_seq > session.head_seq:
         raise invalid(f"at_seq: the log ends at {session.head_seq}")
-    log = await runtime.store.read(session.id, limit=body.at_seq + 1)
+    await require_session_room(state, session.tenant_id)
+    following = read_after(runtime.store, session.id, upto_seq=body.at_seq + 1)
+    log = [event async for event in following]
     point = fork_point(log, body.at_seq, runtime.tools)
     if point is None:
         raise _not_recorded(
@@ -70,7 +82,7 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
         await runtime.store.delete_session(child.id)
         raise
     state.metrics.sessions_created.inc()
-    return await _settled(runtime, child, prefix, reason="fork")
+    return await _settled(runtime, child, prefix)
 
 
 @router.get("/sessions/{session_id}/export")
@@ -85,7 +97,12 @@ async def export_session(session: Owned, state: State) -> StreamingResponse:
 @router.post("/sessions/import", status_code=201)
 async def import_session(request: Request, state: State, who: Auth) -> SessionRecord:
     """Create a session from an exported log. It is a new root: the exported session's id and
-    its parent are not kept, since neither needs to exist here. Its workspace starts empty."""
+    its parent are not kept, since neither needs to exist here. Its workspace starts empty.
+
+    An import never starts work. Whatever the log holds (a message no run has picked up, with
+    its completion checks; a run that was cut off), the session is created without waking a
+    worker and is `idle`. The next message its owner posts wakes it, and the engine goes on
+    from the log as it is."""
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type not in IMPORT_MEDIA_TYPES:
         raise ApiError(
@@ -93,12 +110,14 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
             "unsupported_media_type",
             f"send the log with Content-Type: {IMPORT_MEDIA_TYPES[0]}",
         )
-    config, events = await asyncio.to_thread(parse_export, await request.body())
-    record = await state.runtime.store.create_session(
-        who.tenant_id, config, events=[event.data for event in events]
-    )
+    # What is wrong with the log itself comes first, cheapest first: its length, then its
+    # form, then settings over this server's bounds. Then whether the tenant has room for it.
+    limits = state.runtime.config.limits
+    config, events = await asyncio.to_thread(_imported, await request.body(), limits)
+    await require_session_room(state, who.tenant_id)
+    record = await state.runtime.store.create_session(who.tenant_id, config, events=events)
     state.metrics.sessions_created.inc()
-    return await _settled(state.runtime, record, events, reason="import")
+    return record
 
 
 async def export_lines(store: EventStore, session_id: str) -> AsyncIterator[str]:
@@ -107,14 +126,20 @@ async def export_lines(store: EventStore, session_id: str) -> AsyncIterator[str]
         yield event.model_dump_json() + "\n"
 
 
-def parse_export(body: bytes) -> tuple[SessionConfig, list[Event]]:
+def parse_export(body: bytes, *, max_events: int) -> tuple[SessionConfig, list[Event]]:
     """Validate an exported log and return its session config and the events after
-    `session.created`. Events must be numbered from 1 without a gap."""
+    `session.created`. Events must be numbered from 1 without a gap. A log of more than
+    `max_events` events is refused before any of them is parsed."""
+    lines = [(number, line) for number, line in enumerate(body.splitlines(), 1) if line.strip()]
+    if len(lines) > max_events:
+        raise ApiError(
+            413,
+            "too_many_events",
+            f"the log has {len(lines)} events; a session holds at most {max_events}",
+        )
     config: SessionConfig | None = None
     events: list[Event] = []
-    for number, line in enumerate(body.splitlines(), start=1):
-        if not line.strip():
-            continue
+    for number, line in lines:
         try:
             event = Event.model_validate_json(line)
         except ValidationError as error:
@@ -142,13 +167,25 @@ def _not_recorded(what_happened: str) -> ApiError:
     )
 
 
-async def _settled(
-    runtime: Runtime, record: SessionRecord, log: Sequence[Event], *, reason: str
-) -> SessionRecord:
-    """A copied log can stop in the middle of a run that nothing here is carrying out. Ask the
-    engine to close it, so the new session starts from a finished state."""
-    if fold(log).run is None:
+def _imported(body: bytes, limits: Limits) -> tuple[SessionConfig, list[EventData]]:
+    """What an import stores after `session.created`: the events of the log and, when the log
+    stops inside a run, a request to cancel it. Nothing here was carrying that run out, and
+    its workspace is not here either, so the engine closes it before anything else once the
+    session is woken. Parsing and folding a long log takes long: this runs on a thread."""
+    config, log = parse_export(body, max_events=limits.max_session_events)
+    refuse_log_over(config, log, limits)
+    events: list[EventData] = [event.data for event in log]
+    if fold(log).run is not None:
+        events.append(CancelRequested(reason="import"))
+    return config, events
+
+
+async def _settled(runtime: Runtime, record: SessionRecord, log: Sequence[Event]) -> SessionRecord:
+    """A fork's log can stop in the middle of a run that nothing here is carrying out. Ask the
+    engine to close it, so the new session starts from a finished state. Like all work, that
+    waits its turn under the tenant's cap on working sessions."""
+    if (await off_loop(len(log), lambda: fold(log))).run is None:
         return record
-    stored = await runtime.store.append(record.id, [CancelRequested(reason=reason)], wake=True)
+    stored = await runtime.store.append(record.id, [CancelRequested(reason="fork")], wake=True)
     await announce(runtime, record.id, stored[-1].seq)
     return await require_session(runtime.store, record.id, record.tenant_id)

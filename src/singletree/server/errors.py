@@ -16,11 +16,16 @@ from starlette.exceptions import HTTPException
 from singletree.protocols import (
     NotFound,
     Overloaded,
+    SandboxBusy,
     SandboxError,
     SandboxUnavailable,
 )
 
 logger = logging.getLogger(__name__)
+
+# A sandbox gets room when a command in another one ends, which no clock predicts; this is
+# how long a client should wait before it asks again.
+_SANDBOX_BUSY_RETRY_S = 5.0
 
 
 class ApiError(HTTPException):
@@ -60,12 +65,14 @@ def _clauses(problems: Iterable[tuple[Sequence[int | str], str]]) -> str:
     return "; ".join(f"{'.'.join(str(part) for part in loc)}: {msg}" for loc, msg in problems)
 
 
+def error_body(kind: str, message: str) -> dict[str, dict[str, str]]:
+    return {"error": {"kind": kind, "message": message}}
+
+
 def error_response(
     status_code: int, kind: str, message: str, headers: Mapping[str, str] | None = None
 ) -> JSONResponse:
-    return JSONResponse(
-        {"error": {"kind": kind, "message": message}}, status_code=status_code, headers=headers
-    )
+    return JSONResponse(error_body(kind, message), status_code=status_code, headers=headers)
 
 
 async def _http_error(request: Request, exc: Exception) -> JSONResponse:
@@ -102,6 +109,16 @@ async def _sandbox_error(request: Request, exc: Exception) -> JSONResponse:
     return error_response(400, "sandbox_error", str(exc))
 
 
+async def _sandbox_busy(request: Request, exc: Exception) -> JSONResponse:
+    """Load, not a fault: it is not logged, and the caller is told when to come back."""
+    return error_response(
+        503,
+        "sandbox_busy",
+        "every sandbox the server may run at once is in use; try again shortly",
+        retry_after(_SANDBOX_BUSY_RETRY_S),
+    )
+
+
 async def _sandbox_unavailable(request: Request, exc: Exception) -> JSONResponse:
     """The detail (a daemon error, a path) is for the server log, not for the caller."""
     logger.error("sandbox unavailable", exc_info=exc)
@@ -119,5 +136,6 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(NotFound, _not_found)
     app.add_exception_handler(Overloaded, _overloaded)
     app.add_exception_handler(SandboxError, _sandbox_error)
+    app.add_exception_handler(SandboxBusy, _sandbox_busy)
     app.add_exception_handler(SandboxUnavailable, _sandbox_unavailable)
     app.add_exception_handler(Exception, _internal_error)

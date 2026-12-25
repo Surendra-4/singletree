@@ -21,17 +21,38 @@ _INVALID_END_AT = 6
 
 _EMPTY_END_AT = 3  # consecutive steps with no calls and no usable text
 
+NO_FINAL_ANSWER = ErrorInfo(
+    kind="stalled",
+    message=(
+        "The model kept repeating itself, was asked for its final answer with no tools "
+        "available, and did not give one."
+    ),
+)
 
-def stall(run: OpenRun) -> GuardIntervened | ErrorInfo | None:
+
+def stall(run: OpenRun, *, final_on_stall: bool) -> GuardIntervened | ErrorInfo | None:
+    """With `final_on_stall` the last note before the run would end asks for the final answer
+    and marks itself `final_only`: the model step after it is offered no tools. A small model
+    that has done the work and keeps re-reading it rarely changes course on advice alone."""
     finding = _stalled(run.actions)
     if finding is None:
         return None
     if run.stall_triggers >= _STALL_NOTES:
         return ErrorInfo(kind="stalled", message=finding)
+    trigger = run.stall_triggers + 1
+    if final_on_stall and trigger == _STALL_NOTES:
+        return GuardIntervened(
+            kind="stall",
+            note=(
+                f"{finding} You are repeating yourself. No tools are available in your next "
+                "step. Give your final answer now: say what is done and what is not done."
+            ),
+            detail={"trigger": trigger, "final_only": True},
+        )
     return GuardIntervened(
         kind="stall",
         note=f"{finding} That is not making progress. Take a different approach.",
-        detail={"trigger": run.stall_triggers + 1},
+        detail={"trigger": trigger},
     )
 
 

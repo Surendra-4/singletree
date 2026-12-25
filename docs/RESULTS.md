@@ -38,6 +38,23 @@ What the logs of those runs show:
 - **The stall guard is weak on a tiny model.** Of 35 notes telling the 0.8B model it was
   repeating itself, 10 were followed by a different call.
 
+**Asking for the answer on the second stall** (`final_on_stall`). Qwen3.5-0.8B ran the two-turn
+session described below (create `notes.txt` and read it, then add a second line and count the
+lines) with seeds 1 to 7, each seed once with the switch off and once with it on: 14 runs per
+arm. llama.cpp had 4 threads at `nice 10` while the load average was 20 to 58 and a second model
+server used 8 threads; its log showed 0.4 to 8 generated tokens a second. With the switch off, 9
+runs completed with an answer and 5 ended as stalled. With it on, 13 completed and 1 ended as
+stalled. The same seed did not give the same run in both arms: 5 runs got a second stall note
+with the switch off, and all 5 ended as stalled; 9 got one with it on, and 8 of them answered in
+the step without tools. The ninth wrote until the 1,024-token output limit, which left nothing
+readable. The file was right after 12 of the runs with the switch off and after all 14 with it
+on (a full stop at the end of a line counts as right). A run took 6.2 steps and 13,000 tokens on
+average with the switch off, 6.9 steps and 14,900 tokens with it on, where more runs went as far
+as the second note. The step without tools reads most of its prompt again, because its system
+prompt no longer lists the tools: 0 to 1,821 of its 1,289 to 3,531 prompt tokens came from the
+cache. All 7 logs recorded with the switch on replayed identically. Seeds 8 to 12 and the graded
+tasks of the suite were not run, because the box was too loaded.
+
 Harness faults these runs found, all fixed with tests: an unbounded `thought` could eat the
 whole output limit (now capped at 600 characters); four full tool outputs overflowed an 8K
 window (old outputs are now elided down to the newest before giving up); the note after a

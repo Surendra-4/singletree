@@ -2,37 +2,96 @@
 
 What a log means (the open run, queued messages, pending approvals) is `singletree.state.fold`;
 only what the engine's state does not keep is worked out here.
+
+A log can be as long as the server allows, and reading an event means parsing it. So nothing
+here reads a log in one piece: it is read a page at a time, which gives the event loop back
+between pages, and from its end where the answer is found there.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
 from singletree.events import (
     Event,
+    RunCompleted,
+    RunStarted,
     ToolCompleted,
     ToolRequested,
     ToolStarted,
     WorkspaceSnapshotted,
 )
+from singletree.offloop import off_loop
 from singletree.protocols import EventStore, ToolRegistry
+from singletree.state import PendingCall, SessionState, advance, fold
 
 _PAGE = 500
 
 
 async def read_after(
-    store: EventStore, session_id: str, after_seq: int = 0
+    store: EventStore, session_id: str, after_seq: int = 0, *, upto_seq: int | None = None
 ) -> AsyncIterator[Event]:
-    """The session's events after `after_seq`, oldest first, read a page at a time."""
-    cursor = after_seq
-    while True:
-        page = await store.read(session_id, after_seq=cursor, limit=_PAGE)
+    """The session's events after `after_seq`, oldest first, read a page at a time. They end
+    at `upto_seq` when it is given, else where the log ends."""
+    async for page in _pages_after(store, session_id, after_seq, upto_seq):
         for event in page:
             yield event
-        if len(page) < _PAGE:
+
+
+async def _pages_after(
+    store: EventStore, session_id: str, after_seq: int, upto_seq: int | None
+) -> AsyncIterator[list[Event]]:
+    cursor = after_seq
+    while upto_seq is None or cursor < upto_seq:
+        wanted = _PAGE if upto_seq is None else min(_PAGE, upto_seq - cursor)
+        page = await store.read(session_id, after_seq=cursor, limit=wanted)
+        if page:
+            yield page
+        if len(page) < wanted:
             return
         cursor = page[-1].seq
+
+
+async def read_before(store: EventStore, session_id: str, head_seq: int) -> AsyncIterator[Event]:
+    """The session's events up to `head_seq`, newest first, read a page at a time."""
+    upper = head_seq
+    while upper > 0:
+        lower = max(upper - _PAGE, 0)
+        page = await store.read(session_id, after_seq=lower, limit=upper - lower)
+        for event in reversed(page):
+            yield event
+        upper = lower
+
+
+async def state_at(store: EventStore, session_id: str, head_seq: int) -> SessionState:
+    """What the log means up to `head_seq`. Each page is folded in as it is read, so the log
+    is never held whole and no step of the work is longer than a page."""
+    state = SessionState()
+    async for page in _pages_after(store, session_id, 0, head_seq):
+        state = advance(state, page)
+    return state
+
+
+async def pending_calls(
+    store: EventStore, session_id: str, head_seq: int
+) -> tuple[PendingCall, ...] | None:
+    """The calls pending in the run that is open at `head_seq`, or None when no run is open.
+
+    The log is read from `head_seq` back to the run's `run.started` and no further: which
+    calls a run has pending, and where each stands, follows from the run's own events. So the
+    answer costs the length of the run, not of the log.
+    """
+    newest_first: list[Event] = []
+    async for event in read_before(store, session_id, head_seq):
+        if isinstance(event.data, RunCompleted):
+            return None
+        newest_first.append(event)
+        if isinstance(event.data, RunStarted):
+            run = (await off_loop(len(newest_first), lambda: fold(reversed(newest_first)))).run
+            assert run is not None  # it starts with `run.started` and holds no `run.completed`
+            return run.calls
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,12 +150,3 @@ def _may_change_files(tools: ToolRegistry, name: str | None) -> bool:
     taken to have: an imported log can hold either, and nothing says what the call did."""
     tool = tools.get(name) if name is not None else None
     return tool is None or tool.spec.mutating
-
-
-def snapshot_ids(events: Iterable[Event]) -> set[str]:
-    """The ids of the workspace snapshots the log records."""
-    return {
-        event.data.snapshot_id
-        for event in events
-        if isinstance(event.data, WorkspaceSnapshotted) and event.data.snapshot_id is not None
-    }

@@ -34,7 +34,7 @@ async def meta(state: State) -> Meta:
             for endpoint, capabilities in await _probe_all(runtime.models)
         ),
         auth=runtime.config.auth,
-        default_config=default_config(runtime.models),
+        default_config=default_config(runtime.models, runtime.config.limits),
         limits=runtime.config.limits,
     )
 

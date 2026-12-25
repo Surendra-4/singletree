@@ -2,43 +2,55 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable
+from typing import NamedTuple
 
-from singletree.events import Appended, Event, EventData
-from singletree.protocols import SeqConflict
+from singletree.events import Appended, EventData
+from singletree.protocols import SeqConflict, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.errors import ApiError
+from singletree.server.state import require_session
 
 _ATTEMPTS = 8
 
 
-async def announce(runtime: Runtime, session_id: str, seq: int) -> None:
-    """Tell stream readers that the log grew, and workers that there may be work."""
+class Input(NamedTuple):
+    """What a request adds to a log, and whether that gives a worker something to do."""
+
+    data: EventData
+    wake: bool = True
+
+
+async def announce(runtime: Runtime, session_id: str, seq: int, *, work: bool = True) -> None:
+    """Tell stream readers that the log grew and, unless `work` is false, workers that there
+    may be work."""
     await runtime.bus.publish(session_id, Appended(seq=seq))
-    await runtime.bus.notify_work()
+    if work:
+        await runtime.bus.notify_work()
 
 
 async def append_decided(
-    runtime: Runtime, session_id: str, decide: Callable[[Sequence[Event]], EventData | None]
+    runtime: Runtime, session: SessionRecord, decide: Callable[[int], Awaitable[Input | None]]
 ) -> int:
-    """Append the event `decide` derives from the whole log, with `wake`, and announce it.
+    """Append the event `decide` derives from the log as it stands at a head, and announce it.
+    `decide` is given the head and reads what it needs of the log up to there.
 
-    The append is conditional on the head `decide` saw, so the decision cannot be made stale by
-    a concurrent writer: on a conflict the new events are read and `decide` runs again. Returns
-    the seq of the appended event, or the head when `decide` returns None.
+    The append is conditional on that head, so the decision cannot be made stale by a
+    concurrent writer: on a conflict the session is looked up again and `decide` runs on its
+    new head. Returns the seq of the appended event, or the head when `decide` returns None.
     """
-    events: list[Event] = []
-    for _ in range(_ATTEMPTS):
-        events += await runtime.store.read(session_id, after_seq=len(events))
-        data = decide(events)
-        if data is None:
-            return len(events)
+    for attempt in range(_ATTEMPTS):
+        if attempt > 0:
+            session = await require_session(runtime.store, session.id, session.tenant_id)
+        decided = await decide(session.head_seq)
+        if decided is None:
+            return session.head_seq
         try:
             stored = await runtime.store.append(
-                session_id, [data], expected_seq=len(events), wake=True
+                session.id, [decided.data], expected_seq=session.head_seq, wake=decided.wake
             )
         except SeqConflict:
             continue
-        await announce(runtime, session_id, stored[-1].seq)
+        await announce(runtime, session.id, stored[-1].seq, work=decided.wake)
         return stored[-1].seq
     raise ApiError(409, "conflict", "the session kept changing; try again")

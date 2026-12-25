@@ -54,7 +54,10 @@ async def build_runtime(config: ServerConfig) -> Runtime:
     When a step fails, what the steps before it opened is closed again.
     """
     async with contextlib.AsyncExitStack() as opened:
-        store = await open_store(config.database_url)
+        store = await open_store(
+            config.database_url,
+            max_leased_per_tenant=config.limits.max_active_sessions_per_tenant,
+        )
         opened.push_async_callback(store.close)
         await store.migrate()
         bus = await open_bus(config.database_url)

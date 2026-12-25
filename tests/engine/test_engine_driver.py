@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 
 import pytest
@@ -25,6 +26,7 @@ from engine_kit import (
 from pydantic import JsonValue
 
 from singletree.bus.memory import MemoryBus
+from singletree.config import EndpointConfig
 from singletree.events import (
     Appended,
     ApprovalRequested,
@@ -36,19 +38,23 @@ from singletree.events import (
     CheckCompleted,
     Delta,
     ErrorInfo,
+    EventData,
     Features,
     GuardIntervened,
+    MessageDelivered,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
     Ref,
     RunCompleted,
+    RunStarted,
     SessionConfig,
     Timing,
     ToolCompleted,
     ToolRequested,
     ToolStarted,
     Usage,
+    UserMessage,
     WorkspaceSnapshotted,
 )
 from singletree.protocols import (
@@ -816,9 +822,88 @@ async def test_a_stalled_model_is_told_and_can_recover() -> None:
     assert (await finished(kit)).status == "completed"
 
 
-async def test_a_model_that_keeps_stalling_ends_the_run_as_stalled() -> None:
-    kit = await driven([step(call(f"c{n}", "read_file", path="a.py")) for n in range(1, 10)])
+def rereads(count: int) -> list[ScriptedStep]:
+    """Steps that read the same file with the same result: every third one is a stall."""
+    return [step(call(f"c{n}", "read_file", path="a.py")) for n in range(1, count + 1)]
+
+
+ALL_TOOLS = ("list_files", "read_file", "write_file", "run")
+
+
+async def test_a_second_stall_takes_the_tools_away_and_the_answer_completes_the_run() -> None:
+    kit = await driven([*rereads(6), step(text="I read a.py. Nothing else is done.")])
+
+    first, second = await kit.of(GuardIntervened)
+    assert (first.kind, first.detail) == ("stall", {"trigger": 1})
+    assert (second.kind, second.detail) == ("stall", {"trigger": 2, "final_only": True})
+    assert kit.steps.offered == [ALL_TOOLS] * 6 + [()]
+    assert kit.steps.transcripts[6][-1] == HarnessNote(text=second.note)
+    requests = await kit.of(ModelRequested)
+    assert len({request.tools_digest for request in requests[:6]}) == 1
+    assert requests[6].tools_digest != requests[5].tools_digest
+    done = await finished(kit)
+    assert (done.status, done.final_text, done.steps) == (
+        "completed",
+        "I read a.py. Nothing else is done.",
+        7,
+    )
+
+
+@pytest.mark.parametrize(
+    "reply", [step(text=""), step(call("c7", "read_file", path="a.py"), text="Once more.")]
+)
+async def test_no_usable_answer_to_the_step_without_tools_ends_the_run_as_stalled(
+    reply: Step,
+) -> None:
+    kit = await driven([*rereads(6), reply])
+
+    assert kit.steps.offered[6] == ()
+    assert kit.tools.ran == [f"c{n}" for n in range(1, 7)]
     assert [note.kind for note in await kit.of(GuardIntervened)] == ["stall", "stall"]
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind, done.final_text, done.steps) == (
+        "stalled",
+        "stalled",
+        "",
+        7,
+    )
+    assert "did not give one" in done.error.message
+
+
+async def test_a_fault_in_the_step_without_tools_is_retried_without_tools() -> None:
+    kit = await driven([*rereads(6), overloaded, step(text="I read a.py.")])
+
+    assert kit.steps.offered[6:] == [(), ()]
+    assert (await kit.types())[-5:] == [
+        "model.requested",
+        "model.failed",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_with_final_on_stall_off_three_stalls_end_the_run_as_before() -> None:
+    config = quiet(Features(env_brief=False, final_on_stall=False))
+    kit = await driven(rereads(9), config)
+
+    tool_step = [*MODEL_STEP, "tool.requested", "tool.started", "tool.completed"]
+    assert (await kit.types())[4:] == [
+        *tool_step * 3,
+        "guard.intervened",
+        *tool_step * 3,
+        "guard.intervened",
+        *tool_step * 3,
+        "run.completed",
+    ]
+    notes = await kit.of(GuardIntervened)
+    assert [(note.kind, note.detail) for note in notes] == [
+        ("stall", {"trigger": 1}),
+        ("stall", {"trigger": 2}),
+    ]
+    assert notes[0].note == notes[1].note
+    assert kit.steps.offered == [ALL_TOOLS] * 9
     done = await finished(kit)
     assert (done.status, done.steps) == ("stalled", 9)
 
@@ -899,6 +984,22 @@ async def test_a_failing_check_sends_the_model_back_until_it_passes() -> None:
     note = kit.steps.transcripts[1][-1]
     assert isinstance(note, HarnessNote)
     assert "FAILED test_add\n1 failed" in note.text
+    done = await finished(kit)
+    assert (done.status, done.verified, done.final_text) == ("completed", True, "Fixed.")
+
+
+async def test_checks_run_on_an_answer_given_without_tools_and_a_failure_gives_them_back() -> None:
+    fix = step(call("c7", "write_file", path="a.py", content="fixed"))
+    kit = await checked([*rereads(6), step(text="Done."), fix, step(text="Fixed.")], [FAIL, PASS])
+
+    assert kit.steps.offered == [ALL_TOOLS] * 6 + [()] + [ALL_TOOLS] * 2
+    assert [note.kind for note in await kit.of(GuardIntervened)] == [
+        "stall",
+        "stall",
+        "check_failed",
+    ]
+    assert [check.ok for check in await kit.of(CheckCompleted)] == [False, True]
+    assert kit.tools.ran[-1] == "c7"
     done = await finished(kit)
     assert (done.status, done.verified, done.final_text) == ("completed", True, "Fixed.")
 
@@ -1238,3 +1339,63 @@ async def test_a_crash_during_an_idempotent_tool_runs_it_again_as_a_second_attem
     assert kit.tools.ran == ["c1", "c1"]
     assert [(c.call_id, c.ok) for c in await kit.of(ToolCompleted)] == [("c1", True)]
     assert (await finished(kit)).status == "completed"
+
+
+# ---- a long session
+
+
+class RenderedWhere(ScriptedStepRunner):
+    """Notes the thread each request was rendered on."""
+
+    def __init__(self, steps: Sequence[ScriptedStep]) -> None:
+        super().__init__(steps)
+        self.threads: list[int] = []
+
+    def prepare(
+        self,
+        *,
+        endpoint: EndpointConfig,
+        capabilities: Capabilities,
+        config: SessionConfig,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec],
+        refs: RefTable,
+        chars_per_token: float,
+    ) -> PreparedStep:
+        self.threads.append(threading.get_ident())
+        return super().prepare(
+            endpoint=endpoint,
+            capabilities=capabilities,
+            config=config,
+            transcript=transcript,
+            tools=tools,
+            refs=refs,
+            chars_per_token=chars_per_token,
+        )
+
+
+async def test_the_request_for_a_long_transcript_is_rendered_off_the_event_loop() -> None:
+    """Rendering takes time in proportion to the transcript, and every other session of the
+    process waits for the event loop meanwhile."""
+    steps = RenderedWhere([step(text="Hello."), step(text="Hello again.")])
+    kit = await Kit(steps, models=models(context_window=1_000_000)).open()
+    await kit.say("hi")
+    await kit.drive()
+    earlier_turns: list[EventData] = []
+    for n in range(300):
+        earlier_turns += [
+            UserMessage(message_id=f"old{n}", text="and another thing"),
+            RunStarted(run_id=f"old{n}"),
+            MessageDelivered(message_id=f"old{n}"),
+            RunCompleted(run_id=f"old{n}", status="completed"),
+        ]
+    await kit.store.append(kit.session_id, earlier_turns)
+
+    await kit.say("hi again")
+    result = await kit.drive()
+
+    here = threading.get_ident()
+    assert result.outcome == "idle"
+    assert len(steps.transcripts[-1]) == 303
+    assert steps.threads[0] == here
+    assert steps.threads[-1] != here

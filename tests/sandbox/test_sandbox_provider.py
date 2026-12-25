@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
 import pytest
+from sandbox_support import eventually
 
 from singletree.config import SandboxConfig
-from singletree.protocols import FileChange, NotFound, SandboxError
+from singletree.protocols import (
+    FileChange,
+    NotFound,
+    SandboxBusy,
+    SandboxError,
+    SandboxUnavailable,
+)
 from singletree.sandbox import open_sandbox_provider
 from singletree.sandbox.docker import DockerSandboxProvider
 from singletree.sandbox.process import ProcessSandboxProvider
@@ -131,3 +139,34 @@ async def test_destroy_removes_the_workspace_and_its_snapshots(
     with pytest.raises(NotFound):
         await provider.diff("ses_1", None, snapshot)
     assert await (await provider.get("ses_1", "tenant_1")).walk() == []
+
+
+async def test_no_more_sandboxes_run_at_once_than_the_limit(root: Path) -> None:
+    """With this driver a sandbox runs for as long as one of its commands or file operations
+    does, so none is ever idle and could be stopped for another."""
+    provider = ProcessSandboxProvider(
+        SandboxConfig(driver="unsafe-process", root=root, max_running=2)
+    )
+    first, second, third = [await provider.get(f"ses_{n}", "tenant_1") for n in (1, 2, 3)]
+    wait = "touch started; while [ ! -e go ]; do sleep 0.01; done"
+    working = [asyncio.create_task(box.exec(wait, timeout_s=30)) for box in (first, second)]
+    started = [root / f"ses_{n}" / "started" for n in (1, 2)]
+    await eventually(lambda: all(path.exists() for path in started))
+
+    with pytest.raises(SandboxBusy):
+        await third.walk()
+    assert await first.read_file("started") == b""  # a session that is running goes on
+
+    await second.write_file("go", b"")
+    await working[1]
+    assert await third.walk() == []
+
+    await first.write_file("go", b"")
+    await working[0]
+    assert [task.result().exit_code for task in working] == [0, 0]
+
+
+def test_a_full_house_is_one_more_way_for_the_sandbox_to_be_unavailable() -> None:
+    """What lets code that knows nothing of the limit, the engine's tool calls among it,
+    treat it as it treats any other sandbox outage."""
+    assert issubclass(SandboxBusy, SandboxUnavailable)
