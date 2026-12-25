@@ -20,8 +20,10 @@ API_PREFIX = "/v1"
 LOCAL_TENANT_NAME = "local"
 # Requests without a valid key that one client address may send in a minute before they are
 # answered 429. A key cannot be guessed, so this is not about guessing: it is what a client
-# stuck on a bad key is told, and what an operator sees when someone leans on the server.
-FAILED_AUTH_PER_MINUTE = 10
+# stuck on a bad key is told, and what an operator sees when someone leans on the server. A
+# person who mistypes a key a few times, with a client that asks several routes at once, stays
+# well under it.
+FAILED_AUTH_PER_MINUTE = 30
 # A tenant at its session limit gets room when it deletes a session, which no clock predicts;
 # this is how long a client should wait before it asks again.
 _SESSION_CAP_RETRY_S = 60.0
