@@ -19,6 +19,7 @@ from singletree.protocols import (
     Capabilities,
     ChatMessage,
     DeltaSink,
+    HarnessNote,
     ModelError,
     ModelRequest,
     ModelResult,
@@ -56,6 +57,7 @@ def prepare(
     transcript: tuple[TranscriptItem, ...] = TRANSCRIPT,
     refs: RefTable = REFS,
     chars_per_token: float = 3.5,
+    final_only: bool = False,
 ) -> PreparedStep:
     return DefaultStepRunner().prepare(
         endpoint=ENDPOINT,
@@ -65,6 +67,7 @@ def prepare(
         tools=tools,
         refs=refs,
         chars_per_token=chars_per_token,
+        final_only=final_only,
     )
 
 
@@ -148,37 +151,86 @@ def test_json_without_enforcement_sends_no_schema_and_grounds_nothing(
     assert "Reply with exactly one JSON object" in prepared.request.messages[0].content
 
 
-def test_a_request_prepared_with_no_tools_leaves_only_the_final_answer() -> None:
-    enforced = prepare(())
-    schema = enforced.request.response_schema
+ANSWER_NOW = HarnessNote(text="No tools are available in your next step. Give your final answer.")
+# The transcript one step on: the model read the file again, and the stall guard asked for
+# the answer.
+ASKED_TO_ANSWER: tuple[TranscriptItem, ...] = (
+    *TRANSCRIPT,
+    AssistantStep(
+        call_id="s2",
+        reasoning="Once more.",
+        calls=(ToolCall(call_id="c2", name="read_file", args={"path": "src/app.py"}),),
+    ),
+    ToolOutcome(call_id="c2", name="read_file", ok=True, output="1: print(42)"),
+    ANSWER_NOW,
+)
 
+
+def test_an_enforced_step_that_may_only_answer_keeps_the_prompt_of_the_step_before(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    """The server has the earlier prompt cached. It stays a prefix of this one, tool
+    descriptions and all: only the schema changes, and the note comes at the end."""
+    before = prepare(tools)
+    answer = prepare(tools, transcript=ASKED_TO_ANSWER, final_only=True)
+
+    kept = len(before.request.messages)
+    assert answer.request.messages[:kept] == before.request.messages
+    assert answer.system_digest == before.system_digest
+    added = answer.request.messages[kept:]
+    assert [message.role for message in added] == ["assistant", "user"]
+    assert added[-1].content == (
+        f"Tool result (read_file):\n1: print(42)\n\n[harness] {ANSWER_NOW.text}"
+    )
+    schema = answer.request.response_schema
     assert schema is not None
     assert [branch["required"] for branch in schema["oneOf"]] == [["thought", "final"]]
-    assert (enforced.request.tools, enforced.grounded_params) == ((), 0)
-    native = prepare((), GENERIC)
+    assert (answer.request.tools, answer.grounded_params) == ((), 0)
+    assert answer.tools_digest == prepare(()).tools_digest != before.tools_digest
+
+
+def test_where_no_schema_is_enforced_a_step_that_may_only_answer_is_shown_no_tools(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    """Nothing but the prompt keeps the model from calling a tool there, so the tools leave
+    it, at the price of the cached prefix."""
+    asked = SessionConfig(features=Features(protocol="json"))
+
+    native = prepare(tools, GENERIC, transcript=ASKED_TO_ANSWER, final_only=True)
+    json_asked = prepare(tools, GENERIC, asked, transcript=ASKED_TO_ANSWER, final_only=True)
+
     assert (native.request.tools, native.request.response_schema) == ((), None)
+    assert native.tools_digest == prepare((), GENERIC).tools_digest
+    assert json_asked.request.messages[0].content == system_text("", "json", (), enforced=False)
+    assert json_asked.request.response_schema is None
 
 
 @pytest.mark.parametrize(
-    ("protocol", "raw"),
+    ("protocol", "capabilities", "raw"),
     [
-        ("native", '<tool_call>{"name": "read_file", "arguments": {"path": "a"}}</tool_call>'),
-        ("json", '{"thought": "t", "tool": "read_file", "args": {"path": "a"}}'),
+        (
+            "native",
+            GENERIC,
+            '<tool_call>{"name": "read_file", "arguments": {"path": "a"}}</tool_call>',
+        ),
+        ("json", GENERIC, '{"thought": "t", "tool": "read_file", "args": {"path": "a"}}'),
+        ("json", ENFORCING, '{"thought": "t", "tool": "read_file", "args": {"path": "a"}}'),
     ],
 )
-async def test_a_tool_call_in_reply_to_a_request_with_no_tools_is_invalid(
-    protocol: str, raw: str
+async def test_a_tool_call_in_a_step_that_may_only_answer_is_invalid(
+    tools: tuple[ToolSpec, ...], protocol: str, capabilities: Capabilities, raw: str
 ) -> None:
     config = SessionConfig(features=Features(protocol=protocol))
 
     step = await DefaultStepRunner().execute(
-        prepare((), GENERIC, config),
+        prepare(tools, capabilities, config, final_only=True),
         FakeClient(ModelResult(text=raw)),
         config=config,
-        tools=(),
+        tools=tools,
         refs=REFS,
         slot_id=None,
         new_call_id=lambda: "call_1",
+        final_only=True,
     )
 
     (proposed,) = step.calls

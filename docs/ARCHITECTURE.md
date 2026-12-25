@@ -46,6 +46,14 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   before a tool runs. Resume never repeats an effect whose result is in the log.
 - Live output (`Delta`) goes only to the bus. A reader that missed deltas still gets the final
   event. When a model call ends the engine publishes `Delta(kind="status", text="done")`.
+- A model call that has to wait for an inference slot publishes
+  `Delta(kind="status", text="queued", ahead=N)` when it joins the queue and
+  `Delta(kind="status", text="started")` when it gets its slot. `ahead` is the number of calls
+  that were already waiting for the endpoint; the queue is fair across tenants, so it is not a
+  place in a line, and it is not updated. A call that finds a slot free publishes neither. The
+  bus keeps the `queued` status of a call for as long as it waits, so a reader that opens the
+  stream later is sent it with the in-flight output; a reader that is sent no status for an
+  open model call can take it that the call has its slot.
 
 ## The engine (`state.py`, `engine/`)
 
@@ -140,15 +148,26 @@ pattern over the last 6 steps; 4 failed tool calls in a row. The first trigger a
 different approach. The second trigger, with `features.final_on_stall`, appends a stall event
 whose note says that the model is repeating itself, that no tools are available in its next
 step, and that it must give its final answer now and say what is done and what is not. The
-event's `detail` carries `"final_only": true`, and the next model call is prepared and executed
-with no tools in both protocols: `native` sends none, and the `json` schema keeps only the
-final-answer shape. The fold reads the mark from the event, so a call retried after a fault, a
+event's `detail` carries `"final_only": true`, and the next model step may use no tool. Where
+the `json` schema is enforced, the schema keeps only the final-answer shape and the prompt stays
+as it was, tool descriptions included: the request begins with the whole request of the step
+before and ends with the note, so the server's prefix cache holds. Where nothing enforces the
+shape, the tools leave the request: `native` sends none, and a `json` prompt whose schema is
+only asked for lists none. That step loses the cached prefix. (`tool_choice: "none"` would keep
+the tools in a `native` request, but llama.cpp then lets the text of a tool call through as
+content.) In every case the step's `tools_digest` is that of no tools, and a call the model
+still writes is `invalid`. The fold reads the mark from the event, so a call retried after a fault, a
 resume by another worker and a replay all make the same request. A usable answer to that step
 is concluded by rule 5 like any other: completion checks still run, and a failed check gives
 the model its tools back. An empty or unreadable reply, or one with tool calls, ends the run
 with `status="stalled"`; such calls are closed, not run. With `final_on_stall` off the second
 trigger gets the same note as the first. Either way a further trigger in the same run ends it
 with `status="stalled"`.
+
+A user message delivered into the run (`next_step` or `interrupt`) is a new instruction, and the
+guard starts afresh for it: no triggers are counted and no earlier calls are compared. If the
+final answer was due, it no longer is, and the next step is offered the tools again. The note
+that asked for the answer stays in the transcript, before the user's message.
 
 **Invalid-call guard.** 3 consecutive model steps whose calls were all invalid append
 `guard.intervened(kind="repair_limit")`; 6 end the run with `status="failed"`.
@@ -201,6 +220,13 @@ already repaired and validated. The engine never sees raw model output.
      unknown keys dropped, defaults filled, a number outside its bounds replaced by the
      parameter's declared default; anything left is `invalid` with
      `kind="invalid_arguments"` and a message that names the field and what was expected.
+
+  A reply that the output limit cut off is not completed, with one exception: a JSON action
+  cut inside the text of its `final`, or right after it. What arrived of that text is the
+  answer, without an escape or a character that stopped halfway. The step keeps
+  `finish_reason="length"`, which is how a reader of the log knows that the answer was cut,
+  and `raw` keeps the reply as it came. A tool call cut short is never run: it is a
+  `parse_error` or an `invalid` call, as before.
 - **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must name
   something that exists, e.g. `read_file.path` must be a `file`. The reference table holds what
   tool results have shown (`tool.completed.refs`); it is a memory of the environment, not the
@@ -266,11 +292,23 @@ Sandbox drivers implement `SandboxProvider`:
   it is lost, as on an idle stop. The running containers are counted from the Docker daemon's
   list, so the limit holds for every server process on the host together. When a command runs
   in every one of them, the operation raises `SandboxBusy`, a `SandboxUnavailable`: a file
-  route answers 503 `sandbox_busy` with `Retry-After`, and a tool call fails the way it does
-  for any other sandbox outage, with `error.kind="sandbox_unavailable"`; the engine does not
-  run it again. With `unsafe-process` a sandbox runs only while one of its commands or file
+  route answers 503 `sandbox_busy` with `Retry-After`, and the engine waits (below). With
+  `unsafe-process` a sandbox runs only while one of its commands or file
   operations does, so none can be stopped for another and the limit is on the sessions that
   have one in progress.
+- **A busy sandbox is waited for** (`engine/busy.py`). A sandbox operation of a tool call or of
+  a completion check that raises `SandboxBusy` is tried again after 1, 2, 4, 8, 15 and 30
+  seconds: a minute in all for one call or check, over all its operations. A provider refuses
+  before it starts anything, so only the refused operation is repeated and no command runs
+  twice. The pauses do not count against the tool's timeout, and a cancel ends a pause at once.
+  If the sandbox is still busy after the last pause, the call fails the way it does for any
+  other sandbox outage, with `error.kind="sandbox_unavailable"`, and the engine does not run
+  it again; a check counts as failed. Nothing of the wait is in the log: the model is not
+  told, and a replay has nothing to repeat. `tool.started` is appended before the call first
+  asks for the sandbox, so a worker that takes over from one that died during a wait applies
+  the crash rule: it runs an idempotent call again and closes any other as `interrupted`,
+  without running it. The worker heartbeats the session's lease through a wait as it does
+  through any other work.
 - `selftest()` runs a command through the driver at startup. If the driver cannot isolate, the
   server does not start. There is no fallback to unsandboxed execution.
 
@@ -289,7 +327,9 @@ snapshot into a new session's workspace, which is how fork restores files.
 - the waiter gets the free slot that last served its session if there is one (prefix-cache
   affinity), else the free slot whose last session was used longest ago;
 - more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
-  records it as a retryable model fault and calls the model again after its backoff.
+  records it as a retryable model fault and calls the model again after its backoff;
+- a call that has to queue tells its caller once, through `on_queued`, how many calls were
+  waiting before it. That is where the engine's `queued` status comes from.
 
 `stats()` is what `/metrics` serves as `singletree_scheduler_stat`. Per endpoint it gives the
 slots, the running and waiting calls, the totals since start, and four numbers about tenants:
@@ -360,6 +400,11 @@ SSE frames: durable events are `id: <seq>` / `event: event` / `data: <Event JSON
 the server replays the log after the cursor, then sends the in-flight deltas, then follows the
 bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
 
+A delta is `{"type": "delta", "kind": "text" | "reasoning" | "status", "call_id", "text"}`. A
+status delta's `text` is `queued`, `started` or `done`, and a `queued` one also has `ahead`, a
+number. The in-flight deltas are, per open model call, its `queued` status if it is still
+waiting for a slot, and the text and reasoning it has streamed so far, each as one delta.
+
 A stream outlives the request that opened it, so its key is looked up again at every ping, and
 every 15 seconds while output leaves no pause for a ping. When the key has been revoked the
 stream ends after one frame `event: error` / `data: {"error": {"kind": "unauthorized",
@@ -383,7 +428,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | 413 `too_many_events` | an import of more events than `limits.max_session_events` |
 | 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
-| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; an import with either. The message names each field and its limit |
+| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
 | 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
 | 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
 | 429 `auth_rate_limited` | a request without a valid key from an address that sent more than 30 of them in a minute |
@@ -410,6 +455,7 @@ Configuration options behind the above, with their defaults:
 | `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
 | `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
+| `limits.max_checks_per_message` | 8 | completion checks one message may bring |
 
 No request reads a log in one piece. Routes read 500 events at a time, and from the end of the
 log where the answer is there: an approval and a cancel read back to the `run.started` of the

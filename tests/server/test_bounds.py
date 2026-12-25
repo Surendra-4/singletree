@@ -1,4 +1,5 @@
-"""The deployment's upper bounds on a session's budgets and on the timeout of a check."""
+"""The deployment's upper bounds on a session's budgets, on the timeout of a check and on the
+number of checks a message brings."""
 
 from __future__ import annotations
 
@@ -130,6 +131,52 @@ async def test_a_check_with_a_timeout_over_the_bound_is_refused_by_name(
     assert len(await harness.log(session_id)) == 2
 
 
+def test_a_message_may_bring_eight_checks_unless_configured() -> None:
+    assert Limits().max_checks_per_message == 8
+    with pytest.raises(ValueError, match="max_checks_per_message"):
+        Limits(max_checks_per_message=0)
+
+
+async def test_a_message_with_more_checks_than_the_bound_is_refused_by_name(
+    harness: Harness,
+) -> None:
+    session_id = await harness.session()
+    checks = [{"name": f"check {n}", "command": "true"} for n in range(9)]
+
+    accepted = await harness.client.post(
+        f"/v1/sessions/{session_id}/messages", json={"text": "go", "checks": checks[:8]}
+    )
+    refused = await harness.client.post(
+        f"/v1/sessions/{session_id}/messages", json={"text": "go", "checks": checks}
+    )
+    meta = (await harness.client.get("/v1/meta")).json()
+
+    assert accepted.status_code == 202
+    assert refused.status_code == 422
+    assert refused.json()["error"] == {
+        "kind": "invalid_request",
+        "message": "body.checks: 9 checks are over this server's limit of 8",
+    }
+    assert len(await harness.log(session_id)) == 2
+    assert meta["limits"]["max_checks_per_message"] == 8
+
+
+async def test_too_many_checks_are_refused_before_any_of_them_is_looked_at() -> None:
+    limits = Limits(requests_per_minute=10_000, max_checks_per_message=2)
+    slow = {"name": "slow", "command": "sleep 1d", "timeout_s": 86_400}
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await harness.session()
+
+        response = await harness.client.post(
+            f"/v1/sessions/{session_id}/messages", json={"text": "go", "checks": [slow] * 3}
+        )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == (
+        "body.checks: 3 checks are over this server's limit of 2"
+    )
+
+
 async def test_a_check_that_names_no_timeout_gets_no_more_than_the_bound() -> None:
     async with launch(config=api_config(limits=TIGHT)) as harness:
         session_id = await harness.session()
@@ -182,3 +229,20 @@ async def test_an_import_cannot_bring_in_budgets_or_checks_over_the_bounds(
     assert over_budget == "config.budgets.max_steps: 100000 is over this server's limit of 400"
     assert slow_check == "event 2.checks.0.timeout_s: 86400 is over this server's limit of 1200"
     assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 2
+
+
+async def test_an_import_cannot_bring_in_a_message_with_too_many_checks(harness: Harness) -> None:
+    checks = tuple(Check(name=f"check {n}", command="sleep 1d", timeout_s=86_400) for n in range(9))
+    crowded = await harness.store.create_session(
+        harness.tenant_id,
+        SessionConfig(),
+        events=[UserMessage(message_id="m1", text="go", checks=checks)],
+    )
+    exported = (await harness.client.get(f"/v1/sessions/{crowded.id}/export")).text
+
+    response = await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == (
+        "event 2.checks: 9 checks are over this server's limit of 8"
+    )

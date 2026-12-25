@@ -72,6 +72,7 @@ from singletree.protocols import (
     NotFound,
     PreparedStep,
     QueueFull,
+    QueueNotice,
     RefTable,
     SandboxError,
     SandboxUnavailable,
@@ -84,17 +85,25 @@ from singletree.protocols import (
     TranscriptItem,
     UserTurn,
 )
-from singletree.testing import ImmediateScheduler, NullModelClient, ScriptedStepRunner
+from singletree.scheduler import SlotScheduler
+from singletree.testing import (
+    ImmediateScheduler,
+    NullModelClient,
+    ScriptedStepRunner,
+    StaticModels,
+)
 
 OPENING = ["session.created", "user.message", "run.started", "message.delivered"]
 MODEL_STEP = ["model.requested", "model.completed"]
 
 
 class GatedSteps(ScriptedStepRunner):
-    """Holds every model call until the test opens the gate, so input can arrive mid-call."""
+    """Holds every model call from the `first_held`-th on until the test opens the gate, so
+    input can arrive mid-call."""
 
-    def __init__(self, steps: Sequence[ScriptedStep]) -> None:
+    def __init__(self, steps: Sequence[ScriptedStep], *, first_held: int = 1) -> None:
         super().__init__(steps)
+        self._passing = first_held - 1  # calls still to let through without waiting
         self.entered = asyncio.Event()
         self.gate = asyncio.Event()
         self.stopped = asyncio.Event()
@@ -112,14 +121,18 @@ class GatedSteps(ScriptedStepRunner):
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
-        self.entered.set()
-        try:
-            await self.gate.wait()
-        except asyncio.CancelledError:
-            self.cancelled += 1
-            self.stopped.set()
-            raise
+        if self._passing > 0:
+            self._passing -= 1
+        else:
+            self.entered.set()
+            try:
+                await self.gate.wait()
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                self.stopped.set()
+                raise
         return await super().execute(
             prepared,
             client,
@@ -130,6 +143,7 @@ class GatedSteps(ScriptedStepRunner):
             new_call_id=new_call_id,
             on_delta=on_delta,
             exists=exists,
+            final_only=final_only,
         )
 
 
@@ -146,7 +160,12 @@ class FakeScheduler(ImmediateScheduler):
 
     @contextlib.asynccontextmanager
     async def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AsyncIterator[SlotLease]:
         self.leases.append((endpoint, session_id, tenant_id))
         if self._queue_full > 0:
@@ -871,6 +890,22 @@ async def test_no_usable_answer_to_the_step_without_tools_ends_the_run_as_stalle
     assert "did not give one" in done.error.message
 
 
+async def test_an_answer_cut_by_the_output_limit_completes_the_run_and_stays_marked_as_cut() -> (
+    None
+):
+    cut = Step(text="I read a.py. The rest of the wo", finish_reason="length")
+    kit = await driven([*rereads(6), cut])
+
+    answered = (await kit.of(ModelCompleted))[-1]
+    assert (answered.text, answered.finish_reason, answered.parse_error) == (
+        cut.text,
+        "length",
+        None,
+    )
+    done = await finished(kit)
+    assert (done.status, done.final_text, done.error) == ("completed", cut.text, None)
+
+
 async def test_a_fault_in_the_step_without_tools_is_retried_without_tools() -> None:
     kit = await driven([*rereads(6), overloaded, step(text="I read a.py.")])
 
@@ -882,6 +917,36 @@ async def test_a_fault_in_the_step_without_tools_is_retried_without_tools() -> N
         "run.completed",
     ]
     assert (await finished(kit)).status == "completed"
+
+
+async def test_a_message_from_the_user_while_the_answer_is_due_gives_the_tools_back() -> None:
+    script = [
+        *rereads(6),
+        step(call("c7", "read_file", path="b.py")),
+        step(text="b.py is read as well."),
+    ]
+    steps = GatedSteps(script, first_held=7)
+    kit = await Kit(steps).open()
+    await kit.say("go")
+    driving = asyncio.create_task(kit.drive())
+    await steps.entered.wait()  # the step that may only answer is under way
+
+    await kit.say("Stop. Read b.py instead.", delivery="interrupt")
+    await steps.stopped.wait()
+    steps.gate.set()
+    await asyncio.wait_for(driving, 1)
+
+    assert steps.offered == [ALL_TOOLS] * 8  # the call without tools never got an answer
+    requests = await kit.of(ModelRequested)
+    with_all_tools = [request.tools_digest == requests[0].tools_digest for request in requests]
+    assert with_all_tools == [True] * 6 + [False] + [True] * 2
+    assert kit.tools.ran == [f"c{n}" for n in range(1, 8)]
+    assert [note.detail for note in await kit.of(GuardIntervened)] == [
+        {"trigger": 1},
+        {"trigger": 2, "final_only": True},
+    ]
+    done = await finished(kit)
+    assert (done.status, done.final_text) == ("completed", "b.py is read as well.")
 
 
 async def test_with_final_on_stall_off_three_stalls_end_the_run_as_before() -> None:
@@ -1158,6 +1223,87 @@ async def test_live_output_goes_to_the_bus_and_every_append_is_announced() -> No
     assert list(await kit.bus.inflight(kit.session_id)) == []
 
 
+def one_slot() -> tuple[SlotScheduler, StaticModels]:
+    """The real scheduler over a model endpoint that serves one call at a time."""
+    endpoint = EndpointConfig(name="default", base_url="http://unused", model="test", slots=1)
+    registry = StaticModels({"default": (endpoint, NullModelClient())})
+    return SlotScheduler([endpoint], registry, max_queue=8), registry
+
+
+async def take(items: AsyncIterator[BusItem], count: int) -> list[BusItem]:
+    async with asyncio.timeout(1):
+        return [await anext(items) for _ in range(count)]
+
+
+async def test_a_model_call_that_waits_for_a_slot_says_so_and_says_when_it_has_one() -> None:
+    scheduler, registry = one_slot()
+    kit = await Kit([step(text="Hello.")], models=registry, scheduler=scheduler).open()
+    await kit.say("hi")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        async with scheduler.lease(endpoint="default", session_id="other", tenant_id="other"):
+            driving = asyncio.create_task(kit.drive())
+            *_, waiting = await take(items, 3)
+            call_id = (await kit.of(ModelRequested))[0].call_id
+            assert waiting == Delta(kind="status", call_id=call_id, text="queued", ahead=0)
+            # What a reader is told who opens the stream only now.
+            assert list(await kit.bus.inflight(kit.session_id)) == [waiting]
+            assert await kit.of(ModelCompleted) == []
+        await asyncio.wait_for(driving, 1)
+        after = await take(items, 5)
+
+    assert after == [
+        Delta(kind="status", call_id=call_id, text="started"),
+        Delta(kind="text", call_id=call_id, text="Hello."),
+        Delta(kind="status", call_id=call_id, text="done"),
+        Appended(seq=6),
+        Appended(seq=7),
+    ]
+    assert list(await kit.bus.inflight(kit.session_id)) == []
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_model_call_that_finds_a_slot_free_says_nothing_about_waiting() -> None:
+    scheduler, registry = one_slot()
+    kit = await Kit([step(text="Hello.")], models=registry, scheduler=scheduler).open()
+    await kit.say("hi")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        await kit.drive()
+        seen = await take(items, 6)
+
+    call_id = (await kit.of(ModelRequested))[0].call_id
+    assert [item for item in seen if isinstance(item, Delta)] == [
+        Delta(kind="text", call_id=call_id, text="Hello."),
+        Delta(kind="status", call_id=call_id, text="done"),
+    ]
+
+
+async def test_a_cancel_while_the_call_waits_for_a_slot_takes_it_out_of_the_queue() -> None:
+    scheduler, registry = one_slot()
+    kit = await Kit([step(text="never said")], models=registry, scheduler=scheduler).open()
+    await kit.say("hi")
+
+    async with (
+        kit.bus.subscribe(kit.session_id) as items,
+        scheduler.lease(endpoint="default", session_id="other", tenant_id="other"),
+    ):
+        driving = asyncio.create_task(kit.drive())
+        *_, waiting = await take(items, 3)
+        assert isinstance(waiting, Delta)
+        assert (waiting.text, waiting.ahead) == ("queued", 0)
+
+        await kit.send(CancelRequested())
+        await asyncio.wait_for(driving, 1)
+
+        stats = scheduler.stats()["default"]
+        assert isinstance(stats, dict)
+        assert (stats["running"], stats["waiting"]) == (1, 0)
+        assert list(await kit.bus.inflight(kit.session_id)) == []
+    assert kit.steps.offered == []  # the model was never called
+    assert (await finished(kit)).status == "cancelled"
+
+
 @pytest.mark.parametrize(
     ("cached_tokens", "slots", "cache"), [(12, 2, "hit"), (0, 2, "miss"), (0, None, "n/a")]
 )
@@ -1361,6 +1507,7 @@ class RenderedWhere(ScriptedStepRunner):
         tools: Sequence[ToolSpec],
         refs: RefTable,
         chars_per_token: float,
+        final_only: bool = False,
     ) -> PreparedStep:
         self.threads.append(threading.get_ident())
         return super().prepare(
@@ -1371,6 +1518,7 @@ class RenderedWhere(ScriptedStepRunner):
             tools=tools,
             refs=refs,
             chars_per_token=chars_per_token,
+            final_only=final_only,
         )
 
 

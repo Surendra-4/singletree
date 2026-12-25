@@ -586,12 +586,16 @@ def _cpu_seconds(events: list[Event]) -> float:
     return best
 
 
-def test_a_log_eight_times_as_long_takes_about_eight_times_as_long_to_fold() -> None:
-    """Not sixty-four times. Each shape used to: 20,000 messages took seconds to fold, on
-    the event loop, and anyone can import such a log."""
-    short, long = _long_logs(1_000), _long_logs(8_000)
+def test_a_log_64_times_as_long_takes_nowhere_near_64_squared_times_as_long_to_fold() -> None:
+    """Each shape used to: 20,000 messages took seconds to fold, on the event loop, and anyone
+    can import such a log. A fold that copies what it has built takes 4,096 times as long for
+    64 times the events. A linear one takes 64 times as long, and several times more on a
+    machine whose memory is busy, because a long log no longer fits its caches: up to 250
+    times was measured on a loaded 16-processor server, and 1,600 or more for the fold as it
+    was. The bound sits between the two."""
+    short, long = _long_logs(250), _long_logs(16_000)
     slow = {
         name: round(_cpu_seconds(long[name]) / max(_cpu_seconds(short[name]), 1e-4), 1)
         for name in short
     }
-    assert {name: ratio for name, ratio in slow.items() if ratio > 24} == {}
+    assert {name: ratio for name, ratio in slow.items() if ratio > 1_000} == {}

@@ -1,4 +1,5 @@
-"""The deployment's upper bounds on what a session's budgets and a message's checks may ask for.
+"""The deployment's upper bounds on what a session's budgets and a message's checks may ask for,
+and on how many checks one message may bring.
 
 `events.py` says what a budget is. How large one may be is the operator's choice (`Limits`), so
 it is checked here, where requests come in, and never by the schema of the log.
@@ -23,10 +24,19 @@ class _Asked(NamedTuple):
     value: int | float
     bound: int | float
     written: bool  # the client gave the value; else it is the schema's default
+    counted: str = ""  # what `value` is the number of, where the field is a list
 
     @property
     def over(self) -> bool:
         return self.value > self.bound
+
+    @property
+    def refusal(self) -> str:
+        asked = f"{self.counted} are" if self.counted else "is"
+        return (
+            f"{self.field}: {_shown(self.value)} {asked} over this server's limit of "
+            f"{_shown(self.bound)}"
+        )
 
 
 def bounded_budgets(budgets: Budgets, limits: Limits) -> Budgets:
@@ -40,7 +50,9 @@ def bounded_budgets(budgets: Budgets, limits: Limits) -> Budgets:
 
 
 def bounded_checks(checks: Sequence[Check], limits: Limits) -> tuple[Check, ...]:
-    """A message's checks with their timeouts within the deployment's bound, or 422."""
+    """A message's checks with their timeouts within the deployment's bound, or 422. A
+    message with more checks than one may bring is refused for that alone."""
+    _refuse([_check_count("body", checks, limits)], defaults_too=False)
     asked = _check_fields("body", checks, limits)
     _refuse(asked, defaults_too=False)
     return tuple(
@@ -56,7 +68,9 @@ def refuse_log_over(config: SessionConfig, events: Iterable[Event], limits: Limi
     asked = list(_budget_fields(config.budgets, limits).values())
     for event in events:
         if isinstance(event.data, UserMessage):
-            asked += _check_fields(f"event {event.seq}", event.data.checks, limits)
+            where, checks = f"event {event.seq}", event.data.checks
+            count = _check_count(where, checks, limits)
+            asked += [count] if count.over else _check_fields(where, checks, limits)
     _refuse(asked, defaults_too=True)
 
 
@@ -72,6 +86,13 @@ def _budget_fields(budgets: Budgets, limits: Limits) -> dict[str, _Asked]:
         name: _Asked(f"config.budgets.{name}", value, bound, name in budgets.model_fields_set)
         for name, (value, bound) in bounds.items()
     }
+
+
+def _check_count(where: str, checks: Sequence[Check], limits: Limits) -> _Asked:
+    """How many checks a message brings. Every one of them is something the client wrote."""
+    return _Asked(
+        f"{where}.checks", len(checks), limits.max_checks_per_message, True, counted="checks"
+    )
 
 
 def _check_fields(where: str, checks: Sequence[Check], limits: Limits) -> list[_Asked]:
@@ -91,13 +112,7 @@ def _refuse(asked: Iterable[_Asked], *, defaults_too: bool) -> None:
     """Raise 422 for the values over their bound that the client wrote, or for all of them."""
     refused = [each for each in asked if each.over and (each.written or defaults_too)]
     if refused:
-        raise invalid(
-            "; ".join(
-                f"{each.field}: {_shown(each.value)} is over this server's limit of "
-                f"{_shown(each.bound)}"
-                for each in refused
-            )
-        )
+        raise invalid("; ".join(each.refusal for each in refused))
 
 
 def _shown(number: int | float) -> str:

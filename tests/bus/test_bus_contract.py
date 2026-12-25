@@ -95,6 +95,50 @@ async def test_inflight_forgets_a_call_when_it_is_done(bus: Bus) -> None:
     assert list(await bus.inflight(session_id)) == []
 
 
+def queued(call_id: str, ahead: int) -> Delta:
+    return Delta(kind="status", call_id=call_id, text="queued", ahead=ahead)
+
+
+def started(call_id: str) -> Delta:
+    return Delta(kind="status", call_id=call_id, text="started")
+
+
+async def test_readers_are_told_how_many_calls_a_queued_one_found_waiting(bus: Bus) -> None:
+    session_id = new_id("ses")
+    published: list[BusItem] = [queued("c1", 3), started("c1"), text("c1", "Hello"), done("c1")]
+
+    async with bus.subscribe(session_id) as items:
+        for item in published:
+            await bus.publish(session_id, item)
+
+        assert await take(items, len(published)) == published
+
+
+async def test_inflight_says_that_a_call_waits_for_a_slot_until_it_gets_one(bus: Bus) -> None:
+    session_id = new_id("ses")
+    await bus.publish(session_id, text("c1", "Hello"))
+    await bus.publish(session_id, queued("c2", 3))
+    await inflight_becomes(bus, session_id, [text("c1", "Hello"), queued("c2", 3)])
+
+    await bus.publish(session_id, started("c2"))
+
+    assert list(await bus.inflight(session_id)) == [text("c1", "Hello")]
+    await bus.publish(session_id, text("c2", "World"))
+    await inflight_becomes(bus, session_id, [text("c1", "Hello"), text("c2", "World")])
+
+
+async def test_inflight_forgets_a_queued_call_that_ends_without_a_slot(bus: Bus) -> None:
+    session_id = new_id("ses")
+    await bus.publish(session_id, queued("c1", 0))
+    await inflight_becomes(bus, session_id, [queued("c1", 0)])
+
+    await bus.publish(session_id, done("c1"))
+
+    assert list(await bus.inflight(session_id)) == []
+    await asyncio.sleep(0.03)  # a flush that was under way brings nothing back
+    assert list(await bus.inflight(session_id)) == []
+
+
 async def test_notify_work_wakes_a_waiting_worker(bus: Bus) -> None:
     await bus.wait_work(0.01)  # a bus may ask for one look around when it starts
     waiting = asyncio.create_task(bus.wait_work(3600))

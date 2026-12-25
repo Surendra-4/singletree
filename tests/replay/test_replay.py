@@ -177,8 +177,10 @@ async def test_a_session_made_to_answer_without_tools_replays_identically(
     """The model reads one file for as long as it is offered a tool. The second stall note
     takes the tools away, and the replay has to leave them out of that request as well."""
     read = json.dumps({"path": "notes.txt"})
+    sent: list[ModelRequest] = []
 
     async def rereading(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        sent.append(request)
         schema = request.response_schema
         if request.tools:
             again = RawToolCall(call_id="call_0", name="read_file", arguments=read)
@@ -203,6 +205,56 @@ async def test_a_session_made_to_answer_without_tools_replays_identically(
     requests = [e.data for e in events if isinstance(e.data, ModelRequested)]
     assert requests[-1].tools_digest != requests[-2].tools_digest
     assert (events[-1].data.status, events[-1].data.final_text) == ("completed", "It says: one")
+    # What the model server has cached from the step before is the beginning of this request.
+    before, answer = sent[-2:]
+    assert answer.messages[: len(before.messages)] == before.messages
+    if protocol == "auto":
+        assert requests[-1].system_digest == requests[-2].system_digest
+        assert '"name": "read_file"' in answer.messages[0].content
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_message_that_gives_the_tools_back_replays_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second stall note takes the tools away. The user interrupts that step, and the step
+    after it is offered the tools again: the replay has to make each request as it was made."""
+    read = json.dumps({"path": "notes.txt"})
+    answer_asked_for = asyncio.Event()
+
+    async def rereading(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        schema = request.response_schema
+        assert schema is not None
+        if len(schema["oneOf"]) == 1:
+            answer_asked_for.set()
+            await asyncio.Event().wait()  # until the interrupt cancels the call
+        if "Never mind" in request.messages[-1].content:
+            return ModelResult(text='{"thought": "A new instruction.", "final": "As you wish."}')
+        return ModelResult(text=f'{{"thought": "Once more.", "tool": "read_file", "args": {read}}}')
+
+    async with recording(tmp_path) as recorder:
+        await recorder.run(WRITE)
+        _, client = recorder.runtime.models.get("default")
+        monkeypatch.setattr(client, "complete", rereading)
+        await recorder.send("What does notes.txt say?")
+        drive = asyncio.create_task(recorder.drive())
+        await asyncio.wait_for(answer_asked_for.wait(), 60)
+        interrupt = UserMessage(message_id="m3", text="Never mind that.", delivery="interrupt")
+        stored = await recorder.runtime.store.append(recorder.session_id, [interrupt], wake=True)
+        await recorder.runtime.bus.publish(recorder.session_id, Appended(seq=stored[-1].seq))
+        await drive
+        events = await recorder.log()
+    notes = [e.data.detail for e in events if isinstance(e.data, GuardIntervened)]
+    assert notes == [{"trigger": 1}, {"trigger": 2, "final_only": True}]
+    assert [e.data.error.kind for e in events if isinstance(e.data, ModelFailed)] == ["interrupted"]
+    *_, before, without_tools, after = (
+        e.data.tools_digest for e in events if isinstance(e.data, ModelRequested)
+    )
+    assert before == after != without_tools
+    assert (events[-1].data.status, events[-1].data.final_text) == ("completed", "As you wish.")
 
     report = await replay(events)
 

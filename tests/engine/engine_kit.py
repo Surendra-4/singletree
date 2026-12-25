@@ -38,6 +38,7 @@ from singletree.protocols import (
     EngineDeps,
     ExecResult,
     FileChange,
+    InferenceScheduler,
     ModelClient,
     Step,
     ToolContext,
@@ -235,10 +236,11 @@ class Kit:
         tools: FakeTools | None = None,
         sandbox: FakeSandbox | None = None,
         models: StaticModels | None = None,
-        scheduler: ImmediateScheduler | None = None,
+        scheduler: InferenceScheduler | None = None,
         ids: Ids | None = None,
         bus: MemoryBus | None = None,
         poll_s: float = 2.0,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         self.clock = Clock()
         self.store = MemoryStore(now=self.clock.now, monotonic=self.clock.monotonic)
@@ -261,7 +263,7 @@ class Kit:
             now=self.clock.now,
             monotonic=self.clock.monotonic,
         )
-        self.engine = Engine(deps, sleep=self._sleep, tool_grace_s=0.0, poll_s=poll_s)
+        self.engine = Engine(deps, sleep=sleep or self._sleep, tool_grace_s=0.0, poll_s=poll_s)
 
     async def _sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
