@@ -316,7 +316,7 @@ components:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.ink-2}"
     typography: "{typography.label}"
-    rounded: "14px"
+    rounded: "{rounded.xl}"
     padding: "7px 8px 7px 16px"
 ---
 
@@ -428,7 +428,7 @@ The main pane is a 52 px bar, the conversation, and a dock under it. The bar has
 
 Rhythm inside the column: 36 px before a user message, 16 px before the agent's block, 4 px between two user messages in a row, 12 to 14 px between the parts of one answer. The user's bubble is at most 78% of the column and sits on the right; the agent's block starts at the column's left edge. Controls in a row sit 2 px apart, buttons 8 px apart, an icon and its label 6 to 10 px apart.
 
-On a new session the heading and the composer sit together in the middle of the pane, with example tasks as plain text buttons under them. Above the heading the product's mark is drawn at scale: a hairline across the whole pane with a 28 px ring on it at the column's left edge.
+On a new session the heading and the composer sit together in the middle of the pane, with one line of hint under them. Above the heading the product's mark is drawn at scale: a hairline across the whole pane with a 28 px ring on it at the column's left edge.
 
 Responsive behaviour is two widths and one input test:
 
@@ -455,7 +455,7 @@ Dialogs and the drawer dim the page with a scrim. Stacking from the top: skip li
 
 ## Shapes
 
-Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs, menu items, buttons and text fields at 8 px; command output, the changes chip and the segmented track at 10 px; code blocks, notices and popovers at 12 px; the approval card and dialogs at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
+Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs, menu items, buttons and text fields at 8 px; command output, the changes chip and the segmented track at 10 px; code blocks, notices, popovers and the bar of a rewound view at 12 px; the approval card and dialogs at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
 
 Borders are 1 px. Controls at rest have none: an icon button, a chip, a rail row and a tab are text or an icon until hovered, then a grey fill. An outline in Hairline 2 marks what is raised, and one in Field a text field. Two left-hand lines belong to the system: a 1 px Hairline beside an open step list, and a 2 px Hairline 2 beside a quotation in an answer. Gradients appear only as the ground fading in, above and below the conversation.
 
@@ -504,7 +504,7 @@ Quiet at rest and exact when touched: a control is text or an icon until the poi
 
 The presence mark. Small (8px, 2px stroke) in the rail and beside the server address; large (14px) on a line of the conversation. Idle is an Ink 3 ring. Live is Deep Sky: the small ring breathes, the large one is an arc that turns. Waiting is amber and filled, a ring around a dot when large, so it differs by shape as well as colour. Green and red rings close a run. With reduced motion the arc stays an arc and stands still.
 
-Where the line is drawn the ring sits on it. At rest it is an Ink ring at the end of the line, in the room under the last block. While a block is at work it is the ring of that block's status line, moved into the gutter. In a rewound view it is an Ink ring at the point, and it travels there over 260 ms from where it was.
+Where the line is drawn the ring sits on it. At rest it is an Ink ring at the end of the line, in the room under the last block. While a block is at work it is the ring of that block's status line, moved into the gutter; with the work unfolded it stands under the last step, and beside an answer that has no status line it is level with the line being written. In a rewound view it is an Ink ring at the point, and it travels there over 260 ms from where it was.
 
 ### The line (signature)
 
@@ -512,17 +512,17 @@ Drawn on screens wider than 760 px, in the gutter left of the column.
 
 - **Line:** 1 px, Hairline 2, from the first message's node to the ring. Each block draws its own part, so the line scrolls with the conversation and costs nothing off screen.
 - **Node:** a 10 px hollow ring in Ink 3 on the ground, level with the first line of a message. It is a 24 px button named "Rewind to before this message" with the message's first words; it grows by a third and turns Ink under the pointer. A message that was sent into a run has a node that is not a button.
-- **Tick:** one per call the log has closed, stacked 6 px apart beside the block from its first line down (4 px apart from the 21st call on). 6 px long and 1.5 px thick in Ink 3; 11 px where the workspace was recorded after the call. Amber where the harness repaired the call, red where it did not go through. Under the pointer a tick is 18 px long and its title says the step. Only a recorded tick is a button, named "Rewind to step 3: edited parser.py"; what its colour says is in that name in words. When the work line is unfolded the stack steps aside and each tick stands level with its own step.
-- **Running:** the line from the node of the message that started the run down to the ring is Deep Sky at half strength, and the block's four newest ticks stand on it just above the ring.
+- **Tick:** one per call the log has closed, stacked 6 px apart beside the block, level with its first line and on down from there (4 px apart from the 21st call on). 6 px long and 1.5 px thick in Ink 3; 11 px where the workspace was recorded after the call. Amber where the harness repaired the call, red where it did not go through. Under the pointer, and at the point a view is rewound to, a tick is 18 px long; its title says the step. Only a recorded tick is a button, named "Rewind to step 3: edited parser.py"; what its colour says is in that name in words. When the work line is unfolded the stack steps aside and each tick stands level with its own step, on a target of 24 by 26 px.
+- **Running:** the line from the node of the message that started the run down to the ring is Deep Sky at half strength, and the block's four newest ticks stand on it just above the ring. With the work unfolded the line runs on beside the steps.
 
 ### Rewind
 
 Pressing a node or a recorded tick rewinds the view. Nothing in the session changes.
 
-- **In the conversation:** a row marks the point: the ring, and beside it in 13px Ink 3 "You are here. What follows has not happened at this point." Everything after it is dimmed to 34% and its part of the line is dashed; a node there is dashed too. Whatever the keyboard is on comes back to full strength. A point inside a block puts the row under the block's work line, with the ticks done by then above it and the others below.
-- **Bar:** a raised, outlined strip with 14px corners in the dock above the composer, which rises in like the approval card: "Rewound to" and where in plain words, then a step back, a step forward, Replay (a pause sign while it plays) and a ghost button "Back to now" with its Esc cap.
+- **In the conversation:** a row marks the point: the ring, and beside it in 13px Ink 3 "You are here. What follows has not happened at this point." Everything after it is dimmed to 34% and its part of the line is dashed; a node there is dashed too. Whatever the keyboard is on comes back to full strength. A point inside a block puts the row under the block's work line, with the ticks done by then above it and the others below; when the work is unfolded the row stands among the steps, right after the one the view is rewound to. The jump button is not drawn: the bar is the way back to the end.
+- **Bar:** a raised, outlined strip with 12px corners in the dock above the composer, which rises in like the approval card: "Rewound to" and where in plain words, then a step back, a step forward, Replay (a pause sign while it plays) and a ghost button "Back to now" with its Esc cap. In a narrow pane the controls go under the words.
 - **Composer:** two lines high, with the placeholder "Continue from here. This starts a new branch and leaves the rest as it is."; the send circle carries the fork icon.
-- **Files panel:** opens at the point and follows it, with its own line of where that is.
+- **Files panel:** opens at the point and follows it, with its own line of where that is, and closes again on the way back to now unless the user has closed or opened it since. The focus stays on the line.
 - **Replay** shows each later point for 1.2 s until it arrives at now. That pace is for reading and is kept under reduced motion.
 
 ### Approval card

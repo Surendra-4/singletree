@@ -716,6 +716,11 @@
         "purpose": "Between the first five rows of a step list as it settles; the rest come together at 150ms."
       },
       {
+        "name": "rewind",
+        "value": "260ms",
+        "purpose": "The ring travelling along the line to the point a view is rewound to, what follows the point dimming to 34%, and the bar rising into the dock."
+      },
+      {
         "name": "ring-breathe",
         "value": "1.5s ease-in-out infinite",
         "purpose": "The small live ring. Continuous."
@@ -836,6 +841,22 @@
       "css": ".ds-rings { display: flex; flex-wrap: wrap; gap: 12px 24px; color: var(--ink-2); font: 400 14px/20px var(--sans); } .ds-rings span { display: inline-flex; align-items: center; gap: 8px; } .ds-rings code { font: 400 13px/20px var(--mono); } .ds-ring { display: inline-block; flex: none; width: 8px; height: 8px; border: 2px solid currentColor; border-radius: 50%; color: var(--ink-3); } .ds-ring[data-size='large'] { width: 14px; height: 14px; border-width: 1.8px; } .ds-ring[data-state='live'] { color: var(--accent-mark); animation: ds-ring-live 1.5s ease-in-out infinite; } @keyframes ds-ring-live { 50% { opacity: 0.4; transform: scale(0.8); } } .ds-ring[data-size='large'][data-state='live'] { border-color: color-mix(in srgb, currentColor 24%, transparent); border-top-color: currentColor; animation: ds-ring-turn 0.9s linear infinite; } @keyframes ds-ring-turn { to { transform: rotate(1turn); } } .ds-ring[data-state='waiting'] { background: currentColor; color: var(--warn); } .ds-ring[data-size='large'][data-state='waiting'] { background: radial-gradient(circle, currentColor 2.2px, transparent 2.8px); } .ds-ring[data-state='ok'] { color: var(--ok); } .ds-ring[data-state='bad'] { color: var(--bad); } @media (prefers-reduced-motion: reduce) { .ds-ring { animation: none !important; } }"
     },
     {
+      "name": "The Line",
+      "kind": "custom",
+      "refersTo": "node",
+      "description": "The session drawn beside the conversation: a node for each message, a tick for each call (longer where the files can be shown as they were), and the ring at its end. In a view that is rewound the line is dashed after the ring.",
+      "html": "<div class='ds-line'><button class='ds-node' aria-label='Rewind to before this message: Also accept dotted dates'></button><div class='ds-ticks'><i></i><button aria-label='Rewind to step 2: edited parser.py'></button><i data-tone='warn'></i><i data-tone='bad'></i></div><span class='ds-line-ring'></span></div>",
+      "css": ".ds-line { position: relative; display: grid; justify-items: start; gap: 26px; width: 44px; padding: 4px 0 0 16px; } .ds-line::before { content: ''; position: absolute; top: 9px; bottom: 7px; left: 16px; width: 1px; background: var(--line-2); } .ds-node { position: relative; width: 10px; height: 10px; margin-left: -4.5px; padding: 0; border: 1.5px solid var(--ink-3); border-radius: 50%; background: var(--bg); cursor: pointer; transition: transform 0.15s var(--ease), border-color 0.15s; } .ds-node:hover { border-color: var(--ink); transform: scale(1.35); } .ds-ticks { position: relative; display: grid; } .ds-ticks > * { display: flex; align-items: center; width: 22px; height: 6px; padding: 0; border: 0; background: none; } .ds-ticks > *::before { content: ''; width: 6px; height: 1.5px; border-radius: 1px; background: var(--ink-3); transition: width 0.15s var(--ease); } .ds-ticks > button { cursor: pointer; } .ds-ticks > button::before { width: 11px; } .ds-ticks > :hover::before { width: 18px; } .ds-ticks > [data-tone='warn']::before { background: var(--warn); } .ds-ticks > [data-tone='bad']::before { background: var(--bad); } .ds-line-ring { position: relative; width: 14px; height: 14px; margin-left: -6.5px; border: 1.8px solid var(--ink); border-radius: 50%; background: var(--bg); } .ds-line button:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; } @media (prefers-reduced-motion: reduce) { .ds-node, .ds-ticks > *::before { transition: none; } }"
+    },
+    {
+      "name": "Rewind Bar",
+      "kind": "custom",
+      "refersTo": "rewind-bar",
+      "description": "Stands in the dock while the view is rewound: where the view is, a step back and forward, the replay, and the way back to now.",
+      "html": "<section class='ds-rewind' aria-label='Rewind'><p><b>Rewound</b> to the end of the first run</p><button class='ds-rewind-icon' aria-label='One step back'><svg width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='m10 4-4 4 4 4'/></svg></button><button class='ds-rewind-icon' aria-label='One step forward'><svg width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='m6 4 4 4-4 4'/></svg></button><button class='ds-rewind-icon' aria-label='Replay from here'><svg width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M5.6 4.2v7.6L12 8z'/></svg></button><button class='ds-rewind-now'>Back to now <kbd>Esc</kbd></button></section>",
+      "css": ".ds-rewind { display: flex; align-items: center; gap: 2px; max-width: 736px; min-height: 46px; padding: 7px 8px 7px 16px; border: 1px solid var(--line-2); border-radius: var(--r-xl); background: var(--raised); box-shadow: var(--shadow); color: var(--ink-2); font: 400 13.5px/20px var(--sans); } .ds-rewind p { flex: 1; margin: 0; } .ds-rewind b { color: var(--ink); font-weight: 600; } .ds-rewind-icon { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-3); cursor: pointer; } .ds-rewind-icon:hover { background: var(--raised-2); color: var(--ink); } .ds-rewind-now { display: inline-flex; align-items: center; gap: 8px; height: 30px; margin-left: 6px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: none; color: var(--ink); font: 500 13.5px/20px var(--sans); white-space: nowrap; cursor: pointer; } .ds-rewind-now:hover { background: var(--raised-2); } .ds-rewind-now kbd { min-width: 18px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: var(--r-xs); color: var(--ink-3); font: 500 11px/16px var(--mono); text-align: center; } .ds-rewind button:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }"
+    },
+    {
       "name": "Popover with Menu, Segmented Choice and Switch",
       "kind": "custom",
       "refersTo": "popup-panel",
@@ -846,7 +867,7 @@
   ],
   "narrative": {
     "northStar": "The One Blue Light",
-    "overview": "Singletree's interface is a chat on a plain ground: white, or near-black in the dark theme, with ink for words and a short run of greys for everything quieter. One colour is not a state colour, a neon blue, and it behaves like the light on a machine. It fills the send button when there is something to send. It draws the ring that turns while the agent works, the caret at the end of a streaming answer, and the focus ring. When nothing is live and nothing is focused, the send button is the only blue on the screen.\n\nEverything else is hierarchy by ink. Three inks and two hairlines do the work that colour and boxes do elsewhere. The user's message is a grey bubble on the right, the answer is plain text with no container, and the agent's work is one grey line that opens in place into steps, and a step into its command and output. Controls have no border and no fill until the pointer is on them. Depth is kept for the few things that float above the page: the composer, the approval card, popovers and dialogs.\n\nThe system is dense and calm: a 14 px interface around 16 px reading text, controls 30 to 34 px high, and corners that get rounder as the thing gets bigger. Motion is short, 120 to 260 ms on one exponential ease-out, and marks a change of state. Only the live ring and the stream caret move continuously. The owner rejected an earlier build of this interface as cluttered and badly coloured, so no region of the layout is coloured and nothing is boxed that can stand as a line of text.",
+    "overview": "Singletree's interface is a chat on a plain ground: white, or near-black in the dark theme, with ink for words and a short run of greys for everything quieter. One colour is not a state colour, a neon blue, and it behaves like the light on a machine. It fills the send button when there is something to send. It draws the ring that turns while the agent works, the caret at the end of a streaming answer, and the focus ring. When nothing is live and nothing is focused, the send button is the only blue on the screen.\n\nEverything else is hierarchy by ink. Three inks and two hairlines do the work that colour and boxes do elsewhere. The user's message is a grey bubble on the right, the answer is plain text with no container, and the agent's work is one grey line that opens in place into steps, and a step into its command and output. Controls have no border and no fill until the pointer is on them. Depth is kept for the few things that float above the page: the composer, the approval card, popovers and dialogs.\n\nA second layer lies beside the chat and is drawn almost entirely in the greys. The session is a 1 px line down the left of the conversation: a node for each message, a tick for each call, and at its end the ring, which is now. Because every session is an append-only log, the ring can be taken back to an earlier point of the line: what follows is dimmed, the files panel shows the files as they were, and a message sent from there continues in a fork. Of this layer only the ring and the part of the line that is running take the blue.\n\nThe system is dense and calm: a 14 px interface around 16 px reading text, controls 30 to 34 px high, and corners that get rounder as the thing gets bigger. Motion is short, 120 to 260 ms on one exponential ease-out, and marks a change of state. Only the live ring and the stream caret move continuously. The owner rejected an earlier build of this interface as cluttered and badly coloured, so no region of the layout is coloured and nothing is boxed that can stand as a line of text.",
     "keyCharacteristics": [
       "A plain ground in both themes, with no coloured regions.",
       "One neon blue, for send, live state, focus and selection.",
@@ -854,12 +875,13 @@
       "Host Grotesk for what is read, JetBrains Mono for code, paths and commands.",
       "Borderless controls that fill on hover, and one shadow for what floats.",
       "Code in three greys and one heavier weight, with no hue.",
-      "Detail on request: one line that unfolds in place."
+      "Detail on request: one line that unfolds in place.",
+      "The session as a line in the gutter, with the ring at its end, and any earlier point one press away."
     ],
     "rules": [
       {
         "name": "The One Blue Rule",
-        "body": "Neon Blue fills the send button and nothing else. Deep Sky draws the live ring, the two carets and the focus ring. Blue Wash is selected text. Links, the current row, tabs, switches, badges and confirm buttons are all ink and grey.",
+        "body": "Neon Blue fills the send button and nothing else. Deep Sky draws the live ring, the two carets, the focus ring and the running part of the line. Blue Wash is selected text. Links, the current row, tabs, switches, badges and confirm buttons are all ink and grey.",
         "section": "colors"
       },
       {
@@ -907,7 +929,8 @@
       "Do give the Float shadow, a Hairline 2 outline and the raised fill to anything that sits above the page, and to nothing else.",
       "Do pick a radius from the ladder by the size of the thing: 8px for a row or a chip, 10 to 12px for a block in the column, 16px for a card, 20px for a bubble.",
       "Do use tabular figures for anything that counts or ticks.",
-      "Do keep state changes between 120 and 260 ms on `cubic-bezier(0.16, 1, 0.3, 1)`, and turn every animation and transition off under reduced motion."
+      "Do keep state changes between 120 and 260 ms on `cubic-bezier(0.16, 1, 0.3, 1)`, and turn every animation and transition off under reduced motion.",
+      "Do keep the line, its nodes and its ticks in the greys, and let only the ring and the running part of the line take the blue."
     ],
     "donts": [
       "Don't use blue for a link, the current row, a selected tab, a switch, a badge or a confirm button.",
@@ -917,7 +940,8 @@
       "Don't set Ink 3 text on Surface 2 in the light theme.",
       "Don't write a label in uppercase or with positive letter-spacing, and don't add a third typeface.",
       "Don't animate anything continuously except the live ring and the stream caret.",
-      "Don't signal a state with colour alone."
+      "Don't signal a state with colour alone.",
+      "Don't put anything else in the gutter, and don't let a mark on the line reach the text."
     ]
   }
 }
