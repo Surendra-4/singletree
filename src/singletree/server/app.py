@@ -69,7 +69,14 @@ def create_app(runtime: Runtime) -> FastAPI:
             finally:
                 await runtime.close()
 
-    app = FastAPI(title="Singletree", version=__version__, lifespan=lifespan)
+    app = FastAPI(
+        title="Singletree",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if config.api_docs else None,
+        redoc_url="/redoc" if config.api_docs else None,
+        openapi_url="/openapi.json" if config.api_docs else None,
+    )
     app.state.singletree = state
     install_error_handlers(app)
     app.include_router(system.ops_router)
@@ -77,7 +84,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         for module in (transfer, sessions, stream, files):
             app.include_router(module.router)
         app.include_router(system.api_router)
-        add_root_routes(app)
+        add_root_routes(app, api_docs=config.api_docs)
 
     # The middleware added last runs first.
     app.add_middleware(

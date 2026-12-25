@@ -56,6 +56,8 @@ class ServerConfig(Frozen):
     limits: Limits = Limits()
     auth: Literal["api_key", "none"] = "api_key"  # "none" serves one local tenant without keys
     cors_origins: tuple[str, ...] = ()
+    # serve the generated API reference at /docs, /redoc and /openapi.json, to anyone
+    api_docs: bool = False
     # sessions one worker process drives at a time
     worker_concurrency: int = Field(default=64, gt=0)
     lease_s: float = Field(default=30, gt=0)
