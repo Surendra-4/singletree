@@ -7,7 +7,8 @@
 //
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
-// 25 s). Without a directive the model reads README.md and answers in Markdown.
+// 25 s). A few plain messages have steps of their own: `SCRIPTS` in fixtures.mjs. To any other
+// message the model reads README.md and answers in Markdown.
 // A session starts with a few files, and its log records them as its first snapshot.
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
 // not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
@@ -20,7 +21,7 @@
 // `Authorization: Bearer mock-key`, until the next reset.
 
 import http from "node:http";
-import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
+import { SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
 import {
   diffWorkspaces,
   dirEntries,
@@ -324,6 +325,8 @@ const SLOW_ANSWER = Array.from(
 
 /** What the model will do for a user message: a list of steps, each one model call. */
 function plan(text) {
+  const scripted = SCRIPTS.get(text.trim());
+  if (scripted) return [...scripted];
   const steps = [];
   let final = null;
   for (const line of text.split("\n")) {

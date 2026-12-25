@@ -5,16 +5,28 @@
 .thread-pane {
   position: relative;
 }
+/* The pane's top edge fades as its end does under the dock, so the bar cuts no line in two. */
+.thread-pane::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 16px;
+  background: linear-gradient(var(--bg), transparent);
+  pointer-events: none;
+}
+/* What is brought into view stops short of the fade at the top and of the dock at the end. */
 .thread-pane > .scroll {
   position: absolute;
   inset: 0;
   overflow: auto;
   outline-offset: -2px;
+  scroll-padding: 24px 0 calc(var(--dock-rise) + 12px);
 }
 .thread {
   width: var(--column);
   margin: 0 auto;
-  padding: 12px 0 calc(var(--dock-rise) + 64px);
+  padding: 16px 0 calc(var(--dock-rise) + 64px);
 }
 
 /* A block that is off screen is not laid out or painted until it comes near. Painting stops at
@@ -129,6 +141,25 @@
 .agent > .acts {
   margin: 8px 0 0 -6px;
 }
+/* The actions stay in view for as long as what one of them opened does. */
+.acts:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+/* Where a pointer hovers, the actions of an answer that a message follows take no room. They
+   show in the gap before that message, which is as wide as between any two turns, and the block
+   is padded by the gap so that it still paints them. */
+@media (hover: hover) {
+  .thread > .agent:has(+ .user) {
+    margin-bottom: -36px;
+    padding-bottom: 36px;
+  }
+  .thread > .agent:has(+ .user) > .acts {
+    margin: 4px 0 -32px -6px;
+  }
+  .thread > .agent:has(+ .user) > .acts:has([aria-expanded="true"]) {
+    margin-bottom: 0;
+  }
+}
 
 .edit {
   width: 100%;
@@ -185,7 +216,7 @@
   border-radius: var(--r-sm);
 }
 .status {
-  gap: 10px;
+  gap: 8px;
   color: var(--ink-2);
 }
 button.work-line:hover,
@@ -200,7 +231,7 @@ button.status:hover {
   transform: rotate(90deg);
 }
 .status .ring {
-  margin-top: 6px;
+  margin-top: 3px;
 }
 .work-line .t,
 .status .t {
@@ -227,6 +258,31 @@ button.status:hover {
   margin: 0 -8px;
   padding: 0 8px 4px;
   overflow: hidden;
+}
+/* When the reader opens the list, its lines settle in one after the other and the run's facts
+   after them. A long list takes no longer than a short one: every line past the fifth comes
+   with the facts. A line that arrives later, while the list is open, is simply there. */
+.work[data-settling="true"] :is(.steps > *, .facts) {
+  animation: rise-in 0.26s var(--ease) 150ms backwards;
+}
+.work[data-settling="true"] .steps > :nth-child(1) {
+  animation-delay: 0ms;
+}
+.work[data-settling="true"] .steps > :nth-child(2) {
+  animation-delay: 30ms;
+}
+.work[data-settling="true"] .steps > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.work[data-settling="true"] .steps > :nth-child(4) {
+  animation-delay: 90ms;
+}
+.work[data-settling="true"] .steps > :nth-child(5) {
+  animation-delay: 120ms;
+}
+/* The last line of a list brings the facts under it along when it is brought into view. */
+.steps:not(:last-child) > :last-child {
+  scroll-margin-bottom: 34px;
 }
 .steps {
   display: grid;
@@ -296,8 +352,26 @@ button.step[aria-expanded="true"] {
   white-space: normal;
 }
 
+/* What a step opens to unfolds from under its line. The room around it is for the focus ring
+   of what it holds, as around the list. */
 .opened {
-  padding-bottom: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.22s var(--ease),
+    opacity 0.22s var(--ease);
+}
+@starting-style {
+  .opened {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+.opened > div {
+  margin: 0 -8px;
+  padding: 0 8px 6px;
+  overflow: hidden;
 }
 .thought,
 .problem {
@@ -346,6 +420,7 @@ button.step[aria-expanded="true"] {
   grid-template-columns: 18px minmax(0, 1fr);
   margin: 0 -12px;
   padding: 0 12px;
+  color: var(--ink);
 }
 .detail .sign {
   user-select: none;
@@ -376,6 +451,15 @@ button.step[aria-expanded="true"] {
   font-size: 13px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
+}
+/* Under an answer's actions the fold keeps no room for itself, and facts with no list above
+   them start where the answer does. */
+.work.details .fold > div {
+  padding-bottom: 0;
+}
+.work.details .facts:first-child {
+  margin: 6px 0 0;
+  padding-left: 0;
 }
 
 /* ---------- The answer, and whatever else the model wrote ---------- */
@@ -418,11 +502,16 @@ button.step[aria-expanded="true"] {
 .md strong {
   font-weight: 600;
 }
+/* A link in running text is ink like the words around it: its underline is what marks it. */
 .md a {
-  color: var(--accent-text);
+  color: inherit;
   text-decoration: underline;
+  text-decoration-color: var(--ink-3);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+.md a:hover {
+  text-decoration-color: currentColor;
 }
 .md ul {
   padding-left: 22px;
@@ -574,6 +663,9 @@ button.step[aria-expanded="true"] {
   font-size: 13.5px;
 }
 .check .icon {
+  color: var(--ink-3);
+}
+.check.verified .icon {
   color: var(--ok);
 }
 .check.failed .icon {
@@ -595,12 +687,12 @@ button.check:hover {
 .end {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   margin-top: 14px;
   color: var(--ink-2);
 }
 .end .ring {
-  margin-top: 6px;
+  margin-top: 3px;
 }
 
 /* ---------- Around the blocks ---------- */
@@ -621,20 +713,17 @@ button.check:hover {
 }
 .jump {
   position: absolute;
-  left: 50%;
+  left: calc(50% - 16px);
   bottom: calc(var(--dock-rise) + 12px);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
   height: 32px;
-  padding: 0 12px 0 10px;
   border: 1px solid var(--line-2);
-  border-radius: 16px;
+  border-radius: 50%;
   background: var(--raised);
   box-shadow: var(--shadow);
   color: var(--ink-2);
-  font-size: 13.5px;
-  transform: translateX(-50%);
 }
 .jump:hover {
   color: var(--ink);

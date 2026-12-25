@@ -864,6 +864,136 @@ An empty project for trying the agent out.
     'from src.app import greet\n\n\ndef test_greet():\n    assert greet("Ada") == "Hello, Ada!"\n',
 };
 
+const WORDCOUNT_PY = `"""Count the words in a text file."""
+
+import sys
+
+
+def count_words(text: str) -> int:
+    # A word is any run of characters between white space.
+    return len(text.split())
+
+
+def main(path: str) -> None:
+    with open(path, encoding="utf-8") as file:
+        print(f"{count_words(file.read())} words in {path}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
+`;
+
+const TEST_WORDCOUNT_PY = `from wordcount import count_words
+
+
+def test_counts_words():
+    assert count_words("one two three") == 3
+
+
+def test_empty_text_has_no_words():
+    assert count_words("") == 0
+
+
+def test_white_space_of_any_kind_separates_words():
+    assert count_words("one\\ttwo\\nthree  four") == 4
+
+
+def test_punctuation_stays_with_its_word():
+    assert count_words("Hello, world!") == 2
+
+
+def test_counts_a_sample_file(tmp_path):
+    sample = tmp_path / "sample.txt"
+    sample.write_text("four words\\nin sample\\n")
+    assert count_words(sample.read_text()) == 4
+`;
+
+const WORDCOUNT_ANSWER = `\`wordcount.py\` counts the words in a file, and its five tests pass.
+
+\`\`\`python
+def count_words(text: str) -> int:
+    # A word is any run of characters between white space.
+    return len(text.split())
+\`\`\`
+
+Run it on any text file:
+
+\`\`\`sh
+python wordcount.py README.md
+\`\`\`
+
+Punctuation stays with its word, so \`Hello, world!\` counts as two.`;
+
+/**
+ * Plain messages the scripted model has its steps ready for, by their exact text. They stage a
+ * screen the way a person would get to it, where a directive would show in the conversation.
+ */
+export const SCRIPTS = new Map([
+  [
+    "Change the greeting to Hi.",
+    [
+      {
+        reasoning: "The greeting is the string in src/app.py. One edit changes it.",
+        calls: [
+          { name: "edit_file", args: { path: "src/app.py", old_text: "Hello", new_text: "Hi" } },
+        ],
+      },
+      {
+        text: "Changed the greeting in `src/app.py` from Hello to Hi. The test still expects Hello, so it fails until it is changed too.",
+      },
+    ],
+  ],
+  [
+    "Run the whole test suite, the slow tests too.",
+    [
+      {
+        reasoning: "I will look at the tests first, then run all of them.",
+        calls: [{ name: "read_file", args: { path: "tests/test_app.py" } }],
+      },
+      { calls: [{ name: "run", args: { command: "pytest --runslow" } }] },
+      { text: "All five tests pass, the slow ones among them." },
+    ],
+  ],
+  [
+    "What does greet return for an empty name?",
+    [
+      {
+        text: 'It returns `Hello, !`. `greet` puts whatever it is given between "Hello, " and "!" and does not check it.',
+      },
+    ],
+  ],
+  [
+    "Clean out the old build output.",
+    [
+      {
+        reasoning: "Build output goes to build/ and dist/. Removing both folders clears it.",
+        calls: [{ name: "run", args: { command: "rm -rf build/ dist/" } }],
+      },
+      { text: "Removed `build/` and `dist/`." },
+    ],
+  ],
+  [
+    "Write a script that counts the words in a text file, and test it on a sample.",
+    [
+      {
+        reasoning:
+          "A small module with one function is enough, and it can be tested without a file.",
+        calls: [{ name: "write_file", args: { path: "wordcount.py", content: WORDCOUNT_PY } }],
+      },
+      {
+        calls: [
+          {
+            name: "write_file",
+            args: { path: "tests/test_wordcount.py", content: TEST_WORDCOUNT_PY },
+          },
+        ],
+      },
+      { calls: [{ name: "run", args: { command: "python -m pytest -q" } }] },
+      { text: WORDCOUNT_ANSWER },
+    ],
+  ],
+]);
+
 /** Seeded sessions, newest first. `boot` is the server's start time in epoch milliseconds. */
 export function seedSessions(boot) {
   return [datesSession, cliSession, layoutSession, stalledSession, reviewSession].map((make) =>

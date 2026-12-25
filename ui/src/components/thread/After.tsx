@@ -65,27 +65,36 @@ function Check({
   verified,
 }: {
   check: CheckResult;
-  /** Every check of the run passed: the answer is verified, and by this check among them. */
+  /**
+   * Every check of the run passed: the answer is verified, and by this check among them. A
+   * check can also pass in a run that another check fails, or that ends before its last check.
+   * That is said in other words and without the green of a verified answer.
+   */
   verified: boolean;
 }) {
-  const { release } = useThread();
+  const { opened } = useThread();
   const [open, setOpen] = useState(false);
   const what = <code>{check.command ?? check.name}</code>;
   if (check.ok) {
     return (
-      <span className="check">
+      <span className={verified ? "check verified" : "check"}>
         <Icon name="check" />
         {verified ? "Verified by" : "Check passed"} {what}
       </span>
     );
   }
-  const toggle = () => {
-    if (!open) release();
-    setOpen(!open);
-  };
   return (
     <>
-      <button type="button" className="check failed" aria-expanded={open} onClick={toggle}>
+      <button
+        type="button"
+        className="check failed"
+        aria-expanded={open}
+        onClick={(event) => {
+          // The output opens in the row the button stands in.
+          if (!open) opened(event.currentTarget.parentElement);
+          setOpen(!open);
+        }}
+      >
         <Icon name="close" />
         Check failed {what}
       </button>
@@ -109,7 +118,7 @@ export function After({ block }: { block: AgentBlock }) {
       )}
       {end && (
         <p className="end">
-          <Ring state={end.ring} />
+          <Ring state={end.ring} large />
           {end.text}
         </p>
       )}

@@ -3,6 +3,8 @@
 
 import { memo, useEffect, useMemo } from "react";
 import type { FileChange } from "../../api/types";
+import { Toned } from "../../code/Toned";
+import { languageOf } from "../../code/tones";
 import { formatBytes } from "../../format";
 import { loader, useApp, workspace } from "../../state/app";
 import type { FileBody, FileSides, FileStat } from "../../state/workspace";
@@ -138,8 +140,8 @@ function SidesDiff({ change, sides }: { change: FileChange; sides: FileSides }) 
   const after = sides.after?.kind === "text" ? sides.after.text : "";
   const heading = WHOLE[change.change];
   const diff = useMemo(
-    () => (refusal === null ? fileDiff(before, after, heading) : null),
-    [refusal, before, after, heading],
+    () => (refusal === null ? fileDiff(before, after, heading, languageOf(change.path)) : null),
+    [refusal, before, after, heading, change.path],
   );
   // A file shown whole has one side, so one column of numbers.
   const whole = heading !== null;
@@ -172,8 +174,8 @@ function SidesDiff({ change, sides }: { change: FileChange; sides: FileSides }) 
 
 /** Memoised: while the diff scrolls, only the rows that come into view are drawn. */
 const Row = memo(function Row({ row, whole }: { row: DiffRow; whole: boolean }) {
-  if (row.kind === "hunk") return <div className="hunk">{row.text}</div>;
-  const { kind, before, after, text } = row.line;
+  if (row.kind === "hunk") return <div className={whole ? "hunk whole" : "hunk"}>{row.text}</div>;
+  const { kind, before, after } = row.line;
   return (
     <div className={`ln ${kind}`}>
       <span className="gut">
@@ -187,7 +189,9 @@ const Row = memo(function Row({ row, whole }: { row: DiffRow; whole: boolean }) 
         )}
         <span className="sg">{SIGN[kind]}</span>
       </span>
-      <span className="tx">{text}</span>
+      <span className="tx">
+        <Toned spans={row.spans} />
+      </span>
     </div>
   );
 });

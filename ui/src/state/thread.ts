@@ -225,8 +225,8 @@ export interface AgentBlock {
   /** What happened, in log order, without the answer and the last round of checks. */
   entries: Entry[];
   /**
-   * The work line. A block that only answered says so, which gives its run's facts a line to
-   * unfold from. Null when the agent called no tool, did no reasoning and wrote no whole answer.
+   * The work line. Null when the agent called no tool and did no reasoning: an answer alone
+   * is not work, and its run's facts open from the answer's actions.
    */
   summary: Summary | null;
   /**
@@ -402,15 +402,11 @@ const MAX_CLAUSES = 3;
 
 /**
  * The work line. Past the third clause it says how many more steps there were: the steps that
- * proposed the calls it leaves out.
+ * proposed the calls it leaves out. An answer that took no call and no reasoning has no line.
  */
-function summarize(
-  stretches: readonly Stretch[],
-  reasoned: boolean,
-  answered: boolean,
-): Summary | null {
-  if (stretches.length === 0 && !reasoned && !answered) return null;
-  const parts: Part[] = stretches.length > 0 ? [] : [plain(reasoned ? "Thought" : "Answered")];
+function summarize(stretches: readonly Stretch[], reasoned: boolean): Summary | null {
+  if (stretches.length === 0 && !reasoned) return null;
+  const parts: Part[] = stretches.length > 0 ? [] : [plain("Thought")];
   for (const stretch of stretches.slice(0, MAX_CLAUSES)) {
     if (parts.length > 0) parts.push(plain(", "));
     parts.push(...clause(stretch.name, stretch.tense, stretch.subjects));
@@ -447,9 +443,6 @@ function answeringStep(items: readonly Item[]): StepItem | null {
   }
   return null;
 }
-
-/** The step's model call ran to its end: it is not still writing, and nothing cut it off. */
-const wroteItAll = (step: StepItem): boolean => !step.streaming && step.error === null;
 
 function stepEntry(item: StepItem, answers: boolean): StepEntry | null {
   const text = answers ? "" : item.text;
@@ -636,7 +629,7 @@ function agentBlock(
     seqStart: items[0]?.seq ?? null,
     seqEnd,
     entries: worked,
-    summary: summarize(stretches, reasoned, answerStep !== null && wroteItAll(answerStep)),
+    summary: summarize(stretches, reasoned),
     elapsedMs: elapsed(segment.startTs, segment.endTs),
     answer: answerStep && {
       key: answerStep.key,

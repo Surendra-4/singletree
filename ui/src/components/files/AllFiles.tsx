@@ -2,6 +2,8 @@
 
 import { type KeyboardEvent, memo, useMemo } from "react";
 import type { DirEntry } from "../../api/types";
+import { Toned } from "../../code/Toned";
+import { languageOf, type Span, toneLines } from "../../code/tones";
 import { formatBytes } from "../../format";
 import { loader, useApp, workspace } from "../../state/app";
 import type { Source } from "../../state/points";
@@ -131,6 +133,7 @@ function FileView({
 function FileBodyView({ path, body }: { path: string; body: FileBody }) {
   const lines = useMemo(() => (body.kind === "text" ? textLines(body.text) : []), [body]);
   const columns = useMemo(() => columnsOf(lines), [lines]);
+  const toned = useMemo(() => toneLines(lines, languageOf(path)), [lines, path]);
   if (body.kind === "too_large") {
     return <Note>This file is too large to show. The server serves files up to 1 MB.</Note>;
   }
@@ -141,24 +144,26 @@ function FileBodyView({ path, body }: { path: string; body: FileBody }) {
   return (
     <Lines
       label={`Contents of ${path}`}
-      rows={lines}
+      rows={toned}
       numbers={1}
       columns={columns}
       lastLine={lines.length}
     >
-      {(text, index) => <Line number={index + 1} text={text} />}
+      {(spans, index) => <Line number={index + 1} spans={spans} />}
     </Lines>
   );
 }
 
 /** Memoised: while the file scrolls, only the lines that come into view are drawn. */
-const Line = memo(function Line({ number, text }: { number: number; text: string }) {
+const Line = memo(function Line({ number, spans }: { number: number; spans: readonly Span[] }) {
   return (
     <div className="ln">
       <span className="gut">
         <span className="no">{number}</span>
       </span>
-      <span className="tx">{text}</span>
+      <span className="tx">
+        <Toned spans={spans} />
+      </span>
     </div>
   );
 });

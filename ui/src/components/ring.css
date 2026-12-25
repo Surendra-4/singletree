@@ -1,5 +1,7 @@
-/* The ring is drawn in the current color. Waiting is filled: it is the one state that asks
-   for the user, and it must not differ from the others by color alone. */
+/* The ring is drawn in the current color. Waiting is the one state that asks for the user, so
+   it differs from the others by its shape: filled at the small size, a ring around a dot at
+   the large one. A large ring that is live is an arc that turns, and is still an arc when
+   nothing may move. */
 
 .ring {
   display: inline-block;
@@ -9,6 +11,11 @@
   border: 2px solid currentColor;
   border-radius: 50%;
   color: var(--ink-3);
+}
+.ring[data-size="large"] {
+  width: 14px;
+  height: 14px;
+  border-width: 1.8px;
 }
 .ring[data-state="live"] {
   color: var(--accent-mark);
@@ -20,9 +27,22 @@
     transform: scale(0.8);
   }
 }
+.ring[data-size="large"][data-state="live"] {
+  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  animation: ring-turn 0.9s linear infinite;
+}
+@keyframes ring-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
 .ring[data-state="waiting"] {
   background: currentColor;
   color: var(--warn);
+}
+.ring[data-size="large"][data-state="waiting"] {
+  background: radial-gradient(circle, currentColor 2.2px, transparent 2.8px);
 }
 .ring[data-state="ok"] {
   color: var(--ok);

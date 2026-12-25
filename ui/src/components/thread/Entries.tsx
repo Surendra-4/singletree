@@ -1,7 +1,10 @@
 // The unfolded work of an agent block: one line per tool call, harness note and silent step,
 // each of which opens to what a person needs to read about it.
 
-import { memo, type ReactElement, type ReactNode, useState } from "react";
+import { memo, type ReactElement, type ReactNode, useRef, useState } from "react";
+import { Toned } from "../../code/Toned";
+import { languageOf } from "../../code/tones";
+import { diffTones } from "../../diff/lines";
 import { formatDuration, notRecordedWhy } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
@@ -29,8 +32,9 @@ function Row({
   meta?: string | null;
   children?: () => ReactNode;
 }) {
-  const { release } = useThread();
+  const { opened } = useThread();
   const [open, setOpen] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
   const className = quiet ? "step note" : "step";
   if (!children) {
     return (
@@ -40,16 +44,20 @@ function Row({
     );
   }
   const toggle = () => {
-    if (!open) release();
+    if (!open) opened(row.current);
     setOpen(!open);
   };
   return (
-    <div data-seq={seq}>
+    <div ref={row} data-seq={seq}>
       <button type="button" className={className} aria-expanded={open} onClick={toggle}>
         <span>{words}</span>
         {meta && <span className="meta">{meta}</span>}
       </button>
-      {open && <div className="opened">{children()}</div>}
+      {open && (
+        <div className="opened">
+          <div>{children()}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -61,6 +69,8 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
   const detail = callDetail(item);
   const problem = callProblem(entry);
   const path = detail.lines !== null && item.state === "ok" ? detail.head : undefined;
+  // A call that shows a change is one on a file, and `head` is that file's path.
+  const tones = detail.lines && diffTones(detail.lines, languageOf(detail.head));
 
   return (
     <>
@@ -77,10 +87,12 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
             <b>{detail.head}</b>
             {detail.aside && <span className="aside"> {detail.aside}</span>}
           </div>
-          {detail.lines?.map((line) => (
+          {detail.lines?.map((line, at) => (
             <div key={`${line.kind}:${line.before}:${line.after}`} className={`ln ${line.kind}`}>
               <span className="sign">{SIGN[line.kind]}</span>
-              <span>{line.text}</span>
+              <span>
+                <Toned spans={tones?.[at] ?? []} />
+              </span>
             </div>
           ))}
           {detail.cut > 0 && (

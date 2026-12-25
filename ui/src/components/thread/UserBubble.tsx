@@ -101,9 +101,10 @@ export const UserBubble = memo(function UserBubble({
   const retry = useApp((s) => s.retrySend);
   const discard = useApp((s) => s.discardSend);
   const busy = useApp((s) => s.busy);
-  const { release } = useThread();
+  const { opened } = useThread();
   const [editing, setEditing] = useState(false);
   const [all, setAll] = useState(false);
+  const bubble = useRef<HTMLDivElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   useFocusAfterEdit(editing, editButton);
   const long = isLong(block.text);
@@ -111,19 +112,20 @@ export const UserBubble = memo(function UserBubble({
 
   if (editing && editSeq !== null) {
     return (
-      <div className="user" data-seq-start={block.seq} data-seq-end={block.seq}>
+      <div ref={bubble} className="user" data-seq-start={block.seq} data-seq-end={block.seq}>
         <Editor block={block} seq={editSeq} onClose={() => setEditing(false)} />
       </div>
     );
   }
 
   const edit = () => {
-    release();
+    opened(bubble.current);
     setEditing(true);
   };
 
   return (
     <div
+      ref={bubble}
       className="user"
       data-state={block.state}
       data-seq-start={block.seq ?? undefined}

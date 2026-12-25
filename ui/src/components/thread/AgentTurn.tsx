@@ -1,7 +1,7 @@
 // One agent block: the line that sums up its work and unfolds into it, the answer, what
 // followed the answer, and the answer's actions.
 
-import { memo, useId, useState } from "react";
+import { type AnimationEvent, memo, useId, useRef, useState } from "react";
 import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
@@ -26,7 +26,7 @@ function StatusWords({ status }: { status: Status }) {
   ].filter((part) => part !== null);
   return (
     <>
-      <Ring state={statusRing(status)} />
+      <Ring state={statusRing(status)} large />
       <span>
         <Worded parts={statusParts(status)} />
       </span>
@@ -57,6 +57,9 @@ function ForkButton({ seq }: { seq: number }) {
   );
 }
 
+/** What settles in last when a work list opens: the run's facts, or the list's last line. */
+const LAST_TO_SETTLE = ".facts, .steps:last-child > :last-child";
+
 export const AgentTurn = memo(function AgentTurn({
   block,
   last,
@@ -65,10 +68,13 @@ export const AgentTurn = memo(function AgentTurn({
   /** The newest answer keeps its actions in view. */
   last: boolean;
 }) {
-  const { release } = useThread();
+  const { opened } = useThread();
   const [open, setOpen] = useState(false);
   // The list is first drawn when it is first opened, and stays for the fold to close over.
   const [drawn, setDrawn] = useState(false);
+  // From the moment the reader opens the list until its last line has settled in.
+  const [settling, setSettling] = useState(false);
+  const work = useRef<HTMLDivElement>(null);
   const foldId = useId();
   const { status, summary, entries, answer, result } = block;
 
@@ -76,10 +82,17 @@ export const AgentTurn = memo(function AgentTurn({
   const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
   const hasLine = status !== null || summary !== null || ownWork;
   const unfolds = entries.length > 0 || result !== null;
+  // An answer that took no work has no line above it: what its run took opens from its actions.
+  const fromActions = !hasLine && unfolds;
   const toggle = () => {
-    if (!open) release();
+    if (!open) opened(work.current);
     setDrawn(true);
+    setSettling(!open);
     setOpen(!open);
+  };
+  const settled = (event: AnimationEvent) => {
+    // The lines come in order, so the last of them is the last to arrive.
+    if (event.target instanceof Element && event.target.matches(LAST_TO_SETTLE)) setSettling(false);
   };
 
   const line = status ? (
@@ -96,6 +109,14 @@ export const AgentTurn = memo(function AgentTurn({
     </>
   );
   const lineClass = status ? "status" : "work-line";
+  const fold = (
+    <div className="fold" id={foldId} inert={!open}>
+      <div>
+        {drawn && entries.length > 0 && <Entries entries={entries} />}
+        {drawn && result && <p className="facts">{factsLine(result)}</p>}
+      </div>
+    </div>
+  );
 
   return (
     <div
@@ -104,7 +125,13 @@ export const AgentTurn = memo(function AgentTurn({
       data-seq-end={block.seqEnd ?? undefined}
     >
       {hasLine && (
-        <div className="work" data-open={open}>
+        <div
+          ref={work}
+          className="work"
+          data-open={open}
+          data-settling={settling}
+          onAnimationEnd={settled}
+        >
           {unfolds ? (
             <button
               type="button"
@@ -118,12 +145,7 @@ export const AgentTurn = memo(function AgentTurn({
           ) : (
             <div className={lineClass}>{line}</div>
           )}
-          <div className="fold" id={foldId} inert={!open}>
-            <div>
-              {drawn && entries.length > 0 && <Entries entries={entries} />}
-              {drawn && result && <p className="facts">{factsLine(result)}</p>}
-            </div>
-          </div>
+          {fold}
         </div>
       )}
       {answer && (
@@ -136,6 +158,30 @@ export const AgentTurn = memo(function AgentTurn({
         <div className={last ? "acts show" : "acts"}>
           {answer && <CopyButton text={answer.text} label="Copy answer" />}
           {block.forkSeq !== null && <ForkButton seq={block.forkSeq} />}
+          {fromActions && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Run details"
+              title="Run details"
+              aria-expanded={open}
+              aria-controls={foldId}
+              onClick={toggle}
+            >
+              <Icon name="info" />
+            </button>
+          )}
+        </div>
+      )}
+      {fromActions && (
+        <div
+          ref={work}
+          className="work details"
+          data-open={open}
+          data-settling={settling}
+          onAnimationEnd={settled}
+        >
+          {fold}
         </div>
       )}
     </div>
