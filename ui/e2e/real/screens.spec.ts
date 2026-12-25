@@ -171,6 +171,33 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await page.getByRole("button", { name: /^Connection settings/ }).click();
       await page.getByRole("dialog", { name: "Connection" }).waitFor();
       await shot("13-connection");
+
+      // A server whose snapshot limit is zero: the workspace is never recorded.
+      const tinyUrl = process.env.TINY_UI_URL;
+      if (tinyUrl) {
+        const made = await request.post(`${tinyUrl}/v1/sessions`, {
+          data: { title: "Write the notes file" },
+        });
+        const { id } = (await made.json()) as { id: string };
+        await request.post(`${tinyUrl}/v1/sessions/${id}/messages`, {
+          data: { text: '!tool write_file {"path":"notes.txt","content":"v1"}' },
+        });
+        await page.goto(`${tinyUrl}/#/s/${id}`);
+        await runEnded(page, 1, "Completed, no checks set").waitFor();
+        await page.getByRole("button", { name: "Timeline" }).click();
+        await log(page).getByRole("button", { name: "Step 1.1", exact: true }).click();
+        await page.getByText("Viewing step 1.1").waitFor();
+        if (size === "mobile") {
+          await shot("14-not-recorded-timeline");
+          await page.getByRole("button", { name: "Workspace", exact: true }).click();
+        }
+        await page
+          .getByRole("complementary", { name: "Workspace" })
+          .getByText("Nothing was recorded before it either.")
+          .waitFor();
+        await shot("14-not-recorded");
+        await request.delete(`${tinyUrl}/v1/sessions/${id}`);
+      }
     });
   }
 }

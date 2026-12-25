@@ -351,12 +351,16 @@ test("a point where the workspace was not recorded says so and cannot be forked"
 
   // At the head the panel still lists the files as they are now, and says what is missing.
   await expect(workspace.getByText(/Current files\. Not recorded at event \d+/)).toBeVisible();
-  await expect(workspace.getByText(new RegExp(`was not recorded at event \\d+: ${why}`))).toBeVisible();
+  await expect(
+    workspace.getByText(new RegExp(`was not recorded at event \\d+: ${why}`)),
+  ).toBeVisible();
   await expect(workspace.getByRole("button", { name: /big\.txt/ })).toBeVisible();
   await expect(timeline.getByRole("button", { name: /^Fork from here/ })).toBeDisabled();
   await expect(timeline.getByText(/so a fork cannot start here/)).toBeVisible();
 
-  await transcript(page).getByRole("button", { name: /^Write big\.txt/ }).click();
+  await transcript(page)
+    .getByRole("button", { name: /^Write big\.txt/ })
+    .click();
   await expect(
     transcript(page).getByText(`The workspace was not recorded after this call: ${why}.`),
   ).toBeVisible();
@@ -375,14 +379,20 @@ test("a fork the server refuses for an unrecorded workspace is explained beside 
   page,
 }) => {
   const rail = page.getByRole("navigation", { name: "Sessions" });
-  await rail.getByRole("button", { name: /Summarise the repo layout/ }).first().click();
+  await rail
+    .getByRole("button", { name: /Summarise the repo layout/ })
+    .first()
+    .click();
   await page.getByRole("button", { name: "Timeline" }).click();
   await page.route("**/fork", (route) =>
     route.fulfill({
       status: 409,
       contentType: "application/json",
       body: JSON.stringify({
-        error: { kind: "workspace_not_recorded", message: "the workspace was not recorded at event 9" },
+        error: {
+          kind: "workspace_not_recorded",
+          message: "the workspace was not recorded at event 9",
+        },
       }),
     }),
   );
@@ -397,7 +407,10 @@ test("a busy server is waited for quietly and the message still goes through", a
   request,
 }) => {
   const rail = page.getByRole("navigation", { name: "Sessions" });
-  await rail.getByRole("button", { name: /Summarise the repo layout/ }).first().click();
+  await rail
+    .getByRole("button", { name: /Summarise the repo layout/ })
+    .first()
+    .click();
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 
   await request.post(`${MOCK}/__mock/overload`, {

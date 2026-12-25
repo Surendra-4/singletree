@@ -102,7 +102,9 @@ describe("failures, in words for the user", () => {
         { "Retry-After": "5" },
       ),
     );
-    expect(await failure(() => api.meta())).toBe("8 sessions are already working Try again in 5 s.");
+    expect(await failure(() => api.meta())).toBe(
+      "8 sessions are already working Try again in 5 s.",
+    );
     expect(requests).toHaveLength(4);
     expect(waits).toEqual([5000, 5000, 5000]);
   });
@@ -161,7 +163,9 @@ describe("a busy server", () => {
 
   it("does not repeat a write that is not safe to repeat", async () => {
     const { api, requests, busy } = client(overloaded);
-    expect(await failure(() => api.fork("s", 3))).toBe("the server is overloaded Try again in 2 s.");
+    expect(await failure(() => api.fork("s", 3))).toBe(
+      "the server is overloaded Try again in 2 s.",
+    );
     expect(requests).toHaveLength(1);
     expect(busy).toEqual([]);
   });
@@ -175,7 +179,9 @@ describe("a busy server", () => {
 
   it("does not treat another 503 as busy", async () => {
     const { api, requests } = client(() =>
-      json(503, { error: { kind: "sandbox_unavailable", message: "the sandbox is not available" } }),
+      json(503, {
+        error: { kind: "sandbox_unavailable", message: "the sandbox is not available" },
+      }),
     );
     expect(await failure(() => api.listFiles("s"))).toBe("the sandbox is not available");
     expect(requests).toHaveLength(1);
