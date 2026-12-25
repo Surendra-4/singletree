@@ -167,8 +167,12 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - The sandbox is a container on a shared kernel. There is no microVM or gVisor driver, no disk
   quota, and no egress proxy: the choice is no network or bridge network.
 - Authentication is API keys. No single sign-on, no roles inside a tenant.
-- The stall guard is weak on a very small model: of 35 notes telling the 0.8B model it was
-  repeating itself, 10 were followed by a different call.
+- A very small model still goes in circles, and advice rarely stops it: of 35 notes telling the
+  0.8B model it was repeating itself, 10 were followed by a different call. The second note now
+  takes the tools away and asks for the final answer. In a small test (14 runs with the switch
+  on, 14 with it off) 8 of the 9 runs that got that far answered, where all 5 ended as stalled
+  without it. This ends the loop; it does not do work the model left undone, and it has not been
+  measured on the graded tasks yet.
 
 ## Development
 
