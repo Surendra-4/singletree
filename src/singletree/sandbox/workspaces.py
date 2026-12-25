@@ -1,0 +1,73 @@
+"""What every driver does with the workspace directories themselves: layout, snapshots, removal.
+
+Layout under the configured root: `<session id>/` is a workspace, `.snapshots/<session id>/` its
+snapshot store. A session id can never start with a dot, so the two cannot collide.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+
+from singletree.config import SandboxConfig
+from singletree.protocols import FileChange
+from singletree.sandbox.snapshots import SnapshotStore, remove_tree
+
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def is_session_id(text: str) -> bool:
+    """Whether `text` is safe as a directory name and as part of a container name."""
+    return _SESSION_ID.fullmatch(text) is not None
+
+
+class WorkspaceProvider:
+    """The part of a `SandboxProvider` that is the same for every driver."""
+
+    def __init__(self, config: SandboxConfig) -> None:
+        self._root = config.root.resolve()
+        self._snapshot_max_bytes = config.snapshot_max_mb * 1024 * 1024
+        self._snapshot_locks: dict[str, asyncio.Lock] = {}
+
+    def _workspace(self, session_id: str) -> Path:
+        """The session's workspace directory. The id becomes a file name, so it is checked."""
+        if not is_session_id(session_id):
+            raise ValueError(f"not a usable session id: {session_id!r}")
+        return self._root / session_id
+
+    async def _open_workspace(self, session_id: str) -> Path:
+        workspace = self._workspace(session_id)
+        await asyncio.to_thread(workspace.mkdir, mode=0o700, parents=True, exist_ok=True)
+        return workspace
+
+    def _store(self, session_id: str) -> SnapshotStore:
+        directory = self._root / ".snapshots" / self._workspace(session_id).name
+        return SnapshotStore(directory, self._snapshot_max_bytes)
+
+    async def snapshot(self, session_id: str) -> str | None:
+        workspace = await self._open_workspace(session_id)
+        async with self._snapshot_locks.setdefault(session_id, asyncio.Lock()):
+            return await asyncio.to_thread(self._store(session_id).take, workspace)
+
+    async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]:
+        return await asyncio.to_thread(self._store(session_id).diff, older, newer)
+
+    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes:
+        return await asyncio.to_thread(self._store(session_id).read, snapshot_id, path)
+
+    async def clone(
+        self, source_session_id: str, snapshot_id: str | None, session_id: str, tenant_id: str
+    ) -> None:
+        await asyncio.to_thread(
+            self._store(source_session_id).restore,
+            snapshot_id,
+            self._workspace(session_id),
+            self._store(session_id),
+        )
+
+    async def _delete_files(self, session_id: str) -> None:
+        workspace = self._workspace(session_id)
+        self._snapshot_locks.pop(session_id, None)
+        await asyncio.to_thread(remove_tree, workspace)
+        await asyncio.to_thread(remove_tree, self._root / ".snapshots" / workspace.name)
