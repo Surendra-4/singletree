@@ -1,4 +1,4 @@
-"""`singletree bench run` and `singletree bench ablate`.
+"""`singletree bench run` and `singletree bench ablate`; `bench load` is registered here too.
 
 Both read a server configuration for its model endpoints and sandbox, but keep their sessions
 in a private in-memory store: the bench must be the only worker on its store, and what it
@@ -25,6 +25,7 @@ from singletree.bench.ablate import (
     run_ablation,
     variants,
 )
+from singletree.bench.load import add_load_command
 from singletree.bench.profiles import write_profile
 from singletree.bench.runner import AttemptRecord, run_tasks
 from singletree.bench.stats import pass_at_k, pass_hat_k, pass_rate
@@ -223,3 +224,5 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         help="profile directory (default: the config's profiles_dir, else profiles/)",
     )
     ablate.set_defaults(func=_command(_ablate))
+
+    add_load_command(commands)
