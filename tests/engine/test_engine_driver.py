@@ -145,7 +145,7 @@ class FakeScheduler(ImmediateScheduler):
         if self._queue_full > 0:
             self._queue_full -= 1
             raise QueueFull(retry_after_s=2)
-        yield SlotLease(endpoint=endpoint, slot_id=self._slot_id, queue_ms=self._queue_ms)
+        yield SlotLease(slot_id=self._slot_id, queue_ms=self._queue_ms)
 
 
 def overloaded(transcript: Sequence[TranscriptItem]) -> Step:

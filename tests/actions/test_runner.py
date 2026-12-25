@@ -97,7 +97,6 @@ class FakeClient:
     [
         ("auto", ENFORCING, "json"),
         ("auto", GENERIC, "native"),
-        ("auto", Capabilities(native_tools=False), "json"),
         ("native", ENFORCING, "native"),
         ("json", GENERIC, "json"),
     ],

@@ -9,12 +9,11 @@ pairs that are split across pieces are held until they are complete.
 from __future__ import annotations
 
 import string
-from typing import Literal
 
-DeltaKind = Literal["text", "reasoning"]
+from singletree.actions.jsonfix import ESCAPES
+from singletree.protocols import DeltaKind
 
 _FIELDS: dict[str, DeltaKind] = {"thought": "reasoning", "final": "text"}
-_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 _REPLACEMENT = "\ufffd"
 _HIGH_SURROGATES = range(0xD800, 0xDC00)
 _LOW_SURROGATES = range(0xDC00, 0xE000)
@@ -88,7 +87,7 @@ class ActionStream:
             self._escape = "u"
         else:
             self._escape = None
-            self._take(_ESCAPES.get(char, char if char in "\"'\\/" else "\\" + char))
+            self._take(ESCAPES.get(char, "\\" + char))
 
     def _take_code(self, code: int) -> None:
         if code in _LOW_SURROGATES and self._high_surrogate is not None:

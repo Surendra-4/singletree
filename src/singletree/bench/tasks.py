@@ -24,13 +24,13 @@ from typing import Literal
 from pydantic import Field, ValidationError
 
 from singletree.events import Check, Frozen
-from singletree.protocols import SingletreeError
+from singletree.protocols import HARNESS_DIR, SingletreeError
 
 Category = Literal[
     "read_answer", "single_edit", "multi_edit", "shell_artifact", "grounding", "second_approach"
 ]
 
-GRADING_DIR = ".singletree/bench"
+GRADING_DIR = f"{HARNESS_DIR}/bench"
 GRADE_COMMAND = f"sh {GRADING_DIR}/grader/grade.sh"
 
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -94,7 +94,7 @@ def _load_task(root: Path, lib: dict[str, bytes]) -> Task:
     workspace = _read_tree(root / "workspace")
     if not workspace:
         raise TaskError(f"task {root.name} has an empty workspace")
-    reserved = [path for path in workspace if path.split("/")[0] == ".singletree"]
+    reserved = [path for path in workspace if path.split("/")[0] == HARNESS_DIR]
     if reserved:
         raise TaskError(f"task {root.name} ships files in the harness directory: {reserved}")
     grading = {

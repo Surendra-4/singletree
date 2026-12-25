@@ -51,6 +51,7 @@ from singletree.events import (
 )
 from singletree.protocols import (
     Capabilities,
+    DeltaKind,
     DriveOutcome,
     DriveResult,
     EngineDeps,
@@ -442,7 +443,7 @@ class _Drive:
     async def _generate(
         self, prepared: PreparedStep, endpoint: EndpointConfig, client: ModelClient, call_id: str
     ) -> tuple[Step, SlotLease] | ErrorInfo:
-        async def publish(kind: Literal["text", "reasoning"], text: str) -> None:
+        async def publish(kind: DeltaKind, text: str) -> None:
             delta = Delta(kind=kind, call_id=call_id, text=text)
             await self._deps.bus.publish(self._session_id, delta)
 

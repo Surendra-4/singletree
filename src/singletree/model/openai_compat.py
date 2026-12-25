@@ -21,7 +21,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from singletree.config import EndpointConfig
-from singletree.events import Usage
+from singletree.events import FinishReason, Usage
 from singletree.protocols import (
     Capabilities,
     ChatMessage,
@@ -379,7 +379,7 @@ def _error_text(error: _WireError | str) -> str:
     return error if isinstance(error, str) else error.message
 
 
-def _finish_reason(finish: str, *, has_calls: bool) -> Literal["stop", "tool_calls", "length"]:
+def _finish_reason(finish: str, *, has_calls: bool) -> FinishReason:
     if finish == "length":
         return "length"
     return "tool_calls" if has_calls else "stop"

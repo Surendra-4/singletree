@@ -263,9 +263,7 @@ class SlotScheduler:
             await pool.open(client)
         slot, queue_ms = await pool.acquire(session_id, tenant_id)
         try:
-            yield SlotLease(
-                endpoint=endpoint, slot_id=slot if pool.pins_slots else None, queue_ms=queue_ms
-            )
+            yield SlotLease(slot_id=slot if pool.pins_slots else None, queue_ms=queue_ms)
         finally:
             pool.release(slot)
 

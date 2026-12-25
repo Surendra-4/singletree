@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import Literal
 
+from singletree.events import ActionProtocol
 from singletree.protocols import ToolSpec
 
 BASE_PROMPT = """\
@@ -52,7 +52,7 @@ Tools:"""
 
 def system_text(
     session_prompt: str,
-    protocol: Literal["native", "json"],
+    protocol: ActionProtocol,
     tools: Sequence[ToolSpec],
     *,
     enforced: bool,

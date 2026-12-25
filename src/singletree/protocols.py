@@ -16,6 +16,7 @@ from pydantic import Field, JsonValue
 
 from singletree.config import EndpointConfig
 from singletree.events import (
+    ActionProtocol,
     Budgets,
     BusItem,
     Delta,
@@ -246,7 +247,6 @@ class Bus(Protocol):
 class Capabilities(Frozen):
     backend: Literal["llamacpp", "ollama", "vllm", "openai", "unknown"] = "unknown"
     context_window: int = 8192  # tokens one request may use, prompt plus output
-    native_tools: bool = True  # accepts `tools` and returns `tool_calls`
     json_schema: bool = False  # enforces `response_format` of type json_schema while decoding
     slots: int | None = None
     slot_pinning: bool = False  # honours a slot id per request
@@ -296,7 +296,8 @@ class ModelResult(Frozen):
     total_ms: float = 0
 
 
-DeltaSink = Callable[[Literal["text", "reasoning"], str], Awaitable[None]]
+DeltaKind = Literal["text", "reasoning"]
+DeltaSink = Callable[[DeltaKind, str], Awaitable[None]]
 
 
 class ModelClient(Protocol):
@@ -374,7 +375,7 @@ class PreparedStep(Frozen):
     """A model request ready to send, with the facts the log records about it."""
 
     request: ModelRequest
-    protocol: Literal["native", "json"]
+    protocol: ActionProtocol
     enforced: bool
     system_digest: str
     tools_digest: str
@@ -389,7 +390,7 @@ class Step(Frozen):
     text: str = ""
     reasoning: str = ""
     calls: tuple[ProposedCall, ...] = ()
-    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    finish_reason: FinishReason = "stop"
     usage: Usage = Usage()
     ttft_ms: float | None = None
     total_ms: float = 0
@@ -542,7 +543,6 @@ class ToolRegistry(Protocol):
 
 
 class SlotLease(Frozen):
-    endpoint: str
     slot_id: int | None  # None when the server has no addressable slots
     queue_ms: float
 

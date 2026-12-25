@@ -89,14 +89,9 @@ class RecordedModel:
             raise ModelError(error.kind, error.message, retryable=error.retryable)
         request = self._nearest_request()
         enforced = request is not None and request.enforced
-        json_unenforced = request is not None and request.protocol == "json" and not enforced
         endpoint = self._endpoint(self._log.config.model)
         reserved = -context.token_budget(Capabilities(context_window=0), endpoint)
-        return Capabilities(
-            context_window=_prompt_budget(coming) + reserved,
-            json_schema=enforced,
-            native_tools=not json_unenforced,
-        )
+        return Capabilities(context_window=_prompt_budget(coming) + reserved, json_schema=enforced)
 
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
