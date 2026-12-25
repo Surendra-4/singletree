@@ -15,7 +15,7 @@ web
 ## Stack
 
 delegated: Vite + React 19 + TypeScript (strict), zustand for state, @tanstack/react-virtual
-for the transcript, plain CSS with custom properties, no component kit. The brief named this
+for long files and diffs, plain CSS with custom properties, no component kit. The brief named this
 stack; the choice was not the builder's.
 
 ## Users
