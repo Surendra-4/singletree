@@ -1,0 +1,382 @@
+"""Snapshots: content-addressed, cheap when nothing changed, and never fooled by a link."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from pathlib import Path
+
+import pytest
+from sandbox_support import write_latin1_named_file
+
+from singletree.protocols import FileChange, NotFound, SandboxError
+from singletree.sandbox import snapshots
+from singletree.sandbox.snapshots import SnapshotStore, remove_tree
+
+MB = 1024 * 1024
+
+
+def later() -> int:
+    """A clock far enough ahead that every file counts as settled."""
+    return time.time_ns() + 60_000_000_000
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    return workspace
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> SnapshotStore:
+    return SnapshotStore(tmp_path / "snapshots" / "ses_1", 8 * MB, now_ns=later)
+
+
+def hashed(caplog: pytest.LogCaptureFixture) -> int:
+    """How many files the latest snapshot had to read."""
+    return [r for r in caplog.records if r.message == "workspace snapshot taken"][-1].hashed
+
+
+def test_the_id_is_a_hash_of_the_content(store: SnapshotStore, workspace: Path) -> None:
+    (workspace / "a.txt").write_text("one")
+    first = store.take(workspace)
+    again = store.take(workspace)
+    (workspace / "a.txt").write_text("two")
+    changed = store.take(workspace)
+
+    assert first is not None
+    assert len(first) == 32
+    assert again == first
+    assert changed != first
+
+
+def test_unchanged_files_are_not_read_again(
+    store: SnapshotStore, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="singletree.sandbox.snapshots")
+    for index in range(20):
+        (workspace / f"{index}.txt").write_text(f"file {index}")
+
+    store.take(workspace)
+    assert hashed(caplog) == 20
+    store.take(workspace)
+    assert hashed(caplog) == 0
+    (workspace / "3.txt").write_text("file 3, changed")
+    store.take(workspace)
+    assert hashed(caplog) == 1
+
+
+def test_a_change_that_keeps_size_and_mtime_is_still_seen(
+    store: SnapshotStore, workspace: Path
+) -> None:
+    file = workspace / "a.txt"
+    file.write_text("before")
+    status = file.stat()
+    first = store.take(workspace)
+
+    file.write_text("after!")
+    os.utime(file, ns=(status.st_atime_ns, status.st_mtime_ns))
+    second = store.take(workspace)
+
+    assert file.stat().st_mtime_ns == status.st_mtime_ns
+    assert second is not None
+    assert second != first
+    assert store.read(second, "a.txt") == b"after!"
+
+
+def test_a_file_changed_a_moment_ago_is_read_again_next_time(
+    tmp_path: Path, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="singletree.sandbox.snapshots")
+    store = SnapshotStore(tmp_path / "snapshots", 8 * MB)
+    (workspace / "a.txt").write_text("fresh")
+
+    store.take(workspace)
+    store.take(workspace)
+
+    assert hashed(caplog) == 1
+
+
+def test_links_are_recorded_and_never_followed(
+    store: SnapshotStore, workspace: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("TOP-SECRET-BYTES")
+    (workspace / "file_link").symlink_to(outside / "secret.txt")
+    (workspace / "dir_link").symlink_to(outside)
+    (workspace / "passwd").symlink_to("/etc/passwd")
+
+    snapshot = store.take(workspace)
+
+    assert snapshot is not None
+    assert store.diff(None, snapshot) == [
+        FileChange(path="dir_link", change="added"),
+        FileChange(path="file_link", change="added"),
+        FileChange(path="passwd", change="added"),
+    ]
+    with pytest.raises(SandboxError, match="symbolic link"):
+        store.read(snapshot, "file_link")
+    stored = b"".join(p.read_bytes() for p in (tmp_path / "snapshots").rglob("*") if p.is_file())
+    assert b"TOP-SECRET-BYTES" not in stored
+    assert b"root:" not in stored
+
+
+def test_a_file_swapped_for_a_link_while_being_read_is_left_out(
+    store: SnapshotStore,
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP-SECRET-BYTES")
+    (workspace / "swapped").symlink_to(secret)
+    real_lstat = os.lstat
+
+    def lstat_from_before_the_swap(path: str, *, dir_fd: int | None = None) -> os.stat_result:
+        # What a snapshot sees when a command replaces a file by a link right after the check.
+        return real_lstat(secret) if path == "swapped" else real_lstat(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(snapshots.os, "lstat", lstat_from_before_the_swap)
+    snapshot = store.take(workspace)
+    monkeypatch.undo()
+
+    assert snapshot is not None
+    assert store.diff(None, snapshot) == []
+    assert "workspace snapshot taken" in caplog.text
+    assert caplog.records[-1].left_out == 1
+
+
+def test_what_cannot_be_captured_is_left_out_without_hanging(
+    store: SnapshotStore, workspace: Path
+) -> None:
+    os.mkfifo(workspace / "pipe")
+    (workspace / "locked.txt").write_text("x")
+    (workspace / "locked.txt").chmod(0o000)
+    (workspace / "locked_dir").mkdir()
+    (workspace / "locked_dir" / "inside.txt").write_text("x")
+    (workspace / "locked_dir").chmod(0o000)
+    (workspace / "ok.txt").write_text("x")
+
+    snapshot = store.take(workspace)
+    (workspace / "locked_dir").chmod(0o700)
+
+    assert snapshot is not None
+    assert store.diff(None, snapshot) == [FileChange(path="ok.txt", change="added")]
+
+
+def test_diff_names_added_modified_and_deleted_files(store: SnapshotStore, workspace: Path) -> None:
+    (workspace / "src").mkdir()
+    (workspace / "src" / "keep.py").write_text("same")
+    (workspace / "src" / "edit.py").write_text("v1")
+    (workspace / "gone.txt").write_text("x")
+    (workspace / "tool.sh").write_text("#!/bin/sh")
+    (workspace / "link").symlink_to("gone.txt")
+    older = store.take(workspace)
+
+    (workspace / "src" / "edit.py").write_text("v2")
+    (workspace / "gone.txt").unlink()
+    (workspace / "tool.sh").chmod(0o755)
+    (workspace / "link").unlink()
+    (workspace / "link").symlink_to("src")
+    (workspace / "new_dir").mkdir()
+    (workspace / "new_dir" / "new.txt").write_text("x")
+    newer = store.take(workspace)
+
+    assert older is not None
+    assert newer is not None
+    assert store.diff(older, newer) == [
+        FileChange(path="gone.txt", change="deleted"),
+        FileChange(path="link", change="modified"),
+        FileChange(path="new_dir/new.txt", change="added"),
+        FileChange(path="src/edit.py", change="modified"),
+        FileChange(path="tool.sh", change="modified"),
+    ]
+    assert store.diff(newer, newer) == []
+    assert [change.path for change in store.diff(None, older)] == [
+        "gone.txt",
+        "link",
+        "src/edit.py",
+        "src/keep.py",
+        "tool.sh",
+    ]
+
+
+def test_read_returns_the_content_a_file_had(store: SnapshotStore, workspace: Path) -> None:
+    (workspace / "dir").mkdir()
+    (workspace / "dir" / "a.txt").write_bytes(b"v1")
+    snapshot = store.take(workspace)
+    (workspace / "dir" / "a.txt").write_bytes(b"v2")
+
+    assert snapshot is not None
+    assert store.read(snapshot, "dir/a.txt") == b"v1"
+    assert store.read(snapshot, "/workspace/dir/./a.txt") == b"v1"
+    with pytest.raises(NotFound):
+        store.read(snapshot, "dir/missing.txt")
+    with pytest.raises(SandboxError, match="directory"):
+        store.read(snapshot, "dir")
+    with pytest.raises(SandboxError, match="leaves the workspace"):
+        store.read(snapshot, "../index.json")
+
+
+@pytest.mark.parametrize("snapshot_id", ["0" * 32, "../index", "", "x" * 32, "0" * 31])
+def test_unknown_snapshot_ids_are_not_found(store: SnapshotStore, snapshot_id: str) -> None:
+    with pytest.raises(NotFound):
+        store.read(snapshot_id, "a.txt")
+    with pytest.raises(NotFound):
+        store.diff(None, snapshot_id)
+
+
+def test_a_workspace_over_the_limit_is_not_snapshotted(tmp_path: Path, workspace: Path) -> None:
+    store = SnapshotStore(tmp_path / "snapshots", 1000, now_ns=later)
+    (workspace / "a.bin").write_bytes(b"x" * 600)
+    assert store.take(workspace) is not None
+
+    (workspace / "b.bin").write_bytes(b"x" * 600)
+    assert store.take(workspace) is None
+
+    (workspace / "b.bin").unlink()
+    (workspace / "a.bin").write_bytes(b"x" * 1001)
+    assert store.take(workspace) is None
+
+
+def test_a_workspace_with_too_many_entries_is_not_snapshotted(
+    store: SnapshotStore, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(snapshots, "_MAX_ENTRIES", 3)
+    for index in range(3):
+        (workspace / f"{index}.txt").write_text("")
+    assert store.take(workspace) is not None
+
+    (workspace / "one-more.txt").write_text("")
+    assert store.take(workspace) is None
+
+
+def test_restore_brings_back_bytes_modes_links_and_empty_directories(
+    store: SnapshotStore, workspace: Path, tmp_path: Path
+) -> None:
+    (workspace / "bin").mkdir()
+    (workspace / "bin" / "tool").write_bytes(bytes(range(256)))
+    (workspace / "bin" / "tool").chmod(0o755)
+    (workspace / "private.key").write_text("k")
+    (workspace / "private.key").chmod(0o600)
+    (workspace / "empty").mkdir()
+    (workspace / "frozen").mkdir()
+    (workspace / "frozen" / "f.txt").write_text("f")
+    (workspace / "frozen").chmod(0o555)
+    (workspace / "link").symlink_to("bin/tool")
+    (workspace / "away").symlink_to("/etc/passwd")
+    write_latin1_named_file(workspace, "odd name")
+    snapshot = store.take(workspace)
+    restored = tmp_path / "restored"
+
+    store.restore(snapshot, restored, SnapshotStore(tmp_path / "heir", 8 * MB))
+    kept = (restored / "bin" / "tool", restored / "private.key", restored / "frozen", restored)
+    modes = {path.name: path.stat().st_mode & 0o777 for path in kept}
+    (workspace / "frozen").chmod(0o755)
+    (restored / "frozen").chmod(0o755)
+
+    assert (restored / "bin" / "tool").read_bytes() == bytes(range(256))
+    assert modes == {"tool": 0o755, "private.key": 0o600, "frozen": 0o555, "restored": 0o700}
+    assert (restored / "empty").is_dir()
+    assert (restored / "frozen" / "f.txt").read_text() == "f"
+    assert os.readlink(restored / "link") == "bin/tool"
+    assert os.readlink(restored / "away") == "/etc/passwd"
+    assert b"caf\xe9.txt" in os.listdir(os.fsencode(restored))
+
+
+def test_a_restored_file_is_a_copy_so_changing_it_leaves_the_snapshot_alone(
+    store: SnapshotStore, workspace: Path, tmp_path: Path
+) -> None:
+    (workspace / "a.txt").write_text("original")
+    snapshot = store.take(workspace)
+    restored = tmp_path / "restored"
+    heir = SnapshotStore(tmp_path / "heir", 8 * MB)
+    assert snapshot is not None
+
+    store.restore(snapshot, restored, heir)
+    with (restored / "a.txt").open("a") as file:
+        file.write(" and more")
+
+    assert store.read(snapshot, "a.txt") == b"original"
+    assert heir.read(snapshot, "a.txt") == b"original"
+
+
+def test_restore_hands_the_history_to_the_new_session(
+    store: SnapshotStore, workspace: Path, tmp_path: Path
+) -> None:
+    (workspace / "a.txt").write_text("v1")
+    first = store.take(workspace)
+    (workspace / "a.txt").write_text("v2")
+    second = store.take(workspace)
+    heir = SnapshotStore(tmp_path / "heir", 8 * MB)
+    assert first is not None
+    assert second is not None
+
+    store.restore(first, tmp_path / "restored", heir)
+    remove_tree(tmp_path / "snapshots")
+
+    assert heir.diff(first, second) == [FileChange(path="a.txt", change="modified")]
+    assert heir.read(second, "a.txt") == b"v2"
+    assert heir.take(tmp_path / "restored") == first
+
+
+def test_restore_of_no_snapshot_makes_an_empty_workspace(
+    store: SnapshotStore, tmp_path: Path
+) -> None:
+    store.restore(None, tmp_path / "new" / "ses_2", SnapshotStore(tmp_path / "heir", 8 * MB))
+
+    assert list((tmp_path / "new" / "ses_2").iterdir()) == []
+    assert list((tmp_path / "new").iterdir()) == [tmp_path / "new" / "ses_2"]
+
+
+def test_restore_refuses_to_replace_a_workspace_that_has_files(
+    store: SnapshotStore, workspace: Path, tmp_path: Path
+) -> None:
+    (workspace / "a.txt").write_text("x")
+    snapshot = store.take(workspace)
+    heir = SnapshotStore(tmp_path / "heir", 8 * MB)
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "mine.txt").write_text("keep me")
+    (tmp_path / "unused").mkdir()
+
+    with pytest.raises(SandboxError, match="already has a workspace"):
+        store.restore(snapshot, tmp_path / "taken", heir)
+    with pytest.raises(NotFound):
+        store.restore("0" * 32, tmp_path / "other", heir)
+    store.restore(snapshot, tmp_path / "unused", heir)
+
+    assert (tmp_path / "taken" / "mine.txt").read_text() == "keep me"
+    assert (tmp_path / "unused" / "a.txt").read_text() == "x"
+    assert not (tmp_path / "other").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".restore-")]
+
+
+def test_a_damaged_index_only_costs_a_rehash(
+    store: SnapshotStore, workspace: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="singletree.sandbox.snapshots")
+    (workspace / "a.txt").write_text("x")
+    first = store.take(workspace)
+    (tmp_path / "snapshots" / "ses_1" / "index.json").write_text("{not json")
+
+    assert store.take(workspace) == first
+    assert hashed(caplog) == 1
+
+
+def test_remove_tree_deletes_directories_left_without_permissions(tmp_path: Path) -> None:
+    tree = tmp_path / "tree"
+    (tree / "locked" / "deeper").mkdir(parents=True)
+    (tree / "locked" / "deeper" / "f.txt").write_text("x")
+    (tree / "locked" / "deeper").chmod(0o000)
+    (tree / "locked").chmod(0o500)
+    (tree / "link").symlink_to(tmp_path)
+
+    remove_tree(tree)
+    remove_tree(tree)
+
+    assert not tree.exists()
+    assert tmp_path.exists()

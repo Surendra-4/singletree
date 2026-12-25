@@ -74,6 +74,13 @@ class ModelError(SingletreeError):
         self.retryable = retryable
 
 
+class SandboxUnavailable(SingletreeError):
+    """The sandbox itself failed (no daemon, no image, a container that will not start).
+
+    Nothing the model does can fix it, so tools let it propagate instead of reporting it.
+    """
+
+
 # ---------------------------------------------------------------------------- store
 
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
