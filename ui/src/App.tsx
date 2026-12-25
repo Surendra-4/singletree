@@ -208,9 +208,10 @@ export function App() {
       </main>
 
       {files !== "closed" && (
-        <aside className="files" aria-label="Files" inert={drawer && drawerOpen}>
+        // The panel is the landmark: a second one around it would name the same thing twice.
+        <div className="files" inert={drawer && drawerOpen}>
           <FilesPanel />
-        </aside>
+        </div>
       )}
 
       <p className="sr-only" role="status" aria-live="polite">
