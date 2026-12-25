@@ -2,7 +2,7 @@
 // user (a notice, the call that waits for approval) and the composer.
 
 import type { RefObject } from "react";
-import { type OpenSession, useApp } from "../state/app";
+import { useApp } from "../state/app";
 import { statusOf } from "../state/transcript";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
@@ -11,14 +11,13 @@ import { Notice } from "./Notice";
 import { Thread } from "./thread/Thread";
 
 export function Session({
-  open,
   inputRef,
   onConnection,
 }: {
-  open: OpenSession;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onConnection: () => void;
 }) {
+  const open = useApp((s) => s.open);
   const meta = useApp((s) => s.meta);
   const notice = useApp((s) => s.notice);
   const dismissNotice = useApp((s) => s.dismissNotice);
@@ -27,6 +26,7 @@ export function Session({
   const stop = useApp((s) => s.stop);
   const setChecks = useApp((s) => s.setChecks);
 
+  if (!open) return null;
   const { transcript, stream } = open;
   const status = statusOf(transcript);
   const config = transcript.config ?? open.record?.config ?? null;

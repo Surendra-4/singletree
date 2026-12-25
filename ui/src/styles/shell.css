@@ -33,7 +33,10 @@
 
 /* ---------- Rail ---------- */
 
+/* Each part names its column: the rail leaves the flow when it is a drawer, and the files
+   panel when it is a sheet. */
 .rail {
+  grid-column: 1;
   min-width: 0;
   overflow: hidden;
 }
@@ -52,14 +55,10 @@
   z-index: 40;
   width: min(var(--rail) + 36px, 86vw);
   background: var(--bg);
-  visibility: hidden;
   transform: translateX(-100%);
-  transition:
-    transform 0.26s var(--ease),
-    visibility 0.26s;
+  transition: transform 0.26s var(--ease);
 }
 .app[data-rail="drawer"][data-rail-open="true"] .rail {
-  visibility: visible;
   box-shadow: var(--shadow);
   transform: none;
 }
@@ -306,6 +305,7 @@
 .main {
   position: relative;
   display: flex;
+  grid-column: 2;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -490,6 +490,7 @@
 
 .files {
   display: flex;
+  grid-column: 3;
   flex-direction: column;
   min-width: 0;
   min-height: 0;

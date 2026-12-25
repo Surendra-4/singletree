@@ -151,7 +151,8 @@ export function TopBar({
       ) : open.record ? (
         <SessionBar open={open} record={open.record} onDelete={onDelete} />
       ) : (
-        <h1 aria-busy="true">Loading…</h1>
+        // No record yet, or none to come: the dock says why when the stream has failed.
+        <h1>{open.stream.phase === "failed" ? "Session" : "Loading…"}</h1>
       )}
     </header>
   );

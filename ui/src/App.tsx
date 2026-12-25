@@ -41,8 +41,10 @@ const isTyping = (target: EventTarget | null) =>
 
 export function App() {
   const boot = useApp((s) => s.boot);
-  const route = useApp((s) => s.route);
-  const open = useApp((s) => s.open);
+  // The open session is read through what the layout needs of it, so the shell does not
+  // render again for every event of a run.
+  const sessionId = useApp((s) => (s.route.view === "session" ? (s.open?.id ?? null) : null));
+  const title = useApp((s) => (s.open?.record ? titleOf(s.open.record) : null));
   const filesOpen = useApp((s) => s.files.open);
   const announcement = useApp((s) => s.announcement);
 
@@ -52,14 +54,14 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [singleKeys, setSingleKeys] = useState(loadSingleKeys);
   const rail = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   const narrow = useMedia("(max-width: 760px)");
   const tight = useMedia("(max-width: 1099px)");
-  const session = route.view === "session" ? open : null;
-  const files = session && filesOpen ? (narrow ? "sheet" : "column") : "closed";
+  const files = sessionId !== null && filesOpen ? (narrow ? "sheet" : "column") : "closed";
   // The rail is a column while there is room for it beside the conversation and the files.
   const drawer = narrow || (tight && files === "column");
   const railShown = drawer ? drawerOpen : railOpen;
@@ -67,15 +69,19 @@ export function App() {
   useEffect(() => boot(), [boot]);
 
   useEffect(() => {
-    document.title = session?.record ? `${titleOf(session.record)} · Singletree` : "Singletree";
-  }, [session?.record]);
+    document.title = sessionId !== null && title ? `${title} · Singletree` : "Singletree";
+  }, [sessionId, title]);
 
   // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
   const drawerWasOpen = useRef(false);
   useEffect(() => {
+    const focused = document.activeElement;
     if (!drawer) setDrawerOpen(false);
     else if (drawerOpen) rail.current?.querySelector("button")?.focus();
-    else if (drawerWasOpen.current && document.activeElement === document.body) {
+    else if (
+      drawerWasOpen.current &&
+      (focused === document.body || rail.current?.contains(focused))
+    ) {
       menuButton.current?.focus();
     }
     drawerWasOpen.current = drawer && drawerOpen;
@@ -94,7 +100,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open], .popup-panel")) return;
       const app = useApp.getState();
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key === ".") {
@@ -139,9 +145,10 @@ export function App() {
       data-rail-open={railShown}
       data-files={files}
     >
-      <a className="skip" href="#main">
+      {/* A button, not a link to #main: the address after the # is the route. */}
+      <button type="button" className="skip" onClick={() => main.current?.focus()}>
         Skip to the session
-      </a>
+      </button>
       <aside ref={rail} className="rail" inert={!railShown}>
         <Rail
           searchRef={search}
@@ -178,7 +185,7 @@ export function App() {
       )}
 
       <main
-        id="main"
+        ref={main}
         className="main"
         tabIndex={-1}
         inert={(drawer && drawerOpen) || files === "sheet"}
@@ -189,10 +196,9 @@ export function App() {
           onMenu={() => showRail(true)}
           onDelete={(record) => setDialog({ kind: "delete", record })}
         />
-        {session ? (
+        {sessionId !== null ? (
           <Session
-            key={session.id}
-            open={session}
+            key={sessionId}
             inputRef={input}
             onConnection={() => setDialog({ kind: "connection" })}
           />
@@ -202,7 +208,7 @@ export function App() {
       </main>
 
       {files !== "closed" && (
-        <aside className="files" aria-label="Files">
+        <aside className="files" aria-label="Files" inert={drawer && drawerOpen}>
           <FilesPanel />
         </aside>
       )}

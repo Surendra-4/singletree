@@ -34,21 +34,19 @@ export const titleOf = (record: SessionRecord) => record.title || "Untitled sess
 
 function SessionRow({
   record,
-  status,
   current,
   onOpen,
   onDelete,
 }: {
   record: SessionRecord;
-  status: SessionStatus;
   current: boolean;
   onOpen: () => void;
   onDelete: () => void;
 }) {
   const renameSession = useApp((s) => s.renameSession);
+  const presence = useApp((s) => PRESENCE[liveStatus(record, s.open)]);
   const [renaming, setRenaming] = useState(false);
   const title = titleOf(record);
-  const presence = PRESENCE[status];
 
   if (renaming) {
     return (
@@ -174,7 +172,6 @@ export function Rail({
 }) {
   const sessions = useApp((s) => s.sessions);
   const load = useApp((s) => s.sessionsLoad);
-  const open = useApp((s) => s.open);
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
   const refresh = useApp((s) => s.refreshSessions);
@@ -283,7 +280,6 @@ export function Rail({
                   <SessionRow
                     key={record.id}
                     record={record}
-                    status={liveStatus(record, open)}
                     current={route.view === "session" && route.id === record.id}
                     onOpen={() => go(record.id)}
                     onDelete={() => onDelete(record)}

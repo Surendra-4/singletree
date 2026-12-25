@@ -1,7 +1,7 @@
 # Singletree web interface
 
-The chat workspace for a Singletree server: sessions, the transcript folded from the event log,
-approvals, the timeline scrubber with the workspace at each snapshot, and forks.
+The chat interface of a Singletree server: sessions, the conversation folded from the event log,
+approvals, the files as they were at each step, and forks.
 
 Vite, React 19 and TypeScript in strict mode. State is one zustand store; the transcript is
 virtualised with `@tanstack/react-virtual`; Markdown and line diffs are small modules in this
