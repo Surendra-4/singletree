@@ -168,8 +168,7 @@ test("the reader's place is kept while output streams, and Jump to latest return
   let watched = -1;
   for (let at = 0; at < 12 && watched < 0; at += 1) {
     const box = await paragraphs.nth(at).boundingBox();
-    const inside =
-      box && frame && box.y >= frame.y && box.y + box.height <= frame.y + frame.height;
+    const inside = box && frame && box.y >= frame.y && box.y + box.height <= frame.y + frame.height;
     if (inside) watched = at;
   }
   expect(watched, "a paragraph is in view").toBeGreaterThanOrEqual(0);
@@ -229,7 +228,10 @@ test("a lost connection is shown as reconnecting, and the run is caught up when 
 
   await page.route("**/stream*", (route) => route.abort());
   await request.post(`${mock}/__mock/drop-streams`);
-  const note = page.getByRole("main").getByRole("status").filter({ hasText: /^Reconnecting/ });
+  const note = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /^Reconnecting/ });
   await expect(note).toBeVisible();
   // It says why, and from the second try on which attempt this is.
   await expect(note).toHaveText(/^Reconnecting, attempt \d+\. Could not reach the server\.$/);
