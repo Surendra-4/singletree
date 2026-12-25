@@ -48,7 +48,7 @@ export function loadTheme(): Theme {
   }
 }
 
-/** The theme is stored as a bare word so the inline script in index.html can read it. */
+/** The theme is stored as a bare word so public/theme.js can read it before the app loads. */
 export function saveTheme(theme: Theme): void {
   try {
     if (theme === "system") localStorage.removeItem(KEYS.theme);

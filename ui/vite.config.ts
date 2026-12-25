@@ -15,6 +15,6 @@ export default defineConfig({
     host: "127.0.0.1",
     proxy: { "/v1": { target: api, changeOrigin: true } },
   },
-  build: { target: "es2022", sourcemap: false },
+  build: { target: "es2022" },
   test: { environment: "node", include: ["src/**/*.test.ts"] },
 });

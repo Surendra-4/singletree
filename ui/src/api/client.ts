@@ -9,7 +9,6 @@ import type {
   FileChange,
   Meta,
   PartialSessionConfig,
-  SessionEvent,
   SessionRecord,
 } from "./types";
 
@@ -134,11 +133,6 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
 
     postMessage: (id: string, message: MessageInput) =>
       json<{ message_id: string; seq: number }>("POST", url(`${session(id)}/messages`), message),
-    listEvents: (id: string, after: number, limit = 500) =>
-      json<{ events: SessionEvent[]; head_seq: number }>(
-        "GET",
-        url(`${session(id)}/events`, { after, limit }),
-      ),
     approve: async (id: string, approval: ApprovalInput) => {
       await send("POST", url(`${session(id)}/approvals`), approval);
     },

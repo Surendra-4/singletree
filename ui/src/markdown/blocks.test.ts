@@ -84,26 +84,26 @@ describe("parseMarkdown block kinds", () => {
 
   it("reads a closed fence with its language", () => {
     expect(blocks("```ts title=x\nconst a = 1;\n\nconst b = 2;\n```\nafter")).toEqual([
-      { kind: "code", lang: "ts", text: "const a = 1;\n\nconst b = 2;", closed: true },
+      { kind: "code", lang: "ts", text: "const a = 1;\n\nconst b = 2;" },
       { kind: "paragraph", text: "after" },
     ]);
   });
 
   it("keeps an unterminated fence open to the end", () => {
     expect(blocks("```\n# not a heading\n- not a list")).toEqual([
-      { kind: "code", lang: "", text: "# not a heading\n- not a list", closed: false },
+      { kind: "code", lang: "", text: "# not a heading\n- not a list" },
     ]);
   });
 
   it("does not close a fence on a shorter or different marker", () => {
     expect(blocks("````md\n```js\nx\n```\n~~~~\n````")).toEqual([
-      { kind: "code", lang: "md", text: "```js\nx\n```\n~~~~", closed: true },
+      { kind: "code", lang: "md", text: "```js\nx\n```\n~~~~" },
     ]);
   });
 
   it("removes the fence's own indentation from the code", () => {
     expect(blocks("  ```\n  a\n    b\n  ```")).toEqual([
-      { kind: "code", lang: "", text: "a\n  b", closed: true },
+      { kind: "code", lang: "", text: "a\n  b" },
     ]);
   });
 
@@ -238,7 +238,6 @@ describe("parseMarkdown while streaming", () => {
       kind: "code",
       lang: "",
       text: "still open",
-      closed: false,
     });
   });
 

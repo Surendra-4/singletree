@@ -9,7 +9,7 @@ export interface DiffLine {
   after: number | null;
 }
 
-export interface DiffHunk {
+interface DiffHunk {
   lines: DiffLine[];
   /** Unchanged lines left out between the previous hunk (or the start) and this one. */
   skippedBefore: number;

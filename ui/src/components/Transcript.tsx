@@ -472,7 +472,6 @@ export function Transcript({
                   {row.type === "tool" && (
                     <ToolRow
                       item={row.item}
-                      step={row.step}
                       expanded={expanded.get(row.key)}
                       live={live}
                       onToggle={toggle}

@@ -4,7 +4,7 @@
 export type Protocol = "auto" | "native" | "json";
 export type Delivery = "after_turn" | "next_step" | "interrupt";
 export type RunStatus = "completed" | "failed" | "cancelled" | "stalled" | "budget_exhausted";
-export type CacheOutcome = "hit" | "restored" | "miss" | "n/a";
+export type CacheOutcome = "hit" | "miss" | "n/a";
 export type PermissionMode = "auto" | "ask" | "readonly";
 export type SessionStatus = "idle" | "queued" | "running" | "waiting";
 export type JsonValue =
@@ -263,8 +263,6 @@ export type EventData =
   | CancelRequested
   | RunCompleted;
 
-export type EventType = EventData["type"];
-
 export interface SessionEvent {
   session_id: string;
   seq: number;
@@ -275,7 +273,7 @@ export interface SessionEvent {
 /** A piece of in-flight output. Never stored: a reader that missed it still gets the final event. */
 export interface Delta {
   type: "delta";
-  kind: "text" | "reasoning" | "tool_output" | "status";
+  kind: "text" | "reasoning" | "status";
   call_id: string;
   text: string;
 }

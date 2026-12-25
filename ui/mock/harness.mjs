@@ -4,7 +4,7 @@
 
 import { createHash } from "node:crypto";
 
-export const DEFAULT_CONFIG = Object.freeze({
+const DEFAULT_CONFIG = Object.freeze({
   model: "default",
   system_prompt: "",
   permission_mode: "auto",
@@ -40,7 +40,7 @@ export function mergeConfig(partial = {}) {
   };
 }
 
-export const digest = (...parts) => createHash("sha256").update(parts.join("\u0000")).digest("hex");
+const digest = (...parts) => createHash("sha256").update(parts.join("\u0000")).digest("hex");
 export const tokens = (text) => Math.ceil(text.length / 3.5);
 export const errorInfo = (kind, message, retryable = false) => ({ kind, message, retryable });
 export const zeroUsage = () => ({ prompt_tokens: 0, completion_tokens: 0, cached_tokens: 0 });
@@ -231,7 +231,7 @@ const SPECS = {
   run: { required: ["command"], fields: { command: "string", timeout_s: "number" } },
 };
 
-export const TOOL_NAMES = Object.keys(SPECS);
+const TOOL_NAMES = Object.keys(SPECS);
 export const MUTATING = new Set(["write_file", "edit_file", "run"]);
 
 const fail = (kind, message) => ({

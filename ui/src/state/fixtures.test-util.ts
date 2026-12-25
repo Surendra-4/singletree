@@ -3,7 +3,7 @@
 
 import type { EventData, SessionConfig, SessionEvent, ToolCall, Usage } from "../api/types";
 
-export const config: SessionConfig = {
+const config: SessionConfig = {
   model: "default",
   system_prompt: "",
   permission_mode: "auto",

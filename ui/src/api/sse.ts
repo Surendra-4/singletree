@@ -7,7 +7,7 @@
 
 import type { Delta, SessionEvent } from "./types";
 
-export type StreamPhase = "connecting" | "open" | "reconnecting" | "failed" | "closed";
+type StreamPhase = "connecting" | "open" | "reconnecting" | "failed" | "closed";
 
 export interface StreamState {
   phase: StreamPhase;

@@ -56,7 +56,7 @@ export interface OpenSession {
   announceAfter: number;
 }
 
-export type Load = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
+type Load = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
 
 interface AppState {
   connection: Connection;
@@ -151,7 +151,6 @@ export const useApp = create<AppState>()((set, get) => {
   let pending: (SessionEvent | Delta)[] = [];
   let flushHandle: number | null = null;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
-  let backfilling = false;
   /** Sessions from pages after the first. The poll refreshes only the first page. */
   let older: SessionRecord[] = [];
 
@@ -173,6 +172,7 @@ export const useApp = create<AppState>()((set, get) => {
     let transcript = open.transcript;
     let events = open.events;
     const fresh: SessionEvent[] = [];
+    let skipped: { expected: number; got: number } | null = null;
     let at = 0;
     while (at < batch.length) {
       const first = batch[at];
@@ -185,7 +185,9 @@ export const useApp = create<AppState>()((set, get) => {
         const eventsInRun = run.filter(isEvent);
         transcript = applyEvents(transcript, eventsInRun);
         for (const event of eventsInRun) {
-          if (event.seq === events.length + fresh.length + 1) fresh.push(event);
+          const expected = events.length + fresh.length + 1;
+          if (event.seq === expected) fresh.push(event);
+          else if (event.seq > expected) skipped ??= { expected, got: event.seq };
         }
       } else {
         transcript = applyDeltas(
@@ -205,28 +207,23 @@ export const useApp = create<AppState>()((set, get) => {
     if (fresh.some((e) => e.data.type === "run.completed" || e.data.type === "run.started")) {
       void get().refreshSessions();
     }
-    if (transcript.held.size > 0) void backfill(id);
+    if (skipped) {
+      // The server's stream is gapless by contract. If it is not, stop instead of showing a log
+      // with a hole in it; "Try again" reads it from the start.
+      closeStream();
+      patchOpen(id, () => ({
+        stream: {
+          phase: "failed",
+          attempt: 0,
+          reason: `The server sent event ${skipped.got} where event ${skipped.expected} was due.`,
+        },
+      }));
+    }
   };
 
   const enqueue = (id: string, item: SessionEvent | Delta) => {
     pending.push(item);
     if (flushHandle === null) flushHandle = requestAnimationFrame(() => flush(id));
-  };
-
-  /** The stream skipped ahead (it should not): read the missing events over REST. */
-  const backfill = async (id: string) => {
-    if (backfilling) return;
-    backfilling = true;
-    try {
-      const open = get().open;
-      if (open?.id !== id) return;
-      const { events } = await api.listEvents(id, open.events.length);
-      for (const event of events) enqueue(id, event);
-    } catch {
-      // The stream will reconnect and replay from the last contiguous event.
-    } finally {
-      backfilling = false;
-    }
   };
 
   const closeStream = () => {

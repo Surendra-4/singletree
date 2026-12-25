@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:server": "npm run build && node --input-type=module -e \"import { cpSync, rmSync } from 'node:fs'; const to = '../src/singletree/server/static'; rmSync(to, { recursive: true, force: true }); cpSync('dist', to, { recursive: true });\"",
-    "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",

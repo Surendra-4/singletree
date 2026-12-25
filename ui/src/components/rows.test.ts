@@ -96,10 +96,16 @@ describe("transcript rows", () => {
       ev.delivered("m1"),
       ev.modelRequested("c1", "r1", 1),
       ev.cancel(),
+      ev.modelFailed("c1", "cancelled"),
       ev.runCompleted("r1", "cancelled"),
     );
-    // The step that was cut off before its first token leaves no row behind.
-    expect(summary(buildRows(foldEvents(parent), []))).toEqual(["user:1", "fork", "note", "run"]);
+    expect(summary(buildRows(foldEvents(parent), []))).toEqual([
+      "user:1",
+      "step:1.1",
+      "fork",
+      "note",
+      "run",
+    ]);
     expect(summary(buildRows(foldEvents(parent.slice(0, 5)), []))).toEqual([
       "user:1",
       "step:1.1",
