@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -21,6 +22,8 @@ from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
 from singletree.protocols import ModelClient, ModelRegistry, NotFound, QueueFull, SlotLease
+
+_log = logging.getLogger(__name__)
 
 _DEFAULT_SLOTS = 4  # when neither the configuration nor the server gives a count
 _SERVICE_SAMPLES = 32  # finished leases the retry hint averages over
@@ -96,6 +99,14 @@ class _Pool:
                 return
             capabilities = await client.capabilities()
             count = self._configured_slots or capabilities.slots or _DEFAULT_SLOTS
+            if capabilities.slots is not None and count > capabilities.slots:
+                # llama.cpp wraps a slot id past its last slot onto an earlier one, so two of
+                # our slots would share one of the server's and evict each other's cache.
+                _log.warning(
+                    "configured slots exceed what the server has; using the server's count",
+                    extra={"configured": count, "server": capabilities.slots},
+                )
+                count = capabilities.slots
             self.pins_slots = capabilities.slot_pinning
             self._slots = [_Slot() for _ in range(count)]
 

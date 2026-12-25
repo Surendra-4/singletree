@@ -87,7 +87,8 @@ class Calls:
 
 
 @pytest.mark.parametrize(
-    ("configured", "reported", "expected"), [(3, 8, 3), (None, 8, 8), (None, None, 4)]
+    ("configured", "reported", "expected"),
+    [(3, 8, 3), (None, 8, 8), (None, None, 4), (8, 3, 3)],
 )
 @virtual_time
 async def test_slot_count_is_configured_else_reported_else_four(
