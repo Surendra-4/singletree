@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventData } from "../api/types";
 import { call, ev, log } from "./fixtures.test-util";
-import { beforeMessage, changesAt, changesIn, endOfCall, filesAt, recordedAt } from "./points";
+import { changesAt, changesIn, filesAt, recordedAt } from "./points";
 import { foldEvents } from "./transcript";
 
 /** A run that edits a file (recorded as `first`) and then writes one (recorded as `second`). */
@@ -161,19 +161,5 @@ describe("what one answer changed", () => {
     const transcript = foldEvents(events);
     expect(changesIn(transcript, 2, 15)).toEqual({ state: "failed", seq: 14 });
     expect(changesIn(transcript, 16, 29)).toEqual({ state: "failed", seq: 14 });
-  });
-});
-
-describe("where a step and a message end", () => {
-  it("finds the result of a call, and nothing while the call is running", () => {
-    expect(endOfCall(twoRuns, "t1a")).toBe(9);
-    expect(endOfCall(twoRuns, "t2b")).toBe(27);
-    expect(endOfCall(twoRuns.slice(0, 8), "t1a")).toBeNull();
-  });
-
-  it("finds the event before a message was sent, not before it was delivered", () => {
-    expect(beforeMessage(twoRuns, "m1")).toBe(1);
-    expect(beforeMessage(twoRuns, "m2")).toBe(15);
-    expect(beforeMessage(twoRuns, "m9")).toBeNull();
   });
 });

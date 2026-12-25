@@ -3,6 +3,7 @@ import {
   cachedShare,
   dayOf,
   formatDuration,
+  formatElapsed,
   formatTokens,
   sectionEnd,
   summarizeTool,
@@ -16,6 +17,12 @@ describe("numbers", () => {
     expect(formatDuration(1240)).toBe("1.2 s");
     expect(formatDuration(41_300)).toBe("41 s");
     expect(formatDuration(125_000)).toBe("2 min 05 s");
+  });
+
+  it("counts time that is still passing in whole seconds", () => {
+    expect(formatElapsed(-40)).toBe("0 s");
+    expect(formatElapsed(9900)).toBe("9 s");
+    expect(formatElapsed(125_400)).toBe("2 min 05 s");
   });
 
   it("shortens token counts", () => {

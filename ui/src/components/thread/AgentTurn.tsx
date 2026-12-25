@@ -1,0 +1,143 @@
+// One agent block: the line that sums up its work and unfolds into it, the answer, what
+// followed the answer, and the answer's actions.
+
+import { memo, useId, useState } from "react";
+import { formatDuration, formatElapsed } from "../../format";
+import { Markdown } from "../../markdown/Markdown";
+import { useApp } from "../../state/app";
+import type { AgentBlock, Status } from "../../state/thread";
+import { Icon } from "../Icon";
+import { Ring } from "../Ring";
+import { After } from "./After";
+import { CopyButton } from "./CopyButton";
+import { useNow } from "./clock";
+import { useThread } from "./context";
+import { Entries } from "./Entries";
+import { Words } from "./Words";
+import { factsLine, statusParts, statusRing } from "./words";
+
+/** What the run is doing now, its step, and how long it has been at it. */
+function StatusWords({ status }: { status: Status }) {
+  const now = useNow();
+  const since = status.since === null ? Number.NaN : Date.parse(status.since);
+  const meta = [
+    status.stepNo === null ? null : `step ${status.stepNo}`,
+    Number.isNaN(since) ? null : formatElapsed(now - since),
+  ].filter((part) => part !== null);
+  return (
+    <>
+      <Ring state={statusRing(status)} size={8} />
+      <span>
+        <Words parts={statusParts(status)} />
+      </span>
+      <span className="t">{meta.join(" · ")}</span>
+    </>
+  );
+}
+
+function ForkButton({ seq }: { seq: number }) {
+  const forkAt = useApp((s) => s.forkAt);
+  const [forking, setForking] = useState(false);
+  const fork = async () => {
+    setForking(true);
+    // On success the fork is the open session and this thread is gone.
+    if ((await forkAt(seq)) !== null) setForking(false);
+  };
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label="Fork from here"
+      title="Fork from here. The new session starts with the files as they were at this point."
+      disabled={forking}
+      onClick={() => void fork()}
+    >
+      <Icon name="fork" />
+    </button>
+  );
+}
+
+export const AgentTurn = memo(function AgentTurn({
+  block,
+  last,
+}: {
+  block: AgentBlock;
+  /** The newest answer keeps its actions in view. */
+  last: boolean;
+}) {
+  const { release } = useThread();
+  const [open, setOpen] = useState(false);
+  // The list is first drawn when it is first opened, and stays for the fold to close over.
+  const [drawn, setDrawn] = useState(false);
+  const foldId = useId();
+  const { status, summary, entries, answer, result } = block;
+
+  // A call the harness made on its own is routine: alone it is not worth a line.
+  const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
+  const hasLine = status !== null || summary !== null || ownWork;
+  const unfolds = entries.length > 0 || result !== null;
+  const toggle = () => {
+    if (!open) release();
+    setDrawn(true);
+    setOpen(!open);
+  };
+
+  const line = status ? (
+    <StatusWords status={status} />
+  ) : (
+    <>
+      <Icon name="chevron" size={14} />
+      <span>
+        {summary ? <Words parts={summary.parts} /> : "Details"}
+        {block.elapsedMs !== null && (
+          <span className="t"> · {formatDuration(block.elapsedMs)}</span>
+        )}
+      </span>
+    </>
+  );
+  const lineClass = status ? "status" : "work-line";
+
+  return (
+    <div
+      className="agent"
+      data-seq-start={block.seqStart ?? undefined}
+      data-seq-end={block.seqEnd ?? undefined}
+    >
+      {hasLine && (
+        <div className="work" data-open={open}>
+          {unfolds ? (
+            <button
+              type="button"
+              className={lineClass}
+              aria-expanded={open}
+              aria-controls={foldId}
+              onClick={toggle}
+            >
+              {line}
+            </button>
+          ) : (
+            <div className={lineClass}>{line}</div>
+          )}
+          <div className="fold" id={foldId} inert={!open}>
+            <div>
+              {drawn && entries.length > 0 && <Entries entries={entries} />}
+              {drawn && result && <p className="facts">{factsLine(result)}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+      {answer && (
+        <div className="answer" data-streaming={answer.streaming || undefined}>
+          <Markdown source={answer.text} />
+        </div>
+      )}
+      <After block={block} />
+      {status === null && (answer || block.forkSeq !== null) && (
+        <div className={last ? "acts show" : "acts"}>
+          {answer && <CopyButton text={answer.text} label="Copy answer" />}
+          {block.forkSeq !== null && <ForkButton seq={block.forkSeq} />}
+        </div>
+      )}
+    </div>
+  );
+});

@@ -1,0 +1,170 @@
+import { type FormEvent, type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
+import { useApp } from "../../state/app";
+import type { UserBlock } from "../../state/thread";
+import { Icon } from "../Icon";
+import { CopyButton } from "./CopyButton";
+import { useThread } from "./context";
+import { queuedWords } from "./words";
+
+/** A message this long is folded to its first lines until the reader asks for all of it. */
+const isLong = (text: string) => text.length > 1200 || text.split("\n").length > 14;
+
+function Editor({ block, seq, onClose }: { block: UserBlock; seq: number; onClose: () => void }) {
+  const forkAndSend = useApp((s) => s.forkAndSend);
+  const [text, setText] = useState(block.text);
+  const [sending, setSending] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${element.scrollHeight}px`;
+  }, [text]);
+
+  useLayoutEffect(() => {
+    const element = area.current;
+    element?.focus();
+    element?.setSelectionRange(element.value.length, element.value.length);
+  }, []);
+
+  const ready = text.trim() !== "" && !sending;
+  const send = async () => {
+    if (!ready) return;
+    setSending(true);
+    setRefused(null);
+    // On success the fork is the open session and this editor is gone with the old thread.
+    const why = await forkAndSend(
+      seq,
+      text.trim(),
+      block.checks.length > 0 ? block.checks : undefined,
+    );
+    if (why !== null) {
+      setRefused(why);
+      setSending(false);
+    }
+  };
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void send();
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") onClose();
+    else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void send();
+    }
+  };
+
+  return (
+    <form className="edit" onSubmit={onSubmit}>
+      <textarea
+        ref={area}
+        rows={1}
+        value={text}
+        aria-label="Edit message"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="edit-foot">
+        <p>
+          {refused ??
+            "Sending continues in a new session, with the files as they were before this message. This session stays as it is."}
+        </p>
+        <button type="button" className="btn ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="btn primary" disabled={!ready}>
+          {sending ? "Forking" : "Send"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export const UserBubble = memo(function UserBubble({
+  block,
+  runOpen,
+}: {
+  block: UserBlock;
+  /** A run is open, which says when a queued message will be delivered. */
+  runOpen: boolean;
+}) {
+  const retry = useApp((s) => s.retrySend);
+  const discard = useApp((s) => s.discardSend);
+  const busy = useApp((s) => s.busy);
+  const { release } = useThread();
+  const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
+  const long = isLong(block.text);
+  const { editSeq } = block;
+
+  if (editing && editSeq !== null) {
+    return (
+      <div className="user" data-seq-start={block.seq} data-seq-end={block.seq}>
+        <Editor block={block} seq={editSeq} onClose={() => setEditing(false)} />
+      </div>
+    );
+  }
+
+  const edit = () => {
+    release();
+    setEditing(true);
+  };
+
+  return (
+    <div
+      className="user"
+      data-state={block.state}
+      data-seq-start={block.seq ?? undefined}
+      data-seq-end={block.seq ?? undefined}
+    >
+      <div className="user-line">
+        <div className={`bubble${long && !all ? " clamped" : ""}`}>
+          <span className="sr-only">You: </span>
+          {block.text}
+        </div>
+        {block.state === "delivered" && (
+          <div className="acts">
+            {editSeq !== null && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Edit message"
+                title="Edit and send again, in a new session with the files as they were"
+                onClick={edit}
+              >
+                <Icon name="pencil" />
+              </button>
+            )}
+            <CopyButton text={block.text} label="Copy message" />
+          </div>
+        )}
+      </div>
+      {long && (
+        <button type="button" className="link user-more" onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show all"}
+        </button>
+      )}
+      {block.state === "queued" && (
+        <p className="user-meta">{queuedWords(block.delivery, runOpen)}</p>
+      )}
+      {block.state === "sending" && (
+        <p className="user-meta">{busy ? "The server is busy. Trying again." : "Sending"}</p>
+      )}
+      {block.state === "failed" && (
+        <p className="user-meta failed" role="alert">
+          <span>Not sent. {block.failure}</span>
+          <button type="button" className="link" onClick={() => retry(block.messageId)}>
+            Retry
+          </button>
+          <button type="button" className="link" onClick={() => discard(block.messageId)}>
+            Discard
+          </button>
+        </p>
+      )}
+    </div>
+  );
+});
