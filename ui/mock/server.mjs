@@ -6,15 +6,18 @@
 //   MOCK_SPEED  divides every simulated wait, default 1
 //
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
-// the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
-// 25 s). Without a directive the model reads README.md and answers in Markdown.
+// the call), `!and <name> <json>` (one more call in the step of the `!tool` line before it),
+// `!say <text>` (the final answer), `!slow` (a final answer that streams for about 25 s),
+// `!fail <text>` (the model call fails with that message and the run ends as failed). Without a
+// directive the model reads README.md and answers in Markdown.
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
 // not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
 // one over 1 MB is not there. A fork follows the server's rule: see `forkPoint`.
 // Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
 // `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
 // {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
-// 503 "overloaded".
+// 503 "overloaded"; POST /__mock/long-session with {turns, title} adds a finished session of
+// that many short turns and answers with its record.
 
 import http from "node:http";
 import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
@@ -313,18 +316,23 @@ function plan(text) {
   const steps = [];
   let final = null;
   for (const line of text.split("\n")) {
-    const tool = /^\s*!tool\s+(\S+)\s*(.*)$/.exec(line);
+    const tool = /^\s*!(tool|and)\s+(\S+)\s*(.*)$/.exec(line);
     if (tool) {
-      let args = tool[2];
+      let args = tool[3];
       try {
-        args = tool[2].trim() === "" ? {} : JSON.parse(tool[2]);
+        args = tool[3].trim() === "" ? {} : JSON.parse(tool[3]);
       } catch {
         // Kept as text: validation reports it the way a model's broken JSON would be reported.
       }
-      steps.push({
-        reasoning: `The next action is a call to ${tool[1]}.`,
-        calls: [{ name: tool[1], args }],
-      });
+      const call = { name: tool[2], args };
+      const before = steps.at(-1);
+      if (tool[1] === "and" && before?.calls) before.calls.push(call);
+      else steps.push({ reasoning: `The next action is a call to ${tool[2]}.`, calls: [call] });
+      continue;
+    }
+    const fail = /^\s*!fail\s+(.*)$/.exec(line);
+    if (fail) {
+      steps.push({ fail: fail[1] });
       continue;
     }
     const say = /^\s*!say\s+(.*)$/.exec(line);
@@ -520,6 +528,12 @@ async function modelStep(session) {
         : errorInfo("cancelled", "The run was cancelled during this model call.");
     append(session, [E.modelFailed(call_id, error)]);
     if (stopped === "interrupted") run.script.unshift(step);
+    return;
+  }
+  if (step.fail) {
+    const error = errorInfo("model_unavailable", step.fail);
+    append(session, [E.modelFailed(call_id, error)]);
+    completeRun(session, "failed", { error });
     return;
   }
   publish(session, "status", call_id, "done");
@@ -1019,6 +1033,41 @@ async function postFork(parent, req) {
   return record(session);
 }
 
+/** A finished session of `turns` short turns, for opening a long log. */
+function longSession(turns, title) {
+  const config = mergeConfig();
+  const session = newSession({
+    id: nextId("ses"),
+    title,
+    config,
+    workspace: new Map(Object.entries(STARTER_FILES)),
+  });
+  append(session, [E.sessionCreated(config)]);
+  for (let turn = 1; turn <= turns; turn += 1) {
+    const [message_id, run_id, call_id] = [nextId("msg"), nextId("run"), nextId("mc")];
+    const text = `Answer ${turn} of ${turns}.`;
+    const usage = { prompt_tokens: 400 + turn, completion_tokens: tokens(text), cached_tokens: 400 };
+    const timing = { queue_ms: 0, ttft_ms: 200, total_ms: 600 };
+    append(session, [
+      E.userMessage(message_id, `Question ${turn} of ${turns}`),
+      E.runStarted(run_id),
+      E.messageDelivered(message_id),
+      E.modelRequested({
+        call_id,
+        run_id,
+        step: 1,
+        model: MODELS[0].model,
+        est_prompt_tokens: usage.prompt_tokens,
+      }),
+      E.modelCompleted({ call_id, text, usage, timing }),
+      E.runCompleted({ run_id, status: "completed", final_text: text, steps: 1, usage }),
+    ]);
+  }
+  fold(session);
+  sessions.set(session.id, session);
+  return session;
+}
+
 function openStream(session, req, res, query) {
   const cursor = Number(req.headers["last-event-id"] ?? query.get("after") ?? 0) || 0;
   res.writeHead(200, {
@@ -1062,6 +1111,12 @@ async function route(req, res) {
     seed();
     overload.count = 0;
     return send(res, 200, { sessions: sessions.size });
+  }
+  if (method === "POST" && path === "/__mock/long-session") {
+    const { turns = 500, title = "" } = await readJson(req);
+    if (!Number.isInteger(turns) || turns < 1 || turns > 2000)
+      throw invalid("turns must be a whole number from 1 to 2000.");
+    return send(res, 201, record(longSession(turns, title || `A session of ${turns} turns`)));
   }
   if (method === "POST" && path === "/__mock/overload") {
     overload = { count: 0, retry_after: 1, path: "", ...(await readJson(req)) };
