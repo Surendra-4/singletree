@@ -1,13 +1,43 @@
-"""Model clients."""
+"""Model clients: one per configured endpoint."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from singletree.config import EndpointConfig
-from singletree.protocols import ModelRegistry
+from singletree.model.openai_compat import OpenAICompatClient
+from singletree.model.scripted import ScriptedClient
+from singletree.protocols import ModelClient, ModelRegistry, NotFound
+
+__all__ = ["OpenAICompatClient", "ScriptedClient", "open_models"]
+
+
+class _Models:
+    def __init__(self, entries: Mapping[str, tuple[EndpointConfig, ModelClient]]) -> None:
+        self._entries = dict(entries)
+
+    def get(self, name: str) -> tuple[EndpointConfig, ModelClient]:
+        try:
+            return self._entries[name]
+        except KeyError:
+            raise NotFound(f"endpoint {name}") from None
+
+    def names(self) -> list[str]:
+        return list(self._entries)
+
+    async def close(self) -> None:
+        for _, client in self._entries.values():
+            await client.close()
 
 
 def open_models(endpoints: Sequence[EndpointConfig]) -> ModelRegistry:
-    """Placeholder until the model layer lands."""
-    raise NotImplementedError
+    """Build the client of every endpoint. Nothing is sent until a client is first used."""
+    entries: dict[str, tuple[EndpointConfig, ModelClient]] = {}
+    for endpoint in endpoints:
+        client: ModelClient = (
+            ScriptedClient(endpoint)
+            if endpoint.backend == "scripted"
+            else OpenAICompatClient(endpoint)
+        )
+        entries[endpoint.name] = (endpoint, client)
+    return _Models(entries)

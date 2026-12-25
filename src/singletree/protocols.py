@@ -61,6 +61,15 @@ class QueueFull(SingletreeError):
         self.retry_after_s = retry_after_s
 
 
+class ModelError(SingletreeError):
+    """A model call failed. `retryable` says whether the same call may succeed if sent again."""
+
+    def __init__(self, kind: str, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.retryable = retryable
+
+
 class SandboxError(SingletreeError):
     """A sandbox operation failed for a reason the model can be told about."""
 
@@ -304,6 +313,7 @@ class ModelRegistry(Protocol):
         ...
 
     def names(self) -> list[str]: ...
+    async def close(self) -> None: ...
 
 
 # ---------------------------------------------------------------------------- transcript and steps

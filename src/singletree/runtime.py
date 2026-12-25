@@ -33,6 +33,7 @@ class Runtime:
 
     async def close(self) -> None:
         await self.scheduler.close()
+        await self.models.close()
         await self.sandboxes.close()
         await self.bus.close()
         await self.store.close()
