@@ -151,7 +151,9 @@ class DirSandboxes:
     async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]:
         return []
 
-    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes:
+    async def read_snapshot_file(
+        self, session_id: str, snapshot_id: str, path: str, *, max_bytes: int | None = None
+    ) -> bytes:
         raise NotFound(f"snapshot {snapshot_id}")
 
     async def clone(

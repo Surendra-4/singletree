@@ -53,8 +53,10 @@ class WorkspaceProvider:
     async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]:
         return await asyncio.to_thread(self._store(session_id).diff, older, newer)
 
-    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes:
-        return await asyncio.to_thread(self._store(session_id).read, snapshot_id, path)
+    async def read_snapshot_file(
+        self, session_id: str, snapshot_id: str, path: str, *, max_bytes: int | None = None
+    ) -> bytes:
+        return await asyncio.to_thread(self._store(session_id).read, snapshot_id, path, max_bytes)
 
     async def clone(
         self, source_session_id: str, snapshot_id: str | None, session_id: str, tenant_id: str
