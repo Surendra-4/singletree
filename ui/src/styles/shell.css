@@ -779,3 +779,18 @@ body,
 .composer-checks-lead {
   word-spacing: 0.08em;
 }
+
+/* Temporary: where the files panel sits until the new shell has a slot for it. */
+.files-slot:not(:empty) {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 5;
+  width: var(--files);
+  border-left: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .files-slot:not(:empty) {
+    width: 100%;
+    border-left: 0;
+  }
+}
