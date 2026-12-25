@@ -47,6 +47,7 @@ class Features(Frozen):
     grounding: Literal["off", "validate", "constrain"] = "constrain"
     repair: bool = True  # fix malformed calls before asking the model again
     stall_guard: bool = True
+    final_on_stall: bool = True  # the second stall takes the tools away and asks for the answer
     env_brief: bool = True  # show the workspace layout before the first model call
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer

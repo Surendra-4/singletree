@@ -148,6 +148,45 @@ def test_json_without_enforcement_sends_no_schema_and_grounds_nothing(
     assert "Reply with exactly one JSON object" in prepared.request.messages[0].content
 
 
+def test_a_request_prepared_with_no_tools_leaves_only_the_final_answer() -> None:
+    enforced = prepare(())
+    schema = enforced.request.response_schema
+
+    assert schema is not None
+    assert [branch["required"] for branch in schema["oneOf"]] == [["thought", "final"]]
+    assert (enforced.request.tools, enforced.grounded_params) == ((), 0)
+    native = prepare((), GENERIC)
+    assert (native.request.tools, native.request.response_schema) == ((), None)
+
+
+@pytest.mark.parametrize(
+    ("protocol", "raw"),
+    [
+        ("native", '<tool_call>{"name": "read_file", "arguments": {"path": "a"}}</tool_call>'),
+        ("json", '{"thought": "t", "tool": "read_file", "args": {"path": "a"}}'),
+    ],
+)
+async def test_a_tool_call_in_reply_to_a_request_with_no_tools_is_invalid(
+    protocol: str, raw: str
+) -> None:
+    config = SessionConfig(features=Features(protocol=protocol))
+
+    step = await DefaultStepRunner().execute(
+        prepare((), GENERIC, config),
+        FakeClient(ModelResult(text=raw)),
+        config=config,
+        tools=(),
+        refs=REFS,
+        slot_id=None,
+        new_call_id=lambda: "call_1",
+    )
+
+    (proposed,) = step.calls
+    assert proposed.invalid is not None
+    assert proposed.invalid.kind == "unknown_tool"
+    assert proposed.invalid.message == 'There is no tool "read_file". Available tools: none.'
+
+
 @pytest.mark.parametrize("grounding", ["off", "validate"])
 def test_only_constrain_puts_enums_in_the_schema(
     tools: tuple[ToolSpec, ...], grounding: str

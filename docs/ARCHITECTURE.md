@@ -123,9 +123,20 @@ of a `run` call is not inspected.
 
 **Stall guard** (`features.stall_guard`). A step's signature is its tool name plus canonical
 arguments plus a hash of the result. Trigger on: the same signature 3 times in a row; an A-B-A-B
-pattern over the last 6 steps; 4 failed tool calls in a row. First and second trigger append
+pattern over the last 6 steps; 4 failed tool calls in a row. The first trigger appends
 `guard.intervened(kind="stall")` with a note that names the repeated action and asks for a
-different approach. A third trigger ends the run with `status="stalled"`.
+different approach. The second trigger, with `features.final_on_stall`, appends a stall event
+whose note says that the model is repeating itself, that no tools are available in its next
+step, and that it must give its final answer now and say what is done and what is not. The
+event's `detail` carries `"final_only": true`, and the next model call is prepared and executed
+with no tools in both protocols: `native` sends none, and the `json` schema keeps only the
+final-answer shape. The fold reads the mark from the event, so a call retried after a fault, a
+resume by another worker and a replay all make the same request. A usable answer to that step
+is concluded by rule 5 like any other: completion checks still run, and a failed check gives
+the model its tools back. An empty or unreadable reply, or one with tool calls, ends the run
+with `status="stalled"`; such calls are closed, not run. With `final_on_stall` off the second
+trigger gets the same note as the first. Either way a further trigger in the same run ends it
+with `status="stalled"`.
 
 **Invalid-call guard.** 3 consecutive model steps whose calls were all invalid append
 `guard.intervened(kind="repair_limit")`; 6 end the run with `status="failed"`.

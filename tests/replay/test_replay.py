@@ -34,7 +34,7 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
-from singletree.protocols import SandboxError
+from singletree.protocols import DeltaSink, ModelRequest, ModelResult, RawToolCall, SandboxError
 from singletree.replay import Divergence, RecordingError, replay
 from singletree.runtime import Runtime, build_runtime
 from singletree.tools import files
@@ -164,6 +164,45 @@ async def test_approvals_denials_checks_and_refused_calls_replay_identically(
     guards = [e.data.kind for e in events if isinstance(e.data, GuardIntervened)]
     assert guards.count("check_failed") == 2
     assert "empty_output" in guards  # the reply that was not JSON
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+@pytest.mark.parametrize("protocol", ["auto", "native"])
+async def test_a_session_made_to_answer_without_tools_replays_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protocol: str
+) -> None:
+    """The model reads one file for as long as it is offered a tool. The second stall note
+    takes the tools away, and the replay has to leave them out of that request as well."""
+    read = json.dumps({"path": "notes.txt"})
+
+    async def rereading(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        schema = request.response_schema
+        if request.tools:
+            again = RawToolCall(call_id="call_0", name="read_file", arguments=read)
+            return ModelResult(tool_calls=(again,), finish_reason="tool_calls")
+        if schema is not None and len(schema["oneOf"]) > 1:
+            return ModelResult(
+                text=f'{{"thought": "Once more.", "tool": "read_file", "args": {read}}}'
+            )
+        if schema is not None:
+            return ModelResult(text='{"thought": "No tools left.", "final": "It says: one"}')
+        return ModelResult(text="It says: one")
+
+    config = SessionConfig(features=Features(protocol=protocol))
+    async with recording(tmp_path, config) as recorder:
+        await recorder.run(WRITE)
+        _, client = recorder.runtime.models.get("default")
+        monkeypatch.setattr(client, "complete", rereading)
+        await recorder.run("What does notes.txt say?")
+        events = await recorder.log()
+    notes = [e.data.detail for e in events if isinstance(e.data, GuardIntervened)]
+    assert notes == [{"trigger": 1}, {"trigger": 2, "final_only": True}]
+    requests = [e.data for e in events if isinstance(e.data, ModelRequested)]
+    assert requests[-1].tools_digest != requests[-2].tools_digest
+    assert (events[-1].data.status, events[-1].data.final_text) == ("completed", "It says: one")
 
     report = await replay(events)
 
