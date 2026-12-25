@@ -61,6 +61,16 @@ class QueueFull(SingletreeError):
         self.retry_after_s = retry_after_s
 
 
+class Overloaded(SingletreeError):
+    """The store has more waiting for it than it can take: an operation could not even start
+    within its deadline, so nothing was done. Callers should answer 503 with Retry-After, and
+    whoever was reading a log can read on from where it was."""
+
+    def __init__(self, retry_after_s: float) -> None:
+        super().__init__("the store is overloaded")
+        self.retry_after_s = retry_after_s
+
+
 class ModelError(SingletreeError):
     """A model call failed. `retryable` says whether the same call may succeed if sent again."""
 

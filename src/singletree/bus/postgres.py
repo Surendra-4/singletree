@@ -215,14 +215,21 @@ class PostgresBus:
     # ---- in-flight output
 
     async def inflight(self, session_id: str) -> Sequence[Delta]:
-        async with self._acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT call_id, kind, text FROM bus_inflight WHERE session_id = $1"
-                " AND updated_at > clock_timestamp() - make_interval(secs => $2)"
-                " ORDER BY call_id, kind",
-                session_id,
-                _INFLIGHT_TTL_S,
-            )
+        """Best effort, like publishing: when the database gives no answer, the reader goes
+        without the text so far and still gets the event that ends the call. No traceback is
+        logged, because under overload this is what most readers meet."""
+        try:
+            async with self._acquire() as conn:
+                rows = await conn.fetch(
+                    "SELECT call_id, kind, text FROM bus_inflight WHERE session_id = $1"
+                    " AND updated_at > clock_timestamp() - make_interval(secs => $2)"
+                    " ORDER BY call_id, kind",
+                    session_id,
+                    _INFLIGHT_TTL_S,
+                )
+        except _DATABASE_ERRORS as error:
+            log.warning("bus could not read in-flight output: %s", type(error).__name__)
+            return []
         return [Delta(kind=row["kind"], call_id=row["call_id"], text=row["text"]) for row in rows]
 
     async def _forget(self, session_id: str, call_id: str) -> None:
