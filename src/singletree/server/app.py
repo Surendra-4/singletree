@@ -1,0 +1,109 @@
+"""Builds the ASGI app: routes, middleware, and the lifespan that owns the worker and runtime."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from singletree import __version__
+from singletree.ids import new_id
+from singletree.metrics import Metrics
+from singletree.protocols import EventStore
+from singletree.runtime import Runtime
+from singletree.scheduler import Worker
+from singletree.server import files, sessions, stream, system, transfer
+from singletree.server.errors import install_error_handlers
+from singletree.server.middleware import BodyLimit, RequestMetrics, SecurityHeaders
+from singletree.server.ratelimit import RateLimiter
+from singletree.server.state import LOCAL_TENANT_NAME, AppState
+from singletree.server.static import add_root_routes
+
+logger = logging.getLogger(__name__)
+
+# JSON may spend up to 12 bytes on one character (an escaped surrogate pair), so a message of
+# the largest allowed length must fit; the rest is room for the other fields.
+_BYTES_PER_MESSAGE_CHAR = 12
+_BODY_OVERHEAD_BYTES = 64 * 1024
+
+
+def create_app(runtime: Runtime) -> FastAPI:
+    """The app for `runtime.config.role`: a worker-only process serves health and metrics but
+    no API. The app's lifespan closes the runtime, so the caller hands it over for good."""
+    config = runtime.config
+    state = AppState(
+        runtime=runtime,
+        metrics=Metrics(runtime.scheduler),
+        limiter=RateLimiter(config.limits.requests_per_minute),
+    )
+    serves_api = config.role != "worker"
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        stop_worker = asyncio.Event()
+        try:
+            if serves_api and config.auth == "none":
+                state.local_tenant_id = await _local_tenant_id(runtime.store)
+            if config.role != "api":
+                worker = Worker(runtime, worker_id=new_id("wrk"))
+                state.worker = asyncio.create_task(worker.run(stop_worker), name="worker")
+                state.worker.add_done_callback(_report_crash)
+            yield
+        finally:
+            state.draining.set()
+            try:
+                if state.worker is not None:
+                    stop_worker.set()
+                    await state.worker
+            finally:
+                await runtime.close()
+
+    app = FastAPI(title="Singletree", version=__version__, lifespan=lifespan)
+    app.state.singletree = state
+    install_error_handlers(app)
+    app.include_router(system.ops_router)
+    if serves_api:
+        for module in (transfer, sessions, stream, files):
+            app.include_router(module.router)
+        app.include_router(system.api_router)
+        add_root_routes(app)
+
+    # The middleware added last runs first.
+    app.add_middleware(
+        BodyLimit,
+        default=config.limits.max_message_chars * _BYTES_PER_MESSAGE_CHAR + _BODY_OVERHEAD_BYTES,
+        by_path={transfer.IMPORT_PATH: transfer.MAX_IMPORT_BYTES},
+    )
+    app.add_middleware(SecurityHeaders)
+    app.add_middleware(RequestMetrics, metrics=state.metrics)
+    if config.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(config.cors_origins),
+            allow_methods=["*"],
+            allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
+            expose_headers=["Retry-After"],
+        )
+    return app
+
+
+async def _local_tenant_id(store: EventStore) -> str:
+    """The id of the built-in tenant, created on first start. Two processes that both create it
+    still agree, because the store returns the oldest tenant of that name."""
+    tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME)
+    if tenant is None:
+        created = await store.create_tenant(LOCAL_TENANT_NAME)
+        tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME) or created
+    return tenant.id
+
+
+def _report_crash(worker: asyncio.Task[None]) -> None:
+    if not worker.cancelled() and worker.exception() is not None:
+        logger.critical(
+            "the worker loop crashed; queued sessions will not be processed",
+            exc_info=worker.exception(),
+        )

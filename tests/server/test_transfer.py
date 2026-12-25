@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from singletree.events import (
+    CancelRequested,
+    Event,
+    EventData,
+    MessageDelivered,
+    RunCompleted,
+    RunStarted,
+    SessionConfig,
+    SessionCreated,
+    UserMessage,
+    WorkspaceSnapshotted,
+)
+from singletree.server import transfer
+
+from .harness import Harness, launch
+
+# seq 2-6 is a finished run that changed the workspace; seq 7-8 opens a second run.
+TWO_RUNS: list[EventData] = [
+    UserMessage(message_id="m1", text="write a.txt"),
+    RunStarted(run_id="r1"),
+    MessageDelivered(message_id="m1"),
+    WorkspaceSnapshotted(snapshot_id="snap1"),
+    RunCompleted(run_id="r1", status="completed", final_text="done"),
+    UserMessage(message_id="m2", text="now b.txt"),
+    RunStarted(run_id="r2"),
+]
+
+
+async def parent_session(harness: Harness) -> str:
+    record = await harness.store.create_session(
+        harness.tenant_id,
+        SessionConfig(permission_mode="ask"),
+        title="Parent",
+        events=TWO_RUNS,
+    )
+    harness.sandboxes.workspaces[record.id] = {"a.txt": b"one"}
+    assert await harness.sandboxes.snapshot(record.id) == "snap1"
+    harness.sandboxes.workspaces[record.id]["b.txt"] = b"two"
+    return record.id
+
+
+def export_of(events: list[Event]) -> str:
+    return "".join(event.model_dump_json() + "\n" for event in events)
+
+
+# ---- fork
+
+
+async def test_fork_copies_the_log_and_the_workspace_as_they_were(harness: Harness) -> None:
+    parent_id = await parent_session(harness)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 6})
+
+    assert response.status_code == 201
+    child = response.json()
+    assert child["id"] != parent_id
+    assert child["parent_id"] == parent_id
+    assert child["forked_at_seq"] == 6
+    assert child["head_seq"] == 6
+    assert child["status"] == "idle"
+    assert child["title"] == "Parent"
+    assert child["config"]["permission_mode"] == "ask"
+    assert await harness.log(child["id"]) == [
+        SessionCreated(
+            config=SessionConfig(permission_mode="ask"), parent_id=parent_id, forked_at_seq=6
+        ),
+        *TWO_RUNS[:5],
+    ]
+    assert harness.sandboxes.clones == [(parent_id, "snap1", child["id"], harness.tenant_id)]
+    assert harness.sandboxes.workspaces[child["id"]] == {"a.txt": b"one"}
+    assert len(await harness.log(parent_id)) == 8
+
+
+async def test_fork_inside_an_open_run_asks_for_it_to_be_cancelled(harness: Harness) -> None:
+    parent_id = await parent_session(harness)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 8})
+
+    child = response.json()
+    assert response.status_code == 201
+    assert child["head_seq"] == 9
+    assert child["status"] == "queued"
+    log = await harness.log(child["id"])
+    assert log[1:8] == TWO_RUNS
+    assert log[8] == CancelRequested(reason="fork")
+    assert await harness.a_worker_was_woken()
+    assert len(await harness.log(parent_id)) == 8
+
+
+async def test_fork_before_any_snapshot_starts_with_an_empty_workspace(harness: Harness) -> None:
+    parent_id = await parent_session(harness)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 4})
+
+    child = response.json()
+    assert harness.sandboxes.clones == [(parent_id, None, child["id"], harness.tenant_id)]
+    assert harness.sandboxes.workspaces[child["id"]] == {}
+    assert child["status"] == "queued"  # seq 3 opened a run that seq 4 does not close
+
+
+@pytest.mark.parametrize("at_seq", [0, -3, 9, "x"])
+async def test_fork_refuses_a_position_outside_the_log(harness: Harness, at_seq: int | str) -> None:
+    parent_id = await parent_session(harness)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": at_seq})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["kind"] == "invalid_request"
+    assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1
+
+
+async def test_a_fork_whose_workspace_cannot_be_cloned_leaves_no_session(harness: Harness) -> None:
+    parent_id = await parent_session(harness)
+    harness.sandboxes.fail_clone = True
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 6})
+
+    assert response.status_code == 400
+    assert response.json() == {"error": {"kind": "sandbox_error", "message": "the disk is full"}}
+    listed = (await harness.client.get("/v1/sessions")).json()["sessions"]
+    assert [s["id"] for s in listed] == [parent_id]
+
+
+# ---- export and import
+
+
+async def test_export_is_the_log_as_json_lines(harness: Harness) -> None:
+    session_id = await parent_session(harness)
+
+    response = await harness.client.get(f"/v1/sessions/{session_id}/export")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/x-ndjson"
+    assert session_id in response.headers["content-disposition"]
+    assert response.text == export_of(await harness.store.read(session_id))
+    assert response.text.count("\n") == 8
+
+
+async def test_export_reads_past_one_page(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(transfer, "_PAGE", 3)
+    session_id = await parent_session(harness)
+
+    response = await harness.client.get(f"/v1/sessions/{session_id}/export")
+
+    assert [json.loads(line)["seq"] for line in response.text.splitlines()] == list(range(1, 9))
+
+
+async def test_an_export_imports_as_a_new_session_of_the_caller(harness: Harness) -> None:
+    session_id = await parent_session(harness)
+    await harness.store.append(session_id, [RunCompleted(run_id="r2", status="completed")])
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    stranger = await harness.other_tenant()
+
+    response = await stranger.post("/v1/sessions/import", content=exported)
+
+    assert response.status_code == 201
+    imported = response.json()
+    assert imported["id"] != session_id
+    assert imported["tenant_id"] != harness.tenant_id
+    assert imported["head_seq"] == 9
+    assert imported["status"] == "idle"
+    assert imported["config"]["permission_mode"] == "ask"
+    again = (await stranger.get(f"/v1/sessions/{imported['id']}/export")).text
+    assert [json.loads(line)["data"] for line in again.splitlines()] == [
+        json.loads(line)["data"] for line in exported.splitlines()
+    ]
+    assert (await harness.client.get(f"/v1/sessions/{imported['id']}")).status_code == 404
+
+
+async def test_importing_a_forks_export_makes_a_root_session(harness: Harness) -> None:
+    parent_id = await parent_session(harness)
+    fork = (await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 6})).json()
+    exported = (await harness.client.get(f"/v1/sessions/{fork['id']}/export")).text
+
+    imported = (await harness.client.post("/v1/sessions/import", content=exported)).json()
+
+    assert imported["parent_id"] is None
+    assert imported["forked_at_seq"] is None
+    assert (await harness.log(imported["id"]))[0] == SessionCreated(
+        config=SessionConfig(permission_mode="ask")
+    )
+
+
+async def test_importing_a_log_that_stops_inside_a_run_asks_for_a_cancel(harness: Harness) -> None:
+    session_id = await parent_session(harness)
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+    imported = (await harness.client.post("/v1/sessions/import", content=exported)).json()
+
+    assert imported["head_seq"] == 9
+    assert imported["status"] == "queued"
+    assert (await harness.log(imported["id"]))[-1] == CancelRequested(reason="import")
+    assert await harness.a_worker_was_woken()
+
+
+async def test_import_tolerates_blank_lines_and_unusual_characters(harness: Harness) -> None:
+    session_id = await harness.session([UserMessage(message_id="m1", text="a\u2028b \U0001f333")])
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+    response = await harness.client.post(
+        "/v1/sessions/import", content="\n" + exported.replace("\n", "\r\n\r\n")
+    )
+
+    assert response.status_code == 201
+    assert (await harness.log(response.json()["id"]))[1] == UserMessage(
+        message_id="m1", text="a\u2028b \U0001f333"
+    )
+
+
+async def bad_exports(harness: Harness) -> dict[str, tuple[str, str]]:
+    """Broken variants of a real export: name -> (body, what the error must mention)."""
+    session_id = await harness.session([UserMessage(message_id="m1", text="hi")])
+    created, message = await harness.store.read(session_id)
+    renumbered = message.model_copy(update={"seq": 3})
+    return {
+        "empty": ("", "no events"),
+        "blank": ("\n\n", "no events"),
+        "not json": (export_of([created]) + "{oops\n", "line 2"),
+        "not an event": (export_of([created]) + '{"seq": 2}\n', "line 2"),
+        "gap": (export_of([created, renumbered]), "expected seq 2, found 3"),
+        "no session.created": (export_of([message.model_copy(update={"seq": 1})]), "line 1"),
+        "two session.created": (
+            export_of([created, created.model_copy(update={"seq": 2})]),
+            "line 2",
+        ),
+        "not utf-8": ("\udcff", "line 1"),
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "empty",
+        "blank",
+        "not json",
+        "not an event",
+        "gap",
+        "no session.created",
+        "two session.created",
+        "not utf-8",
+    ],
+)
+async def test_import_refuses_a_log_it_cannot_trust(harness: Harness, case: str) -> None:
+    body, mentions = (await bad_exports(harness))[case]
+
+    response = await harness.client.post(
+        "/v1/sessions/import", content=body.encode("utf-8", "surrogateescape")
+    )
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["kind"] == "invalid_request"
+    assert mentions in error["message"]
+    assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1
+
+
+async def test_an_import_over_the_size_limit_is_413(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(transfer, "MAX_IMPORT_BYTES", 2_000)
+    async with launch() as harness:
+        session_id = await harness.session([UserMessage(message_id="m1", text="x" * 3_000)])
+        exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+        response = await harness.client.post("/v1/sessions/import", content=exported)
+
+        assert response.status_code == 413
+        assert response.json()["error"]["kind"] == "body_too_large"
+        assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1

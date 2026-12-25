@@ -1,0 +1,152 @@
+"""The session event stream (server-sent events).
+
+Durable events carry their seq as the SSE id, so a client that reconnects with `Last-Event-ID`
+resumes exactly after the last one it saw. Deltas carry no id: they are live output that the
+next durable event supersedes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterator
+from typing import Annotated
+
+from fastapi import APIRouter, Header, Query
+from fastapi.responses import StreamingResponse
+
+from singletree.events import BusItem, Delta, Event, ModelCompleted, ModelFailed
+from singletree.protocols import EventStore, NotFound
+from singletree.runtime import Runtime
+from singletree.server.errors import invalid
+from singletree.server.state import API_PREFIX, Owned, State
+
+router = APIRouter(prefix=API_PREFIX)
+
+PING_INTERVAL_S = 15.0
+_PAGE = 500
+_PING_FRAME = b": ping\n\n"
+
+
+@router.get("/sessions/{session_id}/stream")
+async def stream_session(
+    session: Owned,
+    state: State,
+    after: Annotated[int, Query(ge=0)] = 0,
+    last_event_id: Annotated[str | None, Header()] = None,
+) -> StreamingResponse:
+    """`Last-Event-ID` wins over `after`: a reconnecting client repeats its original URL, and
+    the header is the newer position."""
+    cursor = after if last_event_id is None else _parse_cursor(last_event_id)
+
+    async def frames() -> AsyncGenerator[bytes, None]:
+        with state.metrics.stream_connections.track_inprogress():
+            stream = session_frames(state.runtime, session.id, cursor, stop=state.draining)
+            async with contextlib.aclosing(stream):
+                async for frame in stream:
+                    yield frame
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _parse_cursor(last_event_id: str) -> int:
+    if not (last_event_id.isascii() and last_event_id.isdigit()):
+        raise invalid("Last-Event-ID: must be the seq of an event")
+    return int(last_event_id)
+
+
+async def session_frames(
+    runtime: Runtime, session_id: str, after_seq: int, *, stop: asyncio.Event
+) -> AsyncGenerator[bytes, None]:
+    """Frames for one reader: the log after `after_seq`, the output in flight, then live items.
+
+    The bus subscription opens before the log is read, so an event appended meanwhile is either
+    in that read or announced on the subscription, and the cursor keeps it from being sent
+    twice. The in-flight output is taken right after subscribing, not after the replay: on the
+    in-process bus that makes it exactly the deltas the subscription will not deliver. On a
+    bus that spans processes a delta published in between can arrive both ways; the durable
+    event that ends the model call corrects it.
+
+    The stream ends when `stop` is set, when the bus drops the subscription (the client
+    reconnects and re-reads the log) or when the session is deleted.
+    """
+    cursor = after_seq
+    ended_calls: set[str] = set()
+    async with runtime.bus.subscribe(session_id) as items:
+        in_flight = await runtime.bus.inflight(session_id)
+        with contextlib.suppress(NotFound):
+            async for event in _read_after(runtime.store, session_id, cursor):
+                cursor = event.seq
+                if isinstance(event.data, ModelCompleted | ModelFailed):
+                    ended_calls.add(event.data.call_id)
+                yield _event_frame(event)
+            for delta in in_flight:
+                if delta.call_id not in ended_calls:
+                    yield _delta_frame(delta)
+            async with contextlib.aclosing(_with_pings(items, stop)) as live:
+                async for item in live:
+                    if item is None:
+                        yield _PING_FRAME
+                    elif isinstance(item, Delta):
+                        yield _delta_frame(item)
+                    elif item.seq > cursor:
+                        async for event in _read_after(runtime.store, session_id, cursor):
+                            cursor = event.seq
+                            yield _event_frame(event)
+
+
+async def _read_after(store: EventStore, session_id: str, cursor: int) -> AsyncIterator[Event]:
+    while True:
+        page = await store.read(session_id, after_seq=cursor, limit=_PAGE)
+        for event in page:
+            yield event
+        if len(page) < _PAGE:
+            return
+        cursor = page[-1].seq
+
+
+async def _with_pings(
+    items: AsyncIterator[BusItem], stop: asyncio.Event
+) -> AsyncGenerator[BusItem | None, None]:
+    """Yield the bus items, and None (time for a ping) whenever PING_INTERVAL_S passes without
+    one. Ends when the subscription does or when `stop` is set.
+
+    One read of `items` stays pending across pings: cancelling it on a timeout would close the
+    subscription's iterator.
+    """
+    stopped: asyncio.Future[bool] = asyncio.ensure_future(stop.wait())
+    read: asyncio.Future[BusItem | None] | None = None
+    try:
+        while True:
+            if read is None:
+                read = asyncio.ensure_future(anext(items, None))
+            racing: set[asyncio.Future[BusItem | None] | asyncio.Future[bool]] = {read, stopped}
+            done, _ = await asyncio.wait(
+                racing, timeout=PING_INTERVAL_S, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stopped in done:
+                return
+            if read not in done:
+                yield None
+                continue
+            item = read.result()
+            read = None
+            if item is None:
+                return
+            yield item
+    finally:
+        stopped.cancel()
+        if read is not None:
+            read.cancel()
+
+
+def _event_frame(event: Event) -> bytes:
+    return f"id: {event.seq}\nevent: event\ndata: {event.model_dump_json()}\n\n".encode()
+
+
+def _delta_frame(delta: Delta) -> bytes:
+    return f"event: delta\ndata: {delta.model_dump_json()}\n\n".encode()
