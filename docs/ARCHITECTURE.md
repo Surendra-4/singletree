@@ -186,7 +186,7 @@ Six tools, in this fixed order:
 | `read_file` | `path`, `start_line=1`, `max_lines=200` | numbered lines; `path` is a `file` ref |
 | `search` | `pattern`, `path="."`, `glob=null`, `max_results=50` | regex search; returns `file` refs |
 | `write_file` | `path`, `content` | mutating; creates parents; returns a `file` ref |
-| `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating; exact match; says how many matches it found when it is not exactly one; `path` is a `file` ref |
+| `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one; `path` is a `file` ref |
 | `run` | `command`, `timeout_s=null` | mutating, not idempotent; shell in the sandbox |
 
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from http import HTTPStatus
@@ -12,7 +13,9 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
-from singletree.protocols import NotFound, QueueFull, SandboxError
+from singletree.protocols import NotFound, QueueFull, SandboxError, SandboxUnavailable
+
+logger = logging.getLogger(__name__)
 
 
 class ApiError(HTTPException):
@@ -87,6 +90,12 @@ async def _sandbox_error(request: Request, exc: Exception) -> JSONResponse:
     return error_response(400, "sandbox_error", str(exc))
 
 
+async def _sandbox_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """The detail (a daemon error, a path) is for the server log, not for the caller."""
+    logger.error("sandbox unavailable", exc_info=exc)
+    return error_response(503, "sandbox_unavailable", "the sandbox is not available")
+
+
 async def _internal_error(request: Request, exc: Exception) -> JSONResponse:
     """Starlette re-raises `exc` after this answer is sent, so the server logs the traceback."""
     return error_response(500, "internal", "the server failed to handle this request")
@@ -98,4 +107,5 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(NotFound, _not_found)
     app.add_exception_handler(QueueFull, _queue_full)
     app.add_exception_handler(SandboxError, _sandbox_error)
+    app.add_exception_handler(SandboxUnavailable, _sandbox_unavailable)
     app.add_exception_handler(Exception, _internal_error)

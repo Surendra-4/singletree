@@ -60,6 +60,7 @@ from singletree.protocols import (
     PreparedStep,
     QueueFull,
     SandboxError,
+    SandboxUnavailable,
     SeqConflict,
     SessionRecord,
     SlotLease,
@@ -83,25 +84,38 @@ class Engine:
     """Drives sessions from their logs. It keeps no session state between calls, so one
     instance serves every session a worker holds, and any worker can pick up any session."""
 
-    def __init__(self, deps: EngineDeps, *, sleep: Sleep = asyncio.sleep) -> None:
+    def __init__(
+        self, deps: EngineDeps, *, sleep: Sleep = asyncio.sleep, tool_grace_s: float = 30.0
+    ) -> None:
+        """`tool_grace_s` is how long past its own timeout a tool may run before the engine
+        cancels it. Tools time their commands out themselves and report that cleanly; this
+        deadline only catches a tool that hangs."""
         self._deps = deps
         self._sleep = sleep
+        self._tool_grace_s = tool_grace_s
 
     async def drive(self, session_id: str, *, worker_id: str) -> DriveResult:
         session = await self._deps.store.get_session(session_id)
         if session is None:
             raise NotFound(f"session {session_id}")
-        return await _Drive(self._deps, self._sleep, session, worker_id).run()
+        drive = _Drive(self._deps, self._sleep, self._tool_grace_s, session, worker_id)
+        return await drive.run()
 
 
 class _Drive:
     """One call to `Engine.drive`: the folded state and the bus subscription it works from."""
 
     def __init__(
-        self, deps: EngineDeps, sleep: Sleep, session: SessionRecord, worker_id: str
+        self,
+        deps: EngineDeps,
+        sleep: Sleep,
+        tool_grace_s: float,
+        session: SessionRecord,
+        worker_id: str,
     ) -> None:
         self._deps = deps
         self._sleep = sleep
+        self._tool_grace_s = tool_grace_s
         self._session_id = session.id
         self._tenant_id = session.tenant_id
         self._worker_id = worker_id
@@ -256,10 +270,17 @@ class _Drive:
                 sandbox=sandbox,
                 budgets=budgets,
             )
-            async with asyncio.timeout(limit):
+            async with asyncio.timeout(limit + self._tool_grace_s):
                 return await tool.run(call.args, tool_context)
         except TimeoutError:
             return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")
+        except SandboxUnavailable:
+            logger.exception("sandbox unavailable", extra=self._log_fields())
+            return _tool_failure(
+                "sandbox_unavailable",
+                "The sandbox is not available. This is a fault of the server, not of your "
+                "call: stop and report it.",
+            )
         except Exception as exc:
             logger.exception("tool crashed", extra={**self._log_fields(), "tool": call.name})
             return _tool_failure("tool_crashed", f"{call.name} crashed: {_text(exc)}")
@@ -272,7 +293,7 @@ class _Drive:
             changes = await self._deps.sandboxes.diff(
                 self._session_id, self._state.last_snapshot_id, snapshot_id
             )
-        except SandboxError:
+        except (SandboxError, SandboxUnavailable):
             logger.warning("snapshot failed", extra=self._log_fields(), exc_info=True)
             return
         await self._record(
@@ -294,7 +315,7 @@ class _Drive:
                 timeout_s=check.timeout_s,
                 max_output_chars=self._state.config.budgets.max_tool_output_chars,
             )
-        except SandboxError as exc:
+        except (SandboxError, SandboxUnavailable) as exc:
             return CheckCompleted(name=check.name, ok=False, output=str(exc))
         parts = [result.stdout.strip(), result.stderr.strip()]
         if result.timed_out:

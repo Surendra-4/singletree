@@ -261,7 +261,7 @@ class Kit:
             now=self.clock.now,
             monotonic=self.clock.monotonic,
         )
-        self.engine = Engine(deps, sleep=self._sleep)
+        self.engine = Engine(deps, sleep=self._sleep, tool_grace_s=0.0)
 
     async def _sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)

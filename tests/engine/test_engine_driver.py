@@ -642,6 +642,8 @@ async def test_the_token_budget_counts_prompt_and_completion_tokens_over_the_run
 
 async def test_the_time_budget_ends_a_run_that_has_gone_on_too_long() -> None:
     async def slow(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        # A worker heartbeats while a tool runs; without that the lease would run out here.
+        assert await kit.store.heartbeat(kit.session_id, "w1", lease_s=3600)
         kit.clock.elapsed += 61
         return ToolOutput(ok=True, output="at last")
 
