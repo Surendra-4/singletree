@@ -14,7 +14,7 @@ import { CopyButton } from "./CopyButton";
 import { useNow } from "./clock";
 import { useThread } from "./context";
 import { Entries } from "./Entries";
-import { Here, isClosedCall, Ticks } from "./Line";
+import { Here, isClosedCall, type Next, Ticks } from "./Line";
 import { Worded } from "./Worded";
 import { factsLine, statusParts, statusRing } from "./words";
 
@@ -67,12 +67,14 @@ const LIVE_TICKS = 4;
 
 export const AgentTurn = memo(function AgentTurn({
   block,
+  next,
   last,
   atNow,
   future,
   hereSeq,
 }: {
   block: AgentBlock;
+  next: Next | undefined;
   /** The newest answer keeps its actions in view. */
   last: boolean;
   /** The view is not rewound: a block at work has the ring of the line. */
@@ -165,6 +167,9 @@ export const AgentTurn = memo(function AgentTurn({
     <div
       className="agent"
       data-at-work={atWork}
+      data-next={next}
+      data-split={hereSeq !== null || undefined}
+      data-unfolded={open || undefined}
       data-future={future || undefined}
       data-seq-start={block.seqStart ?? undefined}
       data-seq-end={block.seqEnd ?? undefined}
@@ -196,7 +201,7 @@ export const AgentTurn = memo(function AgentTurn({
         </div>
       )}
       {hereSeq !== null && !hereInList && <Here />}
-      {hereSeq !== null && <Ticks calls={ticks.after} of={ticks.of} here={null} />}
+      {hereSeq !== null && <Ticks calls={ticks.after} of={ticks.of} here={null} future />}
       {answer && (
         <div className="answer" data-streaming={answer.streaming || undefined}>
           <Markdown source={answer.text} />

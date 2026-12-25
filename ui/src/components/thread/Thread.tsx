@@ -20,7 +20,7 @@ import { Ring } from "../Ring";
 import { AgentTurn } from "./AgentTurn";
 import { ThreadProvider } from "./context";
 import { useFollow } from "./follow";
-import { Here } from "./Line";
+import { Here, type Next } from "./Line";
 import { UserBubble } from "./UserBubble";
 import "./thread.css";
 // After the thread's own styles: where the line is drawn it moves the left edge of a block.
@@ -162,9 +162,16 @@ function Conversation({ sessionId }: { sessionId: string }) {
   const working = newest?.kind === "agent" && newest.status !== null;
   const status = statusOf(transcript);
 
+  // What the block at `index` is, to the row above it.
+  const nextAt = (index: number): Next | undefined => {
+    const block = blocks[index];
+    return block?.kind === "agent" && block.status !== null && at === null ? "work" : block?.kind;
+  };
+
   const rows: ReactNode[] = [];
   for (const [index, block] of blocks.entries()) {
-    if (index === hereAt) rows.push(<Here key="here" />);
+    if (index === hereAt) rows.push(<Here key="here" next={nextAt(index)} />);
+    const next = index + 1 === hereAt ? "here" : nextAt(index + 1);
     const relation = relations?.[index] ?? "past";
     const future = relation === "future";
     if (index < held) rows.push(<div key={block.key} className="held" />);
@@ -175,6 +182,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
         <AgentTurn
           key={block.key}
           block={block}
+          next={next}
           last={block === newest}
           atNow={at === null}
           future={future}
@@ -183,7 +191,9 @@ function Conversation({ sessionId }: { sessionId: string }) {
       );
     } else {
       const queued = block.state === "queued" && runOpen;
-      rows.push(<UserBubble key={block.key} block={block} runOpen={queued} future={future} />);
+      rows.push(
+        <UserBubble key={block.key} block={block} next={next} runOpen={queued} future={future} />,
+      );
     }
   }
   if (hereAt === blocks.length) rows.push(<Here key="here" />);
@@ -201,7 +211,11 @@ function Conversation({ sessionId }: { sessionId: string }) {
           tabIndex={0}
           onScroll={onScroll}
         >
-          <div ref={content} className="thread">
+          <div
+            ref={content}
+            className="thread"
+            data-at-work={(working && at === null) || undefined}
+          >
             {rows}
             {blocks.length === 0 && transcript.lastSeq > 0 && (
               <p className="thread-empty">Nothing has been said in this session yet.</p>

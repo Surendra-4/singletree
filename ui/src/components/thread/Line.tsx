@@ -53,15 +53,22 @@ export const Ticks = memo(function Ticks({
   calls,
   of,
   here,
+  future,
 }: {
   calls: readonly ToolEntry[];
   of: number;
+  /** The view is rewound to a point before these calls, in the middle of their block. */
+  future?: boolean;
   /** The event the view is rewound to, if it is the end of one of these calls. */
   here: number | null;
 }) {
   if (calls.length === 0) return null;
   return (
-    <div className="ticks" data-dense={of >= DENSE_FROM || undefined}>
+    <div
+      className="ticks"
+      data-dense={of >= DENSE_FROM || undefined}
+      data-future={future || undefined}
+    >
       {calls.map((entry) => (
         <Tick key={entry.key} entry={entry} here={here !== null && entry.afterSeq === here} />
       ))}
@@ -84,10 +91,16 @@ export function Node({ seq, text }: { seq: number | null; text: string }) {
   );
 }
 
+/**
+ * What a row of the thread is followed by: a block, one that is at work, or the row that marks
+ * where a rewound view stands. The row draws the line down to it, over a gap that depends on it.
+ */
+export type Next = "user" | "agent" | "work" | "fork" | "here";
+
 /** Where a rewound view stands: the ring, and under it what had not happened yet. */
-export function Here() {
+export function Here({ next }: { next?: Next | undefined }) {
   return (
-    <p className="here">
+    <p className="here" data-next={next}>
       <Ring state="idle" large />
       You are here. What follows has not happened at this point.
     </p>

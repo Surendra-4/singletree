@@ -35,19 +35,19 @@
 }
 
 /* What had not happened at the point. A message keeps its node at full strength, and whatever
-   the keyboard is on can be read. */
+   has the focus can be read. In a block that is split by the point it is all that comes after
+   the row, or after the work list with the row in it, and what the block is doing now. */
 .thread > [data-future] > :not(.node),
-.agent > .here ~ *,
-.agent > .work[data-here] ~ *,
-.agent:has(.here) .status,
+.agent[data-split] > :not(.work, .here, .ticks:not([data-future])),
+.agent[data-split] .status,
 .steps > [data-future],
 .facts[data-future] {
   filter: opacity(0.34);
 }
-.thread > [data-future] > :is(:focus-visible, :has(:focus-visible)),
-.agent > :is(.here, .work[data-here]) ~ :is(:focus-visible, :has(:focus-visible)),
-.agent:has(.here) .status:focus-visible,
-.steps > [data-future]:has(:focus-visible) {
+.thread > [data-future] > :focus-within,
+.agent[data-split] > :not(.work):focus-within,
+.agent[data-split] .status:focus-visible,
+.steps > [data-future]:focus-within {
   filter: none;
 }
 /* Declared with no weight, so that a part with a transition of its own keeps it. */
@@ -107,12 +107,14 @@
     top: 26px;
   }
   /* So that the parts meet, a block also reaches down over the gap to the block after it. The
-     gaps are the ones thread.css leaves: nothing moves. */
-  .thread > .agent:has(+ :is(.user, .here)) {
+     gaps are the ones thread.css leaves: nothing moves. What comes after a block is in an
+     attribute: `:has(+ …)` over all the blocks of a long session is styled again in full with
+     every piece of an answer that arrives. */
+  .thread > .agent:is([data-next="user"], [data-next="here"]) {
     margin-bottom: -36px;
     padding-bottom: 36px;
   }
-  .thread > :is(.user, .agent):has(+ .agent) {
+  .thread > :is(.user, .agent):is([data-next="agent"], [data-next="work"]) {
     margin-bottom: -16px;
     padding-bottom: 16px;
   }
@@ -236,8 +238,7 @@
   .agent > .ticks {
     transition: visibility 0s 0.2s;
   }
-  .agent > .ticks:has(~ .work[data-open="true"]),
-  .agent > .work[data-open="true"] ~ .ticks {
+  .agent[data-unfolded] > .ticks {
     visibility: hidden;
     transition-delay: 0s;
   }
@@ -326,14 +327,15 @@
     top: auto;
     bottom: 6px;
   }
-  .thread > .user:has(+ .agent[data-at-work])::before {
+  .thread > .user[data-next="work"]::before {
     background: linear-gradient(to bottom, var(--line-2) 26px, var(--running) 26px);
   }
-  .thread > .user:first-child:has(+ .agent[data-at-work])::before {
+  .thread > .user[data-next="work"]:first-child::before {
     background: var(--running);
   }
   /* What comes after it has not reached the agent yet: the line ends at the ring. */
-  .thread > .agent[data-at-work] ~ ::before {
+  .thread[data-at-work]
+    > .user:is([data-state="queued"], [data-state="sending"], [data-state="failed"])::before {
     content: none;
   }
   /* Its newest calls stand on the running part, just above the ring. */
@@ -382,7 +384,7 @@
     height: 39px;
     background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
   }
-  .thread > .here:has(+ .agent)::after {
+  .thread > .here[data-next="agent"]::after {
     height: 19px;
   }
   .thread > .here:first-child::before,
@@ -419,7 +421,14 @@
     border-style: dashed;
   }
   /* The ticks after the point start level with what follows the row. */
-  .agent > .here ~ .ticks {
+  .agent > .ticks[data-future] {
     padding-top: 14px;
+  }
+}
+
+/* A press on a node leaves the focus on it, which is no reason to show the message's actions. */
+@media (min-width: 761px) and (hover: hover) {
+  .user:not(:hover) > .node:focus + .user-line .acts {
+    opacity: 0;
   }
 }

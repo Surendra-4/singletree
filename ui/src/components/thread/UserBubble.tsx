@@ -6,7 +6,7 @@ import { useFocusAfterEdit } from "../focus";
 import { Icon } from "../Icon";
 import { CopyButton } from "./CopyButton";
 import { useThread } from "./context";
-import { Node } from "./Line";
+import { type Next, Node } from "./Line";
 import { queuedWords } from "./words";
 
 /** A message this long is folded to its first lines until the reader asks for all of it. */
@@ -94,10 +94,12 @@ function Editor({ block, seq, onClose }: { block: UserBlock; seq: number; onClos
 
 export const UserBubble = memo(function UserBubble({
   block,
+  next,
   runOpen,
   future,
 }: {
   block: UserBlock;
+  next: Next | undefined;
   /** A run is open, which says when a queued message will be delivered. */
   runOpen: boolean;
   /** The view is rewound to a point before this message. */
@@ -123,6 +125,7 @@ export const UserBubble = memo(function UserBubble({
       <div
         ref={bubble}
         className="user"
+        data-next={next}
         data-future={future || undefined}
         data-seq-start={block.seq}
         data-seq-end={block.seq}
@@ -143,6 +146,7 @@ export const UserBubble = memo(function UserBubble({
       ref={bubble}
       className="user"
       data-state={block.state}
+      data-next={next}
       data-future={future || undefined}
       data-seq-start={block.seq ?? undefined}
       data-seq-end={block.seq ?? undefined}

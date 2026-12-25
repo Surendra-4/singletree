@@ -132,8 +132,7 @@
   height: 28px;
 }
 .user:hover .acts,
-.user > :focus-within .acts,
-.user:has(> .user-more:focus) .acts,
+.user:focus-within .acts,
 .agent:hover .acts,
 .agent:focus-within .acts,
 .acts.show {
@@ -151,14 +150,14 @@
    is padded by the gap so that it still paints them. The row that marks where a rewound view
    stands (line.css) comes after an answer as a message does. */
 @media (hover: hover) {
-  .thread > .agent:has(+ :is(.user, .here)) {
+  .thread > .agent:is([data-next="user"], [data-next="here"]) {
     margin-bottom: -36px;
     padding-bottom: 36px;
   }
-  .thread > .agent:has(+ :is(.user, .here)) > .acts {
+  .thread > .agent:is([data-next="user"], [data-next="here"]) > .acts {
     margin: 4px 0 -32px -6px;
   }
-  .thread > .agent:has(+ :is(.user, .here)) > .acts:has([aria-expanded="true"]) {
+  .thread > .agent:is([data-next="user"], [data-next="here"]) > .acts:has([aria-expanded="true"]) {
     margin-bottom: 0;
   }
 }
