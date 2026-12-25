@@ -346,6 +346,20 @@ goes on only when the last such call has completed and the event right after `at
 engine stopped before recording), and wherever the record it would use holds no snapshot (the
 workspace was over the size limit, or recording failed), the fork is refused with 409 and kind
 `workspace_not_recorded`, so a fork never starts from files older than the point it claims.
+A fork that had to append `cancel.requested` is woken, so that the engine closes the run; it
+waits its turn under the tenant's cap like any other session.
+
+Import never starts work. The session is created with the imported events, plus
+`cancel.requested` if they stop inside a run, and no worker is woken, whatever the log holds:
+a message that no run picked up stays undelivered and its completion checks do not run. The
+next message the owner posts wakes the session, and the engine goes on from the log as it is.
+
+A session's `status` says where it stands in the work queue, not what its log would suggest:
+`running` (a worker holds its lease), `queued` (woken, waiting for a worker or for its tenant
+to get under its cap), `waiting` (stopped at an approval) or `idle` (nothing will happen until
+new input arrives). An imported session is `idle` until its owner posts a message. A cancel
+with no run open is recorded when a message is still undelivered, and wakes nobody: a cancel
+never starts work.
 
 ## Replay and bench (`replay/`, `bench/`)
 

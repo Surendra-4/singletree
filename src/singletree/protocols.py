@@ -96,6 +96,13 @@ class SandboxUnavailable(SingletreeError):
 
 # ---------------------------------------------------------------------------- store
 
+# Where a session stands in the work queue, which is not always what its log would suggest:
+# - running: a worker holds its lease.
+# - queued: it was woken and waits for a worker, or for its tenant to get under its cap.
+# - waiting: a worker stopped at something only a person can give (an approval).
+# - idle: no worker has it and none will take it until new input wakes it. That is so
+#   whatever the log holds: a session made by import is idle even if its log has a message
+#   that no run picked up, because an import never starts work.
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
 
 

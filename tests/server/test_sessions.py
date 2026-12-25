@@ -568,6 +568,9 @@ async def test_cancel_a_message_that_no_run_has_picked_up(harness: Harness) -> N
 
     assert response.json() == {"seq": 3}
     assert (await harness.log(session_id))[-1] == CancelRequested()
+    # Nothing for a worker in it: a cancel with no run to stop must not be what starts one.
+    assert not await harness.a_worker_was_woken()
+    assert (await harness.client.get(f"/v1/sessions/{session_id}")).json()["status"] == "idle"
 
 
 async def test_cancel_with_nothing_in_progress_appends_nothing(harness: Harness) -> None:

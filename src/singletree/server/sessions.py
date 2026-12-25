@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Query
 from singletree.events import ApprovalResolved, CancelRequested, UserMessage
 from singletree.ids import new_id
 from singletree.protocols import SessionRecord
-from singletree.server.appends import announce, append_decided
+from singletree.server.appends import Input, announce, append_decided
 from singletree.server.errors import ApiError, retry_after
 from singletree.server.history import pending_calls, state_at
 from singletree.server.schemas import (
@@ -132,7 +132,7 @@ async def read_events(
 async def resolve_approval(body: ResolveApproval, session: Owned, state: State) -> Accepted:
     store = state.runtime.store
 
-    async def decide(head_seq: int) -> ApprovalResolved:
+    async def decide(head_seq: int) -> Input:
         calls = await pending_calls(store, session.id, head_seq)
         waiting = calls is not None and any(
             pending.call.call_id == body.call_id
@@ -142,8 +142,10 @@ async def resolve_approval(body: ResolveApproval, session: Owned, state: State) 
         )
         if not waiting:
             raise ApiError(409, "not_pending", f"call {body.call_id} is not waiting for approval")
-        return ApprovalResolved(
-            call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
+        return Input(
+            ApprovalResolved(
+                call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
+            )
         )
 
     return Accepted(seq=await append_decided(state.runtime, session, decide))
@@ -155,13 +157,16 @@ async def cancel(session: Owned, state: State) -> Accepted:
     `cancel.requested` must not be left in the log to meet the next run.
 
     Whether a run is open shows at the end of the log. Only when none is does the whole log
-    have to be read, for a message that no run has picked up."""
+    have to be read, for a message that no run has picked up. A cancel with no run to stop
+    is recorded and wakes nobody: a worker could do nothing with it but start that message,
+    and a cancel must never be what starts work (an imported session can hold such a message
+    without ever having been woken)."""
     store = state.runtime.store
 
-    async def decide(head_seq: int) -> CancelRequested | None:
+    async def decide(head_seq: int) -> Input | None:
         if await pending_calls(store, session.id, head_seq) is not None:
-            return CancelRequested()
+            return Input(CancelRequested())
         queued = (await state_at(store, session.id, head_seq)).queued
-        return CancelRequested() if queued else None
+        return Input(CancelRequested(), wake=False) if queued else None
 
     return Accepted(seq=await append_decided(state.runtime, session, decide))

@@ -7,6 +7,7 @@ import pytest
 from singletree.config import Limits
 from singletree.events import (
     CancelRequested,
+    Check,
     ErrorInfo,
     Event,
     EventData,
@@ -415,18 +416,74 @@ async def test_importing_a_forks_export_makes_a_root_session(harness: Harness) -
     )
 
 
-async def test_importing_a_log_that_stops_inside_a_run_asks_for_a_cancel(harness: Harness) -> None:
+async def test_importing_a_log_that_stops_inside_a_run_asks_for_a_cancel_and_wakes_nobody(
+    harness: Harness,
+) -> None:
     session_id = await parent_session(harness)
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    await harness.a_worker_was_woken()  # forget what happened before the import
 
     imported = (
         await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
     ).json()
 
     assert imported["head_seq"] == 9
-    assert imported["status"] == "queued"
+    assert imported["status"] == "idle"
     assert (await harness.log(imported["id"]))[-1] == CancelRequested(reason="import")
+    assert not await harness.a_worker_was_woken()
+    assert await harness.store.claim("w1", lease_s=30, limit=10) == []
+
+
+async def test_an_import_never_starts_the_work_its_log_holds(harness: Harness) -> None:
+    """A message that no run picked up, with a completion check: importing it must not run
+    anything. The session is idle, and counts as idle, until its owner posts a message. Then
+    the engine finds both messages in the log."""
+    left_behind = UserMessage(
+        message_id="m1", text="do it", checks=(Check(name="proof", command="make proof"),)
+    )
+    session_id = await harness.session([left_behind])
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    stranger = await harness.other_tenant()
+    await harness.a_worker_was_woken()  # forget what happened before the import
+
+    imported = (await stranger.post("/v1/sessions/import", content=exported, headers=NDJSON)).json()
+
+    assert imported["status"] == "idle"
+    assert (await stranger.get(f"/v1/sessions/{imported['id']}")).json()["status"] == "idle"
+    assert await harness.store.count_active(imported["tenant_id"]) == 0
+    assert not await harness.a_worker_was_woken()
+    assert await harness.store.claim("w1", lease_s=30, limit=10) == []
+
+    posted = await stranger.post(
+        f"/v1/sessions/{imported['id']}/messages", json={"text": "go on", "message_id": "m2"}
+    )
+
+    assert posted.status_code == 202
+    assert (await stranger.get(f"/v1/sessions/{imported['id']}")).json()["status"] == "queued"
     assert await harness.a_worker_was_woken()
+    assert await harness.store.claim("w1", lease_s=30, limit=10) == [imported["id"]]
+    assert await harness.log(imported["id"]) == [
+        SessionCreated(config=SessionConfig()),
+        left_behind,
+        UserMessage(message_id="m2", text="go on"),
+    ]
+
+
+async def test_a_cancel_does_not_start_what_an_imported_log_left_undelivered(
+    harness: Harness,
+) -> None:
+    session_id = await harness.session([UserMessage(message_id="m1", text="do it")])
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    imported = (
+        await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
+    ).json()
+
+    response = await harness.client.post(f"/v1/sessions/{imported['id']}/cancel")
+
+    assert response.json() == {"seq": 3}
+    assert (await harness.log(imported["id"]))[-1] == CancelRequested()
+    assert (await harness.client.get(f"/v1/sessions/{imported['id']}")).json()["status"] == "idle"
+    assert not await harness.a_worker_was_woken()
 
 
 async def test_import_tolerates_blank_lines_and_unusual_characters(harness: Harness) -> None:
@@ -506,7 +563,7 @@ async def test_import_refuses_a_body_a_page_of_another_site_could_post(
     harness: Harness, content_type: str | None
 ) -> None:
     """A browser sends these without a preflight, so on a server without keys any web page
-    could import a log, and an imported log can start a run."""
+    could import a log."""
     session_id = await parent_session(harness)
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
     headers = {} if content_type is None else {"Content-Type": content_type}
