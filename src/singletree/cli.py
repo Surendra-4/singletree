@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from pathlib import Path
 
 from singletree import __version__
+from singletree.bench.cli import add_bench_commands
 from singletree.protocols import EventStore, NotFound, SingletreeError
 from singletree.runtime import build_runtime
 from singletree.server import build_server
@@ -108,6 +109,7 @@ _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_tenants_commands,
     add_keys_commands,
     add_export_commands,
+    add_bench_commands,
 )
 
 
