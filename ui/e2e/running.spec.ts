@@ -12,6 +12,7 @@ import {
   said,
   send,
   sendButton,
+  sessionRow,
   slowAnswerEnded,
   startSession,
   stopButton,
@@ -121,6 +122,70 @@ test("the delivery goes back to its default after a message is sent", async ({ p
   await expect(page.getByRole("button", { name: "After this turn" })).toBeVisible();
   await stopButton(page).click();
   await expect(thread(page).getByText("The run was stopped.")).toBeVisible();
+});
+
+test("a model call that waits for a slot says so in the thread and in the rail until it gets one", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await startSession(page, "!queue 2\n!say my turn now");
+  const log = thread(page);
+  const waiting = log.getByRole("button", {
+    name: /^Waiting for a model slot, 2 ahead step 1 · /,
+  });
+  await expect(waiting).toBeVisible();
+  await expect(sessionRow(page, "!queue 2")).toHaveAccessibleName("!queue 2 Queued");
+  // The run is open all the same: it can be stopped, and a message can be timed into it.
+  await expect(stopButton(page)).toBeVisible();
+  await messageBox(page).fill("one more thing");
+  await expect(page.getByRole("button", { name: "After this turn" })).toBeVisible();
+  await messageBox(page).fill("");
+
+  await request.post(`${mock}/__mock/free-slots`);
+  await expect(said(page, "my turn now")).toBeVisible();
+  await runEnded(page);
+  await expect(log.getByText(/^Waiting for a model slot/)).toHaveCount(0);
+  await expect(sessionRow(page, "!queue 2")).toHaveAccessibleName("!queue 2");
+});
+
+test("a page that joins or comes back while a model call waits for a slot knows whether it still does", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await connectDirect(page, mock);
+  // The answer after the wait is long, so the run is still open when the page comes back to it.
+  await startSession(page, "!queue 1\n!slow");
+  const log = thread(page);
+  const waiting = log.getByRole("button", {
+    name: /^Waiting for a model slot, 1 ahead step 1 · /,
+  });
+  await expect(waiting).toBeVisible();
+  await page.reload();
+  await expect(waiting).toBeVisible();
+
+  const again = page.waitForResponse((response) => response.url().includes("/stream"));
+  await request.post(`${mock}/__mock/drop-streams`);
+  await again;
+  await expect(waiting).toBeVisible();
+  await expect(sessionRow(page, "!queue 1")).toHaveAccessibleName("!queue 1 Queued");
+
+  // The call gets its slot while the connection is down: nobody tells the page.
+  await page.route("**/stream*", (route) => route.abort());
+  await request.post(`${mock}/__mock/drop-streams`);
+  const note = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /^Reconnecting/ });
+  await expect(note).toBeVisible();
+  await request.post(`${mock}/__mock/free-slots`);
+  await page.unroute("**/stream*");
+  await expect(log.getByText(/This is paragraph 2 of/)).toBeVisible({ timeout: 20_000 });
+  await expect(waiting).toHaveCount(0);
+  await expect(sessionRow(page, "!queue 1")).toHaveAccessibleName("!queue 1 Running");
+  await stopButton(page).click();
+  await expect(log.getByText("The run was stopped.")).toBeVisible();
 });
 
 test("a message that could not be sent stays in the thread, to be discarded or sent again", async ({
