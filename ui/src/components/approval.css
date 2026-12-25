@@ -59,7 +59,7 @@
 .approval pre.approval-change {
   padding: 6px 0;
 }
-.approval-change span {
+.approval-change > span {
   display: block;
   min-width: max-content;
   padding: 0 10px;

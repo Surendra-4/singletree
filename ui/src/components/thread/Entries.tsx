@@ -146,7 +146,12 @@ const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
         words={
           <>
             <Worded parts={entry.label} />
-            {mark && <span className={`mark ${mark.tone}`}>{mark.text}</span>}
+            {mark && (
+              <>
+                {" "}
+                <span className={`mark ${mark.tone}`}>{mark.text}</span>
+              </>
+            )}
           </>
         }
         meta={ran && durationMs ? formatDuration(durationMs) : null}
@@ -169,7 +174,12 @@ const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
       words={
         <>
           {stepTitle(entry)}
-          {problem === null && <span className="preview">{preview}</span>}
+          {problem === null && (
+            <>
+              {" "}
+              <span className="preview">{preview}</span>
+            </>
+          )}
         </>
       }
     >
@@ -204,8 +214,8 @@ function CheckRow({ entry }: { entry: CheckEntry }) {
       seq={entry.seq}
       words={
         <>
-          Check <code>{check.command ?? check.name}</code>
-          {check.ok ? " passed" : <span className="mark bad">failed</span>}
+          Check <code>{check.command ?? check.name}</code>{" "}
+          {check.ok ? "passed" : <span className="mark bad">failed</span>}
         </>
       }
       meta={formatDuration(check.durationMs)}

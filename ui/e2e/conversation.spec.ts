@@ -50,8 +50,10 @@ test("a message streams to an answer, and the page says the run is going and whe
   await startSession(page, "!slow");
   await expect(thread(page).getByText("You: !slow")).toBeVisible();
 
-  // Text is on screen while the model is still writing.
+  // Text is on screen while the model is still writing. It stands where the status line stood:
+  // no line above it has to go away, and move the text, when the run ends.
   await expect(thread(page).getByText(/This is paragraph 2 of/)).toBeVisible();
+  await expect(thread(page).getByText(/^Writing/)).toHaveCount(0);
   await expect(thread(page).getByText(/This is paragraph 37 of/)).toHaveCount(0);
   await expect(stopButton(page)).toBeVisible();
   await expect(sessionRow(page, "!slow")).toHaveAccessibleName("!slow Running");
@@ -127,13 +129,9 @@ test("the work line unfolds to one entry per step and the facts of the run, and 
   await expect(log.getByText(/^10 steps · /)).not.toBeInViewport();
 });
 
-test.fixme("an entry is named in words that are apart: the call, how it ended, how long it took", {
-  annotation: {
-    type: "bug",
-    description:
-      "The name of an entry runs its words together: the button reads Ran python -m pytest -qfailed 1.8 s, with no space before failed (also before not valid, denied, and after Said and Thought).",
-  },
-}, async ({ page }) => {
+test("an entry is named in words that are apart: the call, how it ended, how long it took", async ({
+  page,
+}) => {
   await openSession(page, DATES);
   await openWork(page, DATES_WORK);
   const log = thread(page);
