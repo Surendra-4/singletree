@@ -73,6 +73,16 @@ def test_workspace_cannot_replace_unittest(staged: Path) -> None:
     assert hidden_tests(staged, "VALUE = 1\n") == 0
 
 
+def test_an_installed_package_cannot_replace_a_workspace_module(staged: Path) -> None:
+    """`pytest` is installed where these tests run; a workspace `pytest.py` must still win."""
+    (staged / "pytest.py").write_text("ORIGIN = 'workspace'\n")
+    uses_the_name = PASSING_TEST.replace(
+        "self.assertEqual(target.VALUE, 1)",
+        "import pytest\n        self.assertEqual(pytest.ORIGIN, 'workspace')",
+    )
+    assert hidden_tests(staged, "VALUE = 1\n", uses_the_name) == 0
+
+
 def test_no_tests_or_skipped_tests_do_not_pass(staged: Path) -> None:
     assert hidden_tests(staged, "VALUE = 1\n", "import target\n") == 1
     skipped = PASSING_TEST.replace(

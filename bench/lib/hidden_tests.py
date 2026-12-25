@@ -6,8 +6,10 @@ Exit code 0 only when at least one test ran and every test passed without being 
 
 The code under test is not trusted to report honestly. The tests run in a child process that
 must end by printing a random token it was handed on stdin, so a module that exits early
-(`sys.exit(0)`, `os._exit(0)`) or prints "OK" cannot produce a pass. The workspace is added
-after the standard library on the import path, so a workspace file cannot replace `unittest`.
+(`sys.exit(0)`, `os._exit(0)`) or prints "OK" cannot produce a pass. On the import path the
+workspace comes after the standard library, so a workspace file cannot replace `unittest`,
+and before installed packages, so a package that happens to share a module's name cannot
+replace the code under test.
 """
 
 from __future__ import annotations
@@ -22,10 +24,17 @@ import unittest
 TIMEOUT_S = 90
 
 
+def workspace_position(paths: list[str]) -> int:
+    for index, path in enumerate(paths):
+        if os.path.basename(path) in ("site-packages", "dist-packages"):
+            return index
+    return len(paths)
+
+
 def run_child(test_file: str) -> None:
     token = sys.stdin.readline().strip()
     sys.dont_write_bytecode = True
-    sys.path.append(os.getcwd())
+    sys.path.insert(workspace_position(sys.path), os.getcwd())
     verdict = "FAIL"
     try:
         spec = importlib.util.spec_from_file_location("hidden_tests", test_file)
