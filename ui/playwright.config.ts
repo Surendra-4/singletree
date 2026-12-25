@@ -6,6 +6,7 @@ const apiPort = Number(process.env.MOCK_PORT ?? 8787);
 
 export default defineConfig({
   testDir: "e2e",
+  testIgnore: "real/**",
   timeout: 60_000,
   workers: 1,
   reporter: "line",
