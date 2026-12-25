@@ -49,9 +49,6 @@
   gap: 8px;
   margin-top: 4px;
 }
-.dialog-foot .spacer {
-  flex: 1;
-}
 
 .probe {
   min-height: 20px;
