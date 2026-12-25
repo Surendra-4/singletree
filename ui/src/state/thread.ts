@@ -10,15 +10,16 @@
 import type { Check, Delivery, ErrorInfo, RunStatus } from "../api/types";
 import { cachedShare, summarizeTool } from "../format";
 import type { OutboxMessage } from "./app";
-import type {
-  Item,
-  NoteItem,
-  RunItem,
-  Snapshot,
-  StepItem,
-  ToolItem,
-  Transcript,
-  UserItem,
+import {
+  type Item,
+  type NoteItem,
+  type RunItem,
+  type Snapshot,
+  type StepItem,
+  slotWait,
+  type ToolItem,
+  type Transcript,
+  type UserItem,
 } from "./transcript";
 
 /** A piece of a sentence. `code` marks a file name or a command, to be set in the code font. */
@@ -158,17 +159,19 @@ export interface Answer {
   key: string;
   text: string;
   streaming: boolean;
+  /** The limit on the model's output cut it off: this is as much of it as there is. */
+  cut: boolean;
 }
 
 /**
  * What an open run is doing. `preparing`: nothing is in flight, the harness is between steps.
- * `waiting_for_slot`: the model server's queue was full and the harness will call again; a call
- * that waits in the queue it was accepted into is `thinking`, the log cannot tell the two apart.
- * `thinking`: a model call is in flight and has written no answer text. `running_tool` also
- * covers a call that is about to start.
+ * `waiting_for_slot`: the model call waits for a slot of the model server, with `ahead` calls
+ * before it when it began to. `thinking`: a model call is in flight and has written no answer
+ * text. `running_tool` also covers a call that is about to start.
  */
 export type Status = (
-  | { kind: "preparing" | "waiting_for_slot" | "thinking" | "writing" | "stopping" }
+  | { kind: "preparing" | "thinking" | "writing" | "stopping" }
+  | { kind: "waiting_for_slot"; ahead: number }
   | { kind: "running_tool" | "waiting_for_approval"; call: ToolEntry }
   | { kind: "checking"; check: Check }
 ) & {
@@ -500,12 +503,11 @@ function statusOf(
   }
   if (next) return { kind: "running_tool", call: next, ...base };
 
+  const ahead = slotWait(live);
+  if (ahead !== null) return { kind: "waiting_for_slot", ahead, ...base };
   const last = items.at(-1);
   if (last?.kind === "step" && last.streaming) {
     return { kind: last.text.trim() === "" ? "thinking" : "writing", ...base };
-  }
-  if (last?.kind === "step" && last.error?.kind === "queue_full") {
-    return { kind: "waiting_for_slot", ...base };
   }
   const check = live.config?.features.verify_completion ? checkDue(items, checks) : null;
   return check ? { kind: "checking", check, ...base } : { kind: "preparing", ...base };
@@ -635,6 +637,7 @@ function agentBlock(
       key: answerStep.key,
       text: answerStep.text,
       streaming: answerStep.streaming,
+      cut: answerStep.finishReason === "length",
     },
     status: live && statusOf(live, items, worked, checks),
     changes: lastChange && {

@@ -497,12 +497,12 @@ Quiet at rest and exact when touched: a control is text or an icon until the poi
 - **Work line (signature):** one 14px Ink 3 line with a chevron, saying what the agent did or is doing and for how long. It opens in place: the chevron turns, the list unfolds over 260 ms, and its rows settle in 30 ms apart. Each step is one row in Ink 2 with its time on the right; a step opens to the model's thought in Ink 3 and its command, output or diff in a Surface block of 12.5px mono. Failed and waiting steps carry a red or amber word. The run's facts close the list in 13px Ink 3.
 - **Status line:** while a run is active, a large ring and one Ink 2 line take the work line's place.
 - **Answer:** plain 16px/26px text on the ground. Links are ink with a 1px grey underline. Inline code is a Surface chip; a code block is a Surface block with 12px corners, its language in 12px Ink 3 and a copy button. While streaming, a Deep Sky caret blinks at the end.
-- **After the answer:** a 34px outlined chip that counts changed files, with the path in mono and the added and removed counts in green and red; then a check line with a green check or a red sign and the command in mono.
+- **After the answer:** for an answer that the output limit cut off, one 13px Ink 3 line that says so; then a 34px outlined chip that counts changed files, with the path in mono and the added and removed counts in green and red; then a check line with a green check or a red sign and the command in mono.
 - **Actions:** copy, edit and fork are 28px icon buttons that appear on hover or focus.
 
 ### Ring
 
-The presence mark. Small (8px, 2px stroke) in the rail and beside the server address; large (14px) on a line of the conversation. Idle is an Ink 3 ring. Live is Deep Sky: the small ring breathes, the large one is an arc that turns. Waiting is amber and filled, a ring around a dot when large, so it differs by shape as well as colour. Green and red rings close a run. With reduced motion the arc stays an arc and stands still.
+The presence mark. Small (8px, 2px stroke) in the rail and beside the server address; large (14px) on a line of the conversation. Idle is an Ink 3 ring. Live is Deep Sky: the small ring breathes, the large one is an arc that turns. Waiting is amber and filled, a ring around a dot when large, so it differs by shape as well as colour. Green and red rings close a run. With reduced motion the arc stays an arc and stands still. While a model call waits for a slot the large ring is idle, because nothing is working yet, and the words beside it say what is waited for.
 
 Where the line is drawn the ring sits on it. At rest it is an Ink ring at the end of the line, in the room under the last block. While a block is at work it is the ring of that block's status line, moved into the gutter; with the work unfolded it stands under the last step, and beside an answer that has no status line it is level with the line being written. In a rewound view it is an Ink ring at the point, and it travels there over 260 ms from where it was.
 
@@ -538,6 +538,7 @@ Pressing a node or a recorded tick rewinds the view. Nothing in the session chan
 - **Style:** 34px high, Ground fill, Field outline, 8px corners, 10px side padding. Mono at 13px for commands and keys.
 - **Hover / Focus:** the outline darkens to Ink 3 on hover; focus draws the Deep Sky ring tight on the edge.
 - **Error:** a Failure Red outline once the person has entered an invalid value.
+- **Limit reached:** a control that would go past a limit of the server is at 50% opacity but keeps the focus, with a 13px Ink 3 line under it that names the limit.
 - **Label and hint:** a 14px/500 label above, a 13px Ink 3 hint below, 6px apart.
 - **Switch:** an 18px track in Ink 3 that turns Ink when on, with a raised knob. **Segmented choice:** a Raised 2 track with the chosen segment raised, weight 500.
 

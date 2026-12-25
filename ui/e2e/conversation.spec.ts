@@ -5,10 +5,13 @@ import type { Page } from "@playwright/test";
 import {
   expect,
   heading,
+  holdAnswers,
   messageBox,
   openApp,
   openSession,
+  releaseAnswers,
   runEnded,
+  said,
   send,
   sendButton,
   sessionRow,
@@ -46,7 +49,9 @@ async function openEntry(page: Page, name: RegExp, nth = 0) {
 
 test("a message streams to an answer, and the page says the run is going and when it is over", async ({
   page,
+  mock,
 }) => {
+  await holdAnswers(page, mock, 6);
   await startSession(page, "!slow");
   await expect(thread(page).getByText("You: !slow")).toBeVisible();
 
@@ -63,6 +68,7 @@ test("a message streams to an answer, and the page says the run is going and whe
     "Tell the agent something while it works",
   );
 
+  await releaseAnswers(page, mock);
   await slowAnswerEnded(page);
   await runEnded(page);
   await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
@@ -94,6 +100,26 @@ test("an answer is shown as Markdown: headings, links that open safely, code and
     "aria-expanded",
     "false",
   );
+});
+
+test("an answer that the output limit cut off says so under it, and the next one does not", async ({
+  page,
+}) => {
+  await startSession(page, "!cut The parser reads the first of the two");
+  const log = thread(page);
+  const line = log.getByText("The answer was cut off at the output limit.", { exact: true });
+  await expect(said(page, "The parser reads the first of the two")).toBeVisible();
+  await expect(line).toBeVisible();
+  await runEnded(page);
+
+  await send(page, "!say The parser reads both.");
+  await expect(said(page, "The parser reads both.")).toBeVisible();
+  await runEnded(page);
+  await expect(line).toHaveCount(1);
+  // It is in the log, so it is still said when the session is opened again.
+  await page.reload();
+  await expect(said(page, "The parser reads both.")).toBeVisible();
+  await expect(line).toHaveCount(1);
 });
 
 test("the work line unfolds to one entry per step and the facts of the run, and folds again", async ({
@@ -362,7 +388,11 @@ test("a run that ran out of steps says that its budget was used up", async ({ pa
   await expect(thread(page).getByText(/^1 step · /)).toBeVisible();
 });
 
-test("a stopped run says it was stopped and keeps what the agent had written", async ({ page }) => {
+test("a stopped run says it was stopped and keeps what the agent had written", async ({
+  page,
+  mock,
+}) => {
+  await holdAnswers(page, mock, 6);
   await startSession(page, "!slow");
   await expect(thread(page).getByText(/This is paragraph 2 of/)).toBeVisible();
   await stopButton(page).click();

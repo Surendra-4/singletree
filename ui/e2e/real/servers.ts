@@ -50,6 +50,13 @@ base_url = "http://unused"
 model = "scripted:6tps"
 backend = "scripted"
 
+[[endpoints]]
+name = "single"
+base_url = "http://unused"
+model = "scripted:6tps"
+backend = "scripted"
+slots = 1
+
 [sandbox]
 driver = "docker"
 root = "${join(DIR, `${name}-workspaces`)}"

@@ -13,6 +13,7 @@ import type {
   RunStatus,
   SessionEvent,
   SessionRecord,
+  SessionStatus,
 } from "../api/types";
 import { createLoader } from "./loader";
 import {
@@ -28,6 +29,7 @@ import {
   applyEvents,
   emptyTranscript,
   markLiveStale,
+  slotWait,
   statusOf,
   type Transcript,
 } from "./transcript";
@@ -342,6 +344,9 @@ export const useApp = create<AppState>()((set, get) => {
       onEvent: (event) => enqueue(id, event),
       onDelta: (delta) => enqueue(id, delta),
       onState: (state) => {
+        // The server sends the output in flight again. What it sent before and is not applied yet,
+        // as in a tab that is out of sight, would come on top of that.
+        if (state.phase === "open") pending = pending.filter(isEvent);
         patchOpen(id, (open) => ({
           stream: state,
           transcript: state.phase === "open" ? markLiveStale(open.transcript) : open.transcript,
@@ -634,8 +639,12 @@ export const useApp = create<AppState>()((set, get) => {
   };
 });
 
-/** A session's status for display: the open session's log is fresher than the polled record. */
-export function liveStatus(record: SessionRecord, open: OpenSession | null) {
-  if (open?.id === record.id && open.transcript.lastSeq > 0) return statusOf(open.transcript);
-  return record.status;
+/**
+ * A session's status for display: the open session's log is fresher than the polled record. A run
+ * whose model call waits for a slot is `running` to the server. Here it is queued: nothing works
+ * on it yet.
+ */
+export function liveStatus(record: SessionRecord, open: OpenSession | null): SessionStatus {
+  if (open?.id !== record.id || open.transcript.lastSeq === 0) return record.status;
+  return slotWait(open.transcript) === null ? statusOf(open.transcript) : "queued";
 }

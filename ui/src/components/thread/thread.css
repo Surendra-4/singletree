@@ -630,6 +630,12 @@ button.step[aria-expanded="true"] {
 
 /* ---------- After the answer ---------- */
 
+.cut {
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
 .after {
   display: flex;
   align-items: center;

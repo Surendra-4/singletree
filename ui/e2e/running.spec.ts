@@ -5,13 +5,16 @@ import type { Page } from "@playwright/test";
 import {
   expect,
   heading,
+  holdAnswers,
   messageBox,
   openApp,
   openSession,
+  releaseAnswers,
   runEnded,
   said,
   send,
   sendButton,
+  sessionRow,
   slowAnswerEnded,
   startSession,
   stopButton,
@@ -86,7 +89,11 @@ test("a message for the next step joins the run in progress", async ({ page }) =
   await expect(log.getByRole("button", { name: /^Wrote gate\.txt · / })).toBeVisible();
 });
 
-test("a message that interrupts cuts the model off and is answered at once", async ({ page }) => {
+test("a message that interrupts cuts the model off and is answered at once", async ({
+  page,
+  mock,
+}) => {
+  await holdAnswers(page, mock, 6);
   await startSession(page, "!slow");
   const log = thread(page);
   await expect(log.getByText(/This is paragraph 2 of/)).toBeVisible();
@@ -123,6 +130,70 @@ test("the delivery goes back to its default after a message is sent", async ({ p
   await expect(thread(page).getByText("The run was stopped.")).toBeVisible();
 });
 
+test("a model call that waits for a slot says so in the thread and in the rail until it gets one", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await startSession(page, "!queue 2\n!say my turn now");
+  const log = thread(page);
+  const waiting = log.getByRole("button", {
+    name: /^Waiting for a model slot, 2 ahead when it joined step 1 · /,
+  });
+  await expect(waiting).toBeVisible();
+  await expect(sessionRow(page, "!queue 2")).toHaveAccessibleName("!queue 2 Queued");
+  // The run is open all the same: it can be stopped, and a message can be timed into it.
+  await expect(stopButton(page)).toBeVisible();
+  await messageBox(page).fill("one more thing");
+  await expect(page.getByRole("button", { name: "After this turn" })).toBeVisible();
+  await messageBox(page).fill("");
+
+  await request.post(`${mock}/__mock/free-slots`);
+  await expect(said(page, "my turn now")).toBeVisible();
+  await runEnded(page);
+  await expect(log.getByText(/^Waiting for a model slot/)).toHaveCount(0);
+  await expect(sessionRow(page, "!queue 2")).toHaveAccessibleName("!queue 2");
+});
+
+test("a page that joins or comes back while a model call waits for a slot knows whether it still does", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await connectDirect(page, mock);
+  // The answer after the wait is long, so the run is still open when the page comes back to it.
+  await startSession(page, "!queue 1\n!slow");
+  const log = thread(page);
+  const waiting = log.getByRole("button", {
+    name: /^Waiting for a model slot, 1 ahead when it joined step 1 · /,
+  });
+  await expect(waiting).toBeVisible();
+  await page.reload();
+  await expect(waiting).toBeVisible();
+
+  const again = page.waitForResponse((response) => response.url().includes("/stream"));
+  await request.post(`${mock}/__mock/drop-streams`);
+  await again;
+  await expect(waiting).toBeVisible();
+  await expect(sessionRow(page, "!queue 1")).toHaveAccessibleName("!queue 1 Queued");
+
+  // The call gets its slot while the connection is down: nobody tells the page.
+  await page.route("**/stream*", (route) => route.abort());
+  await request.post(`${mock}/__mock/drop-streams`);
+  const note = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /^Reconnecting/ });
+  await expect(note).toBeVisible();
+  await request.post(`${mock}/__mock/free-slots`);
+  await page.unroute("**/stream*");
+  await expect(log.getByText(/This is paragraph 2 of/)).toBeVisible({ timeout: 20_000 });
+  await expect(waiting).toHaveCount(0);
+  await expect(sessionRow(page, "!queue 1")).toHaveAccessibleName("!queue 1 Running");
+  await stopButton(page).click();
+  await expect(log.getByText("The run was stopped.")).toBeVisible();
+});
+
 test("a message that could not be sent stays in the thread, to be discarded or sent again", async ({
   page,
 }) => {
@@ -149,7 +220,9 @@ test("a message that could not be sent stays in the thread, to be discarded or s
 
 test("the reader's place is kept while output streams, and Jump to latest returns to the end", async ({
   page,
+  mock,
 }) => {
+  await holdAnswers(page, mock, 14);
   await startSession(page, "!slow");
   const log = thread(page);
   const paragraphs = log.getByText(/^This is paragraph \d+ of/);
@@ -166,7 +239,7 @@ test("the reader's place is kept while output streams, and Jump to latest return
   // A paragraph the reader now has in front of them, and where on the screen it is.
   const frame = await log.boundingBox();
   let watched = -1;
-  for (let at = 0; at < 12 && watched < 0; at += 1) {
+  for (let at = (await paragraphs.count()) - 1; at >= 0 && watched < 0; at -= 1) {
     const box = await paragraphs.nth(at).boundingBox();
     const inside = box && frame && box.y >= frame.y && box.y + box.height <= frame.y + frame.height;
     if (inside) watched = at;
@@ -183,6 +256,7 @@ test("the reader's place is kept while output streams, and Jump to latest return
   }).toPass();
 
   // The rest arrives below, and what the reader looks at stays where it is.
+  await releaseAnswers(page, mock);
   await slowAnswerEnded(page);
   await runEnded(page);
   expect(Math.abs((await where()) - top)).toBeLessThanOrEqual(1);
@@ -245,7 +319,9 @@ test("a lost connection is shown as reconnecting, and the run is caught up when 
 
 test("a page reloaded in the middle of a run shows what was written so far and goes on", async ({
   page,
+  mock,
 }) => {
+  await holdAnswers(page, mock, 12);
   await startSession(page, "!slow");
   const log = thread(page);
   await expect(log.getByText(/This is paragraph 6 of/)).toBeVisible();
@@ -253,6 +329,7 @@ test("a page reloaded in the middle of a run shows what was written so far and g
 
   await expect(log.getByText(/This is paragraph 6 of/)).toBeVisible();
   await expect(stopButton(page)).toBeVisible();
+  await releaseAnswers(page, mock);
   await slowAnswerEnded(page);
   await runEnded(page);
   await expect(log.getByText(/^This is paragraph \d+ of/)).toHaveCount(37);

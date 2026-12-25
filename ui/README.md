@@ -92,7 +92,8 @@ sandbox and SQLite, runs `e2e/real/flows.spec.ts` against them, stops them and r
 containers and files:
 
 - one with `auth = "none"`, for the core path: a session, a file written and its diff, a
-  command and its output, approvals, a fork, an edited message, a delete;
+  command and its output, approvals, a fork, an edited message, a delete, and a wait for the one
+  slot of a model server;
 - one with `auth = "api_key"`: a missing, a wrong and the right key, and a key revoked while a
   session is open;
 - one with `snapshot_max_mb = 0`, where no workspace is recorded and a fork is refused.

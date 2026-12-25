@@ -79,6 +79,10 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await page.getByRole("textbox", { name: "Check 1 name" }).fill("tests");
       await page.getByRole("textbox", { name: "Check 1 command" }).fill("python -m pytest -q");
       await shot("04-new-session-checks");
+      for (let n = 2; n <= 8; n += 1) {
+        await page.getByRole("button", { name: "Add a check" }).click();
+      }
+      await shot("07-new-session-checks-full");
       await page.getByRole("button", { name: "Done" }).click();
       await messageBox(page).fill("Find out why the date parser test fails and fix it.");
       await shot("05-new-session-task");
@@ -194,6 +198,11 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await log.getByRole("button", { name: "Check failed make it-fail" }).click();
       await shot("34-check-failed");
 
+      await startSession(page, "!cut The parser reads the day first, so 03/04 is taken for");
+      await expect(log.getByText("The answer was cut off at the output limit.")).toBeVisible();
+      await runEnded(page);
+      await shot("35-answer-cut");
+
       // Running: a command in progress with a message queued, then stopped.
       await startSession(page, tool("run", { command: "sleep 600" }));
       await expect(log.getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
@@ -207,6 +216,13 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await stopButton(page).click();
       await expect(log.getByText("The run was stopped.").first()).toBeVisible();
       await shot("42-run-stopped");
+
+      // A model call that waits for a slot.
+      await startSession(page, "!queue 2\n!say My turn.");
+      await expect(log.getByRole("button", { name: /^Waiting for a model slot/ })).toBeVisible();
+      await shot("44-waiting-for-slot");
+      await stopButton(page).click();
+      await runEnded(page);
 
       // An answer while it streams.
       await startSession(page, "!slow");

@@ -121,9 +121,12 @@ export async function errorOf(response: Response): Promise<ApiError> {
   );
 }
 
-/** The server writes its messages as clauses: "no session ses_1". */
+/**
+ * The server writes its messages as clauses: "no session ses_1". The one about a message with too
+ * many checks names the field before it says the same in words, and only the words are kept.
+ */
 const ownWords = (message: string): string | null => {
-  const text = sentence(message);
+  const text = sentence(message.replace(/^body\.checks: /, ""));
   return text === "." ? null : text.charAt(0).toUpperCase() + text.slice(1);
 };
 
