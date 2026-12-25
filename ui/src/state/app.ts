@@ -13,6 +13,7 @@ import type {
   SessionEvent,
   SessionRecord,
 } from "../api/types";
+import { createLoader } from "./loader";
 import {
   loadChecks,
   loadConnection,
@@ -30,6 +31,7 @@ import {
   statusOf,
   type Transcript,
 } from "./transcript";
+import { workspaceOf } from "./workspace";
 
 export type Route = { view: "new" } | { view: "session"; id: string };
 
@@ -57,6 +59,18 @@ export interface OpenSession {
   announceAfter: number;
 }
 
+export type FilesTab = "changes" | "all";
+
+/** The files panel beside the conversation. */
+export interface FilesPanel {
+  open: boolean;
+  /** The event whose files are shown. Null is the workspace as it is now. */
+  at: number | null;
+  tab: FilesTab;
+  /** The file that is open in the panel, if one is. */
+  path: string | null;
+}
+
 type Load = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
 
 interface AppState {
@@ -70,6 +84,7 @@ interface AppState {
   route: Route;
   open: OpenSession | null;
   timelineOpen: boolean;
+  files: FilesPanel;
   /** A request is waiting to be tried again because the server said it is busy. */
   busy: boolean;
   /** Text for the polite status line: run start and finish, approvals waiting. */
@@ -103,8 +118,27 @@ interface AppState {
   setChecks: (checks: Check[]) => void;
   setTimelineOpen: (open: boolean) => void;
   scrubTo: (seq: number | null) => void;
-  /** Fork and open the new session. Resolves to the server's reason when it refuses this point. */
+  /**
+   * Open the files panel on the files as they were at event `at`, or as they are now for null.
+   * A `path` is a changed file to open, so it brings the changes tab forward. Without one the
+   * open file stays open as long as the point does not move.
+   */
+  showFiles: (at: number | null, path?: string) => void;
+  closeFiles: () => void;
+  selectFile: (path: string | null) => void;
+  setFilesTab: (tab: FilesTab) => void;
+  /**
+   * Start a new session from the first `seq` events and open it. Resolves to null, or to why
+   * there is no fork, which the notice says too.
+   */
   forkAt: (seq: number) => Promise<string | null>;
+  /**
+   * Fork at `seq` and send `text` in the new session, for a message that is sent again in
+   * other words. `checks` become the new session's completion checks; left out, it keeps this
+   * session's. Resolves like `forkAt`. Once the fork exists the text is in its outbox, so a
+   * send that fails can be tried again there.
+   */
+  forkAndSend: (seq: number, text: string, checks?: Check[]) => Promise<string | null>;
   dismissNotice: () => void;
 }
 
@@ -153,6 +187,10 @@ export const api: Api = createApi(() => useApp.getState().connection, {
     useApp.setState({ busy: waitingOnBusyServer > 0 });
   },
 });
+
+/** What the files panel and the "files changed" rows show: see `workspace.ts` and `loader.ts`. */
+export const loader = createLoader();
+export const workspace = workspaceOf(api);
 
 export const useApp = create<AppState>()((set, get) => {
   let stream: StreamHandle | null = null;
@@ -246,6 +284,7 @@ export const useApp = create<AppState>()((set, get) => {
     closeStream();
     const known = get().sessions.find((s) => s.id === id) ?? null;
     set({
+      files: { ...get().files, at: null, path: null },
       open: {
         id,
         record: known,
@@ -299,6 +338,22 @@ export const useApp = create<AppState>()((set, get) => {
     }
   };
 
+  /** Fork the open session and open the fork. Resolves to why not, when there is none. */
+  const fork = async (seq: number, checks?: Check[]): Promise<string | null> => {
+    const open = get().open;
+    if (!open) return "No session is open.";
+    try {
+      const record = await api.fork(open.id, seq);
+      saveChecks(record.id, checks ?? open.checks);
+      set({ sessions: [record, ...get().sessions] });
+      get().navigate({ view: "session", id: record.id });
+      return null;
+    } catch (error) {
+      fail(error);
+      return describeError(error);
+    }
+  };
+
   const applyRoute = (route: Route) => {
     set({ route, notice: null });
     if (route.view === "session") {
@@ -319,6 +374,7 @@ export const useApp = create<AppState>()((set, get) => {
     route: { view: "new" },
     open: null,
     timelineOpen: loadTimelineOpen(),
+    files: { open: false, at: null, tab: "changes", path: null },
     busy: false,
     announcement: "",
     notice: null,
@@ -347,6 +403,7 @@ export const useApp = create<AppState>()((set, get) => {
     setConnection: (next) => {
       saveConnection(next);
       closeStream();
+      loader.clear();
       older = [];
       set({
         connection: next,
@@ -519,22 +576,35 @@ export const useApp = create<AppState>()((set, get) => {
       if (scrubSeq !== open.scrubSeq) set({ open: { ...open, scrubSeq } });
     },
 
-    forkAt: async (seq) => {
-      const open = get().open;
-      if (!open) return null;
-      try {
-        const record = await api.fork(open.id, seq);
-        saveChecks(record.id, open.checks);
-        set({ sessions: [record, ...get().sessions] });
-        get().navigate({ view: "session", id: record.id });
-      } catch (error) {
-        // The timeline says this one beside the fork control, where the choice was made.
-        if (error instanceof ApiError && error.kind === "workspace_not_recorded") {
-          return error.message;
-        }
-        fail(error);
-      }
-      return null;
+    showFiles: (at, path) => {
+      const files = get().files;
+      set({
+        files: {
+          open: true,
+          at,
+          tab: path === undefined ? files.tab : "changes",
+          path: path ?? (at === files.at ? files.path : null),
+        },
+      });
+    },
+
+    closeFiles: () => set({ files: { ...get().files, open: false } }),
+
+    selectFile: (path) => set({ files: { ...get().files, path } }),
+
+    // A file of one tab need not be in the other, so the open file does not carry over.
+    setFilesTab: (tab) => {
+      const files = get().files;
+      if (tab !== files.tab) set({ files: { ...files, tab, path: null } });
+    },
+
+    forkAt: (seq) => fork(seq),
+
+    forkAndSend: async (seq, text, checks) => {
+      const refused = await fork(seq, checks);
+      // The fork is the open session now, so this is its first message.
+      if (refused === null) get().send(text, "after_turn");
+      return refused;
     },
 
     dismissNotice: () => set({ notice: null }),

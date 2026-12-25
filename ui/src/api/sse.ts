@@ -5,6 +5,7 @@
 // reconnects with `?after=<seq>`, so a dropped connection never loses or repeats an event. Live
 // deltas carry no id and are simply passed through.
 
+import { errorOf } from "./client";
 import type { Delta, SessionEvent } from "./types";
 
 type StreamPhase = "connecting" | "open" | "reconnecting" | "failed" | "closed";
@@ -103,7 +104,7 @@ const BUSY = "The server is busy.";
 const MAX_ASKED_WAIT_MS = 30_000;
 
 /** HTTP statuses that will not get better by asking again. */
-const FATAL = new Set([400, 401, 403, 404, 422]);
+const FATAL = new Set([400, 401, 403, 404, 421, 422]);
 
 export function openEventStream(options: StreamOptions): StreamHandle {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -166,23 +167,32 @@ export function openEventStream(options: StreamOptions): StreamHandle {
       const headers = { ...options.headers(), Accept: "text/event-stream" };
       armIdle();
       const response = await fetchImpl(url.toString(), { headers, signal: controller.signal });
-      if (!response.ok || !response.body) {
+      if (!response.ok) {
+        const error = await errorOf(response);
         clearTimeout(idleTimer);
+        if (closed) return;
         if (FATAL.has(response.status)) {
           closed = true;
           const reason =
-            response.status === 404
+            error.notice ??
+            (response.status === 404
               ? "This session no longer exists on the server."
               : response.status === 400 || response.status === 422
                 ? "The server rejected the stream request."
-                : "The server refused the API key.";
+                : "The server refused the API key.");
           options.onState({ phase: "failed", attempt, reason });
           return;
         }
         if (response.status === 429 || response.status === 503) {
-          const seconds = Number(response.headers.get("Retry-After"));
-          retry(BUSY, Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null);
+          // A limit that waiting does not lift is named; anything else is the server being busy.
+          const reason = error.busy || error.notice === null ? BUSY : error.notice;
+          retry(reason, error.retryAfter === null ? null : error.retryAfter * 1000);
         } else retry(`The server answered ${response.status}.`);
+        return;
+      }
+      if (!response.body) {
+        clearTimeout(idleTimer);
+        retry(`The server answered ${response.status}.`);
         return;
       }
 
