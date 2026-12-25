@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
+from singletree.actions.runner import DefaultStepRunner
 
-class DefaultStepRunner:
-    """Placeholder until the action layer lands."""
-
-    def __init__(self) -> None:
-        raise NotImplementedError
+__all__ = ["DefaultStepRunner"]
