@@ -31,17 +31,17 @@ export function formatClock(iso: string): string {
     : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-export function formatRelative(iso: string, now: number): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return "";
-  const minutes = Math.floor((now - then) / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} d`;
-  return new Date(then).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+export type Day = "today" | "yesterday" | "earlier";
+
+/** Which day `iso` falls on as seen from `now`, by the calendar of the place the user is in. */
+export function dayOf(iso: string, now: number): Day {
+  const midnight = new Date(now);
+  midnight.setHours(0, 0, 0, 0);
+  const yesterday = new Date(midnight);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const at = new Date(iso).getTime();
+  if (at >= midnight.getTime()) return "today";
+  return at >= yesterday.getTime() ? "yesterday" : "earlier";
 }
 
 /** Share of prompt tokens the server did not have to process again, as a whole percentage. */

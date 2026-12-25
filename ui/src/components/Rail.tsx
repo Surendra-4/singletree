@@ -1,27 +1,21 @@
 // The session rail: the brand, new session, search, the tenant's sessions by day of last
 // activity, and at the foot the connection and the settings.
 
-import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import type { SessionRecord, SessionStatus } from "../api/types";
+import { type Day, dayOf } from "../format";
 import { liveStatus, useApp } from "../state/app";
 import { Icon } from "./Icon";
 import { KeyHint } from "./KeyHint";
 import { Popup } from "./Popup";
 import { Ring, type RingState } from "./Ring";
-import { TitleInput } from "./TitleInput";
+import { TitleInput, useFocusAfterRename } from "./TitleInput";
 
-const GROUPS = ["Today", "Yesterday", "Earlier"] as const;
-type Group = (typeof GROUPS)[number];
-
-function groupOf(iso: string, now: number): Group {
-  const midnight = new Date(now);
-  midnight.setHours(0, 0, 0, 0);
-  const yesterday = new Date(midnight);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const at = new Date(iso).getTime();
-  if (at >= midnight.getTime()) return "Today";
-  return at >= yesterday.getTime() ? "Yesterday" : "Earlier";
-}
+const GROUPS: { day: Day; label: string }[] = [
+  { day: "today", label: "Today" },
+  { day: "yesterday", label: "Yesterday" },
+  { day: "earlier", label: "Earlier" },
+];
 
 const PRESENCE: Record<SessionStatus, { state: RingState; label: string } | null> = {
   idle: null,
@@ -46,7 +40,9 @@ function SessionRow({
   const renameSession = useApp((s) => s.renameSession);
   const presence = useApp((s) => PRESENCE[liveStatus(record, s.open)]);
   const [renaming, setRenaming] = useState(false);
+  const row = useRef<HTMLButtonElement>(null);
   const title = titleOf(record);
+  useFocusAfterRename(renaming, row);
 
   if (renaming) {
     return (
@@ -65,6 +61,7 @@ function SessionRow({
   return (
     <li className="session">
       <button
+        ref={row}
         type="button"
         className="row"
         aria-current={current ? "page" : undefined}
@@ -267,13 +264,13 @@ export function Rail({
             </button>
           </div>
         )}
-        {GROUPS.map((group) => {
-          const records = shown.filter((record) => groupOf(record.updated_at, now) === group);
+        {GROUPS.map(({ day, label }) => {
+          const records = shown.filter((record) => dayOf(record.updated_at, now) === day);
           if (records.length === 0) return null;
           return (
-            <section key={group} aria-labelledby={`group-${group}`}>
-              <h2 className="group" id={`group-${group}`}>
-                {group}
+            <section key={day} aria-labelledby={`group-${day}`}>
+              <h2 className="group" id={`group-${day}`}>
+                {label}
               </h2>
               <ul>
                 {records.map((record) => (

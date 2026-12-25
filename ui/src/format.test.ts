@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cachedShare,
+  dayOf,
   formatDuration,
   formatTokens,
   sectionEnd,
@@ -26,6 +27,24 @@ describe("numbers", () => {
   it("gives the cached share of the prompt, or nothing when there was no prompt", () => {
     expect(cachedShare(600, 1000)).toBe("60%");
     expect(cachedShare(0, 0)).toBeNull();
+  });
+});
+
+describe("days", () => {
+  // Local times, as the days are the user's own.
+  const now = new Date(2026, 2, 10, 9, 30).getTime();
+  const at = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 2, day, hour, minute).toISOString();
+
+  it("sorts a time into today, yesterday or earlier by the calendar, not by 24 hours", () => {
+    expect(dayOf(at(10, 0), now)).toBe("today");
+    expect(dayOf(at(9, 23, 59), now)).toBe("yesterday");
+    expect(dayOf(at(9, 0), now)).toBe("yesterday");
+    expect(dayOf(at(8, 23, 59), now)).toBe("earlier");
+  });
+
+  it("counts a time ahead of the clock as today", () => {
+    expect(dayOf(at(10, 9, 31), now)).toBe("today");
   });
 });
 
