@@ -10,7 +10,7 @@
 //                  (default: singletree-e2e-<port> in the system's temporary directory)
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -63,13 +63,18 @@ max_active_sessions_per_tenant = 64
 /** Run the server's command line against one of the three configurations. */
 export function singletree(name: Name, ...args: string[]): { stdout: string; stderr: string } {
   const stderrPath = join(DIR, "cli.stderr");
-  const stdout = execFileSync("uv", ["run", "singletree", ...args], {
-    cwd: REPO,
-    env: { ...process.env, SINGLETREE_CONFIG: configPath(name) },
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", openSync(stderrPath, "w")],
-  });
-  return { stdout: stdout.trim(), stderr: readFileSync(stderrPath, "utf8") };
+  const stderr = openSync(stderrPath, "w");
+  try {
+    const stdout = execFileSync("uv", ["run", "singletree", ...args], {
+      cwd: REPO,
+      env: { ...process.env, SINGLETREE_CONFIG: configPath(name) },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", stderr],
+    });
+    return { stdout: stdout.trim(), stderr: readFileSync(stderrPath, "utf8") };
+  } finally {
+    closeSync(stderr);
+  }
 }
 
 /** A new API key of the keyed server's tenant: its secret, and the id it is revoked by. */
@@ -95,7 +100,8 @@ export function containers(name: Name): string[] {
 }
 
 async function answers(url: string, server: ChildProcess, log: string): Promise<void> {
-  const deadline = Date.now() + 180_000;
+  // The server tests its sandbox before it listens, which takes a while on a busy machine.
+  const deadline = Date.now() + 300_000;
   while (Date.now() < deadline && server.exitCode === null) {
     try {
       if ((await fetch(`${url}/readyz`)).ok) return;
@@ -156,7 +162,12 @@ export default async function start(): Promise<() => Promise<void>> {
     // carry the label of a workspace root inside this run's directory.
     const left = names.flatMap(containers);
     if (left.length > 0) execFileSync("docker", ["rm", "--force", ...left], { stdio: "ignore" });
-    if (!process.env.E2E_REAL_KEEP) rmSync(DIR, { recursive: true, force: true });
+    if (process.env.E2E_REAL_KEEP) return;
+    try {
+      rmSync(DIR, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`could not remove ${DIR}: ${String(error)}`);
+    }
   };
 
   try {
@@ -169,6 +180,7 @@ export default async function start(): Promise<() => Promise<void>> {
           detached: true,
           stdio: ["ignore", out, out],
         });
+        closeSync(out);
         started.push(server);
         return answers(SERVERS[name], server, log);
       }),

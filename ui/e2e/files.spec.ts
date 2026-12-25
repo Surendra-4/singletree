@@ -45,12 +45,12 @@ test("Files opens the changes of the session with the diff of a changed file", a
   const panel = filesPanel(page);
   await expect(panel).toHaveCount(0);
   await expect(filesButton(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(filesButton(page)).toHaveAccessibleName(/^Files \d+ changed$/);
+  await expect(filesButton(page)).toHaveAccessibleName("Files 3 changed");
   await filesButton(page).click();
 
   await expect(panel).toBeVisible();
   await expect(filesButton(page)).toHaveAttribute("aria-pressed", "true");
-  await expect(panel.getByRole("tab", { name: /^Changes \d+$/ })).toHaveAttribute(
+  await expect(panel.getByRole("tab", { name: "Changes 3" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -58,6 +58,10 @@ test("Files opens the changes of the session with the diff of a changed file", a
     "aria-selected",
     "false",
   );
+  // Only what the session changed is listed, not the files it began with.
+  await expect(
+    panel.getByRole("list", { name: "Changed files" }).getByRole("button"),
+  ).toHaveCount(3);
 
   // A new file is marked new, with how many lines it has.
   const notes = changedFile(page, /^notes\.txt new \+2$/);
@@ -96,8 +100,9 @@ test("a changed file in a folder is named by its path, as it is written", async 
 
 test("the files changed under an answer open the panel on the first of them", async ({ page }) => {
   await writeNotes(page);
+  // The row names the first files the agent touched, with their line counts.
   await thread(page)
-    .getByRole("button", { name: /^\d+ files changed notes\.txt/ })
+    .getByRole("button", { name: "3 files changed notes.txt +2 todo.md +3" })
     .click();
   const panel = filesPanel(page);
   await expect(panel.getByRole("tab", { name: /^Changes/ })).toHaveAttribute(

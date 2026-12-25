@@ -125,6 +125,24 @@ test("the work line unfolds to one entry per step and the facts of the run, and 
   await expect(log.getByText(/^10 steps · /)).not.toBeInViewport();
 });
 
+test("an entry is named in words that are apart: the call, how it ended, how long it took", async ({
+  page,
+}) => {
+  await openSession(page, DATES);
+  await openWork(page, DATES_WORK);
+  const log = thread(page);
+  await expect(log.getByRole("button", { name: "Read tests/test_dates.py 9 ms" })).toBeVisible();
+  await expect(
+    log.getByRole("button", { name: "Ran python -m pytest -q failed 1.8 s" }),
+  ).toBeVisible();
+  await expect(
+    log.getByRole("button", { name: "Tried to read src/date_utils.py not valid" }),
+  ).toBeVisible();
+  await expect(
+    log.getByRole("button", { name: "Check python -m pytest -q failed 1.7 s" }),
+  ).toBeVisible();
+});
+
 test("an opened read shows what the agent thought and said, and the file it read", async ({
   page,
 }) => {
