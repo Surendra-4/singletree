@@ -142,7 +142,8 @@ already repaired and validated. The engine never sees raw model output.
   `{"thought": "...", "final": "..."}`, described by a JSON Schema that is a `oneOf` over the
   tools plus the final answer. With `capabilities.json_schema` the schema is sent as
   `response_format` so the server enforces it (`enforced=true`); without it the shape is only
-  requested in the prompt. `thought` comes first so the model reasons before it commits.
+  requested in the prompt. `thought` comes first so the model reasons before it commits, and
+  the schema caps it at 600 characters so a model that cannot stop thinking still acts.
   `auto` picks `json` when the server enforces schemas, else `native`. One call per step in
   `json`.
 - **History rendering.** `native` uses assistant `tool_calls` and `tool` messages. `json` renders
