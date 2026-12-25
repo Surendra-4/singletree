@@ -56,8 +56,8 @@ function Conversation({ sessionId }: { sessionId: string }) {
   const transcript = useApp((s) => s.open?.transcript ?? emptyTranscript);
   const outbox = useApp((s) => s.open?.outbox ?? NOTHING_SENT);
   const blocks = useMemo(() => buildThread(transcript, outbox), [transcript, outbox]);
-  const { scroller, content, away, onScroll, release, jump } = useFollow(blocks);
-  const context = useMemo(() => ({ sessionId, release }), [sessionId, release]);
+  const { scroller, content, away, onScroll, opened, jump } = useFollow(blocks);
+  const context = useMemo(() => ({ sessionId, opened }), [sessionId, opened]);
   const runOpen = transcript.run !== null;
   const newest = blocks.findLast((block) => block.kind === "agent");
   const held = useHeldBack(blocks.length);
@@ -91,9 +91,14 @@ function Conversation({ sessionId }: { sessionId: string }) {
           </div>
         </div>
         {away && (
-          <button type="button" className="jump" onClick={jump}>
-            <Icon name="down" size={14} />
-            Jump to latest
+          <button
+            type="button"
+            className="jump"
+            aria-label="Jump to latest"
+            title="Jump to latest"
+            onClick={jump}
+          >
+            <Icon name="down" />
           </button>
         )}
       </div>

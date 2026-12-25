@@ -15,11 +15,13 @@
   background: linear-gradient(var(--bg), transparent);
   pointer-events: none;
 }
+/* What is brought into view stops short of the fade at the top and of the dock at the end. */
 .thread-pane > .scroll {
   position: absolute;
   inset: 0;
   overflow: auto;
   outline-offset: -2px;
+  scroll-padding: 24px 0 calc(var(--dock-rise) + 12px);
 }
 .thread {
   width: var(--column);
@@ -237,6 +239,10 @@ button.status:hover {
   margin: 0 -8px;
   padding: 0 8px 4px;
   overflow: hidden;
+}
+/* The last line of a list brings the facts under it along when it is brought into view. */
+.steps:not(:last-child) > :last-child {
+  scroll-margin-bottom: 34px;
 }
 .steps {
   display: grid;
@@ -637,20 +643,17 @@ button.check:hover {
 }
 .jump {
   position: absolute;
-  left: 50%;
+  left: calc(50% - 16px);
   bottom: calc(var(--dock-rise) + 12px);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
   height: 32px;
-  padding: 0 12px 0 10px;
   border: 1px solid var(--line-2);
-  border-radius: 16px;
+  border-radius: 50%;
   background: var(--raised);
   box-shadow: var(--shadow);
   color: var(--ink-2);
-  font-size: 13.5px;
-  transform: translateX(-50%);
 }
 .jump:hover {
   color: var(--ink);

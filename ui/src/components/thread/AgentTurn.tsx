@@ -1,7 +1,7 @@
 // One agent block: the line that sums up its work and unfolds into it, the answer, what
 // followed the answer, and the answer's actions.
 
-import { memo, useId, useState } from "react";
+import { memo, useId, useRef, useState } from "react";
 import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
@@ -65,10 +65,11 @@ export const AgentTurn = memo(function AgentTurn({
   /** The newest answer keeps its actions in view. */
   last: boolean;
 }) {
-  const { release } = useThread();
+  const { opened } = useThread();
   const [open, setOpen] = useState(false);
   // The list is first drawn when it is first opened, and stays for the fold to close over.
   const [drawn, setDrawn] = useState(false);
+  const work = useRef<HTMLDivElement>(null);
   const foldId = useId();
   const { status, summary, entries, answer, result } = block;
 
@@ -77,7 +78,7 @@ export const AgentTurn = memo(function AgentTurn({
   const hasLine = status !== null || summary !== null || ownWork;
   const unfolds = entries.length > 0 || result !== null;
   const toggle = () => {
-    if (!open) release();
+    if (!open) opened(work.current);
     setDrawn(true);
     setOpen(!open);
   };
@@ -104,7 +105,7 @@ export const AgentTurn = memo(function AgentTurn({
       data-seq-end={block.seqEnd ?? undefined}
     >
       {hasLine && (
-        <div className="work" data-open={open}>
+        <div ref={work} className="work" data-open={open}>
           {unfolds ? (
             <button
               type="button"

@@ -68,7 +68,7 @@ function Check({
   /** Every check of the run passed: the answer is verified, and by this check among them. */
   verified: boolean;
 }) {
-  const { release } = useThread();
+  const { opened } = useThread();
   const [open, setOpen] = useState(false);
   const what = <code>{check.command ?? check.name}</code>;
   if (check.ok) {
@@ -79,13 +79,18 @@ function Check({
       </span>
     );
   }
-  const toggle = () => {
-    if (!open) release();
-    setOpen(!open);
-  };
   return (
     <>
-      <button type="button" className="check failed" aria-expanded={open} onClick={toggle}>
+      <button
+        type="button"
+        className="check failed"
+        aria-expanded={open}
+        onClick={(event) => {
+          // The output opens in the row the button stands in.
+          if (!open) opened(event.currentTarget.parentElement);
+          setOpen(!open);
+        }}
+      >
         <Icon name="close" />
         Check failed {what}
       </button>
