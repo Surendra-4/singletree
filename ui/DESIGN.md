@@ -29,6 +29,8 @@ colors:
   line-dark: "#24242a"
   line-2: "#d4d4ce"
   line-2-dark: "#34343c"
+  field: "#8a8b91"
+  field-dark: "#66666e"
   ink: "#0f1013"
   ink-dark: "#f3f3f0"
   ink-2: "#464850"
@@ -107,7 +109,7 @@ rounded:
   xs: "5px"
   sm: "6px"
   md: "8px"
-  control: "9px"
+  control: "8px"
   lg: "10px"
   xl: "12px"
   card: "16px"
@@ -258,7 +260,7 @@ components:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.ink}"
     typography: "{typography.body}"
-    rounded: "14px"
+    rounded: "{rounded.xl}"
     padding: "6px"
   menu-item:
     textColor: "{colors.ink}"
@@ -368,7 +370,8 @@ Ink on a plain ground, a five-step run of greys, one neon blue, and three state 
 - **Surface** (`surface`, #f4f4f2; dark #141417): the user's bubble, code blocks, inline code, the fill of a hovered control and of the current row in the rail.
 - **Surface 2** (`surface-2`, #ebebe7; dark #1b1b1f): a hovered control that already sits on Surface, the disabled send button, loading bars.
 - **Hairline** (`line`, #e6e6e2; dark #24242a): lines that divide: the rail's edge, the files panel's edge, the line beside an open step list, table rows, the changes chip's border.
-- **Hairline 2** (`line-2`, #d4d4ce; dark #34343c): lines that outline something raised or editable: the composer, the approval card, popovers, dialogs, text fields, the ghost button, key caps. Also the scrollbar thumb.
+- **Hairline 2** (`line-2`, #d4d4ce; dark #34343c): lines that outline something raised or editable: the composer, the approval card, popovers, dialogs, the ghost button, key caps. Also the scrollbar thumb.
+- **Field** (`field`, #8a8b91; dark #66666e): the outline of a text field, 3.4:1 on white and 3.2:1 on the dark raised fill. The composer and the approval card keep Hairline 2 because their content says what they are, and the ghost button because its label does.
 - **Ink** (`ink`, #0f1013; dark #f3f3f0): text that is read, headings, and the fill of the primary button and the stop button.
 - **Ink 2** (`ink-2`, #464850; dark #bcbcc2): labels of controls at rest, secondary sentences, text in command output.
 - **Ink 3** (`ink-3`, #6a6c74; dark #91919a): the quietest text that still has to be read: times, counts, hints, placeholders, group labels, icons at rest.
@@ -429,7 +432,7 @@ On a new session the heading and the composer sit together in the middle of the 
 
 Responsive behaviour is two widths and one input test:
 
-- **760 px and under:** there is no line, and the ring stays in the status line; a message and a step offer "Rewind to here" among their own actions. The rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column is the pane less 16 px a side and the dock less 12 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Files button shows its icon and count only.
+- **760 px and under:** there is no line, and the ring stays in the status line; a message and a step offer "Rewind to here" among their own actions. The rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column and the dock are the pane less 16 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Files button shows its icon and count only.
 - **1099 px and under, with the files panel open:** the rail becomes a drawer so the conversation keeps its width.
 - **No hover:** the actions under a message and the menu button of a rail row are always visible. With hover they appear on hover and on keyboard focus.
 
@@ -452,9 +455,9 @@ Dialogs and the drawer dim the page with a scrim. Stacking from the top: skip li
 
 ## Shapes
 
-Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs and menu items at 8 px; buttons and text fields at 9 px; command output, the changes chip and the segmented track at 10 px; code blocks and notices at 12 px; popovers at 14 px; the approval card and dialogs at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
+Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs, menu items, buttons and text fields at 8 px; command output, the changes chip and the segmented track at 10 px; code blocks, notices and popovers at 12 px; the approval card and dialogs at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
 
-Borders are 1 px. Controls at rest have none: an icon button, a chip, a rail row and a tab are text or an icon until hovered, then a grey fill. An outline in Hairline 2 marks what is raised or editable. Two left-hand lines belong to the system: a 1 px Hairline beside an open step list, and a 2 px Hairline 2 beside a quotation in an answer. Gradients appear only as the ground fading in, above and below the conversation.
+Borders are 1 px. Controls at rest have none: an icon button, a chip, a rail row and a tab are text or an icon until hovered, then a grey fill. An outline in Hairline 2 marks what is raised, and one in Field a text field. Two left-hand lines belong to the system: a 1 px Hairline beside an open step list, and a 2 px Hairline 2 beside a quotation in an answer. Gradients appear only as the ground fading in, above and below the conversation.
 
 Icons are the interface's own set, drawn on a 16 px grid with one round 1.2 px stroke in the current colour, used at 14, 16, 18 and 20 px. The send arrow, the check and the product mark are a step heavier (1.45 px). Only the stop square and the three dots are filled. The product mark is a ring on a line; the status ring repeats it, and the line beside the conversation is the same mark turned upright. The browser tab's icon is the mark alone, drawn by one function: in ink at rest, in Deep Sky while the open session works, and in amber with the ring filled while it waits. Its colour follows the browser's own theme.
 
@@ -464,7 +467,7 @@ Quiet at rest and exact when touched: a control is text or an icon until the poi
 
 ### Buttons
 
-- **Shape:** softly squared (9px), 32px high, 12px side padding, weight 500.
+- **Shape:** softly squared (8px), 32px high, 12px side padding, weight 500.
 - **Primary:** Ink fill with Ground text; Ink 2 on hover. It is the confirm of a card, a panel or a dialog (Allow, Send, and Delete too: a destructive confirm is still ink). It is never blue.
 - **Ghost:** no fill, a Hairline 2 outline; the hover fill on hover. The second choice beside a primary (Deny, Cancel, Retry).
 - **Text:** Ink 2 at weight 400 with no outline; Ink on hover. For the lesser third choice in a row.
@@ -532,7 +535,7 @@ Pressing a node or a recorded tick rewinds the view. Nothing in the session chan
 
 ### Inputs / Fields
 
-- **Style:** 34px high, Ground fill, Hairline 2 outline, 9px corners, 10px side padding. Mono at 13px for commands and keys.
+- **Style:** 34px high, Ground fill, Field outline, 8px corners, 10px side padding. Mono at 13px for commands and keys.
 - **Hover / Focus:** the outline darkens to Ink 3 on hover; focus draws the Deep Sky ring tight on the edge.
 - **Error:** a Failure Red outline once the person has entered an invalid value.
 - **Label and hint:** a 14px/500 label above, a 13px Ink 3 hint below, 6px apart.
@@ -541,13 +544,13 @@ Pressing a node or a recorded tick rewinds the view. Nothing in the session chan
 ### Navigation
 
 - **Rail:** 264px, the page's ground, a hairline on its right, 10px padding. The mark and name at the top, then New session and Search as rows, then sessions grouped by day under 12px Ink 3 labels, then the server's address with its ring and the settings button.
-- **Rows:** 34px high, 8px corners, Ink 2. Hover and the current session take a Surface fill and Ink; the current one is also weight 500. A session that is live or waiting shows a small ring at the right, replaced by the row's menu button on hover. Search is a row that is a text field.
+- **Rows:** 34px high, 8px corners, Ink 2. Hover and the current session take a Surface fill and Ink; the current one is also weight 500. A session that is live or waiting shows a small ring at the right, and the row's menu button comes in beside it on hover. Search is a row that is a text field.
 - **Top bar:** the session title (click to rename), the Files button with its count of changes, and a menu. No line under it.
 - **Mobile:** the rail is a drawer up to 300px wide, opened by a menu button at the left of the bar.
 
 ### Popovers, menus and dialogs
 
-- **Popover:** raised fill, Hairline 2 outline, 14px corners, 6px padding, the Float shadow, 8px from the control that opens it. It scales in from 0.97 at the corner nearest that control over 180 ms.
+- **Popover:** raised fill, Hairline 2 outline, 12px corners, 6px padding, the Float shadow, 8px from the control that opens it. It scales in from 0.97 at the corner nearest that control over 180 ms.
 - **Menu item:** at least 34px high, 8px corners, an Ink 3 icon and Ink text, with an optional 13px Ink 3 line of explanation. The chosen item of a set carries an ink check.
 - **Dialog:** 440px wide, 16px corners, the Float shadow over a scrim; a 15px/600 heading with a close button, a 20px-padded body, buttons right-aligned.
 - **Notice:** a raised, outlined 12px-cornered strip in the dock with a red alert icon, one sentence and small buttons.
@@ -563,7 +566,7 @@ Pressing a node or a recorded tick rewinds the view. Nothing in the session chan
 ### Do:
 
 - **Do** keep Neon Blue (#1fcbff) to the send button, and draw live state, carets and focus with Deep Sky (#0090d0 on white, #1fcbff on near-black).
-- **Do** make a confirm button Ink on Ground, 32px high with 9px corners, and put the ghost button beside it.
+- **Do** make a confirm button Ink on Ground, 32px high with 8px corners, and put the ghost button beside it.
 - **Do** leave a control bare at rest and give it the hover fill of its container: Surface on the page, Raised 2 inside anything that floats, Surface 2 on a Surface block.
 - **Do** set code, paths, commands and key caps in JetBrains Mono and everything else in Host Grotesk, in weights 400, 500 and 600.
 - **Do** put a word, a sign or a shape beside every state colour.

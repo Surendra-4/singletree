@@ -22,6 +22,10 @@
   --surface-2: light-dark(#ebebe7, #1b1b1f);
   --line: light-dark(#e6e6e2, #24242a);
   --line-2: light-dark(#d4d4ce, #34343c);
+  /* The boundary of a text field, 3:1 or more against the ground around it in both themes. The
+     composer and the approval card keep the hairline because their content says what they are,
+     and a ghost button keeps it because its label does. */
+  --field: light-dark(#8a8b91, #66666e);
   --ink: light-dark(#0f1013, #f3f3f0);
   --ink-2: light-dark(#464850, #bcbcc2);
   --ink-3: light-dark(#6a6c74, #91919a);
@@ -77,6 +81,8 @@
   --column: min(100% - 2 * var(--gutter), 736px);
   /* How far the dock reaches up over the end of what scrolls above it. */
   --dock-rise: 28px;
+  /* The height of a line of a diff or a file, in the thread and in the files panel. */
+  --code-line: 20px;
 }
 
 @media (max-width: 760px) {

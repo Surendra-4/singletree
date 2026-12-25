@@ -36,13 +36,24 @@ export function Note({ children, action }: { children: ReactNode; action?: React
   );
 }
 
-/** A path that gives up its folders before its name when the row is too narrow for both. */
+/**
+ * A path that gives up its folders before its name when the row is too narrow for both. The two
+ * parts are drawn apart, which a screen reader would read as two words, so it is given the path
+ * whole and the drawn parts are kept from it.
+ */
 export function FilePath({ path }: { path: string }) {
   const cut = path.lastIndexOf("/") + 1;
   return (
     <span className="path">
-      {cut > 0 && <span className="path-dir">{path.slice(0, cut)}</span>}
-      <span className="path-name">{path.slice(cut)}</span>
+      <span className="sr-only">{path}</span>
+      {cut > 0 && (
+        <span className="path-dir" aria-hidden="true">
+          {path.slice(0, cut)}
+        </span>
+      )}
+      <span className="path-name" aria-hidden="true">
+        {path.slice(cut)}
+      </span>
     </span>
   );
 }

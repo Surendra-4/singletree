@@ -102,7 +102,10 @@ export const AgentTurn = memo(function AgentTurn({
 
   // A call the harness made on its own is routine: alone it is not worth a line.
   const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
-  const hasLine = status !== null || summary !== null || ownWork;
+  // An answer that is all the agent has done stands where the status stood. A line above it
+  // would go away again when the run ends, and move what the reader has in front of them.
+  const answering = status !== null && answer !== null && summary === null && !ownWork;
+  const hasLine = summary !== null || ownWork || (status !== null && !answering);
   const unfolds = entries.length > 0 || result !== null;
   // An answer that took no work has no line above it: what its run took opens from its actions.
   const fromActions = !hasLine && unfolds;
@@ -186,6 +189,12 @@ export const AgentTurn = memo(function AgentTurn({
         </div>
       )}
       <After block={block} />
+      {/* A completion check that runs after such an answer says so where its result will stand. */}
+      {answering && status?.kind === "checking" && (
+        <div className="status">
+          <StatusWords status={status} />
+        </div>
+      )}
       {status === null && (answer || block.forkSeq !== null) && (
         <div className={last ? "acts show" : "acts"}>
           {answer && <CopyButton text={answer.text} label="Copy answer" />}

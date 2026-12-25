@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type CSSProperties, Fragment, type ReactNode, useLayoutEffect, useRef } from "react";
 
-/** The height of a line of code in px, as the stylesheet sets it. */
+/** The height of a line of code in px, as the stylesheet's `--code-line` sets it. */
 export const LINE_HEIGHT = 20;
 
 /**

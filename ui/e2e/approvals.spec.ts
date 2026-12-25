@@ -41,6 +41,9 @@ test("a call that waits shows what it would change, survives a reload, and Allow
   await expect(edit).toContainText("−1");
   await expect(edit).toContainText('+ parser.add_argument("--json", action="store_true"');
   await expect(edit).toContainText("− print(report.as_text())");
+  // A line of the change is drawn as one line, whatever tones its words are in.
+  const added = edit.getByText('parser.add_argument("--json", action="store_true"');
+  expect((await added.boundingBox())?.height).toBeLessThan(30);
 
   // The thread, the rail and the composer all say that the run waits.
   await expect(thread(page).getByRole("button", { name: /^Waiting for you step 2/ })).toBeVisible();
