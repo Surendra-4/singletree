@@ -876,6 +876,22 @@ async def test_no_usable_answer_to_the_step_without_tools_ends_the_run_as_stalle
     assert "did not give one" in done.error.message
 
 
+async def test_an_answer_cut_by_the_output_limit_completes_the_run_and_stays_marked_as_cut() -> (
+    None
+):
+    cut = Step(text="I read a.py. The rest of the wo", finish_reason="length")
+    kit = await driven([*rereads(6), cut])
+
+    answered = (await kit.of(ModelCompleted))[-1]
+    assert (answered.text, answered.finish_reason, answered.parse_error) == (
+        cut.text,
+        "length",
+        None,
+    )
+    done = await finished(kit)
+    assert (done.status, done.final_text, done.error) == ("completed", cut.text, None)
+
+
 async def test_a_fault_in_the_step_without_tools_is_retried_without_tools() -> None:
     kit = await driven([*rereads(6), overloaded, step(text="I read a.py.")])
 

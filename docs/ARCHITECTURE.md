@@ -206,6 +206,13 @@ already repaired and validated. The engine never sees raw model output.
      unknown keys dropped, defaults filled, a number outside its bounds replaced by the
      parameter's declared default; anything left is `invalid` with
      `kind="invalid_arguments"` and a message that names the field and what was expected.
+
+  A reply that the output limit cut off is not completed, with one exception: a JSON action
+  cut inside the text of its `final`, or right after it. What arrived of that text is the
+  answer, without an escape or a character that stopped halfway. The step keeps
+  `finish_reason="length"`, which is how a reader of the log knows that the answer was cut,
+  and `raw` keeps the reply as it came. A tool call cut short is never run: it is a
+  `parse_error` or an `invalid` call, as before.
 - **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must name
   something that exists, e.g. `read_file.path` must be a `file`. The reference table holds what
   tool results have shown (`tool.completed.refs`); it is a memory of the environment, not the
