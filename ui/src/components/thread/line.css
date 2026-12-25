@@ -19,10 +19,14 @@
 .thread > .here:first-child {
   margin-top: 0;
 }
-/* Inside a block the row stands under the ticks of what was done by then. */
+/* Inside a block the row stands under the ticks of what was done by then, and in a work list
+   that is unfolded under the step itself. */
 .agent > .here {
   clear: left;
   margin-top: 14px;
+}
+.steps > .here {
+  margin: 6px 0 8px;
 }
 .here > .ring {
   margin-top: 3px;
@@ -34,12 +38,15 @@
    the keyboard is on can be read. */
 .thread > [data-future] > :not(.node),
 .agent > .here ~ *,
+.agent > .work[data-here] ~ *,
+.agent:has(.here) .status,
 .steps > [data-future],
 .facts[data-future] {
   filter: opacity(0.34);
 }
 .thread > [data-future] > :is(:focus-visible, :has(:focus-visible)),
-.agent > .here ~ :is(:focus-visible, :has(:focus-visible)),
+.agent > :is(.here, .work[data-here]) ~ :is(:focus-visible, :has(:focus-visible)),
+.agent:has(.here) .status:focus-visible,
 .steps > [data-future]:has(:focus-visible) {
   filter: none;
 }
@@ -59,6 +66,7 @@
   .node,
   .ticks,
   .steps .tick,
+  .pen,
   .now {
     display: none;
   }
@@ -157,10 +165,14 @@
      text is where it was. */
   .ticks {
     --pitch: 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     float: left;
     width: 22px;
+    /* As high as the block's first line at least, so that a few ticks stand level with it. */
+    min-height: 24px;
     margin: 0 6px 0 -28px;
-    padding-top: 6px;
   }
   .ticks[data-dense] {
     --pitch: 4px;
@@ -168,6 +180,7 @@
   .tick {
     position: relative;
     display: block;
+    flex: none;
     width: 22px;
     height: var(--pitch);
     border-radius: 2px;
@@ -209,8 +222,7 @@
     outline-offset: 1px;
   }
   /* In a work list that is unfolded each tick stands level with its own step, and the stack
-     steps aside: it comes back when the list has folded away again. A block at work keeps its
-     newest ticks above the ring. */
+     steps aside: it comes back when the list has folded away again. */
   .steps > [data-seq] {
     position: relative;
   }
@@ -218,18 +230,16 @@
     position: absolute;
     top: 0;
     left: -48px;
+    width: 24px;
     height: 26px;
   }
-  .agent:not([data-at-work]) > .ticks {
+  .agent > .ticks {
     transition: visibility 0s 0.2s;
   }
-  .agent:not([data-at-work]) > .ticks:has(~ .work[data-open="true"]),
-  .agent:not([data-at-work]) > .work[data-open="true"] ~ .ticks {
+  .agent > .ticks:has(~ .work[data-open="true"]),
+  .agent > .work[data-open="true"] ~ .ticks {
     visibility: hidden;
     transition-delay: 0s;
-  }
-  .agent[data-at-work] .steps .tick {
-    display: none;
   }
 
   /* ---------- The ring ---------- */
@@ -238,14 +248,14 @@
   .now {
     position: absolute;
     bottom: calc(var(--dock-rise) + 20px);
-    left: -35px;
+    left: -34.5px;
     display: flex;
   }
   .now::before {
     content: "";
     position: absolute;
     bottom: 100%;
-    left: 7px;
+    left: 6.5px;
     width: 1px;
     height: 30px;
     background: var(--line-2);
@@ -258,24 +268,63 @@
   }
 
   /* While a block is at work the ring is the one of its status line, moved onto the line. The
-     line from the message's node down to it is the part that is running. */
-  /* Its ticks stand above its top edge, so it paints past its box. */
+     line from the message's node down to it is the part that is running, and it ends there: the
+     block does not reach on to what comes next. Its ticks stand above its top edge, so it paints
+     past its box. */
   .thread > .agent[data-at-work] {
+    margin-bottom: -4px;
+    padding-bottom: 4px;
     content-visibility: visible;
   }
-  .agent[data-at-work] .status {
+  .agent[data-at-work] :is(.status, .pen) {
     position: relative;
   }
-  .agent[data-at-work] .status .ring {
+  .agent[data-at-work] :is(.status, .pen) > .ring {
     position: absolute;
     top: 3px;
-    left: -35px;
+    left: -34.5px;
     margin: 0;
+    background-color: var(--bg);
   }
   .thread > .agent[data-at-work]::before {
     bottom: auto;
     height: 7px;
     background: var(--running);
+  }
+  /* In a rewound view the ring is at the point, and there is no second one. */
+  .agent:not([data-at-work]) .status > .ring {
+    display: none;
+  }
+  /* With the work unfolded the line runs on beside the steps, and the ring stands under the
+     last of them. */
+  .agent[data-at-work] > .work[data-open="true"] {
+    position: relative;
+  }
+  .agent[data-at-work] > .work[data-open="true"]::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    bottom: 2px;
+    left: -28px;
+    width: 1px;
+    background: var(--running);
+  }
+  .agent[data-at-work] > .work[data-open="true"] > .status {
+    position: static;
+  }
+  .agent[data-at-work] > .work[data-open="true"] > .status > .ring {
+    top: auto;
+    bottom: -12px;
+  }
+  /* An answer that stands where the status line did has the ring level with its last line, as
+     the line that names a check under it has. */
+  .thread > .agent[data-at-work="answer"]::before {
+    bottom: 21px;
+    height: auto;
+  }
+  .agent[data-at-work="answer"] > .pen > .ring {
+    top: auto;
+    bottom: 6px;
   }
   .thread > .user:has(+ .agent[data-at-work])::before {
     background: linear-gradient(to bottom, var(--line-2) 26px, var(--running) 26px);
@@ -288,13 +337,12 @@
     content: none;
   }
   /* Its newest calls stand on the running part, just above the ring. */
-  .thread > .agent[data-at-work] > .ticks {
+  .thread > .agent[data-at-work="status"] > .ticks {
     position: absolute;
     bottom: calc(100% - 2px);
     left: var(--line-x);
-    float: none;
+    min-height: 0;
     margin: 0;
-    padding: 0;
   }
   .agent[data-at-work] .tick:not([data-tone])::before {
     background: var(--accent-mark);
@@ -308,8 +356,12 @@
   .here > .ring {
     position: absolute;
     top: 3px;
-    left: -35px;
+    left: -34.5px;
     margin: 0;
+  }
+  /* The steps are set in from the column, and the ring stays on the line. */
+  .steps > .here > .ring {
+    left: -54.5px;
   }
   /* Between two blocks the row draws the line to the block before it, and the dashed line to
      the one after it. */
@@ -338,11 +390,27 @@
     content: none;
   }
   /* Inside a block the line is the block's own. From the ring down the row covers it with
-     gaps, as far as the block reaches. */
-  .agent > .here::after {
-    top: 17px;
+     gaps, as far as the block reaches. A row among the steps reaches as far as the list does,
+     and the list takes over from there. */
+  .agent :is(.here, .work[data-here])::after {
     height: 100000px;
     background: repeating-linear-gradient(to bottom, transparent 0 3px, var(--bg) 3px 7px);
+  }
+  .agent .here::after {
+    top: 17px;
+  }
+  .steps > .here::after {
+    left: -48px;
+  }
+  .work[data-here] {
+    position: relative;
+  }
+  .work[data-here]::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: -28px;
+    width: 1px;
   }
   .thread > [data-future]::before {
     background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
@@ -352,6 +420,6 @@
   }
   /* The ticks after the point start level with what follows the row. */
   .agent > .here ~ .ticks {
-    padding-top: 16px;
+    padding-top: 14px;
   }
 }

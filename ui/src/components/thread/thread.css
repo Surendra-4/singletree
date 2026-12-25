@@ -132,7 +132,8 @@
   height: 28px;
 }
 .user:hover .acts,
-.user:focus-within .acts,
+.user > :focus-within .acts,
+.user:has(> .user-more:focus) .acts,
 .agent:hover .acts,
 .agent:focus-within .acts,
 .acts.show {

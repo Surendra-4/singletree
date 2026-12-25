@@ -50,8 +50,14 @@ function useHeldBack(blocks: number): number {
   return held;
 }
 
-/** The ring that marks where the view stands: at the end of the line, or at the point it is rewound to. */
-const PLACE = ".now > .ring, .here > .ring";
+/**
+ * The ring that marks where the view stands: at the end of the line, in the block that is at
+ * work, or at the point the view is rewound to. One of them is drawn at a time.
+ */
+const PLACE = ".now > .ring, .here > .ring, .agent[data-at-work] :is(.status, .pen) > .ring";
+
+/** Where the ring is on the screen. Null when it is not drawn, as at the end on a phone. */
+const topOf = (ring: Element | null | undefined) => ring?.getClientRects()[0]?.top ?? null;
 
 /**
  * Keeps the reader with the view as it moves between now and an earlier point: the point is
@@ -72,7 +78,7 @@ function usePlace(
     () =>
       useRewind.subscribe((state, before) => {
         if (state.at === before.at) return;
-        from.current = scroller.current?.querySelector(PLACE)?.getBoundingClientRect().top ?? null;
+        from.current = topOf(scroller.current?.querySelector(PLACE));
       }),
     [scroller],
   );
@@ -88,10 +94,12 @@ function usePlace(
     }
     const ring = pane.querySelector(PLACE);
     const start = from.current;
+    const end = topOf(ring);
     from.current = null;
-    if (!ring || start === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!ring || start === null || end === null) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const reach = pane.clientHeight;
-    const by = Math.max(-reach, Math.min(reach, start - ring.getBoundingClientRect().top));
+    const by = Math.max(-reach, Math.min(reach, start - end));
     if (by === 0) return;
     ring.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], {
       duration: 260,
@@ -168,6 +176,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
           key={block.key}
           block={block}
           last={block === newest}
+          atNow={at === null}
           future={future}
           hereSeq={relation === "split" ? at : null}
         />,
@@ -207,7 +216,8 @@ function Conversation({ sessionId }: { sessionId: string }) {
             )}
           </div>
         </div>
-        {away && (
+        {/* A view that is rewound has its own way back to the end: the bar in the dock. */}
+        {away && at === null && (
           <button
             type="button"
             className="jump"

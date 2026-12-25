@@ -8,12 +8,12 @@ import { diffTones } from "../../diff/lines";
 import { formatDuration, notRecordedWhy } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
-import { useRewind } from "../../state/rewind";
+import { happenedBy, useRewind } from "../../state/rewind";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
 import { callDetail } from "./detail";
-import { isClosedCall, Tick } from "./Line";
+import { Here, isClosedCall, Tick } from "./Line";
 import { Worded } from "./Worded";
 import { callMark, callProblem, noteWords, repairWords, stepProblem, stepTitle } from "./words";
 
@@ -259,7 +259,7 @@ function CheckRow({ entry, future }: { entry: CheckEntry; future: boolean }) {
 }
 
 function row(entry: Entry, until: number | null): ReactElement {
-  const future = until !== null && entry.seq > until;
+  const future = until !== null && !happenedBy(entry, until);
   switch (entry.kind) {
     case "tool":
       return (
@@ -282,10 +282,18 @@ function row(entry: Entry, until: number | null): ReactElement {
 export const Entries = memo(function Entries({
   entries,
   until,
+  marked,
 }: {
   entries: readonly Entry[];
-  /** The event the view is rewound to, when it lies in this block: what follows it is marked. */
+  /** The event the view is rewound to, when it lies in this block: what follows it is dimmed. */
   until: number | null;
+  /** The row that says where the view stands is drawn here, before what follows that event. */
+  marked: boolean;
 }) {
-  return <div className="steps">{entries.map((entry) => row(entry, until))}</div>;
+  const rows = entries.map((entry) => row(entry, until));
+  if (marked && until !== null) {
+    const after = entries.findIndex((entry) => !happenedBy(entry, until));
+    rows.splice(after === -1 ? rows.length : after, 0, <Here key="here" />);
+  }
+  return <div className="steps">{rows}</div>;
 });

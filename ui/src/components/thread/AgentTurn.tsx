@@ -5,6 +5,7 @@ import { type AnimationEvent, memo, useId, useMemo, useRef, useState } from "rea
 import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
+import { happenedBy } from "../../state/rewind";
 import type { AgentBlock, Status } from "../../state/thread";
 import { Icon } from "../Icon";
 import { Ring } from "../Ring";
@@ -67,12 +68,15 @@ const LIVE_TICKS = 4;
 export const AgentTurn = memo(function AgentTurn({
   block,
   last,
+  atNow,
   future,
   hereSeq,
 }: {
   block: AgentBlock;
   /** The newest answer keeps its actions in view. */
   last: boolean;
+  /** The view is not rewound: a block at work has the ring of the line. */
+  atNow: boolean;
   /** The view is rewound to a point before this block: none of it had happened there. */
   future: boolean;
   /** The view is rewound to this event, which lies inside the block. Null when it is not. */
@@ -88,27 +92,34 @@ export const AgentTurn = memo(function AgentTurn({
   const foldId = useId();
   const { status, summary, entries, answer, result } = block;
 
-  // The block's ticks on the line. A block at work shows its newest above the ring, which is
-  // the one in its status line. In a view that is rewound into the block, the ticks up to that
-  // point stand before the row that marks it and the others after.
-  const atWork = status !== null && !future && hereSeq === null;
-  const ticks = useMemo(() => {
-    const calls = entries.filter(isClosedCall);
-    if (atWork) return { of: calls.length, before: calls.slice(-LIVE_TICKS), after: [] };
-    const done =
-      hereSeq === null ? calls.length : calls.filter((call) => call.seq <= hereSeq).length;
-    return { of: calls.length, before: calls.slice(0, done), after: calls.slice(done) };
-  }, [entries, atWork, hereSeq]);
-
   // A call the harness made on its own is routine: alone it is not worth a line.
   const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
   // An answer that is all the agent has done stands where the status stood. A line above it
   // would go away again when the run ends, and move what the reader has in front of them.
   const answering = status !== null && answer !== null && summary === null && !ownWork;
+  const checking = answering && status?.kind === "checking";
   const hasLine = summary !== null || ownWork || (status !== null && !answering);
   const unfolds = entries.length > 0 || result !== null;
   // An answer that took no work has no line above it: what its run took opens from its actions.
   const fromActions = !hasLine && unfolds;
+
+  // A block at work has the ring of the line beside it: in its status line, or, for an answer
+  // that stands where that was, level with the last line of what is being written.
+  const atWork = status === null || !atNow ? undefined : answering ? "answer" : "status";
+  // The point a view is rewound to stands among the steps when they are in view, and under the
+  // line that sums them up when they are not.
+  const hereInList = hereSeq !== null && open && entries.length > 0;
+  // The block's ticks on the line: the newest above the ring of a status line, the ones up to
+  // the row that marks a rewound view before it and the others after.
+  const ticks = useMemo(() => {
+    const calls = entries.filter(isClosedCall);
+    const all = { of: calls.length, before: calls, after: [] };
+    if (atWork === "status") return { ...all, before: calls.slice(-LIVE_TICKS) };
+    if (hereSeq === null) return all;
+    const done = calls.filter((call) => happenedBy(call, hereSeq)).length;
+    return { ...all, before: calls.slice(0, done), after: calls.slice(done) };
+  }, [entries, atWork, hereSeq]);
+
   const toggle = () => {
     if (!open) opened(work.current);
     setDrawn(true);
@@ -137,7 +148,9 @@ export const AgentTurn = memo(function AgentTurn({
   const fold = (
     <div className="fold" id={foldId} inert={!open}>
       <div>
-        {drawn && entries.length > 0 && <Entries entries={entries} until={hereSeq} />}
+        {drawn && entries.length > 0 && (
+          <Entries entries={entries} until={hereSeq} marked={hereInList} />
+        )}
         {drawn && result && (
           // The facts are of the whole run, so a view rewound into the block has them ahead of it.
           <p className="facts" data-future={hereSeq !== null || undefined}>
@@ -151,7 +164,7 @@ export const AgentTurn = memo(function AgentTurn({
   return (
     <div
       className="agent"
-      data-at-work={atWork || undefined}
+      data-at-work={atWork}
       data-future={future || undefined}
       data-seq-start={block.seqStart ?? undefined}
       data-seq-end={block.seqEnd ?? undefined}
@@ -161,6 +174,7 @@ export const AgentTurn = memo(function AgentTurn({
         <div
           ref={work}
           className="work"
+          data-here={hereInList || undefined}
           data-open={open}
           data-settling={settling}
           onAnimationEnd={settled}
@@ -181,7 +195,7 @@ export const AgentTurn = memo(function AgentTurn({
           {fold}
         </div>
       )}
-      {hereSeq !== null && <Here />}
+      {hereSeq !== null && !hereInList && <Here />}
       {hereSeq !== null && <Ticks calls={ticks.after} of={ticks.of} here={null} />}
       {answer && (
         <div className="answer" data-streaming={answer.streaming || undefined}>
@@ -190,9 +204,14 @@ export const AgentTurn = memo(function AgentTurn({
       )}
       <After block={block} />
       {/* A completion check that runs after such an answer says so where its result will stand. */}
-      {answering && status?.kind === "checking" && (
+      {checking && (
         <div className="status">
           <StatusWords status={status} />
+        </div>
+      )}
+      {atWork === "answer" && !checking && status && (
+        <div className="pen">
+          <Ring state={statusRing(status)} large />
         </div>
       )}
       {status === null && (answer || block.forkSeq !== null) && (

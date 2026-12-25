@@ -20,6 +20,7 @@ import {
   sendButton,
   startSession,
   stopButton,
+  tabTo,
   test,
   thread,
   tool,
@@ -48,6 +49,17 @@ const dimmed = (target: Locator) =>
     }
     return false;
   });
+
+/** Whether `first` comes before `second` in the page, which is the order they are read in. */
+const comesBefore = async (first: Locator, second: Locator) => {
+  const other = await second.elementHandle();
+  return first.evaluate(
+    (element, next) =>
+      next !== null &&
+      (element.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    other,
+  );
+};
 
 /** A session with two turns: the first writes a.txt, the second changes it and writes b.txt. */
 async function twoTurns(page: Page) {
@@ -93,6 +105,8 @@ test.describe("beside the conversation", () => {
     await expect(thread(page).getByText(NOTE)).toBeVisible();
     expect(await dimmed(said(page, "Turn two."))).toBe(true);
     expect(await dimmed(said(page, "Turn one."))).toBe(false);
+    // The bar is the one way back to the end.
+    await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
 
     // The files open at the point: the first turn's file, and not the second's.
     const panel = filesPanel(page);
@@ -134,7 +148,14 @@ test.describe("beside the conversation", () => {
 
     await expect(bar(page)).toContainText("Rewound to step 1 of the second run");
     await expect(tick(page, "step 1: edited a.txt")).toHaveAttribute("aria-current", "true");
-    await expect(thread(page).getByText(NOTE)).toBeVisible();
+    // Among the steps the view stands right after the one it is rewound to.
+    const note = thread(page).getByText(NOTE);
+    const wroteB = thread(page).getByRole("button", { name: /^Wrote b\.txt \d/ });
+    await expect(note).toBeVisible();
+    expect(await comesBefore(tick(page, "step 1: edited a.txt"), note)).toBe(true);
+    expect(await comesBefore(note, wroteB)).toBe(true);
+    expect(await dimmed(wroteB)).toBe(true);
+    expect(await dimmed(tick(page, "step 1: edited a.txt"))).toBe(false);
     expect(await dimmed(said(page, "Turn two."))).toBe(true);
     expect(await dimmed(said(page, "Turn one."))).toBe(false);
 
@@ -180,30 +201,45 @@ test.describe("beside the conversation", () => {
 
   test("Replay walks forward from the point to now, and stops at a key", async ({ page }) => {
     await twoTurns(page);
+    // The replay goes by the page's clock. The test stops it and moves it on by hand, so each
+    // point stays for as long as it is looked at, however slow the machine is.
+    await page.clock.install();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    const paceMs = 1200;
+    const replay = bar(page).getByRole("button", { name: "Replay from here" });
+
     await node(page, "!tool write_file").click();
     await expect(bar(page)).toContainText("Rewound to before your first message");
-
-    await bar(page).getByRole("button", { name: "Replay from here" }).click();
+    await replay.click();
     await expect(bar(page).getByRole("button", { name: "Stop the replay" })).toBeVisible();
+    await page.clock.runFor(paceMs - 1);
+    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await page.clock.runFor(1);
     await expect(bar(page)).toContainText("Rewound to step 1 of the first run");
     await expect(
       filesPanel(page).getByText("Files as they were after step 1 of the first run."),
     ).toBeVisible();
-    await expect(bar(page)).toContainText("Rewound to the end of the first run");
-    await expect(bar(page)).toContainText("Rewound to step 2 of the second run");
+    for (const where of [
+      "the end of the first run",
+      "step 1 of the second run",
+      "step 2 of the second run",
+    ]) {
+      await page.clock.runFor(paceMs);
+      await expect(bar(page)).toContainText(`Rewound to ${where}`);
+    }
+    await page.clock.runFor(paceMs);
     await expect(bar(page)).toHaveCount(0);
     expect(await dimmed(said(page, "Turn two."))).toBe(false);
 
     // Played again and stopped: the view stays on the point it had reached.
     await node(page, "!tool write_file").click();
-    await bar(page).getByRole("button", { name: "Replay from here" }).click();
+    await replay.click();
+    await page.clock.runFor(paceMs);
     await expect(bar(page)).toContainText("Rewound to step 1 of the first run");
     await page.keyboard.press("Shift");
-    await expect(bar(page).getByRole("button", { name: "Replay from here" })).toBeVisible();
-    const where = await bar(page).getByRole("paragraph").textContent();
-    const seen = await page.evaluate(() => performance.now());
-    await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(seen + 2500);
-    await expect(bar(page).getByRole("paragraph")).toHaveText(where ?? "");
+    await expect(replay).toBeVisible();
+    await page.clock.runFor(3 * paceMs);
+    await expect(bar(page)).toContainText("Rewound to step 1 of the first run");
   });
 
   test("Escape closes the files panel first and then returns to now, and the bracket keys step", async ({
@@ -218,6 +254,27 @@ test.describe("beside the conversation", () => {
     await expect(bar(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(bar(page)).toHaveCount(0);
+
+    // Opened again by the user, the panel is theirs and stays when the view goes back to now.
+    await node(page, "!tool edit_file").click();
+    await panel.getByRole("button", { name: "Close files" }).click();
+    await expect(panel).toHaveCount(0);
+    await filesButton(page).click();
+    await expect(panel.getByText("Files as they were at the end of the first run.")).toBeVisible();
+    await bar(page).getByRole("button", { name: "Back to now" }).click();
+    await expect(bar(page)).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(panel.getByText(/^Files as they were/)).toHaveCount(0);
+    await panel.getByRole("button", { name: "Close files" }).click();
+
+    // From the keyboard the focus stays on the line, though the files open beside it.
+    await tabTo(page, tick(page, "step 1: edited a.txt"));
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await expect(tick(page, "step 1: edited a.txt")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(panel).toHaveCount(0);
 
     // "[" goes back from now to the newest point, "]" forward, and from the newest to now.
     await messageBox(page).press("Escape");
@@ -290,6 +347,20 @@ test.describe("beside the conversation", () => {
     await expect(said(page, "Turn two.")).toBeVisible();
     await expect(said(page, "Went another way.")).toHaveCount(0);
     await expect(bar(page)).toHaveCount(0);
+  });
+
+  test("the ring is on the line while an answer is written with no work before it", async ({
+    page,
+  }) => {
+    await startSession(page, "!slow");
+    await expect(thread(page).getByText(/This is paragraph 3 of/)).toBeVisible();
+    // The ring is decoration beside words that say the same. Here there are none but the answer.
+    const ring = thread(page).locator(".ring");
+    await expect(ring).toHaveCount(1);
+    await expect(ring).toBeVisible();
+    await expect(ring).toHaveAttribute("data-state", "live");
+    await stopButton(page).click();
+    await runEnded(page);
   });
 
   test("the mark on the new-session screen turns blue as soon as there is something to send", async ({
