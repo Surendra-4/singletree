@@ -1,0 +1,4 @@
+Settings in config.json
+
+skip_blank_lines  true to leave empty lines out of the count
+encoding          the text encoding of the files, utf-8 unless set
