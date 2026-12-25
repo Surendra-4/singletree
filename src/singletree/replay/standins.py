@@ -33,6 +33,7 @@ from singletree.protocols import (
     DeltaSink,
     DirEntry,
     ExecResult,
+    ExistenceCheck,
     FileChange,
     ModelClient,
     ModelError,
@@ -176,6 +177,7 @@ class RecordedSteps(DefaultStepRunner):
         slot_id: int | None,
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
+        exists: ExistenceCheck | None = None,
     ) -> Step:
         # The engine records the request and then executes it, so the request is the last
         # event of the replayed log.

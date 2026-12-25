@@ -351,7 +351,8 @@ async def test_a_prompt_that_never_fitted_replays_identically(tmp_path: Path) ->
 async def test_a_prompt_that_did_not_fit_after_compaction_replays_identically(
     tmp_path: Path,
 ) -> None:
-    """Five small results, then one that fills the window: eliding the old ones is not enough."""
+    """Five small results, then one that fills the window: eliding every older result, down
+    to the newest one, is still not enough."""
     elide_only = SessionConfig(features=Features(compaction="elide"))
     async with recording(tmp_path, elide_only, context_window=4300) as recorder:
         await asyncio.to_thread(recorder.workspace.mkdir, parents=True)
@@ -361,7 +362,7 @@ async def test_a_prompt_that_did_not_fit_after_compaction_replays_identically(
             await recorder.run('!tool read_file {"path": "small.txt"}')
         await recorder.run('!tool read_file {"path": "huge.txt"}')
         events = await recorder.log()
-    compacted = seq_of(events, ContextCompacted)
+    compacted = [event.seq for event in events if isinstance(event.data, ContextCompacted)][-1]
     assert isinstance(events[compacted].data, ModelFailed)
     assert events[compacted].data.error.kind == "context_overflow"
 
