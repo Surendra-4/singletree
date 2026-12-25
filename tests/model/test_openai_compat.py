@@ -325,6 +325,31 @@ async def test_messages_and_tools_use_the_openai_wire_format() -> None:
     ]
 
 
+async def test_tool_call_arguments_are_sent_with_sorted_keys() -> None:
+    server = FakeServer(sse(*TEXT_STREAM))
+
+    def request(args: dict[str, JsonValue]) -> ModelRequest:
+        call = ToolCall(call_id="c1", name="edit_file", args=args)
+        return ModelRequest(
+            model="tiny",
+            messages=(
+                ChatMessage(role="user", content="fix it"),
+                ChatMessage(role="assistant", tool_calls=(call,)),
+                ChatMessage(role="tool", tool_call_id="c1", content="Edited."),
+            ),
+        )
+
+    client = server.client()
+    await client.complete(request({"path": "a.py", "old_text": "1", "new_text": {"b": 1, "a": 2}}))
+    await client.complete(request({"new_text": {"a": 2, "b": 1}, "old_text": "1", "path": "a.py"}))
+
+    sent = [body["messages"] for body in server.bodies]
+    assert sent[0] == sent[1]
+    assert sent[0][1]["tool_calls"][0]["function"]["arguments"] == (
+        '{"new_text": {"a": 2, "b": 1}, "old_text": "1", "path": "a.py"}'
+    )
+
+
 @pytest.mark.parametrize(
     ("status", "body", "kind", "retryable"),
     [
