@@ -94,7 +94,8 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
             "unsupported_media_type",
             f"send the log with Content-Type: {IMPORT_MEDIA_TYPES[0]}",
         )
-    config, events = await asyncio.to_thread(parse_export, await request.body())
+    limit = state.runtime.config.limits.max_session_events
+    config, events = await asyncio.to_thread(parse_export, await request.body(), max_events=limit)
     record = await state.runtime.store.create_session(
         who.tenant_id, config, events=[event.data for event in events]
     )
@@ -108,14 +109,20 @@ async def export_lines(store: EventStore, session_id: str) -> AsyncIterator[str]
         yield event.model_dump_json() + "\n"
 
 
-def parse_export(body: bytes) -> tuple[SessionConfig, list[Event]]:
+def parse_export(body: bytes, *, max_events: int) -> tuple[SessionConfig, list[Event]]:
     """Validate an exported log and return its session config and the events after
-    `session.created`. Events must be numbered from 1 without a gap."""
+    `session.created`. Events must be numbered from 1 without a gap. A log of more than
+    `max_events` events is refused before any of them is parsed."""
+    lines = [(number, line) for number, line in enumerate(body.splitlines(), 1) if line.strip()]
+    if len(lines) > max_events:
+        raise ApiError(
+            413,
+            "too_many_events",
+            f"the log has {len(lines)} events; a session holds at most {max_events}",
+        )
     config: SessionConfig | None = None
     events: list[Event] = []
-    for number, line in enumerate(body.splitlines(), start=1):
-        if not line.strip():
-            continue
+    for number, line in lines:
         try:
             event = Event.model_validate_json(line)
         except ValidationError as error:

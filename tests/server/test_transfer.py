@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from singletree.config import Limits
 from singletree.events import (
     CancelRequested,
     ErrorInfo,
@@ -23,7 +24,7 @@ from singletree.events import (
 )
 from singletree.server import history, transfer
 
-from .harness import Harness, launch
+from .harness import Harness, api_config, launch
 
 NDJSON = {"Content-Type": "application/x-ndjson"}
 
@@ -531,3 +532,28 @@ async def test_an_import_over_the_size_limit_is_413(monkeypatch: pytest.MonkeyPa
         assert response.status_code == 413
         assert response.json()["error"]["kind"] == "body_too_large"
         assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1
+
+
+async def test_an_import_with_more_events_than_a_session_may_hold_is_413() -> None:
+    limits = Limits(max_session_events=9, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        session_id = await parent_session(harness, RunCompleted(run_id="r2", status="completed"))
+        fits = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+        await harness.store.append(session_id, [UserMessage(message_id="m3", text="one more")])
+        too_long = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+
+        accepted = await harness.client.post("/v1/sessions/import", content=fits, headers=NDJSON)
+        refused = await harness.client.post("/v1/sessions/import", content=too_long, headers=NDJSON)
+        # Counted, not read: a log that is too long is not looked into at all.
+        unread = await harness.client.post(
+            "/v1/sessions/import", content="{oops\n" * 10, headers=NDJSON
+        )
+
+        assert accepted.status_code == 201
+        assert accepted.json()["head_seq"] == 9
+        for response in (refused, unread):
+            assert response.status_code == 413
+            error = response.json()["error"]
+            assert error["kind"] == "too_many_events"
+            assert error["message"] == "the log has 10 events; a session holds at most 9"
+        assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 2

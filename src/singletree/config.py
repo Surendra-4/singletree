@@ -44,6 +44,9 @@ class Limits(Frozen):
     max_queue_per_endpoint: int = Field(default=256, gt=0)
     requests_per_minute: int = Field(default=300, gt=0)
     max_message_chars: int = Field(default=64_000, gt=0)
+    # events in one session's log before it takes no more messages: what a request or a
+    # worker may have to read and fold for one session is bounded by this
+    max_session_events: int = Field(default=20_000, gt=0)
 
 
 class ServerConfig(Frozen):

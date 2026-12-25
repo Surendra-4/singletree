@@ -85,6 +85,15 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
             "message_too_large",
             f"the message has {len(body.text)} characters; the limit is {limits.max_message_chars}",
         )
+    if session.head_seq >= limits.max_session_events:
+        # Whatever the delivery mode. A run in progress may still finish: its own budget
+        # bounds what it adds.
+        raise ApiError(
+            409,
+            "session_full",
+            f"the session has reached its event limit of {limits.max_session_events}; "
+            "start a new session",
+        )
     starts_work = session.status not in ("queued", "running")
     if starts_work and (
         await store.count_active(session.tenant_id) >= limits.max_active_sessions_per_tenant

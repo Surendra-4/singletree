@@ -107,3 +107,6 @@ max_queue_per_endpoint = 256
 requests_per_minute = 300
 # Longest user message, in characters. Longer ones get 413.
 max_message_chars = 64000
+# Events one session's log may hold. A session that has reached this takes no more messages
+# (409, start a new session), and a longer log is not imported.
+max_session_events = 20000

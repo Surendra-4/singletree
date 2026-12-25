@@ -314,6 +314,12 @@ log where the answer is there: an approval and a cancel read back to the `run.st
 open run, and a snapshot id is looked for newest first. A cancel with no run open reads the
 whole log, to find a message that no run has picked up.
 
+A session's log is bounded. Once it holds `limits.max_session_events` events (20,000 unless
+configured) `POST /messages` answers 409 with kind `session_full`, in every delivery mode: start
+a new session. The run in progress may finish, so approvals and cancel still work; the run's own
+budgets bound what it adds. Import refuses a log with more events than that with 413 and kind
+`too_many_events`, before it parses any of them. A fork is never longer than its parent.
+
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
 those events, provided no mutating tool call has `tool.started` after it. If one has, the fork
