@@ -209,13 +209,17 @@ class PostgresBus:
                 for kind, parts in self._calls[session_id, call_id].parts.items()
             ]
             async with self._acquire() as conn:
-                await conn.executemany(
-                    "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
-                    " VALUES ($1, $2, $3, $4, clock_timestamp())"
-                    " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
-                    " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
-                    rows,
-                )
+                # Not for no rows (every call since the last flush has ended): asyncpg prepares
+                # the statement and then sends nothing more, which leaves the session inside
+                # an open transaction, holding a lock on the table, until its next use.
+                if rows:
+                    await conn.executemany(
+                        "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
+                        " VALUES ($1, $2, $3, $4, clock_timestamp())"
+                        " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
+                        " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
+                        rows,
+                    )
                 if time.monotonic() - self._purged_at >= _PURGE_EVERY_S:
                     await self._purge(conn)
 

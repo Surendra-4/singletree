@@ -1,0 +1,426 @@
+"""Replay against logs the real engine recorded: scripted model, real tools, process sandbox."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from singletree import cli
+from singletree.actions import prompt
+from singletree.config import EndpointConfig, SandboxConfig, ServerConfig
+from singletree.events import (
+    Appended,
+    ApprovalResolved,
+    CancelRequested,
+    Check,
+    ContextCompacted,
+    Event,
+    Features,
+    GuardIntervened,
+    ModelFailed,
+    ModelRequested,
+    RunCompleted,
+    SessionConfig,
+    ToolCompleted,
+    ToolRequested,
+    ToolStarted,
+    UserMessage,
+)
+from singletree.replay import Divergence, RecordingError, replay
+from singletree.runtime import Runtime, build_runtime
+from singletree.tools import files
+
+WORKER = "recorder"
+WRITE = '!tool write_file {"path": "notes.txt", "content": "one\\n"}'
+READ = '!tool read_file {"path": "notes.txt"}'
+
+
+@dataclass
+class Recorder:
+    """A real runtime whose one session the test drives by hand, to record its log."""
+
+    runtime: Runtime
+    session_id: str
+    workspace: Path
+    sent: int = 0
+
+    async def send(self, text: str, *, checks: tuple[Check, ...] = ()) -> None:
+        self.sent += 1
+        message = UserMessage(message_id=f"m{self.sent}", text=text, checks=checks)
+        await self.runtime.store.append(self.session_id, [message], wake=True)
+
+    async def drive(self) -> None:
+        await self.runtime.store.claim(WORKER, lease_s=600)
+        await self.runtime.engine.drive(self.session_id, worker_id=WORKER)
+
+    async def run(self, text: str, *, checks: tuple[Check, ...] = ()) -> None:
+        await self.send(text, checks=checks)
+        await self.drive()
+
+    async def log(self) -> list[Event]:
+        return await self.runtime.store.read(self.session_id)
+
+    async def reaches(self, kind: type, count: int) -> None:
+        """Wait until the log holds this many events of a type."""
+
+        async def reached() -> bool:
+            return len([e for e in await self.log() if isinstance(e.data, kind)]) >= count
+
+        await until(reached)
+
+
+async def until(holds: Callable[[], Awaitable[bool]]) -> None:
+    deadline = time.monotonic() + 60
+    while not await holds():
+        assert time.monotonic() < deadline, "the condition never became true"
+        await asyncio.sleep(0.01)
+
+
+@contextlib.asynccontextmanager
+async def recording(
+    directory: Path, config: SessionConfig | None = None, *, context_window: int | None = None
+) -> AsyncIterator[Recorder]:
+    endpoint = EndpointConfig(
+        name="default",
+        base_url="http://unused",
+        model="scripted",
+        backend="scripted",
+        context_window=context_window,
+    )
+    runtime = await build_runtime(
+        ServerConfig(
+            database_url="memory://",
+            endpoints=(endpoint,),
+            sandbox=SandboxConfig(driver="unsafe-process", root=directory / "workspaces"),
+        )
+    )
+    try:
+        tenant = await runtime.store.create_tenant("recorder")
+        session = await runtime.store.create_session(tenant.id, config or SessionConfig())
+        yield Recorder(runtime, session.id, directory / "workspaces" / session.id)
+    finally:
+        await runtime.close()
+
+
+async def recorded(
+    directory: Path, *messages: str, config: SessionConfig | None = None
+) -> list[Event]:
+    """The log of a session that was sent these messages, one run each."""
+    async with recording(directory, config) as recorder:
+        for text in messages:
+            await recorder.run(text)
+        return await recorder.log()
+
+
+def edited(events: list[Event], seq: int, **changes: object) -> list[Event]:
+    """The log with fields of one event's payload changed, as an editor would change a file."""
+    event = events[seq - 1]
+    data = type(event.data).model_validate({**event.data.model_dump(), **changes})
+    return [*events[: seq - 1], event.model_copy(update={"data": data}), *events[seq:]]
+
+
+def seq_of(events: list[Event], kind: type, nth: int = 1) -> int:
+    return [event.seq for event in events if isinstance(event.data, kind)][nth - 1]
+
+
+@pytest.mark.parametrize(("wanted", "used"), [("auto", "json"), ("native", "native")])
+async def test_a_recorded_session_replays_identically(
+    tmp_path: Path, wanted: str, used: str
+) -> None:
+    config = SessionConfig(features=Features(protocol=wanted))
+    events = await recorded(tmp_path, WRITE, READ, "!say thanks", config=config)
+    assert {e.data.protocol for e in events if isinstance(e.data, ModelRequested)} == {used}
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+    assert report.events == len(events)
+    assert report.describe() == f"identical: the engine reproduced all {len(events)} events"
+
+
+async def test_approvals_denials_checks_and_refused_calls_replay_identically(
+    tmp_path: Path,
+) -> None:
+    failing = Check(name="exists", command="test -f missing.txt")
+    async with recording(tmp_path, SessionConfig(permission_mode="ask")) as recorder:
+        await recorder.run(WRITE)  # stops to ask
+        call_id = (await recorder.log())[-1].data.call_id
+        denied = ApprovalResolved(call_id=call_id, decision="deny", note="not now")
+        await recorder.runtime.store.append(recorder.session_id, [denied], wake=True)
+        await recorder.drive()
+        await recorder.run("!say done", checks=(failing,))
+        await recorder.run('!tool write_file {"path": ".singletree/x", "content": "x"}')
+        await recorder.run("!tool read_file {not json")
+        events = await recorder.log()
+    guards = [e.data.kind for e in events if isinstance(e.data, GuardIntervened)]
+    assert guards.count("check_failed") == 2
+    assert "empty_output" in guards  # the reply that was not JSON
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_every_prefix_of_a_log_replays_identically(tmp_path: Path) -> None:
+    """An export taken while a run is in progress, or a log cut by a fork, stops anywhere."""
+    events = await recorded(tmp_path, WRITE, "!say thanks")
+
+    for length in range(1, len(events) + 1):
+        report = await replay(events[:length])
+        assert report.identical, f"{length} events: {report.describe()}"
+
+
+async def test_a_changed_base_prompt_diverges_at_the_first_model_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = await recorded(tmp_path, WRITE)
+    monkeypatch.setattr(prompt, "BASE_PROMPT", "You are a different agent.")
+
+    report = await replay(events)
+
+    first_request = seq_of(events, ModelRequested)
+    assert report.divergence == Divergence(
+        first_request, "digest", "model.requested", "model.requested", ("system",)
+    )
+    assert report.describe() == (
+        f"diverged at seq {first_request} (model.requested): "
+        "the system digest of the request changed"
+    )
+
+
+async def test_a_changed_tool_description_changes_the_tools_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = await recorded(tmp_path, WRITE)
+    spec = files.READ_FILE.spec.model_copy(update={"description": "Show a file."})
+    monkeypatch.setattr(files.READ_FILE, "spec", spec)
+
+    report = await replay(events)
+
+    # The JSON protocol also lists the tools in the system prompt.
+    assert report.divergence is not None
+    assert report.divergence.seq == seq_of(events, ModelRequested)
+    assert report.divergence.differing == ("system", "tools")
+
+
+async def test_an_edited_tool_result_diverges_at_the_request_that_shows_it_to_the_model(
+    tmp_path: Path,
+) -> None:
+    events = await recorded(tmp_path, WRITE, "!say thanks")
+    write_result = seq_of(events, ToolCompleted, 2)  # the first is the harness's listing
+
+    report = await replay(edited(events, write_result, output="Wrote something else."))
+
+    shown = seq_of(events, ModelRequested, 2)
+    assert report.divergence == Divergence(
+        shown, "digest", "model.requested", "model.requested", ("messages",)
+    )
+
+
+async def test_an_edited_decision_is_a_payload_difference_at_that_event(tmp_path: Path) -> None:
+    events = await recorded(tmp_path, WRITE)
+    decided = seq_of(events, ToolRequested, 2)
+
+    report = await replay(edited(events, decided, decision="deny", rule="readonly"))
+
+    assert report.divergence == Divergence(
+        decided, "payload", "tool.requested", "tool.requested", ("decision", "rule")
+    )
+    assert "differs in decision, rule" in report.describe()
+
+
+async def test_a_log_the_engine_would_not_write_names_the_event_it_writes_instead(
+    tmp_path: Path,
+) -> None:
+    events = await recorded(tmp_path, "!say hello")
+    created = events[0].data
+    without_brief = created.config.model_copy(
+        update={"features": created.config.features.model_copy(update={"env_brief": False})}
+    )
+
+    report = await replay(edited(events, 1, config=without_brief))
+
+    listing = seq_of(events, ToolRequested)
+    assert report.divergence == Divergence(
+        listing, "event_type", "tool.requested", "model.requested"
+    )
+    assert report.describe() == (
+        f"diverged at seq {listing} (tool.requested): the engine produced model.requested instead"
+    )
+
+
+async def test_an_event_the_engine_never_writes_is_where_it_stopped(tmp_path: Path) -> None:
+    events = await recorded(tmp_path, "!say hello")
+    extra = events[-1].model_copy(update={"seq": len(events) + 1})
+
+    report = await replay([*events, extra])
+
+    assert report.divergence == Divergence(len(events) + 1, "stopped", "run.completed")
+
+
+async def test_a_cancelled_tool_call_replays_identically(tmp_path: Path) -> None:
+    async with recording(tmp_path) as recorder:
+        await recorder.send('!tool run {"command": "sleep 60"}')
+        drive = asyncio.create_task(recorder.drive())
+        await recorder.reaches(ToolStarted, 2)  # the harness's listing, then the command
+        stored = await recorder.runtime.store.append(recorder.session_id, [CancelRequested()])
+        await recorder.runtime.bus.publish(recorder.session_id, Appended(seq=stored[-1].seq))
+        await drive
+        events = await recorder.log()
+    (completed,) = [e.data for e in events if isinstance(e.data, RunCompleted)]
+    assert completed.status == "cancelled"
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_call_cut_off_by_a_crash_replays_identically(tmp_path: Path) -> None:
+    """The worker dies while a command runs; the next one records that it was interrupted."""
+    async with recording(tmp_path) as recorder:
+        await recorder.send('!tool run {"command": "touch started; sleep 60"}')
+        drive = asyncio.create_task(recorder.drive())
+        await until(lambda: asyncio.to_thread((recorder.workspace / "started").exists))
+        drive.cancel()
+        await asyncio.wait({drive})
+        await recorder.drive()
+        events = await recorder.log()
+    assert events[-1].data.final_text.startswith("Done. The tool returned: The harness restarted")
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_call_started_again_after_a_crash_replays_identically(tmp_path: Path) -> None:
+    """A crash during an idempotent call leaves `tool.started` twice: the second attempt's
+    result is the only one, and the replay has to restart its drive to get there."""
+    events = await recorded(tmp_path, WRITE)
+    started = seq_of(events, ToolStarted, 2)
+    again = events[started - 1].model_copy(
+        update={"data": events[started - 1].data.model_copy(update={"attempt": 2})}
+    )
+    crashed = [*events[:started], again, *events[started:]]
+    crashed = [event.model_copy(update={"seq": seq}) for seq, event in enumerate(crashed, 1)]
+
+    report = await replay(crashed)
+
+    assert report.identical, report.describe()
+
+
+def text_file(lines: int) -> str:
+    return "".join(f"line {number} " + "x" * 48 + "\n" for number in range(lines))
+
+
+async def test_compaction_replays_identically_though_a_log_does_not_hold_the_context_window(
+    tmp_path: Path,
+) -> None:
+    async with recording(tmp_path, context_window=9000) as recorder:
+        await asyncio.to_thread(recorder.workspace.mkdir, parents=True)
+        await asyncio.to_thread((recorder.workspace / "big.txt").write_text, text_file(60))
+        for _ in range(10):
+            await recorder.run('!tool read_file {"path": "big.txt"}')
+        events = await recorder.log()
+    strategies = {e.data.strategy for e in events if isinstance(e.data, ContextCompacted)}
+    assert strategies == {"elide", "summarize"}
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_prompt_that_never_fitted_replays_identically(tmp_path: Path) -> None:
+    async with recording(tmp_path, context_window=1200) as recorder:
+        await recorder.run("!say hello")
+        events = await recorder.log()
+    assert not any(isinstance(e.data, ModelRequested) for e in events)
+    assert events[-1].data.error.kind == "context_overflow"
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_prompt_that_did_not_fit_after_compaction_replays_identically(
+    tmp_path: Path,
+) -> None:
+    """Five small results, then one that fills the window: eliding the old ones is not enough."""
+    elide_only = SessionConfig(features=Features(compaction="elide"))
+    async with recording(tmp_path, elide_only, context_window=4300) as recorder:
+        await asyncio.to_thread(recorder.workspace.mkdir, parents=True)
+        await asyncio.to_thread((recorder.workspace / "small.txt").write_text, text_file(4))
+        await asyncio.to_thread((recorder.workspace / "huge.txt").write_text, text_file(200))
+        for _ in range(5):
+            await recorder.run('!tool read_file {"path": "small.txt"}')
+        await recorder.run('!tool read_file {"path": "huge.txt"}')
+        events = await recorder.log()
+    compacted = seq_of(events, ContextCompacted)
+    assert isinstance(events[compacted].data, ModelFailed)
+    assert events[compacted].data.error.kind == "context_overflow"
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_events_that_are_not_a_session_log_are_refused(tmp_path: Path) -> None:
+    events = await recorded(tmp_path, "!say hello")
+
+    with pytest.raises(RecordingError, match="holds no events"):
+        await replay([])
+    with pytest.raises(RecordingError, match="expected seq 2, found 3"):
+        await replay([events[0], *events[2:]])
+    with pytest.raises(RecordingError, match=r"session\.created opens a log"):
+        await replay([events[1].model_copy(update={"seq": 1})])
+
+
+def exported(directory: Path, events: list[Event]) -> Path:
+    file = directory / "session.jsonl"
+    file.write_text("".join(event.model_dump_json() + "\n" for event in events))
+    return file
+
+
+def test_the_command_prints_the_report_and_exits_with_0_when_identical(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    events = asyncio.run(recorded(tmp_path, WRITE))
+
+    assert cli.main(["replay", str(exported(tmp_path, events))]) == 0
+
+    assert capsys.readouterr().out == (
+        f"identical: the engine reproduced all {len(events)} events\n"
+    )
+
+
+def test_the_command_exits_with_1_when_the_replay_diverges(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = asyncio.run(recorded(tmp_path, WRITE))
+    monkeypatch.setattr(prompt, "BASE_PROMPT", "You are a different agent.")
+
+    assert cli.main(["replay", str(exported(tmp_path, events))]) == 1
+
+    assert capsys.readouterr().out.startswith("diverged at seq 8 (model.requested): the system")
+
+
+def test_the_command_exits_with_2_on_a_file_that_is_not_a_log(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    not_events = tmp_path / "bad.jsonl"
+    not_events.write_text(json.dumps({"seq": 1}) + "\n")
+    events = asyncio.run(recorded(tmp_path, "!say hello"))
+    gap = exported(tmp_path, [events[0], *events[2:]])
+
+    assert cli.main(["replay", str(not_events)]) == 2
+    assert "line 1 is not an event" in capsys.readouterr().err
+    assert cli.main(["replay", str(gap)]) == 2
+    assert "expected seq 2, found 3" in capsys.readouterr().err
+    assert cli.main(["replay", str(tmp_path / "missing.jsonl")]) == 2
+    assert "cannot be read" in capsys.readouterr().err

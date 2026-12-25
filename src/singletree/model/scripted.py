@@ -8,7 +8,9 @@ session that uses it. It follows the directive in the last message the user wrot
 - no directive: quote a tool result if one is the latest message, else give a canned answer.
 
 A call the harness made on its own (the workspace listing before the first step) is not
-mistaken for the directive's call, unless the directive asks for that same tool.
+mistaken for the directive's call, unless the directive asks for that same tool. A message that
+reaches the model joined to a tool result (one sent while the tool ran) is followed when it
+starts with a directive.
 
 The arguments of `!tool` are passed on as written, valid JSON or not, which makes it a way to
 exercise repair end to end. A model id ending in `:<N>tps` paces the output at N tokens a second.
@@ -42,6 +44,7 @@ _THOUGHT = "Following the script."
 _RATE = re.compile(r":(\d+)tps$")
 _TOOL = re.compile(r"^!tool[ \t]+(\S+)[ \t]*(.*)$", re.MULTILINE)
 _SAY = re.compile(r"^!say[ \t]+(.*)$", re.MULTILINE)
+_DIRECTIVE = re.compile(r"!(tool|say)[ \t]")
 _PIECE = re.compile(r"\s*\S+\s*")
 _CHARS_PER_TOKEN = 4
 
@@ -114,10 +117,9 @@ class ScriptedClient:
 
 def _decide(messages: Sequence[ChatMessage]) -> str | _ToolUse:
     """The text to say, or the tool to call."""
-    said_at = max(
-        (index for index, message in enumerate(messages) if _by_user(message)), default=-1
-    )
-    said = messages[said_at].content if said_at >= 0 else ""
+    written = [_by_user(message) for message in messages]
+    said_at = max((index for index, text in enumerate(written) if text is not None), default=-1)
+    said = written[said_at] or "" if said_at >= 0 else ""
     after = messages[said_at + 1 :]
     tool, say = _TOOL.search(said), _SAY.search(said)
     if tool is not None and (say is None or tool.start() < say.start()):
@@ -136,13 +138,19 @@ def _decide(messages: Sequence[ChatMessage]) -> str | _ToolUse:
     return _report(after[-1:]) if after and _tool_result(after[-1]) is not None else CANNED_ANSWER
 
 
-def _by_user(message: ChatMessage) -> bool:
-    """Whether a person wrote this message, as opposed to a tool result or a harness note."""
-    return (
-        message.role == "user"
-        and _tool_result(message) is None
-        and not message.content.startswith(HARNESS_PREFIX)
-    )
+def _by_user(message: ChatMessage) -> str | None:
+    """What a person wrote in this message, or None when it is all tool result or harness note.
+
+    The renderer joins user-role messages that follow each other with a blank line. So a
+    message the user sent while a tool ran, or right after the harness's listing, arrives as a
+    later paragraph of that result, and is told from the result by starting with a directive.
+    """
+    if message.role != "user":
+        return None
+    if _tool_result(message) is None and not message.content.startswith(HARNESS_PREFIX):
+        return message.content
+    joined = message.content.split("\n\n")[1:]
+    return next((part for part in reversed(joined) if _DIRECTIVE.match(part)), None)
 
 
 def _called(message: ChatMessage) -> str | None:

@@ -8,7 +8,10 @@ time, lease expiry included, is read from the database clock, so processes whose
 agree on who holds a lease.
 
 PostgreSQL cannot store the character U+0000 in text or jsonb, and tool output can contain it.
-It is stored as U+FFFD, and `append` returns the events as stored.
+It is stored as U+FFFD. jsonb also keeps the keys of an object in an order of its own, and the
+arguments of a tool call are shown to the model in the order the engine holds them. `append`
+therefore returns the events as a later `read` will: the prompt, and the server's cache of its
+prefix, must not depend on whether a worker has just stored a call or has read it back.
 """
 
 from __future__ import annotations
@@ -48,28 +51,33 @@ def _without_nul(text: str) -> str:
     return text.replace("\x00", "\ufffd")
 
 
-def _json_without_nul(value: JsonValue) -> JsonValue:
+def _as_stored(value: JsonValue) -> JsonValue:
+    """The value as jsonb gives it back: U+0000 replaced, and the keys of every object in
+    jsonb's order, which is shorter keys first and keys of one length by their bytes."""
     if isinstance(value, str):
         return _without_nul(value)
     if isinstance(value, list):
-        return [_json_without_nul(item) for item in value]
+        return [_as_stored(item) for item in value]
     if isinstance(value, dict):
-        return {_without_nul(key): _json_without_nul(item) for key, item in value.items()}
+        cleaned = {_without_nul(key): _as_stored(item) for key, item in value.items()}
+        return dict(sorted(cleaned.items(), key=_jsonb_key_order))
     return value
 
 
+def _jsonb_key_order(item: tuple[str, JsonValue]) -> tuple[int, bytes]:
+    key = item[0].encode()
+    return len(key), key
+
+
 def _jsonb(document: str) -> str:
-    """The JSON document in a form jsonb accepts."""
-    if "\\u0000" not in document:
-        return document
-    return json.dumps(_json_without_nul(json.loads(document)), ensure_ascii=False)
+    """The JSON document as jsonb stores it."""
+    return json.dumps(_as_stored(json.loads(document)), ensure_ascii=False)
 
 
 def _storable(data: EventData) -> tuple[EventData, str]:
     """The event as it will read back, and its JSON."""
-    original = data.model_dump_json()
-    document = _jsonb(original)
-    return (data if document == original else _EVENT_DATA.validate_json(document)), document
+    document = _jsonb(data.model_dump_json())
+    return _EVENT_DATA.validate_json(document), document
 
 
 async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:

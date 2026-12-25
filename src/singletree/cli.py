@@ -20,6 +20,7 @@ from pathlib import Path
 from singletree import __version__
 from singletree.bench.cli import add_bench_commands
 from singletree.protocols import EventStore, NotFound, SingletreeError
+from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
 from singletree.server import build_server
 from singletree.server.transfer import export_lines
@@ -109,6 +110,7 @@ _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_tenants_commands,
     add_keys_commands,
     add_export_commands,
+    add_replay_commands,
     add_bench_commands,
 )
 
