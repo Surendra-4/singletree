@@ -64,6 +64,11 @@ class _Call:
     touched: float = 0.0
 
 
+async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
+    """Stands in for the reset query asyncpg sends whenever a connection goes back to the pool,
+    a round trip per publish. The pool's sessions hold nothing to reset: they never LISTEN."""
+
+
 def _delta_payloads(session_id: str, delta: Delta) -> list[str]:
     """One payload per notification, cutting long text so each fits PostgreSQL's limit."""
     envelope = len(json.dumps([session_id, delta.kind, delta.call_id, ""]))
@@ -96,6 +101,7 @@ class PostgresBus:
             max_size=_POOL_SIZE,
             timeout=_CONNECT_TIMEOUT_S,
             command_timeout=_COMMAND_TIMEOUT_S,
+            reset=_keep_session,
         )
         bus = cls(dsn, pool, flush_s=flush_s)
         bus._tasks = [asyncio.create_task(bus._listen()), asyncio.create_task(bus._flush_loop())]

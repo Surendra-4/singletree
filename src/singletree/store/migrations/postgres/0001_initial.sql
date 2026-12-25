@@ -56,3 +56,65 @@ CREATE TABLE appends (
     last_seq   INTEGER NOT NULL,
     PRIMARY KEY (session_id, dedupe_key)
 );
+
+-- One append in one round trip. Locking the session's row makes appends to it queue up, which
+-- keeps seqs gapless, and every statement after the lock sees what earlier appends committed
+-- while this one waited. The order of the checks is part of the EventStore contract.
+-- outcome: 'appended' (events seq_from..seq_to were stored at stamped_at), 'repeated' (the
+-- dedupe key was used before, by the append that stored seq_from..seq_to), 'not_found',
+-- 'lease_lost', or 'conflict' (head is the log's real head).
+CREATE FUNCTION append_events(
+    p_session_id   TEXT,
+    p_documents    TEXT[],
+    p_expected_seq INTEGER,
+    p_writer       TEXT,
+    p_wake         BOOLEAN,
+    p_dedupe_key   TEXT,
+    OUT outcome    TEXT,
+    OUT head       INTEGER,
+    OUT seq_from   INTEGER,
+    OUT seq_to     INTEGER,
+    OUT stamped_at TIMESTAMPTZ
+) LANGUAGE plpgsql AS $$
+DECLARE
+    v_leased BOOLEAN;
+BEGIN
+    SELECT head_seq, COALESCE(lease_owner = p_writer AND lease_until > clock_timestamp(), FALSE)
+    INTO head, v_leased
+    FROM sessions WHERE id = p_session_id FOR UPDATE;
+    IF NOT FOUND THEN
+        outcome := 'not_found';
+        RETURN;
+    END IF;
+    IF p_dedupe_key IS NOT NULL THEN
+        SELECT first_seq, last_seq INTO seq_from, seq_to
+        FROM appends WHERE session_id = p_session_id AND dedupe_key = p_dedupe_key;
+        IF FOUND THEN
+            outcome := 'repeated';
+            RETURN;
+        END IF;
+    END IF;
+    IF p_writer IS NOT NULL AND NOT v_leased THEN
+        outcome := 'lease_lost';
+        RETURN;
+    END IF;
+    IF p_expected_seq IS NOT NULL AND p_expected_seq <> head THEN
+        outcome := 'conflict';
+        RETURN;
+    END IF;
+    seq_from := head + 1;
+    seq_to := head + cardinality(p_documents);
+    UPDATE sessions
+    SET head_seq = seq_to, updated_at = clock_timestamp(), pending = pending OR p_wake
+    WHERE id = p_session_id
+    RETURNING updated_at INTO stamped_at;
+    INSERT INTO events (session_id, seq, ts, data)
+    SELECT p_session_id, head + n, stamped_at, document::jsonb
+    FROM unnest(p_documents) WITH ORDINALITY AS incoming (document, n);
+    IF p_dedupe_key IS NOT NULL THEN
+        INSERT INTO appends (session_id, dedupe_key, first_seq, last_seq)
+        VALUES (p_session_id, p_dedupe_key, seq_from, seq_to);
+    END IF;
+    outcome := 'appended';
+END
+$$;

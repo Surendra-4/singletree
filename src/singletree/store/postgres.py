@@ -1,9 +1,11 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
-`append` locks the session's row, so appends to one session queue behind each other and seqs
-stay gapless, while appends to different sessions never wait for each other. `claim` skips the
-rows another worker has locked instead of waiting for them. Every time, lease expiry included,
-is read from the database clock, so processes whose clocks differ agree on who holds a lease.
+Every operation is one statement and so one round trip. `append` calls the SQL function
+`append_events` from the schema, which locks the session's row: appends to one session queue
+behind each other and seqs stay gapless, while appends to different sessions never wait for
+each other. `claim` skips the rows another worker has locked instead of waiting for them. Every
+time, lease expiry included, is read from the database clock, so processes whose clocks differ
+agree on who holds a lease.
 
 PostgreSQL cannot store the character U+0000 in text or jsonb, and tool output can contain it.
 It is stored as U+FFFD, and `append` returns the events as stored.
@@ -14,10 +16,9 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Sequence
-from datetime import datetime
 
 import asyncpg
-from asyncpg.pool import PoolAcquireContext, PoolConnectionProxy
+from asyncpg.pool import PoolAcquireContext
 from pydantic import JsonValue, TypeAdapter
 
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
@@ -69,6 +70,12 @@ def _storable(data: EventData) -> tuple[EventData, str]:
     original = data.model_dump_json()
     document = _jsonb(original)
     return (data if document == original else _EVENT_DATA.validate_json(document)), document
+
+
+async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
+    """Stands in for the reset query asyncpg sends whenever a connection goes back to the pool,
+    a round trip per operation. This store leaves nothing on a session to reset: no LISTEN, no
+    session-level lock or setting, no cursor."""
 
 
 async def _init_connection(conn: asyncpg.Connection[asyncpg.Record]) -> None:
@@ -123,25 +130,6 @@ def _event(session_id: str, row: asyncpg.Record) -> Event:
     )
 
 
-async def _insert_events(
-    conn: PoolConnectionProxy[asyncpg.Record],
-    session_id: str,
-    head_seq: int,
-    ts: datetime,
-    documents: Sequence[str],
-) -> None:
-    if documents:
-        await conn.execute(
-            "INSERT INTO events (session_id, seq, ts, data)"
-            " SELECT $1, $2 + position, $3, document::jsonb"
-            " FROM unnest($4::text[]) WITH ORDINALITY AS new (document, position)",
-            session_id,
-            head_seq,
-            ts,
-            documents,
-        )
-
-
 class PostgresStore:
     def __init__(self, pool: asyncpg.Pool[asyncpg.Record]) -> None:
         self._pool = pool
@@ -157,6 +145,7 @@ class PostgresStore:
             timeout=_CONNECT_TIMEOUT_S,
             command_timeout=_COMMAND_TIMEOUT_S,
             init=_init_connection,
+            reset=_keep_session,
         )
         return cls(pool)
 
@@ -254,22 +243,25 @@ class PostgresStore:
     ) -> SessionRecord:
         session_id = new_id("ses")
         created = SessionCreated(config=config, parent_id=parent_id, forked_at_seq=forked_at_seq)
-        documents = [_storable(data)[1] for data in (created, *events)]
-        async with self._acquire() as conn, conn.transaction():
-            row = await conn.fetchrow(
-                "INSERT INTO sessions (id, tenant_id, title, config, head_seq, parent_id,"
-                " forked_at_seq) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)"
-                " RETURNING *, FALSE AS leased",
-                session_id,
-                tenant_id,
-                title,
-                _jsonb(config.model_dump_json()),
-                len(documents),
-                parent_id,
-                forked_at_seq,
-            )
-            assert row is not None
-            await _insert_events(conn, session_id, 0, row["created_at"], documents)
+        row = await self._fetchrow(
+            "WITH created AS ("
+            "INSERT INTO sessions (id, tenant_id, title, config, head_seq, parent_id,"
+            " forked_at_seq) VALUES ($1, $2, $3, $4::jsonb, cardinality($7::text[]), $5, $6)"
+            " RETURNING *"
+            "), log AS ("
+            "INSERT INTO events (session_id, seq, ts, data)"
+            " SELECT created.id, n, created.created_at, document::jsonb"
+            " FROM created, unnest($7::text[]) WITH ORDINALITY AS incoming (document, n)"
+            ") SELECT *, FALSE AS leased FROM created",
+            session_id,
+            tenant_id,
+            title,
+            _jsonb(config.model_dump_json()),
+            parent_id,
+            forked_at_seq,
+            [_storable(data)[1] for data in (created, *events)],
+        )
+        assert row is not None
         return _record(row)
 
     async def get_session(
@@ -326,59 +318,35 @@ class PostgresStore:
         dedupe_key: str | None = None,
     ) -> list[Event]:
         storable = [_storable(data) for data in events]
-        async with self._acquire() as conn, conn.transaction():
-            session = await conn.fetchrow(
-                "SELECT head_seq,"
-                " COALESCE(lease_owner = $2 AND lease_until > clock_timestamp(), FALSE) AS leased"
-                " FROM sessions WHERE id = $1 FOR UPDATE",
-                session_id,
-                writer,
-            )
-            if session is None:
+        row = await self._fetchrow(
+            "SELECT * FROM append_events($1, $2::text[], $3, $4, $5, $6)",
+            session_id,
+            [document for _, document in storable],
+            expected_seq,
+            writer,
+            wake,
+            dedupe_key,
+        )
+        assert row is not None
+        match row["outcome"]:
+            case "not_found":
                 raise NotFound(f"session {session_id}")
-            head: int = session["head_seq"]
-            if dedupe_key is not None:
-                # A statement of its own on purpose: it starts after the row lock is held, so it
-                # sees the append a concurrent retry committed while this one waited.
-                earlier = await conn.fetchrow(
-                    "SELECT first_seq, last_seq FROM appends"
-                    " WHERE session_id = $1 AND dedupe_key = $2",
-                    session_id,
-                    dedupe_key,
-                )
-                if earlier is not None:
-                    repeated = await conn.fetch(
-                        "SELECT seq, ts, data FROM events"
-                        " WHERE session_id = $1 AND seq BETWEEN $2 AND $3 ORDER BY seq",
-                        session_id,
-                        earlier["first_seq"],
-                        earlier["last_seq"],
-                    )
-                    return [_event(session_id, row) for row in repeated]
-            if writer is not None and not session["leased"]:
+            case "lease_lost":
                 raise LeaseLost(session_id)
-            if expected_seq is not None and expected_seq != head:
-                raise SeqConflict(head)
-            ts: datetime = await conn.fetchval(
-                "UPDATE sessions SET head_seq = head_seq + $2, updated_at = clock_timestamp(),"
-                " pending = pending OR $3 WHERE id = $1 RETURNING updated_at",
-                session_id,
-                len(storable),
-                wake,
-            )
-            await _insert_events(conn, session_id, head, ts, [doc for _, doc in storable])
-            if dedupe_key is not None:
-                await conn.execute(
-                    "INSERT INTO appends (session_id, dedupe_key, first_seq, last_seq)"
-                    " VALUES ($1, $2, $3, $4)",
+            case "conflict":
+                raise SeqConflict(row["head"])
+            case "repeated":
+                repeated = await self._fetch(
+                    "SELECT seq, ts, data FROM events"
+                    " WHERE session_id = $1 AND seq BETWEEN $2 AND $3 ORDER BY seq",
                     session_id,
-                    dedupe_key,
-                    head + 1,
-                    head + len(storable),
+                    row["seq_from"],
+                    row["seq_to"],
                 )
+                return [_event(session_id, event) for event in repeated]
         return [
-            Event(session_id=session_id, seq=seq, ts=ts, data=data)
-            for seq, (data, _) in enumerate(storable, start=head + 1)
+            Event(session_id=session_id, seq=seq, ts=row["stamped_at"], data=data)
+            for seq, (data, _) in enumerate(storable, start=row["seq_from"])
         ]
 
     async def read(
