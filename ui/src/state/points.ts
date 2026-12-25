@@ -76,14 +76,21 @@ function between(from: Snapshot | null, to: Snapshot | null): Changes {
 }
 
 /**
+ * The record of the files the session began with. A fork began with the files of its fork
+ * point. Any other session began with what its log recorded before its first message, which on
+ * the server is nothing: a workspace starts empty.
+ */
+function startOf(transcript: Transcript): Snapshot | null {
+  const { snapshots, forkedAtSeq, items, queued, lastSeq } = transcript;
+  if (forkedAtSeq !== null) return snapshotAt(snapshots, forkedAtSeq);
+  const firstMessage = Math.min(items[0]?.seq ?? lastSeq + 1, queued[0]?.seq ?? lastSeq + 1);
+  return snapshotAt(snapshots, firstMessage - 1);
+}
+
+/**
  * What the session has changed by event `at`, or by its end when `at` is null: the workspace
- * there against the one the session began with. A fork began with the files of its fork point;
- * any other session began with an empty workspace.
+ * there against the one the session began with.
  */
 export function changesAt(transcript: Transcript, at: number | null): Changes {
-  const start =
-    transcript.forkedAtSeq === null
-      ? null
-      : snapshotAt(transcript.snapshots, transcript.forkedAtSeq);
-  return between(start, recordAt(transcript, at ?? transcript.lastSeq));
+  return between(startOf(transcript), recordAt(transcript, at ?? transcript.lastSeq));
 }

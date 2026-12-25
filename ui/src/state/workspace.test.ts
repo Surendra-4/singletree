@@ -139,7 +139,7 @@ describe("a file", () => {
   it("fails in the server's words when it is not there", async () => {
     const { loader, workspace } = serverWith({ snap_1: BEFORE });
     await expect(loaded(loader, workspace.file("s", at("snap_1"), "gone.py"))).rejects.toThrow(
-      "no file there",
+      "No file there.",
     );
   });
 

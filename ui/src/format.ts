@@ -111,6 +111,10 @@ export function summarizeTool(name: string, args: Record<string, JsonValue>): To
   }
 }
 
+/** End a message from the server like a sentence, whether or not it came as one. */
+export const sentence = (text: string): string =>
+  /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+
 /** Why a workspace snapshot is missing, from the event's `reason`. */
 export function notRecordedWhy(reason: string): string {
   if (reason === "too_large") return "it is over the snapshot size limit";

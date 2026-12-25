@@ -24,6 +24,8 @@ export interface Features {
   grounding: "off" | "validate" | "constrain";
   repair: boolean;
   stall_guard: boolean;
+  /** The second stall takes the tools away and asks for the answer. */
+  final_on_stall: boolean;
   env_brief: boolean;
   compaction: "off" | "elide" | "elide_then_summarize";
   verify_completion: boolean;
@@ -217,6 +219,7 @@ export interface GuardIntervened {
   type: "guard.intervened";
   kind: "stall" | "repair_limit" | "check_failed" | "empty_output";
   note: string;
+  /** A stall note with `final_only: true` took the tools away from the next step. */
   detail: Record<string, JsonValue>;
 }
 
@@ -317,11 +320,21 @@ export interface ModelInfo {
   slots: number | null;
 }
 
+/** The deployment's limits, as `src/singletree/config.py` defines them. */
 export interface Limits {
+  max_sessions_per_tenant: number;
+  max_streams_per_tenant: number;
   max_active_sessions_per_tenant: number;
   max_queue_per_endpoint: number;
   requests_per_minute: number;
   max_message_chars: number;
+  max_session_events: number;
+  /** The most a session's budgets and a check's timeout may ask for. */
+  max_steps: number;
+  max_run_seconds: number;
+  max_tool_timeout_s: number;
+  max_tool_output_chars: number;
+  max_check_timeout_s: number;
 }
 
 export interface Meta {

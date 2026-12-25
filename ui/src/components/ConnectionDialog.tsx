@@ -11,11 +11,23 @@ type Probe =
 
 export function ConnectionDialog({ onClose }: { onClose: () => void }) {
   const saved = useApp((s) => s.connection);
+  const keyRefused = useApp((s) => s.keyRefused);
   const setConnection = useApp((s) => s.setConnection);
   const [baseUrl, setBaseUrl] = useState(saved.baseUrl);
   const [apiKey, setApiKey] = useState(saved.apiKey);
   const [reveal, setReveal] = useState(false);
-  const [probe, setProbe] = useState<Probe>({ state: "idle" });
+  // Opened because the server refused the key, the dialog starts by saying so.
+  const [probe, setProbe] = useState<Probe>(() =>
+    keyRefused
+      ? {
+          state: "error",
+          text:
+            saved.apiKey === ""
+              ? "The server asks for an API key."
+              : "The server refused this API key.",
+        }
+      : { state: "idle" },
+  );
   const draft = { baseUrl: baseUrl.trim().replace(/\/+$/, ""), apiKey: apiKey.trim() };
 
   const test = async () => {
@@ -48,6 +60,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
             type="url"
             inputMode="url"
             placeholder={globalThis.location.origin}
+            data-autofocus={keyRefused ? undefined : ""}
             value={baseUrl}
             spellCheck={false}
             onChange={(e) => setBaseUrl(e.target.value)}
@@ -67,6 +80,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
               type={reveal ? "text" : "password"}
               autoComplete="off"
               spellCheck={false}
+              data-autofocus={keyRefused ? "" : undefined}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
             />

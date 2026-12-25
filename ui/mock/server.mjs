@@ -8,13 +8,16 @@
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
 // 25 s). Without a directive the model reads README.md and answers in Markdown.
+// A session starts with a few files, and its log records them as its first snapshot.
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
 // not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
 // one over 1 MB is not there. A fork follows the server's rule: see `forkPoint`.
 // Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
 // `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
 // {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
-// 503 "overloaded".
+// 503 "overloaded"; POST /__mock/revoke-key ends every stream with the `error` frame of a
+// revoked key and answers 401 from then on to every request that does not carry
+// `Authorization: Bearer mock-key`, until the next reset.
 
 import http from "node:http";
 import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
@@ -63,16 +66,27 @@ const META = {
   auth: "none",
   default_config: mergeConfig(),
   limits: {
+    max_sessions_per_tenant: 500,
+    max_streams_per_tenant: 64,
     max_active_sessions_per_tenant: 8,
     max_queue_per_endpoint: 256,
     requests_per_minute: 300,
     max_message_chars: MAX_MESSAGE_CHARS,
+    max_session_events: 20_000,
+    max_steps: 400,
+    max_run_seconds: 18_000,
+    max_tool_timeout_s: 1200,
+    max_tool_output_chars: 120_000,
+    max_check_timeout_s: 1200,
   },
 };
 
 /** @type {Map<string, any>} */
 let sessions = new Map();
 let counter = 0;
+/** Set by /__mock/revoke-key: from then on the mock asks for a key, like a server with keys. */
+let keyRevoked = false;
+const MOCK_KEY = "Bearer mock-key";
 const nextId = (prefix) => `${prefix}_${(++counter).toString(36).padStart(5, "0")}`;
 
 // ---------------------------------------------------------------------------- sessions and the log
@@ -778,6 +792,10 @@ class HttpError extends Error {
 let overload = { count: 0, retry_after: 1, path: "" };
 
 const invalid = (message) => new HttpError(422, "invalid_request", message);
+const unauthorized = () =>
+  new HttpError(401, "unauthorized", "send a valid API key as 'Authorization: Bearer <key>'", {
+    "WWW-Authenticate": "Bearer",
+  });
 
 function send(res, status, body, headers = {}) {
   if (body === undefined) {
@@ -849,6 +867,9 @@ async function createSession(req) {
     workspace: new Map(Object.entries(STARTER_FILES)),
   });
   append(session, [E.sessionCreated(config)]);
+  // The starter files are in the workspace before any call: the log records them, as it does
+  // every later change.
+  if (config.features.snapshots) snapshot(session, null);
   sessions.set(session.id, session);
   return record(session);
 }
@@ -1061,7 +1082,21 @@ async function route(req, res) {
   if (method === "POST" && path === "/__mock/reset") {
     seed();
     overload.count = 0;
+    keyRevoked = false;
     return send(res, 200, { sessions: sessions.size });
+  }
+  if (method === "POST" && path === "/__mock/revoke-key") {
+    keyRevoked = true;
+    const { kind, message } = unauthorized();
+    const body = JSON.stringify({ error: { kind, message } });
+    let ended = 0;
+    for (const session of sessions.values()) {
+      for (const stream of session.streams) {
+        stream.end(`event: error\ndata: ${body}\n\n`);
+        ended += 1;
+      }
+    }
+    return send(res, 200, { ended });
   }
   if (method === "POST" && path === "/__mock/overload") {
     overload = { count: 0, retry_after: 1, path: "", ...(await readJson(req)) };
@@ -1069,13 +1104,16 @@ async function route(req, res) {
   }
   if (!path.startsWith("/v1/"))
     throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  if (keyRevoked && req.headers.authorization !== MOCK_KEY) throw unauthorized();
   if (overload.count > 0 && path.endsWith(overload.path)) {
     overload.count -= 1;
     throw new HttpError(503, "overloaded", "the server is overloaded", {
       "Retry-After": String(overload.retry_after),
     });
   }
-  if (method === "GET" && path === "/v1/meta") return send(res, 200, META);
+  if (method === "GET" && path === "/v1/meta") {
+    return send(res, 200, { ...META, auth: keyRevoked ? "api_key" : "none" });
+  }
   if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
   if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
 

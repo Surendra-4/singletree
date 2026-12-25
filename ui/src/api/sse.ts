@@ -5,8 +5,8 @@
 // reconnects with `?after=<seq>`, so a dropped connection never loses or repeats an event. Live
 // deltas carry no id and are simply passed through.
 
-import { errorOf } from "./client";
-import type { Delta, SessionEvent } from "./types";
+import { errorOf, KEY_REFUSED } from "./client";
+import type { ApiErrorBody, Delta, SessionEvent } from "./types";
 
 type StreamPhase = "connecting" | "open" | "reconnecting" | "failed" | "closed";
 
@@ -16,8 +16,11 @@ export interface StreamState {
   attempt: number;
   /** Why the stream is reconnecting or failed, in words for the user. */
   reason: string | null;
-  /** Reconnecting because the server said it is busy and when to come back: not a fault. */
-  busy?: boolean;
+  /**
+   * What a failed stream needs where trying again is not it: the server `refused` the API key,
+   * or the session is `gone`.
+   */
+  cause?: "refused" | "gone";
 }
 
 export interface StreamOptions {
@@ -96,6 +99,16 @@ const defaultBackoff = (attempt: number) =>
 
 class UnreadableFrame extends Error {}
 
+/** The server ended the stream with an `error` frame: the body its next answer would have. */
+class EndedByServer extends Error {
+  readonly kind: string;
+
+  constructor(kind: string) {
+    super(kind);
+    this.kind = kind;
+  }
+}
+
 /** How many frames that are not JSON a stream may send before the client gives up on it. */
 const MAX_UNREADABLE = 3;
 
@@ -104,7 +117,7 @@ const BUSY = "The server is busy.";
 const MAX_ASKED_WAIT_MS = 30_000;
 
 /** HTTP statuses that will not get better by asking again. */
-const FATAL = new Set([400, 401, 403, 404, 421, 422]);
+const FATAL = new Set([400, 403, 421, 422]);
 
 export function openEventStream(options: StreamOptions): StreamHandle {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -135,6 +148,8 @@ export function openEventStream(options: StreamOptions): StreamHandle {
       const event = parse<SessionEvent>(frame.data);
       if (event.seq > lastSeq) lastSeq = event.seq;
       options.onEvent(event);
+    } else if (frame.event === "error") {
+      throw new EndedByServer(parse<ApiErrorBody>(frame.data).error.kind);
     }
   };
 
@@ -142,9 +157,16 @@ export function openEventStream(options: StreamOptions): StreamHandle {
   const retry = (reason: string, askedMs: number | null = null) => {
     if (closed) return;
     attempt += 1;
-    options.onState({ phase: "reconnecting", attempt, reason, busy: reason === BUSY });
+    options.onState({ phase: "reconnecting", attempt, reason });
     const wait = askedMs === null ? backoffMs(attempt) : Math.min(askedMs, MAX_ASKED_WAIT_MS);
     retryTimer = setTimeout(connect, wait);
+  };
+
+  /** Stop for good: asking again would get the same answer. */
+  const fail = (reason: string, cause?: StreamState["cause"]) => {
+    closed = true;
+    abort?.abort();
+    options.onState({ phase: "failed", attempt, reason, cause });
   };
 
   async function connect(): Promise<void> {
@@ -153,6 +175,7 @@ export function openEventStream(options: StreamOptions): StreamHandle {
     abort = controller;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let idledOut = false;
+    let opened = false;
     const armIdle = () => {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
@@ -171,19 +194,12 @@ export function openEventStream(options: StreamOptions): StreamHandle {
         const error = await errorOf(response);
         clearTimeout(idleTimer);
         if (closed) return;
-        if (FATAL.has(response.status)) {
-          closed = true;
-          const reason =
-            error.notice ??
-            (response.status === 404
-              ? "This session no longer exists on the server."
-              : response.status === 400 || response.status === 422
-                ? "The server rejected the stream request."
-                : "The server refused the API key.");
-          options.onState({ phase: "failed", attempt, reason });
-          return;
-        }
-        if (response.status === 429 || response.status === 503) {
+        if (error.refused) fail(KEY_REFUSED, "refused");
+        else if (response.status === 404) {
+          fail("This session no longer exists on the server.", "gone");
+        } else if (FATAL.has(response.status)) {
+          fail(error.notice ?? "The server rejected the stream request.");
+        } else if (response.status === 429 || response.status === 503) {
           // A limit that waiting does not lift is named; anything else is the server being busy.
           const reason = error.busy || error.notice === null ? BUSY : error.notice;
           retry(reason, error.retryAfter === null ? null : error.retryAfter * 1000);
@@ -197,6 +213,7 @@ export function openEventStream(options: StreamOptions): StreamHandle {
       }
 
       attempt = 0;
+      opened = true;
       options.onState({ phase: "open", attempt: 0, reason: null });
       // A `retry:` field before the stream ends is the server asking for room.
       let askedMs: number | null = null;
@@ -223,17 +240,16 @@ export function openEventStream(options: StreamOptions): StreamHandle {
         controller.abort();
         const reason = "The server sent data that could not be read.";
         if (unreadable < MAX_UNREADABLE) retry(reason);
+        else fail(reason);
+      } else if (error instanceof EndedByServer) {
+        // So far the server ends a stream this way for one reason: its key was revoked.
+        if (error.kind === "unauthorized") fail(KEY_REFUSED, "refused");
         else {
-          closed = true;
-          options.onState({ phase: "failed", attempt, reason });
+          controller.abort();
+          retry("The server closed the connection.");
         }
       } else if (idledOut) retry("The server went quiet.");
-      else
-        retry(
-          error instanceof Error && error.name !== "AbortError"
-            ? error.message
-            : "The connection dropped.",
-        );
+      else retry(opened ? "The connection dropped." : "Could not reach the server.");
     }
   }
 
