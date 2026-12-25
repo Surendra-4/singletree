@@ -22,6 +22,12 @@ _MAX_NAME_DISTANCE = 2
 _MAX_FIXES = 32  # a bound, because a schema with a default of the wrong type would loop
 _MESSAGE_CHARS = 200
 _TYPE_NAMES = {str: "a string", bool: "a boolean", int: "an integer", float: "a number"}
+_BOUNDS = {
+    "minimum": "at least",
+    "exclusiveMinimum": "greater than",
+    "maximum": "at most",
+    "exclusiveMaximum": "less than",
+}
 
 
 def resolve_tool(
@@ -113,6 +119,13 @@ def _fix(root: dict[str, JsonValue], error: ValidationError) -> str | None:
         if target is None and isinstance(parent, dict):
             del parent[str(last)]
             return f"{_field(error)}: dropped null"
+    if error.validator in _BOUNDS and path and "default" in schema:
+        # A small model fills optional numbers it has no use for (`timeout_s: 0`). The value
+        # the tool's author chose is a better reading of that than a refused call.
+        default = copy.deepcopy(schema["default"])
+        if target != default:
+            _put(_at(root, path[:-1]), path[-1], default)
+            return f"{_field(error)}: {_show(target)} is out of range, used the default"
     return None
 
 
@@ -177,6 +190,10 @@ def _describe(error: ValidationError) -> str:
         wanted = schema.get("type")
         expected = wanted if isinstance(wanted, str) else " or ".join(wanted or [])
         return f"{name} must be of type {expected}, but it is {_type_name(instance)}."
+    bound = _BOUNDS.get(str(error.validator))
+    if bound is not None and isinstance(instance, int | float):
+        limit = _show(schema.get(str(error.validator)))
+        return f"{name} must be {bound} {limit}, but it is {_show(instance)}."
     if error.validator == "enum":
         allowed = ", ".join(_show(option) for option in schema.get("enum", []))
         return f"{name} must be one of: {allowed}."

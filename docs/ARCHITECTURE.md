@@ -158,7 +158,8 @@ already repaired and validated. The engine never sees raw model output.
      closing brackets;
   3. tool name: exact, then case-insensitive, then edit distance 1-2 when unambiguous;
   4. arguments against the tool's schema: string to number/boolean, scalar to one-item array,
-     unknown keys dropped, defaults filled; anything left is `invalid` with
+     unknown keys dropped, defaults filled, a number outside its bounds replaced by the
+     parameter's declared default; anything left is `invalid` with
      `kind="invalid_arguments"` and a message that names the field and what was expected.
 - **Grounding** (`features.grounding`). `ToolSpec.ref_params` names parameters that must name
   something that exists, e.g. `read_file.path` must be a `file`. The reference table holds what
