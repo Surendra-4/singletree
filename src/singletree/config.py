@@ -44,6 +44,13 @@ class Limits(Frozen):
     max_queue_per_endpoint: int = Field(default=256, gt=0)
     requests_per_minute: int = Field(default=300, gt=0)
     max_message_chars: int = Field(default=64_000, gt=0)
+    # The most a session's budgets and a message's checks may ask for, each about ten times
+    # the default in `events.Budgets` and `events.Check`.
+    max_steps: int = Field(default=400, gt=0)
+    max_run_seconds: int = Field(default=18_000, gt=0)
+    max_tool_timeout_s: float = Field(default=1200, gt=0)
+    max_tool_output_chars: int = Field(default=120_000, gt=0)
+    max_check_timeout_s: float = Field(default=1200, gt=0)
 
 
 class ServerConfig(Frozen):

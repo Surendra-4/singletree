@@ -11,6 +11,7 @@ from singletree.events import ApprovalResolved, CancelRequested, Event, UserMess
 from singletree.ids import new_id
 from singletree.protocols import SessionRecord
 from singletree.server.appends import announce, append_decided
+from singletree.server.bounds import bounded_checks
 from singletree.server.errors import ApiError, retry_after
 from singletree.server.schemas import (
     Accepted,
@@ -98,8 +99,9 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
             headers=retry_after(_ACTIVE_CAP_RETRY_S),
         )
     message_id = body.message_id or new_id("msg")
+    checks = bounded_checks(body.checks, limits)
     message = UserMessage(
-        message_id=message_id, text=body.text, delivery=body.delivery, checks=body.checks
+        message_id=message_id, text=body.text, delivery=body.delivery, checks=checks
     )
     stored = await store.append(session.id, [message], wake=True, dedupe_key=message_id)
     seq = stored[-1].seq

@@ -13,6 +13,7 @@ from singletree.events import CancelRequested, Event, SessionConfig, SessionCrea
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
+from singletree.server.bounds import refuse_log_over
 from singletree.server.errors import ApiError, describe_validation, invalid
 from singletree.server.history import fork_point, read_after
 from singletree.server.schemas import Fork
@@ -94,6 +95,7 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
             f"send the log with Content-Type: {IMPORT_MEDIA_TYPES[0]}",
         )
     config, events = await asyncio.to_thread(parse_export, await request.body())
+    refuse_log_over(config, events, state.runtime.config.limits)
     record = await state.runtime.store.create_session(
         who.tenant_id, config, events=[event.data for event in events]
     )
