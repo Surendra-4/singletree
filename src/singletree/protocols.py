@@ -22,6 +22,7 @@ from singletree.events import (
     ErrorInfo,
     Event,
     EventData,
+    FinishReason,
     Frozen,
     ProposedCall,
     Ref,
@@ -54,7 +55,8 @@ class NotFound(SingletreeError):
 
 
 class QueueFull(SingletreeError):
-    """Too many model calls are already waiting. Callers should answer 429 with Retry-After."""
+    """Too many model calls are already waiting. The engine records it as a retryable model
+    fault and calls again after its backoff; `retry_after_s` is the scheduler's estimate."""
 
     def __init__(self, retry_after_s: float) -> None:
         super().__init__("inference queue is full")
@@ -242,7 +244,6 @@ class Capabilities(Frozen):
     json_schema: bool = False  # enforces `response_format` of type json_schema while decoding
     slots: int | None = None
     slot_pinning: bool = False  # honours a slot id per request
-    tokenizer: bool = False  # can count tokens exactly
 
 
 class ToolSpec(Frozen):
@@ -253,7 +254,6 @@ class ToolSpec(Frozen):
     idempotent: bool = True  # safe to run again if the harness crashed mid-call
     # parameter name -> reference kind it must name, e.g. {"path": "file"}
     ref_params: dict[str, str] = Field(default_factory=dict)
-    timeout_s: float | None = None
 
 
 class ChatMessage(Frozen):
@@ -284,7 +284,7 @@ class ModelResult(Frozen):
     text: str = ""
     reasoning: str = ""
     tool_calls: tuple[RawToolCall, ...] = ()
-    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    finish_reason: FinishReason = "stop"
     usage: Usage = Usage()
     ttft_ms: float | None = None
     total_ms: float = 0
@@ -318,6 +318,11 @@ class ModelRegistry(Protocol):
 
 
 # ---------------------------------------------------------------------------- transcript and steps
+
+# How the `json` protocol shows tool outcomes and harness notes to the model: as user messages
+# that start with these words.
+TOOL_RESULT_PREFIX = "Tool result"
+HARNESS_PREFIX = "[harness]"
 
 
 class UserTurn(Frozen):
@@ -430,6 +435,10 @@ class StepRunner(Protocol):
 
 # ---------------------------------------------------------------------------- sandbox and tools
 
+# The harness's own directory in a workspace, where it saves long tool outputs. The model may
+# read what is in it and may never write to it.
+HARNESS_DIR = ".singletree"
+
 
 class ExecResult(Frozen):
     exit_code: int | None  # None when the command was killed
@@ -500,8 +509,6 @@ class SandboxProvider(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ToolContext:
-    session_id: str
-    tenant_id: str
     call_id: str
     sandbox: Sandbox
     budgets: Budgets
@@ -549,11 +556,13 @@ class InferenceScheduler(Protocol):
         ...
 
     def stats(self) -> dict[str, JsonValue]: ...
-    async def close(self) -> None: ...
+
+
+DriveOutcome = Literal["idle", "waiting", "lost_lease"]
 
 
 class DriveResult(Frozen):
-    outcome: Literal["idle", "waiting", "lost_lease"]
+    outcome: DriveOutcome
     seen_seq: int  # the last log position the driver took into account
 
 

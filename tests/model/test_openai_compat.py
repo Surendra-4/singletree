@@ -197,7 +197,6 @@ async def test_llamacpp_is_detected_and_its_extras_are_used() -> None:
     assert (capabilities.context_window, capabilities.slots) == (8192, 2)
     assert capabilities.json_schema
     assert capabilities.slot_pinning
-    assert capabilities.tokenizer
     assert result.usage == Usage(prompt_tokens=416, completion_tokens=45, cached_tokens=396)
     body = server.bodies[0]
     assert body["cache_prompt"] is True
@@ -238,6 +237,32 @@ async def test_a_server_without_props_is_a_generic_one() -> None:
     assert not capabilities.json_schema
     assert not capabilities.slot_pinning
     assert "cache_prompt" not in server.bodies[0]
+
+
+async def test_the_fallback_to_a_generic_server_is_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = FakeServer(sse(*TEXT_STREAM)).client()
+
+    await client.capabilities()
+    await client.capabilities()
+
+    about_props = [record for record in caplog.records if "/props" in record.getMessage()]
+    assert [record.levelname for record in about_props] == ["WARNING"]
+
+
+@pytest.mark.parametrize("props", [404, {"total_slots": 2}], ids=["not_found", "no_settings"])
+async def test_an_endpoint_configured_as_llamacpp_whose_props_cannot_be_read_is_a_fault(
+    props: dict[str, JsonValue] | int,
+) -> None:
+    endpoint = ENDPOINT.model_copy(update={"backend": "llamacpp"})
+    client = FakeServer(sse(*TEXT_STREAM), props=props).client(endpoint)
+
+    with pytest.raises(ModelError) as failure:
+        await client.capabilities()
+
+    assert (failure.value.kind, failure.value.retryable) == ("bad_response", True)
+    assert "/props" in str(failure.value)
 
 
 async def test_a_configured_backend_is_not_probed() -> None:

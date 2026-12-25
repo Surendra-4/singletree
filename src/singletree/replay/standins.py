@@ -42,6 +42,7 @@ from singletree.protocols import (
     PreparedStep,
     RefTable,
     Sandbox,
+    SandboxError,
     SandboxUnavailable,
     Step,
     Tool,
@@ -254,8 +255,15 @@ class NoSandbox:
         return self
 
     async def snapshot(self, session_id: str) -> str | None:
+        """The recorded outcome. Where the recording has none, the result the tool stand-in
+        just gave was written by the engine itself (the call was cancelled, or cut off by a
+        crash), and the drive that wrote it never got to a snapshot."""
         due = self._log.due()
-        return due.snapshot_id if isinstance(due, WorkspaceSnapshotted) else None
+        if not isinstance(due, WorkspaceSnapshotted):
+            raise Restart
+        if due.reason == "failed":
+            raise SandboxError("the recorded snapshot failed")
+        return due.snapshot_id
 
     async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]:
         """As many changes as the recorded snapshot counted: the count is all a log keeps."""

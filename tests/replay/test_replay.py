@@ -32,7 +32,9 @@ from singletree.events import (
     ToolRequested,
     ToolStarted,
     UserMessage,
+    WorkspaceSnapshotted,
 )
+from singletree.protocols import SandboxError
 from singletree.replay import Divergence, RecordingError, replay
 from singletree.runtime import Runtime, build_runtime
 from singletree.tools import files
@@ -311,6 +313,26 @@ async def test_a_call_started_again_after_a_crash_replays_identically(tmp_path: 
     crashed = [event.model_copy(update={"seq": seq}) for seq, event in enumerate(crashed, 1)]
 
     report = await replay(crashed)
+
+    assert report.identical, report.describe()
+
+
+@pytest.mark.parametrize("reason", ["too_large", "failed"])
+async def test_a_snapshot_that_could_not_be_taken_replays_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    async def no_snapshot(session_id: str) -> None:
+        if reason == "failed":
+            raise SandboxError("the disk is full")
+
+    async with recording(tmp_path) as recorder:
+        monkeypatch.setattr(recorder.runtime.sandboxes, "snapshot", no_snapshot)
+        await recorder.run(WRITE)
+        events = await recorder.log()
+    (snapshot,) = [e.data for e in events if isinstance(e.data, WorkspaceSnapshotted)]
+    assert (snapshot.snapshot_id, snapshot.reason) == (None, reason)
+
+    report = await replay(events)
 
     assert report.identical, report.describe()
 

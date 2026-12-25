@@ -117,7 +117,7 @@ _EVENTS = st.one_of(
             max_size=2,
         ).map(tuple),
     ),
-    st.builds(WorkspaceSnapshotted, snapshot_id=st.sampled_from(["snap_1", "snap_2"])),
+    st.builds(WorkspaceSnapshotted, snapshot_id=st.sampled_from(["snap_1", "snap_2", None])),
     st.builds(
         ContextCompacted,
         strategy=st.just("elide"),

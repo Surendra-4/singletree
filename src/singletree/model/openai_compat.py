@@ -281,27 +281,38 @@ class OpenAICompatClient:
     async def _run_probe(self) -> _Probe:
         endpoint = self._endpoint
         props = await self._llamacpp_props() if endpoint.backend in ("auto", "llamacpp") else None
-        if props is None and endpoint.backend != "llamacpp":
+        if props is None:
+            if endpoint.backend == "llamacpp":
+                # Going on would mean guessing the context window and the slot count.
+                raise ModelError(
+                    "bad_response",
+                    f"{endpoint.name} is configured as llama.cpp but its /props cannot be read",
+                    retryable=True,
+                )
+            if endpoint.backend == "auto":
+                logger.warning(
+                    "no readable /props: treating the endpoint as a generic "
+                    "OpenAI-compatible server",
+                    extra={"endpoint": endpoint.name},
+                )
             generic = Capabilities(
                 backend=_generic_backend(endpoint.backend),
                 context_window=endpoint.context_window or _DEFAULT_WINDOW,
                 slots=endpoint.slots,
             )
             return _Probe(generic, thinking_switch=False)
-        probed = props or _Props()
-        settings = probed.default_generation_settings or _GenerationSettings()
+        settings = props.default_generation_settings or _GenerationSettings()
         llamacpp = Capabilities(
             backend="llamacpp",
             context_window=endpoint.context_window or settings.n_ctx or _DEFAULT_WINDOW,
             json_schema=True,
-            slots=endpoint.slots or probed.total_slots,
+            slots=endpoint.slots or props.total_slots,
             slot_pinning=True,
-            tokenizer=True,
         )
-        return _Probe(llamacpp, thinking_switch="enable_thinking" in probed.chat_template)
+        return _Probe(llamacpp, thinking_switch="enable_thinking" in props.chat_template)
 
     async def _llamacpp_props(self) -> _Props | None:
-        """What `/props` says, or None when the server is not llama.cpp."""
+        """What `/props` says, or None when it does not answer as llama.cpp does."""
         try:
             response = await self._http.get(self._props_url, timeout=_PROBE_TIMEOUT_S)
         except httpx.TimeoutException as exc:

@@ -15,6 +15,8 @@ from typing import Literal
 from pydantic import JsonValue
 
 from singletree.protocols import (
+    HARNESS_PREFIX,
+    TOOL_RESULT_PREFIX,
     AssistantStep,
     ChatMessage,
     HarnessNote,
@@ -23,8 +25,6 @@ from singletree.protocols import (
     UserTurn,
 )
 
-TOOL_RESULT_PREFIX = "Tool result"
-HARNESS_PREFIX = "[harness]"
 _ELIDED = "[output removed to save context; call the tool again if you need it]"
 
 
