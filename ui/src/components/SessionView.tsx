@@ -1,16 +1,15 @@
 // One open session: header, transcript, timeline, composer and, beside them, the workspace.
 
-import { type RefObject, useCallback, useMemo } from "react";
+import { type RefObject, useMemo } from "react";
 import type { SessionStatus } from "../api/types";
-import { formatClock, notRecordedWhy, sectionEnd, sectionWords, ticksOf } from "../format";
+import { formatClock, notRecordedWhy, sectionWords, ticksOf } from "../format";
 import { type OpenSession, useApp } from "../state/app";
-import { foldEvents, isRecorded, recordedBefore, snapshotAt, statusOf } from "../state/transcript";
+import { isRecorded, recordedBefore, snapshotAt, statusOf } from "../state/transcript";
 import { Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { StatusMark } from "./Rail";
-import { buildRows } from "./rows";
 import { Timeline } from "./Timeline";
-import { Transcript } from "./Transcript";
+import { Thread } from "./thread/Thread";
 import { Workspace } from "./Workspace";
 
 const PERMISSION_WORDS = { auto: "auto", ask: "asks first", readonly: "read only" } as const;
@@ -56,14 +55,6 @@ export function SessionView({
   const { transcript, events, scrubSeq, stream } = open;
   const head = events.length;
   const live = scrubSeq === null;
-  const viewed = useMemo(
-    () => (scrubSeq === null ? transcript : foldEvents(events.slice(0, scrubSeq))),
-    [transcript, events, scrubSeq],
-  );
-  const rows = useMemo(
-    () => buildRows(viewed, live ? open.outbox : []),
-    [viewed, live, open.outbox],
-  );
 
   const status = statusOf(transcript);
   const config = transcript.config ?? open.record?.config ?? null;
@@ -78,16 +69,6 @@ export function SessionView({
   const showPanel = timelineOpen && (!sheet || workspaceOpen);
   const ticks = useMemo(() => ticksOf(events), [events]);
   const scrubbed = scrubSeq === null ? null : (ticks[scrubSeq - 1] ?? null);
-
-  // Stable, so a streamed chunk does not re-render every tool row.
-  const locate = useCallback(
-    (seq: number, wholeSection = false) => {
-      setTimelineOpen(true);
-      const events = useApp.getState().open?.events ?? [];
-      scrubTo(wholeSection ? sectionEnd(ticksOf(events), seq) : seq);
-    },
-    [setTimelineOpen, scrubTo],
-  );
 
   const loading = head === 0 && (stream.phase === "connecting" || stream.phase === "open");
 
@@ -190,23 +171,8 @@ export function SessionView({
             <span style={{ width: "76%" }} />
             <span style={{ width: "30%" }} />
           </div>
-        ) : rows.length === 0 ? (
-          <div className="blank">
-            <h2>Nothing has happened here yet</h2>
-            <p>
-              Tell the agent what to do below. Its answer streams in here, each tool call becomes
-              one line you can open, and the numbers in the margin are the points you can come back
-              to.
-            </p>
-          </div>
         ) : (
-          <Transcript
-            rows={rows}
-            live={live}
-            resetKey={`${open.id}:${scrubSeq ?? "live"}`}
-            currentSection={scrubbed?.section || null}
-            onLocate={locate}
-          />
+          <Thread />
         )}
 
         {timelineOpen && (
