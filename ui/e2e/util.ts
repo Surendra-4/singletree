@@ -1,51 +1,163 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+// What the specs share: the test object of the flows against the mock, the few places of the
+// page every flow goes through, and how a session is started and written to. Everything is found
+// by role and name.
+
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
+
+export { expect };
+
+const UI_PORT = Number(process.env.UI_PORT ?? 4173);
+const MOCK_PORT = Number(process.env.MOCK_PORT ?? 8787);
 
 /**
- * The transcript renders only the rows near the viewport. Walk it from the top until the row
- * we want exists, then bring it into view.
+ * The `test` of the flows against the mock. Every worker has a mock of its own and a preview
+ * server in front of it (see playwright.config.ts), so tests in different workers do not see
+ * each other's sessions and each can reset its mock.
  */
-export async function reveal(log: Locator, target: Locator): Promise<void> {
-  await log.evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  for (let step = 0; step < 80 && (await target.count()) === 0; step += 1) {
-    await log.evaluate((el) => {
-      el.scrollTop += el.clientHeight * 0.7;
-    });
-    await log.page().waitForTimeout(40);
-  }
-  await target.first().scrollIntoViewIfNeeded();
+export const test = base.extend<{ mock: string }>({
+  /** The mock's own address, for its test routes and for reaching it as another origin. */
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixtures a function asks for from this pattern
+  mock: async ({}, use, testInfo) => {
+    await use(`http://127.0.0.1:${MOCK_PORT + testInfo.parallelIndex}`);
+  },
+  // biome-ignore lint/correctness/noEmptyPattern: as above
+  baseURL: async ({}, use, testInfo) => {
+    await use(`http://127.0.0.1:${UI_PORT + testInfo.parallelIndex}`);
+  },
+});
+
+export const rail = (page: Page) => page.getByRole("navigation", { name: "Sessions" });
+export const thread = (page: Page) => page.getByRole("log", { name: "Conversation" });
+export const messageBox = (page: Page) => page.getByRole("textbox", { name: "Message" });
+export const filesPanel = (page: Page) => page.getByRole("complementary", { name: "Files" });
+export const stopButton = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
+export const sendButton = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+
+/**
+ * Something the agent said, by its whole text. The user's bubble that asked for it with
+ * `!say <text>` holds the same words and does not match.
+ */
+export const said = (page: Page, text: string) => thread(page).getByText(text, { exact: true });
+
+/** The Files button of the top bar, whatever count it carries. */
+export const filesButton = (page: Page) =>
+  page.getByRole("button", { name: /^Files( \d+ changed)?$/ });
+
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A session's row in the rail. Its name starts with the title; a presence word may follow. */
+export const sessionRow = (page: Page, title: string) =>
+  rail(page).getByRole("button", { name: new RegExp(`^${literal(title)}`) });
+
+/** The title of the open session, or "New session", in the top bar. */
+export const heading = (page: Page, title: string) =>
+  page.getByRole("heading", { level: 1, name: title });
+
+/** A fresh mock and the app on its first screen, with the session list loaded. */
+export async function openApp(page: Page, mock: string, path = "/#/new") {
+  await page.request.post(`${mock}/__mock/reset`);
+  await page.goto(path);
+  await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
 }
 
-export const transcript = (page: Page) => page.getByRole("log", { name: "Transcript" });
+export async function openSession(page: Page, title: string) {
+  await sessionRow(page, title).first().click();
+  await expect(heading(page, title)).toBeVisible();
+}
+
+/** Start a session from the new-session screen and wait until it is the open one. */
+export async function startSession(
+  page: Page,
+  task: string,
+  options: { permission?: "Auto" | "Ask first" | "Read only"; model?: string } = {},
+) {
+  await page.goto("/#/new");
+  await expect(heading(page, "New session")).toBeVisible();
+  if (options.permission) {
+    await page.getByRole("button", { name: /^Permissions: / }).click();
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${options.permission}`) }).click();
+  }
+  if (options.model) {
+    await page.getByRole("button", { name: /^Model: / }).click();
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${options.model} `) }).click();
+  }
+  await messageBox(page).fill(task);
+  await sendButton(page).click();
+  await expect(page).toHaveURL(/#\/s\//);
+}
+
+/** Send a message in the open session. `delivery` is chosen first when a run is open. */
+export async function send(
+  page: Page,
+  text: string,
+  delivery?: "After this turn" | "At the next step" | "Interrupt now",
+) {
+  await messageBox(page).fill(text);
+  if (delivery) {
+    await page.getByRole("button", { name: "After this turn" }).click();
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${delivery}`) }).click();
+  }
+  await messageBox(page).press("Enter");
+}
+
+/** The run is over: there is nothing to stop and the composer sends again. */
+export async function runEnded(page: Page) {
+  await expect(stopButton(page)).toHaveCount(0);
+  await expect(sendButton(page)).toBeVisible();
+}
+
+/**
+ * The mock's `!slow` answer has arrived in full. It streams for some seconds, and a loaded
+ * machine stretches that, so this waits longer than the other checks do.
+ */
+export async function slowAnswerEnded(page: Page) {
+  await expect(thread(page).getByText(/This is paragraph 37 of/)).toBeVisible({ timeout: 60_000 });
+}
+
+/**
+ * The control cannot be reached: it is under a drawer, a sheet or a dialog, which makes the
+ * page behind it inert. Such a control does not take the focus.
+ */
+export async function expectOutOfReach(target: Locator) {
+  await target.focus();
+  await expect(target).not.toBeFocused();
+}
+
+/** The session list is off the screen and out of reach: hidden as a column, or a closed drawer. */
+export async function expectRailAway(page: Page) {
+  await expect(rail(page)).not.toBeInViewport();
+  await expectOutOfReach(rail(page).getByRole("button", { name: "New session" }));
+}
+
+/** The id of the open session, from the address. */
+export const sessionId = (page: Page) =>
+  decodeURIComponent(new URL(page.url()).hash.replace("#/s/", ""));
 
 /** `count` numbered words, so a test can tell whether streamed text has a gap in it. */
 export const words = (count: number) =>
   Array.from({ length: count }, (_, i) => `w${i + 1}`).join(" ");
 
-export async function startSession(
-  page: Page,
-  task: string,
-  options: { permission?: "Ask" | "Read only"; model?: string } = {},
-) {
-  await page.goto("/#/new");
-  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
-  if (options.model)
-    await page.getByRole("combobox", { name: "Model", exact: true }).selectOption(options.model);
-  if (options.permission) {
-    await page.getByRole("radio", { name: new RegExp(`^${options.permission}`) }).check();
+/** A `!tool` line for the scripted model of the mock and of the real server. */
+export const tool = (name: string, args: Record<string, unknown>) =>
+  `!tool ${name} ${JSON.stringify(args)}`;
+
+/**
+ * Press `key` until `target` has the focus, the way a keyboard user gets there: Tab and
+ * Shift+Tab between controls, an arrow key inside a list. Nothing is pressed when it has it.
+ */
+export async function tabTo(page: Page, target: Locator, key = "Tab") {
+  const focused = () => target.evaluate((element) => element === document.activeElement);
+  for (let presses = 0; presses < 60; presses += 1) {
+    if (await focused()) return;
+    await page.keyboard.press(key);
   }
-  await page.getByRole("textbox", { name: "Task for the agent" }).fill(task);
-  await page.getByRole("button", { name: "Start session" }).click();
-  await expect(page).toHaveURL(/#\/s\//);
+  if (!(await focused())) throw new Error(`${key} did not reach ${target}`);
 }
 
-export async function send(page: Page, text: string, delivery?: string) {
-  const box = page.getByRole("textbox", { name: "Message" });
-  await box.fill(text);
-  if (delivery) await page.getByText(delivery, { exact: true }).click();
-  await box.press("Enter");
+/** The page is no wider than the window: nothing has to be scrolled sideways. */
+export async function expectNoSidewaysScroll(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
 }
-
-export const runEnded = (page: Page, run: number, how: string) =>
-  transcript(page).getByText(`Run ${run}: ${how}`);
