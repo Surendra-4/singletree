@@ -203,6 +203,12 @@ class PostgresStore:
         row = await self._fetchrow("SELECT * FROM tenants WHERE id = $1", tenant_id)
         return None if row is None else _tenant(row)
 
+    async def get_tenant_by_name(self, name: str) -> Tenant | None:
+        row = await self._fetchrow(
+            "SELECT * FROM tenants WHERE name = $1 ORDER BY created_at, id LIMIT 1", name
+        )
+        return None if row is None else _tenant(row)
+
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         secret = new_secret()
         try:

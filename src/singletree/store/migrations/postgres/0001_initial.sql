@@ -16,7 +16,7 @@ CREATE TABLE api_keys (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
--- tenant_id is not a foreign key: the built-in tenant of `auth = "none"` has no row.
+-- tenant_id is not a foreign key: like the reference store, a session takes any tenant id.
 -- pending: the log holds input no worker has processed. A lease is live while lease_until is in
 -- the future; pending stays set under a lease and is settled when the worker releases it.
 CREATE TABLE sessions (

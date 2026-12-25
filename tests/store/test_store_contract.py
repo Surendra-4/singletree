@@ -51,6 +51,17 @@ async def test_tenant_can_be_read_back(backend: Backend) -> None:
     assert await store.get_tenant("ten_missing") is None
 
 
+async def test_tenant_is_found_by_name_oldest_first(backend: Backend) -> None:
+    store = backend.store
+    first = await store.create_tenant("local")
+    await store.create_tenant("local")
+    other = await store.create_tenant("other")
+
+    assert await store.get_tenant_by_name("local") == first
+    assert await store.get_tenant_by_name("other") == other
+    assert await store.get_tenant_by_name("missing") is None
+
+
 async def test_api_key_resolves_by_its_secret_only(backend: Backend) -> None:
     store = backend.store
     tenant = await store.create_tenant("acme")

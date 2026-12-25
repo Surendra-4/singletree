@@ -68,6 +68,9 @@ class MemoryStore:
     async def get_tenant(self, tenant_id: str) -> Tenant | None:
         return self._tenants.get(tenant_id)
 
+    async def get_tenant_by_name(self, name: str) -> Tenant | None:
+        return next((t for t in self._tenants.values() if t.name == name), None)
+
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         if tenant_id not in self._tenants:
             raise NotFound(f"tenant {tenant_id}")

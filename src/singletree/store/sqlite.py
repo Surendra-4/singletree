@@ -64,6 +64,10 @@ def _statements(script: str) -> Iterator[str]:
             statement = ""
 
 
+def _tenant(row: sqlite3.Row) -> Tenant:
+    return Tenant(id=row["id"], name=row["name"], created_at=_moment(row["created_at"]))
+
+
 def _event(row: sqlite3.Row) -> Event:
     return Event(
         session_id=row["session_id"],
@@ -217,10 +221,13 @@ class SqliteStore:
 
     async def get_tenant(self, tenant_id: str) -> Tenant | None:
         rows = await self._read("SELECT * FROM tenants WHERE id = ?", tenant_id)
-        if not rows:
-            return None
-        row = rows[0]
-        return Tenant(id=row["id"], name=row["name"], created_at=_moment(row["created_at"]))
+        return _tenant(rows[0]) if rows else None
+
+    async def get_tenant_by_name(self, name: str) -> Tenant | None:
+        rows = await self._read(
+            "SELECT * FROM tenants WHERE name = ? ORDER BY created_at, id LIMIT 1", name
+        )
+        return _tenant(rows[0]) if rows else None
 
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         secret = new_secret()
