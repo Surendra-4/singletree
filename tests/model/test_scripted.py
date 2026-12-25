@@ -199,6 +199,30 @@ async def test_a_user_turn_joined_to_a_tool_result_or_a_note_is_followed(before:
     assert result.text == "steered"
 
 
+async def test_the_first_message_of_a_fork_taken_after_a_tool_result_is_followed() -> None:
+    """The fork's log ends with a tool result, so its first message is joined to that result.
+    A tool directive in it is carried out, and then its own result is reported."""
+    client = ScriptedClient(ENDPOINT)
+    forked = [
+        user('!tool write_file {"path": "a.txt", "content": "x"}'),
+        ChatMessage(role="assistant", content='{"thought": "t", "tool": "write_file"}'),
+        user('Tool result (write_file):\nWrote a.txt (1 B).\n\n!tool read_file {"path": "a.txt"}'),
+    ]
+
+    proposed = await client.complete(request(*forked, native=True))
+    reported = await client.complete(
+        request(
+            *forked,
+            ChatMessage(role="assistant", content='{"thought": "t", "tool": "read_file"}'),
+            user("Tool result (read_file):\n1\tx"),
+            native=True,
+        )
+    )
+
+    assert proposed.tool_calls[0].name == "read_file"
+    assert reported.text == "Done. The tool returned: 1\tx"
+
+
 async def test_a_tool_result_that_only_mentions_a_directive_is_still_a_result() -> None:
     result = await ScriptedClient(ENDPOINT).complete(
         request(
