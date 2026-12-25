@@ -219,6 +219,8 @@ export function ticksOf(events: readonly SessionEvent[]): Tick[] {
         break;
     }
     ticks.push({ seq, ts, kind, label, section, runNo: opens });
+    // What happens between runs (a message waiting for the next one) belongs to no section.
+    if (data.type === "run.completed") section = "";
   }
   return ticks;
 }
@@ -227,4 +229,16 @@ export function ticksOf(events: readonly SessionEvent[]): Tick[] {
 export function sectionWords(section: string): string {
   if (section === "") return "";
   return section.includes(".") ? `Step ${section}` : `Run ${section}`;
+}
+
+/**
+ * The last event of the section that the event at `seq` belongs to. A margin number means the
+ * step as it ended (its answer, its tool calls, the run's close if it was the last step), so
+ * going to "1.2" or forking from it takes all of 1.2.
+ */
+export function sectionEnd(ticks: readonly Tick[], seq: number): number {
+  const section = ticks[seq - 1]?.section;
+  let end = seq;
+  while (section !== undefined && ticks[end]?.section === section) end += 1;
+  return end;
 }

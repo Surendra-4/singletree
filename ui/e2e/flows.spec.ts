@@ -72,7 +72,7 @@ test("create, send, stream, expand a tool row, approve, stop, scrub and fork", a
   await transcript(page)
     .getByRole("button", { name: "Show the workspace after this call" })
     .click();
-  await expect(page.getByText(/You are looking at .*event \d+ of \d+/)).toBeVisible();
+  await expect(page.getByText(/Viewing .*event \d+ of \d+/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
   await expect(transcript(page).getByText("Run 3: Stopped")).toHaveCount(0);
 
@@ -84,7 +84,7 @@ test("create, send, stream, expand a tool row, approve, stop, scrub and fork", a
 
   // Moving the slider folds the transcript at that event.
   await page.getByRole("slider", { name: "Session timeline" }).fill("4");
-  await expect(page.getByText(/You are looking at .*event 4 of/)).toBeVisible();
+  await expect(page.getByText(/Viewing .*event 4 of/)).toBeVisible();
   await expect(transcript(page).getByRole("heading", { name: "What I found" })).toHaveCount(0);
 
   // Fork from an event in run 2 and land in the new session.
@@ -99,7 +99,7 @@ test("create, send, stream, expand a tool row, approve, stop, scrub and fork", a
   const parentUrl = page.url();
   await page.getByRole("button", { name: "Fork from here" }).click();
   await expect(page).not.toHaveURL(parentUrl);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("(fork)");
+  await expect(page.getByTitle(/Forked from another session at its event/)).toBeVisible();
   await expect(transcript(page).getByText(/Forked here from another session/)).toBeVisible();
   await expect(transcript(page).getByText("Run 3: Stopped")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
@@ -294,4 +294,25 @@ test("older sessions load on request when there are more than one page", async (
   await rail.getByRole("button", { name: "Load older sessions" }).click();
   await expect(rail.getByRole("button", { name: /Review the auth module/ }).first()).toBeAttached();
   await expect(rail.getByRole("button", { name: "Load older sessions" })).toHaveCount(0);
+});
+
+test("a lost connection is shown as reconnecting, then recovers", async ({ page, request }) => {
+  await page.evaluate((baseUrl) => {
+    localStorage.setItem("singletree.connection", JSON.stringify({ baseUrl, apiKey: "" }));
+  }, MOCK);
+  await page.reload();
+  await startSession(page, "!slow");
+  await expect(transcript(page).getByText(/This is paragraph 2 of/)).toBeVisible();
+
+  await page.route("**/stream*", (route) => route.abort());
+  await request.post(`${MOCK}/__mock/drop-streams`);
+  await expect(page.getByText(/^Reconnecting/)).toBeVisible();
+  await expect(page.getByText(/^Reconnecting, attempt \d+/)).toBeVisible();
+
+  await page.unroute("**/stream*");
+  await expect(page.getByText(/^Reconnecting/)).toHaveCount(0, { timeout: 15_000 });
+  await expect(transcript(page).getByText("Run 1: Completed, no checks set")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(transcript(page).getByText(/This is paragraph 37 of/)).toHaveCount(1);
 });

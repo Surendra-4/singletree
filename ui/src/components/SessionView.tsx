@@ -2,7 +2,7 @@
 
 import { type RefObject, useCallback, useMemo } from "react";
 import type { SessionStatus } from "../api/types";
-import { formatClock, sectionWords, ticksOf } from "../format";
+import { formatClock, sectionEnd, sectionWords, ticksOf } from "../format";
 import { type OpenSession, useApp } from "../state/app";
 import { foldEvents, snapshotAt, statusOf } from "../state/transcript";
 import { Composer } from "./Composer";
@@ -79,9 +79,10 @@ export function SessionView({
 
   // Stable, so a streamed chunk does not re-render every tool row.
   const locate = useCallback(
-    (seq: number) => {
+    (seq: number, wholeSection = false) => {
       setTimelineOpen(true);
-      scrubTo(seq);
+      const events = useApp.getState().open?.events ?? [];
+      scrubTo(wholeSection ? sectionEnd(ticksOf(events), seq) : seq);
     },
     [setTimelineOpen, scrubTo],
   );
@@ -103,6 +104,15 @@ export function SessionView({
           <h1 className="work-title" title={title}>
             {title}
           </h1>
+          {transcript.parentId && (
+            <span
+              className="tag"
+              title={`Forked from another session at its event ${transcript.forkedAtSeq}`}
+            >
+              <Icon name="fork" size={12} />
+              fork
+            </span>
+          )}
           {stream.phase === "reconnecting" ? (
             <span className="chip" title={stream.reason ?? undefined}>
               <span className="mark mark-running" aria-hidden="true" />
@@ -215,13 +225,12 @@ export function SessionView({
             <div className="pastbar-inner">
               <p>
                 <strong>
-                  You are looking at{" "}
+                  Viewing{" "}
                   {scrubbed?.section ? `${sectionWords(scrubbed.section).toLowerCase()}, ` : ""}
                   event {scrubSeq} of {head}
                 </strong>
-                {scrubbed ? `, ${formatClock(scrubbed.ts)}` : ""}. The session itself has not
-                changed. Fork from {scrubbed?.section || "here"} to continue from this point in a
-                new session.
+                {scrubbed ? `, ${formatClock(scrubbed.ts)}` : ""}. The session is unchanged; fork
+                from {scrubbed?.section || "here"} to continue from this point.
               </p>
               <button type="button" className="btn btn-primary" onClick={() => scrubTo(null)}>
                 Back to latest

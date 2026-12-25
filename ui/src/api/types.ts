@@ -304,23 +304,31 @@ export interface FileChange {
   change: "added" | "modified" | "deleted";
 }
 
-// `GET /v1/meta` is described only in prose ("version, models (name, model id, backend, context
-// window, slots), auth mode, default SessionConfig, limits"). These field names are this
-// client's reading of that sentence and must be checked against the server.
+// `GET /v1/meta`, as `src/singletree/server/schemas.py` defines it.
 export interface ModelInfo {
+  /** What a session's `config.model` refers to. */
   name: string;
+  /** The model id sent to the model server. */
   model: string;
   backend: string;
-  context_window: number;
+  /** Null when neither the configuration nor the model server says. */
+  context_window: number | null;
   slots: number | null;
+}
+
+export interface Limits {
+  max_active_sessions_per_tenant: number;
+  max_queue_per_endpoint: number;
+  requests_per_minute: number;
+  max_message_chars: number;
 }
 
 export interface Meta {
   version: string;
   models: ModelInfo[];
-  auth: "none" | "key";
+  auth: "api_key" | "none";
   default_config: SessionConfig;
-  limits: Record<string, number>;
+  limits: Limits;
 }
 
 export interface ApiErrorBody {

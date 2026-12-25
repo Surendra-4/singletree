@@ -15,15 +15,30 @@ npm run mock      # the mock server on 127.0.0.1:8787 (no dependencies)
 npm run dev       # the interface, with /v1 proxied to the mock
 ```
 
-To use a real server, point the proxy at it:
+To develop against a real server, point the proxy at it:
 
 ```sh
-SINGLETREE_API=http://127.0.0.1:8000 npm run dev
+SINGLETREE_API=http://127.0.0.1:8642 npm run dev
 ```
 
-or serve `dist/` from anywhere and set the server URL and API key under **Connection** in the
-interface (kept in the browser's localStorage). A server on another origin must allow CORS for
-the `Authorization`, `Content-Type` and `Last-Event-ID` headers.
+## How the interface gets into the server
+
+The server serves the built interface at `/` when `src/singletree/server/static/index.html`
+exists (see `src/singletree/server/static.py`). There are two ways it gets there:
+
+- **From source:** `npm run build:server` builds and copies `dist/` into
+  `../src/singletree/server/static/`. That directory is build output and is ignored by git.
+  Start the server after the copy: it decides at start-up whether a UI is bundled.
+- **Docker:** `deploy/Dockerfile` builds this directory in a Node stage (`npm ci && npm run
+  build`) and copies the result into the image. Nothing to do by hand.
+
+The server sends the page with a Content-Security-Policy that allows scripts, fonts and
+connections from its own origin only. The interface is built for that: no inline script (the
+theme is applied by `public/theme.js`), fonts served from `public/fonts/`.
+
+`dist/` can also be served from another origin. Then set the server URL and API key under
+**Connection** in the interface (kept in the browser's localStorage) and list that origin in the
+server's `cors_origins`.
 
 ## Check it
 
@@ -33,8 +48,49 @@ npm run typecheck   # tsc --noEmit
 npm test            # vitest: reducer, stream client, Markdown, diff
 npm run build       # typecheck, then dist/
 npm run e2e         # Playwright against the mock and the built app
-SHOTS=1 npm run e2e -- e2e/screens.spec.ts   # screenshots into test-results/shots
+npm run e2e:real    # Playwright against a real server (see below)
+SHOTS=1 npm run e2e -- e2e/screens.spec.ts   # screenshots from the mock into test-results/shots
 ```
+
+### Against a real server
+
+`e2e/real/` drives a running Singletree server through its scripted model backend, so it needs
+no model. Give the server two endpoints, a fast one and a slow one, and the `unsafe-process`
+sandbox (or Docker):
+
+```toml
+auth = "none"
+
+[[endpoints]]
+name = "default"
+base_url = "http://unused"
+model = "scripted:40tps"
+backend = "scripted"
+
+[[endpoints]]
+name = "slow"
+base_url = "http://unused"
+model = "scripted:5tps"
+backend = "scripted"
+
+[sandbox]
+driver = "unsafe-process"
+
+[limits]
+requests_per_minute = 100000
+max_active_sessions_per_tenant = 64
+```
+
+```sh
+npm run build:server && uv run singletree serve --config that-file.toml   # from the repository root
+UI_URL=http://127.0.0.1:8642 npm run e2e:real
+```
+
+`UI_URL` is where the interface is served: the server itself, or a `npm run dev` server that
+proxies to it. To cover API keys as well, run a second server with `auth = "api_key"`, create a
+key (`singletree tenants create NAME`, then `singletree keys create --tenant ID`) and pass
+`KEY_UI_URL` and `SINGLETREE_KEY`. `SHOTS=1` with `e2e/real/screens.spec.ts` takes the
+screenshots from a server with an empty database.
 
 ## Where things are
 
@@ -48,7 +104,7 @@ SHOTS=1 npm run e2e -- e2e/screens.spec.ts   # screenshots into test-results/sho
 | `src/components/` | the interface |
 | `src/markdown/`, `src/diff/` | the Markdown renderer for model output and the line diff |
 | `mock/` | the mock server, its fixtures and scripted model |
-| `e2e/` | Playwright flows and the screenshot run |
+| `e2e/` | Playwright flows and the screenshot run against the mock; `e2e/real/` against a real server |
 | `PRODUCT.md`, `DESIGN.md` | product context and the design system |
 
 ## The mock

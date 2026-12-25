@@ -84,6 +84,7 @@ typography:
 rounded:
   box: "4px"
   inner: "3px"
+  pill: "9px"
   round: "50%"
 spacing:
   pad: "24px"
@@ -434,7 +435,7 @@ A Display heading, a lead paragraph in Ink 2, the task composer, then settings a
 Up to 480 px wide, Paper, Rule Strong border, 4 px corners, the overlay shadow and the scrim. A head with the title at Title size and a close icon button over a hairline; a body with 20 px padding and 16 px between fields. Key caps in the shortcuts dialog are mono Caption on Paper 2 with a 2 px bottom edge.
 
 ### Loading
-Skeleton bars (8 to 10 px tall, 2 px corners) in Paper 3, or Rail 2 on the rail, fading between 35% and 100% opacity.
+Skeleton bars (8 to 10 px tall, 3 px corners) in Paper 3, or Rail 2 on the rail, fading between 35% and 100% opacity.
 
 ### Motion
 State changes only: 130 ms for colour, 200 ms for the drawer, on one ease-out curve (`cubic-bezier(0.16, 1, 0.3, 1)`). Nothing animates on entry. Continuous motion is limited to the running mark's pulse, the stream caret and the fade of loading placeholders. With reduced motion, both durations go to zero and every keyframe animation is switched off from the tokens.
@@ -448,7 +449,7 @@ State changes only: 130 ms for colour, 200 ms for the drawer, on one ease-out cu
 - **Do** show a tool call as one 30 px line and put arguments, diff and output behind the chevron.
 - **Do** pair every status colour with a shape, an icon or a word.
 - **Do** use Rule Strong for borders of things that can be operated and Rule for things that are only shown.
-- **Do** use 4 px corners on boxes and 3 px on boxes nested inside them.
+- **Do** use 4 px corners on boxes and 3 px on boxes nested inside them. The switch is the one pill (9 px); status marks are a circle or a square-cornered diamond.
 - **Do** keep one filled petrol button per view.
 - **Do** define every new colour as a `light-dark()` pair and check both themes.
 

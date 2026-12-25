@@ -13,3 +13,4 @@ data/
 *.db-shm
 *.db-wal
 .env
+/src/singletree/server/static/

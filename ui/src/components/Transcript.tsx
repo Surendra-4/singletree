@@ -112,7 +112,11 @@ function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
 }
 
 const StepRow = memo(function StepRow({ item }: { item: StepItem }) {
-  const interrupted = item.error?.kind === "interrupted";
+  // The harness ends a model call this way when the user steers or stops: not a failure.
+  const ended = {
+    interrupted: "Interrupted by your message.",
+    cancelled: "Stopped before it finished.",
+  }[item.error?.kind ?? ""];
   return (
     <div className={`step${item.streaming ? " is-streaming" : ""}`}>
       <span className="sr-only">Agent: </span>
@@ -127,10 +131,10 @@ const StepRow = memo(function StepRow({ item }: { item: StepItem }) {
         </p>
       )}
       {item.error && (
-        <p className={`flag ${interrupted ? "flag-spot" : "flag-fail"}`}>
-          <Icon name={interrupted ? "harness" : "alert"} size={14} />
-          {interrupted
-            ? "Interrupted by your message."
+        <p className={`flag ${ended ? "flag-spot" : "flag-fail"}`}>
+          <Icon name={ended ? "harness" : "alert"} size={14} />
+          {ended
+            ? ended
             : `Model call failed (${item.error.kind.replaceAll("_", " ")}): ${item.error.message}${item.error.retryable ? " The harness tries again." : ""}`}
         </p>
       )}
@@ -320,7 +324,7 @@ function Gutter({
   row: Row;
   /** This row carries the section the timeline is parked on. */
   current: boolean;
-  onLocate: (seq: number) => void;
+  onLocate: (seq: number, wholeSection?: boolean) => void;
 }) {
   const here = current ? " is-current" : "";
   if (row.type === "user" && row.section) {
@@ -328,9 +332,10 @@ function Gutter({
       <button
         type="button"
         className={`section section-run${here}`}
+        tabIndex={-1}
         aria-current={current ? "location" : undefined}
         title="Show this run on the timeline"
-        onClick={() => onLocate(row.item.seq)}
+        onClick={() => onLocate(row.item.seq, true)}
       >
         <span className="sr-only">Run </span>
         {row.section}
@@ -343,9 +348,10 @@ function Gutter({
       <button
         type="button"
         className={`section${here}`}
+        tabIndex={-1}
         aria-current={current ? "location" : undefined}
         title={`${step ? `${stepTitle(step)}\n` : ""}Show this step on the timeline`}
-        onClick={() => onLocate(row.item.seq)}
+        onClick={() => onLocate(row.item.seq, true)}
       >
         <span className="sr-only">Step </span>
         {row.section}
@@ -369,7 +375,7 @@ export function Transcript({
   live: boolean;
   /** Changes when a different session or a different point in time is shown. */
   resetKey: string;
-  onLocate: (seq: number) => void;
+  onLocate: (seq: number, wholeSection?: boolean) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);

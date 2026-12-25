@@ -64,7 +64,7 @@
 .tl-label {
   fill: var(--ink-2);
   stroke: none;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -89,7 +89,7 @@
   left: -4px;
   width: 10px;
   height: 5px;
-  border-radius: 1px;
+  border-radius: 0;
   background: var(--spot);
 }
 .timeline-range {
