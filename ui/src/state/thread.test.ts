@@ -192,7 +192,8 @@ describe("a question and its answer", () => {
     expect(bubble(blocks, "m1")).toMatchObject({ text: "go", seq: 4, sentAt: at(2) });
     expect(lastAgent(blocks)).toMatchObject({
       entries: [],
-      summary: { text: "Answered" },
+      // An answer alone is not work: it has no line.
+      summary: null,
       answer: { key: "e5", text: "Hello.", streaming: false },
       status: null,
       changes: null,
@@ -220,7 +221,6 @@ describe("a question and its answer", () => {
       { kind: "step", text: "", error: { kind: "cancelled" } },
       { kind: "note", note: { type: "cancel" } },
     ]);
-    // An answer that was cut off is not one the agent gave: the line does not say "Answered".
     expect(block.summary).toBeNull();
   });
 
@@ -390,7 +390,7 @@ describe("the work line", () => {
     expect(toolEntry(block, "t1")).toMatchObject({ byHarness: false, stepNo: 1 });
   });
 
-  it("says only that it answered for a block whose only call was the harness's", () => {
+  it("has no line for a block whose only call was the harness's", () => {
     const listing = call("t0", "list_files", { path: "." });
     const block = lastAgent(
       thread(
@@ -404,7 +404,7 @@ describe("the work line", () => {
         ),
       ),
     );
-    expect(block.summary?.text).toBe("Answered");
+    expect(block.summary).toBeNull();
     expect(listed(block.entries)).toEqual(["Listed the workspace"]);
   });
 

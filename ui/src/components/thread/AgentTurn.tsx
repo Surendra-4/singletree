@@ -77,6 +77,8 @@ export const AgentTurn = memo(function AgentTurn({
   const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
   const hasLine = status !== null || summary !== null || ownWork;
   const unfolds = entries.length > 0 || result !== null;
+  // An answer that took no work has no line above it: what its run took opens from its actions.
+  const fromActions = !hasLine && unfolds;
   const toggle = () => {
     if (!open) opened(work.current);
     setDrawn(true);
@@ -97,6 +99,14 @@ export const AgentTurn = memo(function AgentTurn({
     </>
   );
   const lineClass = status ? "status" : "work-line";
+  const fold = (
+    <div className="fold" id={foldId} inert={!open}>
+      <div>
+        {drawn && entries.length > 0 && <Entries entries={entries} />}
+        {drawn && result && <p className="facts">{factsLine(result)}</p>}
+      </div>
+    </div>
+  );
 
   return (
     <div
@@ -119,12 +129,7 @@ export const AgentTurn = memo(function AgentTurn({
           ) : (
             <div className={lineClass}>{line}</div>
           )}
-          <div className="fold" id={foldId} inert={!open}>
-            <div>
-              {drawn && entries.length > 0 && <Entries entries={entries} />}
-              {drawn && result && <p className="facts">{factsLine(result)}</p>}
-            </div>
-          </div>
+          {fold}
         </div>
       )}
       {answer && (
@@ -137,6 +142,24 @@ export const AgentTurn = memo(function AgentTurn({
         <div className={last ? "acts show" : "acts"}>
           {answer && <CopyButton text={answer.text} label="Copy answer" />}
           {block.forkSeq !== null && <ForkButton seq={block.forkSeq} />}
+          {fromActions && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Run details"
+              title="Run details"
+              aria-expanded={open}
+              aria-controls={foldId}
+              onClick={toggle}
+            >
+              <Icon name="info" />
+            </button>
+          )}
+        </div>
+      )}
+      {fromActions && (
+        <div ref={work} className="work details" data-open={open}>
+          {fold}
         </div>
       )}
     </div>

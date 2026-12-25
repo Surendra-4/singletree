@@ -141,6 +141,10 @@
 .agent > .acts {
   margin: 8px 0 0 -6px;
 }
+/* The actions stay in view for as long as what one of them opened does. */
+.acts:has([aria-expanded="true"]) {
+  opacity: 1;
+}
 
 .edit {
   width: 100%;
@@ -393,6 +397,15 @@ button.step[aria-expanded="true"] {
   font-size: 13px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
+}
+/* Under an answer's actions the fold keeps no room for itself, and facts with no list above
+   them start where the answer does. */
+.work.details .fold > div {
+  padding-bottom: 0;
+}
+.work.details .facts:first-child {
+  margin: 6px 0 0;
+  padding-left: 0;
 }
 
 /* ---------- The answer, and whatever else the model wrote ---------- */

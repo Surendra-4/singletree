@@ -42,6 +42,12 @@ const PATHS = {
       <circle cx="5.84" cy="10.8" r="1.6" />
     </>
   ),
+  info: (
+    <>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M8 7.4v3.2M8 5.2h.01" />
+    </>
+  ),
   sidebar: (
     <>
       <rect x="2.4" y="3.2" width="11.2" height="9.6" rx="2" />
