@@ -1,7 +1,7 @@
-// Points in a session's log: what the log recorded of the workspace there, what had changed by
-// then, and which event a step or a message ends at. All of it is read from the log alone.
+// Points in a session's log: what the log recorded of the workspace there and what had changed
+// by then. All of it is read from the log alone. Where a step or a message ends is in the
+// thread's blocks (`thread.ts`: `afterSeq`, `editSeq`, `forkSeq`).
 
-import type { SessionEvent } from "../api/types";
 import {
   isRecorded,
   type RecordedSnapshot,
@@ -91,29 +91,4 @@ export function changesAt(transcript: Transcript, at: number | null): Changes {
 /** What the events from `first` to `last` changed, for one answer of the agent. */
 export function changesIn(transcript: Transcript, first: number, last: number): Changes {
   return between(snapshotAt(transcript.snapshots, first - 1), recordAt(transcript, last));
-}
-
-/**
- * The event a tool call ends at, or null while it has not ended. Files "at this step" and a
- * fork "from this step" are taken there: the tool row's own seq is where the call was asked for.
- */
-export function endOfCall(events: readonly SessionEvent[], callId: string): number | null {
-  for (let at = events.length - 1; at >= 0; at -= 1) {
-    const event = events[at];
-    if (event?.data.type === "tool.completed" && event.data.call_id === callId) return event.seq;
-  }
-  return null;
-}
-
-/**
- * The event before the one that brought in the user's message, or null when the log does not
- * have the message. A fork that sends the message again in other words ends there. The
- * message's seq in the transcript is not that point: it is where the message was delivered,
- * inside the run it started.
- */
-export function beforeMessage(events: readonly SessionEvent[], messageId: string): number | null {
-  const sent = events.find(
-    (event) => event.data.type === "user.message" && event.data.message_id === messageId,
-  );
-  return sent ? sent.seq - 1 : null;
 }
