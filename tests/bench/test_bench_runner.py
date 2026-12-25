@@ -11,9 +11,11 @@ from bench_fakes import EXPECTED_COUNTS, DirSandbox, fake_runtime, micro_suite
 
 from singletree.bench import runner
 from singletree.bench.runner import AttemptRecord, BenchError, run_tasks
-from singletree.bench.tasks import GRADING_DIR, Task
+from singletree.bench.tasks import GRADING_DIR, Task, load_suite
 from singletree.events import Budgets, Event, RunCompleted, SessionConfig, UserMessage
 from singletree.store.memory import MemoryStore
+
+REAL_SUITE = Path(__file__).resolve().parents[2] / "bench"
 
 
 @pytest.fixture
@@ -236,3 +238,18 @@ async def test_unusable_settings_are_refused_before_anything_runs(
     with pytest.raises(ValueError, match=r"at least 1|approve"):
         await run_tasks(runtime, tasks, config, label="x", repeats=repeats, concurrency=concurrency)
     assert driver.seen == []
+
+
+async def test_tasks_of_the_real_suite_are_graded_the_same_way(tmp_path: Path) -> None:
+    tasks = load_suite(REAL_SUITE, only=["edit-slugify", "ground-config-env", "shell-conf-archive"])
+
+    def all_but_the_archive(task: Task, config: SessionConfig) -> bool:
+        return task.id != "shell-conf-archive"
+
+    runtime, _ = fake_runtime(tmp_path, tasks, solves=all_but_the_archive)
+    records = await run_tasks(runtime, tasks, SessionConfig(), label="x", repeats=1, concurrency=3)
+    assert {record.task: record.passed for record in records} == {
+        "edit-slugify": True,
+        "ground-config-env": True,
+        "shell-conf-archive": False,
+    }
