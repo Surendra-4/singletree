@@ -158,6 +158,38 @@ def test_bench_ablate_writes_the_report_and_the_profile(
     assert f"profile: {profiles / 'test.toml'}" in printed
 
 
+def test_bench_ablate_runs_exactly_the_named_variants(bench: list[str], tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    named = ["--variant", "grounding=off", "--variant", "stall_guard=false"]
+    args = parse("bench", "ablate", *bench, "--out", str(out), "--profiles", str(out), *named)
+
+    assert args.func(args) == 0
+
+    report = json.loads((out / "report.json").read_text())
+    assert [(s["field"], s["value"]) for s in report["switches"]] == [
+        ("grounding", "off"),
+        ("stall_guard", False),
+    ]
+    assert report["pending"] == []
+    lines = (out / "attempts.jsonl").read_text().splitlines()
+    assert {json.loads(line)["config"] for line in lines} == {
+        "baseline",
+        "grounding=off",
+        "stall_guard=false",
+    }
+
+
+def test_bench_ablate_refuses_a_variant_that_changes_nothing(
+    bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    args = parse("bench", "ablate", *bench, "--out", str(out), "--variant", "repair=true")
+
+    assert args.func(args) == 2
+    assert "repair=true is the baseline" in capsys.readouterr().err
+    assert not (out / "attempts.jsonl").exists()
+
+
 def test_bench_ablate_needs_enough_tasks_for_an_interval(
     bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

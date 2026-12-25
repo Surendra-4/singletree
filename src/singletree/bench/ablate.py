@@ -7,7 +7,7 @@ profile keeps the changes that helped beyond what chance explains.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from statistics import fmean
 from typing import Literal, get_args, get_origin
 
@@ -67,30 +67,44 @@ def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
     ]
 
 
+def variant_of(baseline: Features, field: str, value: str) -> Variant:
+    """One named change, e.g. `grounding` and `off`, checked against the switch's values."""
+    if field not in Features.model_fields:
+        raise ValueError(f"not a switch: {field}")
+    changed = getattr(Features.model_validate({field: value}), field)
+    if changed == getattr(baseline, field):
+        raise ValueError(f"{field}={value} is the baseline, not a change from it")
+    return Variant(field=field, value=changed)
+
+
 def with_variant(config: SessionConfig, variant: Variant) -> SessionConfig:
     changed = {**config.features.model_dump(), variant.field: variant.value}
     return config.model_copy(update={"features": Features.model_validate(changed)})
+
+
+# Gets every record so far and the variants that have finished, each time one finishes.
+VariantSink = Callable[[Sequence[AttemptRecord], Sequence[Variant]], Awaitable[None]]
 
 
 async def run_ablation(
     runtime: Runtime,
     tasks: Sequence[Task],
     baseline: SessionConfig,
+    changed: Sequence[Variant],
     *,
     repeats: int,
     concurrency: int,
-    fields: Sequence[str] = (),
     on_attempt: AttemptSink | None = None,
+    on_variant: VariantSink | None = None,
 ) -> list[AttemptRecord]:
-    """Run the baseline and then each variant on the same tasks and repeats."""
-    configs = [(BASELINE, baseline)]
-    configs += [
-        (variant.label, with_variant(baseline, variant))
-        for variant in variants(baseline.features, fields)
-    ]
-    records: list[AttemptRecord] = []
-    for label, config in configs:
-        records += await run_tasks(
+    """Run the baseline and then each variant on the same tasks and repeats.
+
+    An ablation on a slow model runs for hours. `on_variant` lets the caller write a report
+    after each finished variant, so a run that is stopped early still leaves its comparisons.
+    """
+
+    async def run(label: str, config: SessionConfig) -> list[AttemptRecord]:
+        return await run_tasks(
             runtime,
             tasks,
             config,
@@ -99,6 +113,12 @@ async def run_ablation(
             concurrency=concurrency,
             on_attempt=on_attempt,
         )
+
+    records = await run(BASELINE, baseline)
+    for done, variant in enumerate(changed, 1):
+        records += await run(variant.label, with_variant(baseline, variant))
+        if on_variant is not None:
+            await on_variant(records, changed[:done])
     return records
 
 
@@ -136,6 +156,7 @@ class AblationReport(Frozen):
     baseline: BaselineResult
     switches: tuple[SwitchResult, ...]
     detectable: Detectable
+    pending: tuple[str, ...] = ()  # planned variants that had not finished when this was written
 
 
 def _by_config(records: Sequence[AttemptRecord]) -> dict[str, _Results]:
@@ -215,12 +236,16 @@ def analyse(
     model: str,
     confidence: float = 0.95,
     seed: int = 0,
+    pending: Sequence[Variant] = (),
 ) -> AblationReport:
     """Compare each variant's records with the baseline's.
 
     `confidence` holds for all the difference intervals together: with m variants each interval
     is computed at 1 - (1 - confidence) / m (Bonferroni), so that looking at a dozen switches
     does not turn up a "helpful" one by chance more often than 1 - confidence says.
+
+    `pending` names planned variants that have not run yet. They count towards m, so the
+    intervals of a report written part-way are the ones the finished report will show.
     """
     if not changed:
         raise ValueError("an ablation needs at least one variant")
@@ -237,7 +262,7 @@ def analyse(
     if unpaired:
         raise ValueError(f"not the same tasks and repeats as the baseline: {', '.join(unpaired)}")
 
-    each = 1 - (1 - confidence) / len(changed)
+    each = 1 - (1 - confidence) / (len(changed) + len(pending))
     switches = tuple(
         _compare(
             baseline, by_config[variant.label], variant, confidence=confidence, each=each, seed=seed
@@ -283,6 +308,7 @@ def analyse(
             twice_the_repeats=detectable(tasks, 2 * repeats),
             twice_the_tasks=detectable(2 * tasks, repeats),
         ),
+        pending=tuple(variant.label for variant in pending),
     )
 
 
@@ -317,7 +343,7 @@ def render_markdown(report: AblationReport) -> str:
     base = report.baseline
     level = f"{report.confidence:.0%}"
     k = report.repeats
-    comparisons = len(report.switches)
+    comparisons = len(report.switches) + len(report.pending)
     each = 1 - (1 - report.confidence) / comparisons
     lines = [
         f"# Switch ablation for `{report.model}`",
@@ -345,6 +371,12 @@ def render_markdown(report: AblationReport) -> str:
         f"| {_change(switch.tokens, 0)} | {_change(switch.seconds, 1)} | {_verdict(switch)} |"
         for switch in report.switches
     ]
+    if report.pending:
+        waiting = ", ".join(f"`{label}`" for label in report.pending)
+        lines += [
+            "",
+            f"The ablation was still running when this was written. Not run yet: {waiting}.",
+        ]
     found = report.detectable
     chosen = profile_from(report).switches
     profile = (

@@ -19,10 +19,13 @@ from pathlib import Path
 
 from singletree.bench.ablate import (
     BASELINE,
+    AblationReport,
+    Variant,
     analyse,
     profile_from,
     render_markdown,
     run_ablation,
+    variant_of,
     variants,
 )
 from singletree.bench.profiles import write_profile
@@ -115,30 +118,42 @@ async def _run(args: argparse.Namespace) -> int:
 async def _ablate(args: argparse.Namespace) -> int:
     baseline = SessionConfig(model=args.model, seed=args.seed)
     fields = args.field or ()
-    changed = variants(baseline.features, fields)
+    named = [variant_of(baseline.features, name, value) for name, value in args.variant or ()]
+    swept = variants(baseline.features, fields) if fields or not named else []
+    changed = list(dict.fromkeys([*swept, *named]))
     async with _job(args) as job:
         if len(job.tasks) < MIN_ABLATION_TASKS:
             raise ValueError(f"an ablation needs at least {MIN_ABLATION_TASKS} tasks")
-        records = await run_ablation(
+        profiles = args.profiles or job.server.profiles_dir or Path("profiles")
+        published: list[tuple[AblationReport, Path]] = []
+
+        def publish(
+            records: Sequence[AttemptRecord], done: Sequence[Variant]
+        ) -> tuple[AblationReport, Path]:
+            report = analyse(
+                records, done, model=job.model, seed=args.seed, pending=changed[len(done) :]
+            )
+            (args.out / "report.md").write_text(render_markdown(report), "utf-8")
+            (args.out / "report.json").write_text(report.model_dump_json(indent=2) + "\n", "utf-8")
+            return report, write_profile(profiles, profile_from(report))
+
+        async def report_on(records: Sequence[AttemptRecord], done: Sequence[Variant]) -> None:
+            published.append(await asyncio.to_thread(publish, tuple(records), done))
+
+        await run_ablation(
             job.runtime,
             job.tasks,
             baseline,
+            changed,
             repeats=args.repeats,
             concurrency=args.concurrency,
-            fields=fields,
             on_attempt=job.files,
+            on_variant=report_on,
         )
-    report = analyse(records, changed, model=job.model, seed=args.seed)
-    markdown = render_markdown(report)
-    profiles = args.profiles or job.server.profiles_dir or Path("profiles")
-
-    def write() -> Path:
-        (args.out / "report.md").write_text(markdown, "utf-8")
-        (args.out / "report.json").write_text(report.model_dump_json(indent=2) + "\n", "utf-8")
-        return write_profile(profiles, profile_from(report))
-
-    profile = await asyncio.to_thread(write)
-    sys.stdout.write(f"{markdown}\nreport: {args.out / 'report.md'}\nprofile: {profile}\n")
+    report, profile = published[-1]
+    sys.stdout.write(
+        f"{render_markdown(report)}\nreport: {args.out / 'report.md'}\nprofile: {profile}\n"
+    )
     return 0
 
 
@@ -216,7 +231,17 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     ablate = commands.add_parser(
         "ablate", parents=[common], help="compare each switch change with the default config"
     )
-    ablate.add_argument("--field", action="append", help="ablate only this switch (repeatable)")
+    ablate.add_argument(
+        "--field", action="append", help="try every other value of this switch (repeatable)"
+    )
+    ablate.add_argument(
+        "--variant",
+        action="append",
+        type=_assignment,
+        metavar="FIELD=VALUE",
+        help="try exactly this change, for example grounding=off (repeatable); with neither "
+        "--field nor --variant, every value of every switch is tried",
+    )
     ablate.add_argument(
         "--profiles",
         type=Path,
