@@ -14,7 +14,7 @@ from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
 from singletree.server.errors import describe_validation, invalid
-from singletree.server.history import has_open_run, snapshot_ids
+from singletree.server.history import has_open_run, read_after, snapshot_ids
 from singletree.server.schemas import Fork
 from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
 
@@ -22,7 +22,6 @@ router = APIRouter(prefix=API_PREFIX)
 
 IMPORT_PATH = API_PREFIX + "/sessions/import"
 MAX_IMPORT_BYTES = 32 * 1024 * 1024
-_PAGE = 500
 
 
 @router.post("/sessions/{session_id}/fork", status_code=201)
@@ -74,15 +73,9 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
 
 
 async def export_lines(store: EventStore, session_id: str) -> AsyncIterator[str]:
-    """The session's log as JSON lines, one event per line, read a page at a time."""
-    cursor = 0
-    while True:
-        page = await store.read(session_id, after_seq=cursor, limit=_PAGE)
-        for event in page:
-            yield event.model_dump_json() + "\n"
-        if len(page) < _PAGE:
-            return
-        cursor = page[-1].seq
+    """The session's log as JSON lines, one event per line."""
+    async for event in read_after(store, session_id):
+        yield event.model_dump_json() + "\n"
 
 
 def parse_export(body: bytes) -> tuple[SessionConfig, list[Event]]:

@@ -9,10 +9,10 @@ from pydantic import Field
 from singletree.events import Ref
 from singletree.protocols import DirEntry, SandboxError, ToolContext, ToolOutput, ToolSpec
 from singletree.tools.base import (
-    HARNESS_DIR,
     Args,
     BuiltinTool,
     ToolFailure,
+    in_harness_dir,
     workspace_path,
     writable_path,
 )
@@ -50,11 +50,7 @@ class EditFileArgs(Args):
 async def _list_files(args: ListFilesArgs, ctx: ToolContext) -> ToolOutput:
     path = workspace_path(args.path)
     walked = await ctx.sandbox.walk(path, max_entries=_WALK_LIMIT)
-    entries = [
-        entry
-        for entry in walked
-        if entry.path != HARNESS_DIR and not entry.path.startswith(HARNESS_DIR + "/")
-    ]
+    entries = [entry for entry in walked if not in_harness_dir(entry.path)]
     if not entries:
         return ToolOutput(ok=True, output=f"{path} is an empty directory.")
     # The walk is breadth-first: its first entry is a direct child of `path`, and cutting it

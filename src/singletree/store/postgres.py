@@ -26,6 +26,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
 from singletree.ids import new_id
+from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
 from singletree.protocols import (
     ApiKey,
     LeaseLost,
@@ -38,11 +39,8 @@ from singletree.protocols import (
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
 from singletree.store.migrations import load_migrations
 
-_CONNECT_TIMEOUT_S = 10.0
-_ACQUIRE_TIMEOUT_S = 10.0
 _COMMAND_TIMEOUT_S = 30.0
 _MIGRATION_TIMEOUT_S = 600.0
-_CLOSE_TIMEOUT_S = 10.0
 _MIGRATION_LOCK = 0x53696E676C657472  # advisory lock key: one migrating process per database
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
 
@@ -78,12 +76,6 @@ def _storable(data: EventData) -> tuple[EventData, str]:
     """The event as it will read back, and its JSON."""
     document = _jsonb(data.model_dump_json())
     return _EVENT_DATA.validate_json(document), document
-
-
-async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
-    """Stands in for the reset query asyncpg sends whenever a connection goes back to the pool,
-    a round trip per operation. This store leaves nothing on a session to reset: no LISTEN, no
-    session-level lock or setting, no cursor."""
 
 
 async def _init_connection(conn: asyncpg.Connection[asyncpg.Record]) -> None:
@@ -146,26 +138,17 @@ class PostgresStore:
     async def open(cls, dsn: str, *, pool_size: int = 10) -> PostgresStore:
         """Connect. `pool_size` caps this process's connections; keep the sum over all
         processes under the server's `max_connections`."""
-        pool = await asyncpg.create_pool(
-            dsn,
-            min_size=1,
-            max_size=pool_size,
-            timeout=_CONNECT_TIMEOUT_S,
-            command_timeout=_COMMAND_TIMEOUT_S,
-            init=_init_connection,
-            reset=_keep_session,
+        return cls(
+            await open_pool(
+                dsn, size=pool_size, command_timeout_s=_COMMAND_TIMEOUT_S, init=_init_connection
+            )
         )
-        return cls(pool)
 
     async def close(self) -> None:
-        try:
-            async with asyncio.timeout(_CLOSE_TIMEOUT_S):
-                await self._pool.close()
-        except TimeoutError:
-            self._pool.terminate()
+        await close_pool(self._pool)
 
     def _acquire(self) -> PoolAcquireContext[asyncpg.Record]:
-        return self._pool.acquire(timeout=_ACQUIRE_TIMEOUT_S)
+        return self._pool.acquire(timeout=ACQUIRE_TIMEOUT_S)
 
     async def _fetch(self, query: str, *args: object) -> list[asyncpg.Record]:
         async with self._acquire() as conn:

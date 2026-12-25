@@ -8,6 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from singletree.events import Appended, Delta, ModelCompleted, UserMessage
+from singletree.server import history
 from singletree.server import stream as stream_module
 from singletree.server.state import state_of
 
@@ -142,7 +143,7 @@ async def test_the_stream_follows_new_events(harness: Harness) -> None:
 async def test_the_stream_reads_past_one_page(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(stream_module, "_PAGE", 2)
+    monkeypatch.setattr(history, "_PAGE", 2)
     session_id = await harness.session(messages(4))
 
     async with open_stream(

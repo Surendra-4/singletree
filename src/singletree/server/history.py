@@ -1,8 +1,8 @@
-"""Facts the API reads off a session's log. Pure functions over events."""
+"""How the API reads a session's log, and the facts it takes from it."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
 
 from singletree.events import (
     ApprovalRequested,
@@ -14,6 +14,23 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
+from singletree.protocols import EventStore
+
+_PAGE = 500
+
+
+async def read_after(
+    store: EventStore, session_id: str, after_seq: int = 0
+) -> AsyncIterator[Event]:
+    """The session's events after `after_seq`, oldest first, read a page at a time."""
+    cursor = after_seq
+    while True:
+        page = await store.read(session_id, after_seq=cursor, limit=_PAGE)
+        for event in page:
+            yield event
+        if len(page) < _PAGE:
+            return
+        cursor = page[-1].seq
 
 
 def pending_approvals(events: Iterable[Event]) -> set[str]:

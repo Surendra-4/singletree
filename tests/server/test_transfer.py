@@ -16,7 +16,7 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
-from singletree.server import transfer
+from singletree.server import history, transfer
 
 from .harness import Harness, launch
 
@@ -145,7 +145,7 @@ async def test_export_is_the_log_as_json_lines(harness: Harness) -> None:
 async def test_export_reads_past_one_page(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(transfer, "_PAGE", 3)
+    monkeypatch.setattr(history, "_PAGE", 3)
     session_id = await parent_session(harness)
 
     response = await harness.client.get(f"/v1/sessions/{session_id}/export")

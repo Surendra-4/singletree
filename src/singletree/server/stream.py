@@ -16,15 +16,15 @@ from fastapi import APIRouter, Header, Query
 from fastapi.responses import StreamingResponse
 
 from singletree.events import BusItem, Delta, Event, ModelCompleted, ModelFailed
-from singletree.protocols import EventStore, NotFound
+from singletree.protocols import NotFound
 from singletree.runtime import Runtime
 from singletree.server.errors import invalid
+from singletree.server.history import read_after
 from singletree.server.state import API_PREFIX, Owned, State
 
 router = APIRouter(prefix=API_PREFIX)
 
 PING_INTERVAL_S = 15.0
-_PAGE = 500
 _PING_FRAME = b": ping\n\n"
 
 
@@ -79,7 +79,7 @@ async def session_frames(
     async with runtime.bus.subscribe(session_id) as items:
         in_flight = await runtime.bus.inflight(session_id)
         with contextlib.suppress(NotFound):
-            async for event in _read_after(runtime.store, session_id, cursor):
+            async for event in read_after(runtime.store, session_id, cursor):
                 cursor = event.seq
                 if isinstance(event.data, ModelCompleted | ModelFailed):
                     ended_calls.add(event.data.call_id)
@@ -94,19 +94,9 @@ async def session_frames(
                     elif isinstance(item, Delta):
                         yield _delta_frame(item)
                     elif item.seq > cursor:
-                        async for event in _read_after(runtime.store, session_id, cursor):
+                        async for event in read_after(runtime.store, session_id, cursor):
                             cursor = event.seq
                             yield _event_frame(event)
-
-
-async def _read_after(store: EventStore, session_id: str, cursor: int) -> AsyncIterator[Event]:
-    while True:
-        page = await store.read(session_id, after_seq=cursor, limit=_PAGE)
-        for event in page:
-            yield event
-        if len(page) < _PAGE:
-            return
-        cursor = page[-1].seq
 
 
 async def _with_pings(
