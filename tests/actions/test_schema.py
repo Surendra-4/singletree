@@ -1,0 +1,118 @@
+"""The JSON action schema: one branch per tool, the final answer, and grounding enums."""
+
+from __future__ import annotations
+
+import jsonschema
+import pytest
+from pydantic import JsonValue
+
+from singletree.actions.schema import MAX_ENUM_VALUES, action_schema
+from singletree.protocols import ToolSpec
+
+
+def _object(value: JsonValue) -> dict[str, JsonValue]:
+    assert isinstance(value, dict)
+    return value
+
+
+def _branches(schema: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
+    branches = schema["oneOf"]
+    assert isinstance(branches, list)
+    return [_object(branch) for branch in branches]
+
+
+def _path_schema(schema: dict[str, JsonValue], tool: str) -> dict[str, JsonValue]:
+    for branch in _branches(schema):
+        properties = _object(branch["properties"])
+        if properties.get("tool") == {"const": tool}:
+            return _object(_object(_object(properties["args"])["properties"])["path"])
+    raise AssertionError(f"no branch for {tool}")
+
+
+def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) -> None:
+    schema, grounded = action_schema(tools, {})
+    *tool_branches, final = _branches(schema)
+
+    assert grounded == 0
+    assert list(schema) == ["oneOf"]
+    assert len(tool_branches) == len(tools)
+    for branch, spec in zip(tool_branches, tools, strict=True):
+        assert branch == {
+            "type": "object",
+            "properties": {
+                "thought": {"type": "string"},
+                "tool": {"const": spec.name},
+                "args": spec.parameters,
+            },
+            "required": ["thought", "tool", "args"],
+            "additionalProperties": False,
+        }
+        assert list(_object(branch["properties"])) == ["thought", "tool", "args"]
+    assert final == {
+        "type": "object",
+        "properties": {"thought": {"type": "string"}, "final": {"type": "string"}},
+        "required": ["thought", "final"],
+        "additionalProperties": False,
+    }
+    assert list(_object(final["properties"])) == ["thought", "final"]
+
+
+def test_the_final_answer_is_there_even_without_tools() -> None:
+    schema, grounded = action_schema((), {"file": ("a.py",)})
+
+    assert grounded == 0
+    assert [branch["required"] for branch in _branches(schema)] == [["thought", "final"]]
+
+
+def test_the_schema_accepts_actions_and_rejects_everything_else(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    schema, _ = action_schema(tools, {"file": ("a.py",)})
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+
+    assert validator.is_valid({"thought": "t", "tool": "read_file", "args": {"path": "a.py"}})
+    assert validator.is_valid({"thought": "t", "final": "done"})
+    assert not validator.is_valid({"thought": "t", "tool": "read_file", "args": {"path": "b.py"}})
+    assert not validator.is_valid({"thought": "t", "tool": "nope", "args": {}})
+    assert not validator.is_valid({"tool": "run", "args": {"command": "ls"}})
+    assert not validator.is_valid({"thought": "t", "final": "done", "tool": "run"})
+
+
+def test_reference_parameters_get_an_enum_of_the_live_values(tools: tuple[ToolSpec, ...]) -> None:
+    refs = {"file": ("a.py", "b.py", "a.py"), "dir": ("src",)}
+
+    schema, grounded = action_schema(tools, refs)
+
+    assert grounded == 2
+    assert _path_schema(schema, "read_file") == {"type": "string", "enum": ["a.py", "b.py"]}
+    assert _path_schema(schema, "edit_file") == {"type": "string", "enum": ["a.py", "b.py"]}
+    assert _path_schema(schema, "write_file") == {"type": "string"}
+    assert _path_schema(schema, "list_files") == {"type": "string", "default": "."}
+    assert _object(tools[1].parameters["properties"])["path"] == {"type": "string"}
+
+
+@pytest.mark.parametrize(
+    ("count", "grounded"), [(0, 0), (1, 2), (MAX_ENUM_VALUES, 2), (MAX_ENUM_VALUES + 1, 0)]
+)
+def test_enums_are_used_only_for_1_to_150_live_values(
+    tools: tuple[ToolSpec, ...], count: int, grounded: int
+) -> None:
+    assert MAX_ENUM_VALUES == 150
+    refs = {"file": tuple(f"src/file_{n}.py" for n in range(count))}
+
+    schema, counted = action_schema(tools, refs)
+
+    assert counted == grounded
+    assert ("enum" in _path_schema(schema, "read_file")) is bool(grounded)
+
+
+def test_a_reference_parameter_the_schema_does_not_declare_is_skipped(
+    read_file: ToolSpec,
+) -> None:
+    odd = read_file.model_copy(update={"ref_params": {"target": "file"}})
+
+    schema, grounded = action_schema((odd,), {"file": ("a.py",)})
+
+    assert grounded == 0
+    assert _path_schema(schema, "read_file") == {"type": "string"}
