@@ -21,6 +21,7 @@ from singletree.events import (
     Timing,
     ToolCall,
     ToolCompleted,
+    ToolRequested,
     Usage,
     UserMessage,
 )
@@ -320,6 +321,28 @@ async def test_text_with_a_nul_character_can_be_stored(backend: Backend) -> None
     record = await store.get_session(session.id)
     assert record is not None
     assert record.title in ("nul \x00 title", "nul \ufffd title")
+
+
+async def test_append_returns_the_keys_of_a_json_object_in_the_order_a_read_returns_them(
+    backend: Backend,
+) -> None:
+    """The arguments of a tool call are shown to the model again, in the order the engine holds
+    them. That order must not depend on whether the engine has just stored the call or has
+    read it back, and PostgreSQL does not keep the order in which keys were written."""
+    store = backend.store
+    session = await new_session(store)
+    call = ToolCall(
+        call_id="c1",
+        name="write_file",
+        args={"content": "x", "path": "a.txt", "nested": {"zeta": 1, "é": 2, "b": 3}},
+    )
+
+    stored = await store.append(session.id, [ToolRequested(call=call)])
+
+    read = await store.read(session.id, after_seq=1)
+    assert [event.model_dump_json() for event in stored] == [
+        event.model_dump_json() for event in read
+    ]
 
 
 async def test_append_to_a_missing_session_fails(backend: Backend) -> None:
