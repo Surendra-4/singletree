@@ -7,7 +7,7 @@
 import { create } from "zustand";
 import { ordinal, runWords } from "../format";
 import { useApp } from "./app";
-import type { Block } from "./thread";
+import type { Block, Entry } from "./thread";
 import type { StepItem, Transcript } from "./transcript";
 
 export interface Point {
@@ -112,10 +112,23 @@ export function stepFrom(points: readonly Point[], at: number | null, by: -1 | 1
  * had, or (`split`) the agent was in the middle of it.
  */
 export function relationOf(block: Block, seq: number): "past" | "future" | "split" {
-  if (block.kind === "user") return block.seq !== null && block.seq <= seq ? "past" : "future";
+  if (block.kind === "user") {
+    // A message is said when it is sent. One sent into a run stands where it was delivered.
+    const said = block.editSeq === null ? block.seq : block.editSeq + 1;
+    return said !== null && said <= seq ? "past" : "future";
+  }
   if (block.kind === "fork") return block.atSeq <= seq ? "past" : "future";
   if (block.seqStart === null || block.seqStart > seq) return "future";
   return block.seqEnd !== null && block.seqEnd <= seq ? "past" : "split";
+}
+
+/**
+ * Whether a line of an agent's work had happened by event `seq`. A call has when it is over:
+ * one step can propose several, and those after the point were asked for before it.
+ */
+export function happenedBy(entry: Entry, seq: number): boolean {
+  if (entry.kind !== "tool") return entry.seq <= seq;
+  return entry.item.endSeq !== null && entry.item.endSeq <= seq;
 }
 
 /** How long each point stays on screen while the session is played again. */
@@ -126,6 +139,8 @@ interface RewindState {
   at: number | null;
   /** The view is walking forward to now by itself, a point at a time. */
   playing: boolean;
+  /** Rewinding opened the files panel, so going back to now closes it again. */
+  broughtFiles: boolean;
   /** Rewind to event `seq`. An event at the end of the log is now. */
   to: (seq: number) => void;
   /** One point back or forward. Forward from the newest point is now. */
@@ -138,8 +153,6 @@ interface RewindState {
 
 export const useRewind = create<RewindState>()((set, get) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Rewinding opened the files panel, so going back to now closes it again. */
-  let openedFiles = false;
 
   const points = (): Point[] => {
     const open = useApp.getState().open;
@@ -157,9 +170,9 @@ export const useRewind = create<RewindState>()((set, get) => {
     const app = useApp.getState();
     if (at === null) {
       halt();
-      set({ at: null, playing: false });
-      if (openedFiles && app.files.open) app.closeFiles();
-      openedFiles = false;
+      const { broughtFiles } = get();
+      set({ at: null, playing: false, broughtFiles: false });
+      if (broughtFiles) app.closeFiles();
       app.followFiles(null);
       useApp.setState({ announcement: "Back to now." });
       return;
@@ -168,7 +181,7 @@ export const useRewind = create<RewindState>()((set, get) => {
     // Beside the conversation the files open at the point. On a phone they are a sheet over
     // it, so they only wait there for when they are asked for.
     if (before === null && !app.files.open && !matchMedia("(max-width: 760px)").matches) {
-      openedFiles = true;
+      set({ broughtFiles: true });
       app.showFiles(at);
     } else app.followFiles(at);
     useApp.setState({ announcement: `Rewound to ${whereOf(points(), at)}.` });
@@ -185,18 +198,21 @@ export const useRewind = create<RewindState>()((set, get) => {
     if (app.open?.id !== before.open?.id) {
       // Another session is open: its view starts at its own end.
       halt();
-      openedFiles = false;
-      set({ at: null, playing: false });
+      set({ at: null, playing: false, broughtFiles: false });
     } else if (app.files.at === null && before.files.at !== null) {
       // The panel was asked for the latest files, and the conversation goes there with it.
-      openedFiles = false;
+      set({ broughtFiles: false });
       move(null);
+    } else if (!app.files.open && get().broughtFiles) {
+      // The user closed the panel. If it opens again, it is theirs and stays.
+      set({ broughtFiles: false });
     }
   });
 
   return {
     at: null,
     playing: false,
+    broughtFiles: false,
 
     to: (seq) => {
       const open = useApp.getState().open;

@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { useApp } from "../../state/app";
 import type { Loaded, Resource } from "../../state/loader";
+import { useRewind } from "../../state/rewind";
 import { useResource } from "../../state/useResource";
 
 type AppState = ReturnType<typeof useApp.getState>;
@@ -39,8 +40,9 @@ export function useSettled<T, Tag>(
 
 /**
  * Focus for a panel that opens beside what the user was doing. When it was opened from the
- * keyboard the focus moves into it, to the element marked `data-autofocus`. When it closes
- * while it has the focus, the focus goes back to what opened it.
+ * keyboard the focus moves into it, to the element marked `data-autofocus`, except when it only
+ * came along with a view that is rewound: the user is on the line then, and stays there. When it
+ * closes while it has the focus, the focus goes back to what opened it.
  */
 export function usePanelFocus(panel: RefObject<HTMLElement | null>): void {
   const opener = useRef<HTMLElement | null>(null);
@@ -49,7 +51,7 @@ export function usePanelFocus(panel: RefObject<HTMLElement | null>): void {
     // An effect that runs again (React's strict mode) finds the focus already inside.
     if (focused instanceof HTMLElement && !panel.current?.contains(focused)) {
       opener.current = focused;
-      if (focused.matches(":focus-visible")) {
+      if (focused.matches(":focus-visible") && !useRewind.getState().broughtFiles) {
         panel.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
       }
     }

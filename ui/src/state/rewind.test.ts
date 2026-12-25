@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EventData } from "../api/types";
 import type { OutboxMessage } from "./app";
 import { call, ev, foldEvents, log } from "./fixtures.test-util";
-import { type Point, pointsOf, relationOf, stepFrom, whereOf } from "./rewind";
+import { happenedBy, type Point, pointsOf, relationOf, stepFrom, whereOf } from "./rewind";
 import { buildThread, type ForkBlock } from "./thread";
 
 /** A run of three steps: the first reads a file, the second edits one, the third answers. */
@@ -245,9 +245,61 @@ describe("how a block lies to the point a view is rewound to", () => {
     if (live) expect(relationOf(live, 18)).toBe("future");
   });
 
+  it("is past for a message once it was sent, before the agent had it", () => {
+    // Two messages are sent at events 2 and 3, and the run that takes them delivers them later.
+    const session = foldEvents(
+      log(
+        ev.created(),
+        ev.user("m1", "go"),
+        ev.user("m2", "and this"),
+        ev.runStarted("r1"),
+        ev.delivered("m1"),
+        ev.delivered("m2"),
+        ev.modelRequested("c1", "r1", 1),
+      ),
+    );
+    const lies = buildThread(session, []).map((block) => relationOf(block, 2));
+    expect(lies).toEqual(["past", "future", "future"]);
+  });
+
   it("places the mark of a fork by the event the fork was made at", () => {
     const fork: ForkBlock = { kind: "fork", key: "fork", parentId: "ses_0", atSeq: 18 };
     expect(relationOf(fork, 18)).toBe("past");
     expect(relationOf(fork, 15)).toBe("future");
+  });
+});
+
+describe("which lines of a block's work had happened at the point", () => {
+  // One step proposes two edits at events 7 and 8. The first is recorded at 11, the second at 14.
+  const entriesOf = (...rest: EventData[]) => {
+    const session = foldEvents(
+      log(
+        ev.created(),
+        ev.user("m1", "go"),
+        ev.runStarted("r1"),
+        ev.delivered("m1"),
+        ev.modelRequested("c1", "r1", 1),
+        ev.modelCompleted("c1", ""),
+        ev.toolRequested(call("t1", "edit_file")),
+        ev.toolRequested(call("t2", "edit_file")),
+        ev.toolStarted("t1"),
+        ev.toolCompleted("t1", true),
+        ev.snapshot("snap_1", "t1"),
+        ev.toolStarted("t2"),
+        ...rest,
+      ),
+    );
+    const block = buildThread(session, []).at(-1);
+    return block?.kind === "agent" ? block.entries : [];
+  };
+
+  it("counts a call from its end and not from when it was asked for", () => {
+    const entries = entriesOf(ev.toolCompleted("t2", true), ev.snapshot("snap_2", "t2"));
+    expect(entries.map((entry) => happenedBy(entry, 11))).toEqual([true, false]);
+    expect(entries.map((entry) => happenedBy(entry, 14))).toEqual([true, true]);
+  });
+
+  it("leaves out a call that is still open", () => {
+    expect(entriesOf().map((entry) => happenedBy(entry, 12))).toEqual([true, false]);
   });
 });
