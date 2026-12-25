@@ -1,0 +1,1062 @@
+"""The driver end to end: a scripted model, fake tools and a fake sandbox on the real MemoryStore
+and MemoryBus."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+
+import pytest
+from engine_kit import (
+    PASS,
+    FakeSandbox,
+    FakeTool,
+    FakeTools,
+    Kit,
+    ScriptedStep,
+    bad_call,
+    call,
+    models,
+    quiet,
+    standard_tools,
+    step,
+)
+from pydantic import JsonValue
+
+from singletree.events import (
+    Appended,
+    ApprovalRequested,
+    ApprovalResolved,
+    Budgets,
+    CancelRequested,
+    Check,
+    CheckCompleted,
+    Delta,
+    ErrorInfo,
+    Features,
+    GuardIntervened,
+    ModelCompleted,
+    ModelFailed,
+    ModelRequested,
+    Ref,
+    RunCompleted,
+    SessionConfig,
+    Timing,
+    ToolCompleted,
+    ToolRequested,
+    ToolStarted,
+    Usage,
+    WorkspaceSnapshotted,
+)
+from singletree.protocols import (
+    AssistantStep,
+    DeltaSink,
+    DriveResult,
+    ExecResult,
+    HarnessNote,
+    ModelClient,
+    ModelError,
+    NotFound,
+    PreparedStep,
+    QueueFull,
+    RefTable,
+    SlotLease,
+    Step,
+    ToolContext,
+    ToolOutcome,
+    ToolOutput,
+    ToolSpec,
+    TranscriptItem,
+    UserTurn,
+)
+from singletree.testing import ImmediateScheduler, ScriptedStepRunner
+
+OPENING = ["session.created", "user.message", "run.started", "message.delivered"]
+MODEL_STEP = ["model.requested", "model.completed"]
+
+
+class GatedSteps(ScriptedStepRunner):
+    """Holds every model call until the test opens the gate, so input can arrive mid-call."""
+
+    def __init__(self, steps: Sequence[ScriptedStep]) -> None:
+        super().__init__(steps)
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.stopped = asyncio.Event()
+        self.cancelled = 0
+
+    async def execute(
+        self,
+        prepared: PreparedStep,
+        client: ModelClient,
+        *,
+        config: SessionConfig,
+        tools: Sequence[ToolSpec],
+        refs: RefTable,
+        slot_id: int | None,
+        new_call_id: Callable[[], str],
+        on_delta: DeltaSink | None = None,
+    ) -> Step:
+        self.entered.set()
+        try:
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            self.stopped.set()
+            raise
+        return await super().execute(
+            prepared,
+            client,
+            config=config,
+            tools=tools,
+            refs=refs,
+            slot_id=slot_id,
+            new_call_id=new_call_id,
+            on_delta=on_delta,
+        )
+
+
+class FakeScheduler(ImmediateScheduler):
+    """Grants a fixed slot, after refusing the first `queue_full` leases."""
+
+    def __init__(
+        self, *, queue_full: int = 0, slot_id: int | None = 0, queue_ms: float = 0
+    ) -> None:
+        self._queue_full = queue_full
+        self._slot_id = slot_id
+        self._queue_ms = queue_ms
+        self.leases: list[tuple[str, str, str]] = []
+
+    @contextlib.asynccontextmanager
+    async def lease(
+        self, *, endpoint: str, session_id: str, tenant_id: str
+    ) -> AsyncIterator[SlotLease]:
+        self.leases.append((endpoint, session_id, tenant_id))
+        if self._queue_full > 0:
+            self._queue_full -= 1
+            raise QueueFull(retry_after_s=2)
+        yield SlotLease(endpoint=endpoint, slot_id=self._slot_id, queue_ms=self._queue_ms)
+
+
+def overloaded(transcript: Sequence[TranscriptItem]) -> Step:
+    raise ModelError("http_503", "the model server is loading", retryable=True)
+
+
+def kinds(transcript: Sequence[TranscriptItem]) -> list[str]:
+    return [item.kind for item in transcript]
+
+
+async def driven(steps: Sequence[ScriptedStep], config: SessionConfig | None = None) -> Kit:
+    """A session that was sent one message and driven until the engine stopped."""
+    kit = await Kit(steps).open(config)
+    await kit.say("go")
+    await kit.drive()
+    return kit
+
+
+async def finished(kit: Kit) -> RunCompleted:
+    return (await kit.of(RunCompleted))[-1]
+
+
+# ---- runs
+
+
+async def test_a_session_with_no_input_is_idle_and_nothing_is_appended() -> None:
+    kit = await Kit().open()
+    assert await kit.drive() == DriveResult(outcome="idle", seen_seq=1)
+    assert await kit.types() == ["session.created"]
+
+
+async def test_a_message_starts_a_run_and_a_plain_answer_completes_it() -> None:
+    kit = await Kit([step(text="Hello.")]).open()
+    await kit.say("hi")
+
+    assert await kit.drive() == DriveResult(outcome="idle", seen_seq=7)
+
+    assert await kit.types() == [*OPENING, *MODEL_STEP, "run.completed"]
+    done = await finished(kit)
+    assert (done.run_id, done.status, done.final_text) == ("run_1", "completed", "Hello.")
+    assert (done.verified, done.steps) == (None, 1)
+    assert kit.steps.transcripts == [(UserTurn(message_id="m1", text="hi"),)]
+    session = await kit.store.get_session(kit.session_id)
+    assert session is not None
+    assert session.status == "idle"
+
+
+async def test_an_unknown_session_is_an_error() -> None:
+    kit = await Kit().open()
+    with pytest.raises(NotFound):
+        await kit.engine.drive("ses_missing", worker_id="w1")
+
+
+# ---- tools
+
+
+async def test_tool_calls_are_recorded_before_they_run_in_order_and_shown_to_the_model() -> None:
+    log_when_run: list[str] = []
+
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        log_when_run.append((await kit.types())[-1])
+        return ToolOutput(ok=True, output=f"contents of {args['path']}")
+
+    script = [
+        step(call("c1", "read_file", path="a.py"), call("c2", "read_file", path="b.py")),
+        step(text="Read both."),
+    ]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("read them")
+    await kit.drive()
+
+    assert await kit.types() == [
+        *OPENING,
+        *MODEL_STEP,
+        "tool.requested",
+        "tool.requested",
+        "tool.started",
+        "tool.completed",
+        "tool.started",
+        "tool.completed",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert log_when_run == ["tool.started", "tool.started"]
+    assert kit.tools.ran == ["c1", "c2"]
+    first, second = await kit.of(ModelRequested)
+    assert (first.step, second.step) == (1, 2)
+    assert (first.run_id, first.endpoint, first.model, first.protocol) == (
+        "run_1",
+        "default",
+        "test",
+        "native",
+    )
+    assert first.messages_digest != second.messages_digest
+    assert kit.steps.transcripts[1][2:] == (
+        ToolOutcome(call_id="c1", name="read_file", ok=True, output="contents of a.py"),
+        ToolOutcome(call_id="c2", name="read_file", ok=True, output="contents of b.py"),
+    )
+    assert (await finished(kit)).steps == 2
+
+
+async def test_what_a_tool_returns_is_recorded_and_its_refs_reach_the_reference_table() -> None:
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        kit.clock.elapsed += 0.25
+        return ToolOutput(
+            ok=True,
+            output="head ... tail",
+            refs=(Ref(kind="file", value="a.py"),),
+            truncated=True,
+            full_output_path=f".singletree/outputs/{ctx.call_id}.txt",
+        )
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="Done.")]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("go")
+    await kit.drive()
+
+    assert await kit.of(ToolCompleted) == [
+        ToolCompleted(
+            call_id="c1",
+            ok=True,
+            output="head ... tail",
+            refs=(Ref(kind="file", value="a.py"),),
+            duration_ms=250,
+            truncated=True,
+            full_output_path=".singletree/outputs/c1.txt",
+        )
+    ]
+    assert (await kit.state()).refs == {"file": ("a.py",)}
+
+
+async def test_a_mutating_tool_is_followed_by_a_snapshot() -> None:
+    kit = await driven(
+        [step(call("c1", "write_file", path="a.py", content="x")), step(text="Done.")]
+    )
+    assert (await kit.types())[6:10] == [
+        "tool.requested",
+        "tool.started",
+        "tool.completed",
+        "workspace.snapshotted",
+    ]
+    assert await kit.of(WorkspaceSnapshotted) == [
+        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=1)
+    ]
+    assert (await kit.state()).last_snapshot_id == "snap_1"
+
+
+async def test_no_snapshot_for_reading_tools_or_when_snapshots_are_off() -> None:
+    script = [
+        step(call("c1", "read_file", path="a.py"), call("c2", "write_file", path="a.py")),
+        step(text="Done."),
+    ]
+    kit = await driven(script)
+    assert [snapshot.call_id for snapshot in await kit.of(WorkspaceSnapshotted)] == ["c2"]
+    kit = await driven(script, quiet(Features(env_brief=False, snapshots=False)))
+    assert await kit.of(WorkspaceSnapshotted) == []
+
+
+async def test_a_tool_that_raises_is_a_failed_call_and_the_run_goes_on() -> None:
+    async def broken(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        raise ValueError("disk on fire")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="It failed.")]
+    kit = await Kit(script, tools=standard_tools(read_file=broken)).open()
+    await kit.say("go")
+    await kit.drive()
+
+    (closed,) = await kit.of(ToolCompleted)
+    assert closed.error == ErrorInfo(
+        kind="tool_crashed", message="read_file crashed: ValueError: disk on fire"
+    )
+    assert not closed.ok
+    assert kit.steps.transcripts[1][-1] == ToolOutcome(
+        call_id="c1", name="read_file", ok=False, output=closed.error.message
+    )
+    assert (await finished(kit)).status == "completed"
+
+
+@pytest.mark.parametrize(
+    ("tool_timeout_s", "budget_timeout_s"), [(0.01, 120), (None, 0.01)], ids=["spec", "budget"]
+)
+async def test_a_tool_that_hangs_is_stopped_at_its_timeout(
+    tool_timeout_s: float | None, budget_timeout_s: float
+) -> None:
+    async def hang(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    tools = FakeTools(FakeTool("read_file", hang, timeout_s=tool_timeout_s))
+    script = [step(call("c1", "read_file", path="a.py")), step(text="It hung.")]
+    kit = await Kit(script, tools=tools).open(
+        quiet(budgets=Budgets(tool_timeout_s=budget_timeout_s))
+    )
+    await kit.say("go")
+    await kit.drive()
+
+    (closed,) = await kit.of(ToolCompleted)
+    assert closed.error == ErrorInfo(
+        kind="timeout", message="read_file did not finish within 0.01 s."
+    )
+    assert (await finished(kit)).status == "completed"
+
+
+# ---- permissions
+
+
+async def test_auto_mode_runs_every_call_without_asking() -> None:
+    kit = await driven([step(call("c1", "run", command="make")), step(text="Built.")])
+    (requested,) = await kit.of(ToolRequested)
+    assert (requested.decision, requested.rule, requested.model_call_id) == (
+        "allow",
+        "auto",
+        (await kit.of(ModelRequested))[0].call_id,
+    )
+    assert kit.tools.ran == ["c1"]
+
+
+async def test_readonly_mode_denies_mutating_tools_and_tells_the_model() -> None:
+    script = [
+        step(call("c1", "write_file", path="a.py"), call("c2", "read_file", path="a.py")),
+        step(text="I cannot write."),
+    ]
+    kit = await driven(script, quiet(permission_mode="readonly"))
+
+    assert [r.decision for r in await kit.of(ToolRequested)] == ["deny", "allow"]
+    assert kit.tools.ran == ["c2"]
+    denied = (await kit.of(ToolCompleted))[0]
+    assert denied == ToolCompleted(
+        call_id="c1",
+        ok=False,
+        error=ErrorInfo(
+            kind="denied", message="This session is read-only, so write_file is not allowed."
+        ),
+    )
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_writes_under_the_harness_directory_are_denied_even_in_auto_mode() -> None:
+    script = [
+        step(call("c1", "write_file", path=".singletree/outputs/c0.txt", content="x")),
+        step(text="Refused."),
+    ]
+    kit = await driven(script)
+    (requested,) = await kit.of(ToolRequested)
+    assert (requested.decision, requested.rule) == ("deny", "harness_dir")
+    assert kit.tools.ran == []
+
+
+async def test_ask_mode_waits_for_approval_and_approval_once_covers_one_call() -> None:
+    script = [
+        step(call("c1", "write_file", path="a.py"), call("c2", "read_file", path="a.py")),
+        step(call("c3", "write_file", path="b.py")),
+    ]
+    kit = await Kit(script).open(quiet(permission_mode="ask"))
+    await kit.say("write two files")
+
+    waiting = await kit.drive()
+
+    assert waiting.outcome == "waiting"
+    assert await kit.of(ApprovalRequested) == [
+        ApprovalRequested(call_id="c1", summary='write_file({"path":"a.py"})')
+    ]
+    assert kit.tools.ran == []
+    session = await kit.store.get_session(kit.session_id)
+    assert session is not None
+    assert session.status == "waiting"
+
+    await kit.send(ApprovalResolved(call_id="c1", decision="allow"))
+    again = await kit.drive()
+
+    assert kit.tools.ran == ["c1", "c2"]
+    assert again.outcome == "waiting"
+    assert [request.call_id for request in await kit.of(ApprovalRequested)] == ["c1", "c3"]
+
+
+async def test_approval_for_the_session_covers_later_calls_of_that_tool() -> None:
+    script = [
+        step(call("c1", "write_file", path="a.py")),
+        step(call("c2", "write_file", path="b.py"), call("c3", "run", command="make")),
+    ]
+    kit = await Kit(script).open(quiet(permission_mode="ask"))
+    await kit.say("write two files")
+    await kit.drive()
+    await kit.send(ApprovalResolved(call_id="c1", decision="allow", scope="session"))
+
+    result = await kit.drive()
+
+    decisions = {r.call.call_id: (r.decision, r.rule) for r in await kit.of(ToolRequested)}
+    assert decisions == {
+        "c1": ("ask", "ask"),
+        "c2": ("allow", "session_grant"),
+        "c3": ("ask", "ask"),
+    }
+    assert kit.tools.ran == ["c1", "c2"]
+    assert result.outcome == "waiting"
+    assert (await kit.of(ApprovalRequested))[-1].call_id == "c3"
+
+
+async def test_a_call_the_user_denies_does_not_run_and_the_model_is_told() -> None:
+    script = [step(call("c1", "run", command="rm -rf build")), step(text="Left it alone.")]
+    kit = await Kit(script).open(quiet(permission_mode="ask"))
+    await kit.say("clean up")
+    await kit.drive()
+    await kit.send(ApprovalResolved(call_id="c1", decision="deny", note="keep the build"))
+
+    result = await kit.drive()
+
+    assert kit.tools.ran == []
+    assert kit.steps.transcripts[1][-1] == ToolOutcome(
+        call_id="c1",
+        name="run",
+        ok=False,
+        output="The user did not allow this call. They said: keep the build",
+    )
+    assert result.outcome == "idle"
+    assert (await finished(kit)).status == "completed"
+
+
+# ---- delivery modes
+
+
+async def test_an_after_turn_message_waits_for_the_run_to_end_and_starts_the_next() -> None:
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        await kit.say("and then this")
+        return ToolOutput(ok=True, output="contents")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="First."), step(text="Second.")]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("do this")
+    await kit.drive()
+
+    assert await kit.types() == [
+        *OPENING,
+        *MODEL_STEP,
+        "tool.requested",
+        "tool.started",
+        "user.message",
+        "tool.completed",
+        *MODEL_STEP,
+        "run.completed",
+        "run.started",
+        "message.delivered",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert kinds(kit.steps.transcripts[1]) == ["user", "assistant", "tool"]
+    assert kit.steps.transcripts[2][-2:] == (
+        AssistantStep(call_id=(await kit.of(ModelCompleted))[1].call_id, text="First."),
+        UserTurn(message_id="m2", text="and then this"),
+    )
+    assert [done.final_text for done in await kit.of(RunCompleted)] == ["First.", "Second."]
+
+
+async def test_a_next_step_message_is_delivered_before_the_next_model_call() -> None:
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        await kit.say("use tabs", delivery="next_step")
+        return ToolOutput(ok=True, output="contents")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="With tabs.")]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("format it")
+    await kit.drive()
+
+    assert (await kit.types())[9:] == [
+        "tool.completed",
+        "message.delivered",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert kit.steps.transcripts[1][-1] == UserTurn(message_id="m2", text="use tabs")
+    assert len(await kit.of(RunCompleted)) == 1
+
+
+async def test_an_interrupt_cancels_the_model_call_and_is_delivered_before_the_next() -> None:
+    steps = GatedSteps([step(text="Doing the new thing.")])
+    kit = await Kit(steps).open()
+    await kit.say("do the old thing")
+    driving = asyncio.create_task(kit.drive())
+    await steps.entered.wait()
+
+    await kit.say("stop, do the new thing", delivery="interrupt")
+    await asyncio.wait_for(steps.stopped.wait(), 1)
+    steps.gate.set()
+    await asyncio.wait_for(driving, 1)
+
+    assert (await kit.types())[4:] == [
+        "model.requested",
+        "user.message",
+        "model.failed",
+        "message.delivered",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    (stopped,) = await kit.of(ModelFailed)
+    assert stopped.error.kind == "interrupted"
+    assert kit.sleeps == []  # not a model fault: no backoff, no retry counted
+    assert [item.text for item in steps.transcripts[0] if isinstance(item, UserTurn)] == [
+        "do the old thing",
+        "stop, do the new thing",
+    ]
+
+
+# ---- cancel
+
+
+async def test_cancel_during_a_model_call_cancels_the_call_and_ends_the_run() -> None:
+    steps = GatedSteps([step(text="never said")])
+    kit = await Kit(steps).open()
+    await kit.say("go")
+    driving = asyncio.create_task(kit.drive())
+    await steps.entered.wait()
+
+    await kit.send(CancelRequested())
+    result = await asyncio.wait_for(driving, 1)
+
+    assert steps.cancelled == 1
+    assert (await kit.types())[4:] == [
+        "model.requested",
+        "cancel.requested",
+        "model.failed",
+        "run.completed",
+    ]
+    assert (await kit.of(ModelFailed))[0].error.kind == "cancelled"
+    assert (await finished(kit)).status == "cancelled"
+    assert result == DriveResult(outcome="idle", seen_seq=8)
+
+
+async def test_cancel_during_a_tool_stops_the_tool_and_ends_the_run() -> None:
+    entered = asyncio.Event()
+    stopped: list[str] = []
+
+    async def hang(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopped.append(ctx.call_id)
+            raise
+        raise AssertionError("unreachable")
+
+    script = [step(call("c1", "run", command="sleep 600"), call("c2", "read_file", path="a.py"))]
+    kit = await Kit(script, tools=standard_tools(run=hang)).open()
+    await kit.say("go")
+    driving = asyncio.create_task(kit.drive())
+    await entered.wait()
+
+    await kit.send(CancelRequested())
+    await asyncio.wait_for(driving, 1)
+
+    assert stopped == ["c1"]
+    assert (await kit.types())[8:] == [
+        "tool.started",
+        "cancel.requested",
+        "tool.completed",
+        "tool.completed",
+        "run.completed",
+    ]
+    closed = await kit.of(ToolCompleted)
+    assert [(c.call_id, c.ok, c.error and c.error.kind) for c in closed] == [
+        ("c1", False, "cancelled"),
+        ("c2", False, "cancelled"),
+    ]
+    assert kit.tools.ran == ["c1"]
+    assert (await finished(kit)).status == "cancelled"
+
+
+async def test_a_cancel_that_arrives_when_no_run_is_open_stops_nothing() -> None:
+    kit = await Kit([step(text="Hello.")]).open()
+    await kit.say("go")
+    await kit.send(CancelRequested())
+    await kit.drive()
+    assert [done.status for done in await kit.of(RunCompleted)] == ["completed"]
+
+
+# ---- budgets
+
+
+async def test_the_step_budget_ends_the_run_before_the_pending_call_runs() -> None:
+    kit = await driven(
+        [step(call("c1", "read_file", path="a.py"))], quiet(budgets=Budgets(max_steps=1))
+    )
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind, done.steps) == ("budget_exhausted", "max_steps", 1)
+    assert kit.tools.ran == []
+    assert (await kit.types())[-2:] == ["tool.completed", "run.completed"]
+
+
+async def test_the_token_budget_counts_prompt_and_completion_tokens_over_the_run() -> None:
+    usage = Usage(prompt_tokens=30, completion_tokens=10)
+    script = [
+        step(call("c1", "read_file", path="a.py"), usage=usage),
+        step(call("c2", "read_file", path="b.py"), usage=usage),
+        step(text="never said"),
+    ]
+    kit = await driven(script, quiet(budgets=Budgets(max_tokens=80)))
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("budget_exhausted", "max_tokens")
+    assert done.usage == Usage(prompt_tokens=60, completion_tokens=20)
+    assert kit.tools.ran == ["c1"]
+
+
+async def test_the_time_budget_ends_a_run_that_has_gone_on_too_long() -> None:
+    async def slow(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        kit.clock.elapsed += 61
+        return ToolOutput(ok=True, output="at last")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="never said")]
+    kit = await Kit(script, tools=standard_tools(read_file=slow)).open(
+        quiet(budgets=Budgets(max_seconds=60))
+    )
+    await kit.say("go")
+    await kit.drive()
+
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("budget_exhausted", "max_seconds")
+    assert done.duration_ms == 61_000
+    assert len(kit.steps.transcripts) == 1
+
+
+# ---- guards
+
+
+async def test_a_stalled_model_is_told_and_can_recover() -> None:
+    same = [step(call(f"c{n}", "read_file", path="a.py")) for n in range(1, 4)]
+    kit = await driven([*same, step(text="I will stop repeating myself.")])
+
+    (note,) = await kit.of(GuardIntervened)
+    assert note.kind == "stall"
+    assert kit.steps.transcripts[3][-1] == HarnessNote(text=note.note)
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_model_that_keeps_stalling_ends_the_run_as_stalled() -> None:
+    kit = await driven([step(call(f"c{n}", "read_file", path="a.py")) for n in range(1, 10)])
+    assert [note.kind for note in await kit.of(GuardIntervened)] == ["stall", "stall"]
+    done = await finished(kit)
+    assert (done.status, done.steps) == ("stalled", 9)
+
+
+async def test_a_model_that_keeps_calling_tools_wrongly_is_told_then_stopped() -> None:
+    kit = await driven([step(bad_call(f"c{n}")) for n in range(1, 7)])
+
+    (note,) = await kit.of(GuardIntervened)
+    assert note.kind == "repair_limit"
+    assert kinds(kit.steps.transcripts[3])[-1] == "note"
+    assert kit.tools.ran == []
+    closed = await kit.of(ToolCompleted)
+    assert len(closed) == 6
+    assert closed[0].error == bad_call("c1").invalid
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("failed", "repair_limit")
+
+
+async def test_an_empty_reply_gets_a_note_and_the_model_is_asked_again() -> None:
+    kit = await driven([step(text=""), step(text="Here it is.")])
+    assert (await kit.types())[4:] == [
+        *MODEL_STEP,
+        "guard.intervened",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert kinds(kit.steps.transcripts[1]) == ["user", "note"]
+    done = await finished(kit)
+    assert (done.status, done.final_text) == ("completed", "Here it is.")
+
+
+async def test_three_empty_replies_in_a_row_fail_the_run() -> None:
+    kit = await driven([step(text="")] * 3)
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind, done.final_text) == ("failed", "unusable_output", "")
+
+
+# ---- completion checks
+
+TESTS = Check(name="tests", command="pytest -q", timeout_s=30)
+FAIL = ExecResult(exit_code=1, stdout="FAILED test_add", stderr="1 failed")
+
+
+async def checked(
+    steps: Sequence[ScriptedStep], results: Sequence[ExecResult], **budgets: int
+) -> Kit:
+    kit = Kit(steps, sandbox=FakeSandbox({TESTS.command: results}))
+    await kit.open(quiet(budgets=Budgets(**budgets)))
+    await kit.say("make the tests pass", checks=[TESTS])
+    await kit.drive()
+    return kit
+
+
+async def test_passing_checks_complete_the_run_as_verified() -> None:
+    kit = await checked([step(text="Done.")], [PASS])
+    assert (await kit.types())[4:] == [*MODEL_STEP, "check.completed", "run.completed"]
+    assert await kit.of(CheckCompleted) == [CheckCompleted(name="tests", ok=True, exit_code=0)]
+    assert kit.sandboxes.sandbox.commands == ["pytest -q"]
+    done = await finished(kit)
+    assert (done.status, done.verified, done.final_text) == ("completed", True, "Done.")
+
+
+async def test_a_failing_check_sends_the_model_back_until_it_passes() -> None:
+    kit = await checked([step(text="Done."), step(text="Fixed.")], [FAIL, PASS])
+
+    assert (await kit.types())[4:] == [
+        *MODEL_STEP,
+        "check.completed",
+        "guard.intervened",
+        *MODEL_STEP,
+        "check.completed",
+        "run.completed",
+    ]
+    failed = (await kit.of(CheckCompleted))[0]
+    assert (failed.ok, failed.exit_code, failed.output) == (False, 1, "FAILED test_add\n1 failed")
+    note = kit.steps.transcripts[1][-1]
+    assert isinstance(note, HarnessNote)
+    assert "FAILED test_add\n1 failed" in note.text
+    done = await finished(kit)
+    assert (done.status, done.verified, done.final_text) == ("completed", True, "Fixed.")
+
+
+async def test_checks_that_never_pass_end_the_run_unverified_after_the_allowed_rounds() -> None:
+    answers = [step(text=f"Attempt {n}.") for n in (1, 2, 3)]
+    kit = await checked(answers, [FAIL], max_check_rounds=2)
+
+    assert [note.kind for note in await kit.of(GuardIntervened)] == ["check_failed"] * 2
+    assert len(await kit.of(CheckCompleted)) == 3
+    done = await finished(kit)
+    assert (done.status, done.verified, done.final_text) == ("completed", False, "Attempt 3.")
+
+
+async def test_a_check_that_times_out_fails() -> None:
+    hung = ExecResult(exit_code=None, stdout="collecting", stderr="", timed_out=True)
+    kit = await checked([step(text="Done.")], [hung], max_check_rounds=0)
+    assert await kit.of(CheckCompleted) == [
+        CheckCompleted(name="tests", ok=False, output="collecting\n(timed out after 30 s)")
+    ]
+    assert (await finished(kit)).verified is False
+
+
+# ---- model faults
+
+
+async def test_a_retryable_fault_is_recorded_and_retried_with_backoff() -> None:
+    kit = await driven([overloaded, overloaded, step(text="Here now.")])
+
+    assert (await kit.types())[4:] == [
+        "model.requested",
+        "model.failed",
+        "model.requested",
+        "model.failed",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert (await kit.of(ModelFailed))[0].error == ErrorInfo(
+        kind="http_503", message="the model server is loading", retryable=True
+    )
+    assert kit.sleeps == [0.5, 1.0]
+    assert [request.step for request in await kit.of(ModelRequested)] == [1, 1, 1]
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_the_run_fails_after_three_retries() -> None:
+    kit = await driven([overloaded] * 4)
+    assert kit.sleeps == [0.5, 1.0, 2.0]
+    assert len(await kit.of(ModelFailed)) == 4
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("failed", "http_503")
+
+
+async def test_a_fault_that_cannot_be_retried_fails_the_run_at_once() -> None:
+    def rejected(transcript: Sequence[TranscriptItem]) -> Step:
+        raise ModelError("http_400", "the request is malformed", retryable=False)
+
+    kit = await driven([rejected])
+    assert kit.sleeps == []
+    done = await finished(kit)
+    assert done.error == ErrorInfo(kind="http_400", message="the request is malformed")
+    assert done.status == "failed"
+
+
+async def test_an_unclassified_error_from_the_model_layer_is_retried() -> None:
+    def dropped(transcript: Sequence[TranscriptItem]) -> Step:
+        raise ConnectionResetError("peer closed the connection")
+
+    kit = await driven([dropped, step(text="Back.")])
+    assert (await kit.of(ModelFailed))[0].error == ErrorInfo(
+        kind="model_error",
+        message="ConnectionResetError: peer closed the connection",
+        retryable=True,
+    )
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_full_inference_queue_is_a_retryable_fault() -> None:
+    scheduler = FakeScheduler(queue_full=1)
+    kit = await Kit([step(text="Got a slot.")], scheduler=scheduler).open()
+    await kit.say("go")
+    await kit.drive()
+
+    (refused,) = await kit.of(ModelFailed)
+    assert refused.error == ErrorInfo(
+        kind="queue_full", message="inference queue is full", retryable=True
+    )
+    assert kit.sleeps == [0.5]
+    assert len(scheduler.leases) == 2
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_session_whose_model_is_not_configured_fails_its_run() -> None:
+    kit = await driven([], quiet(model="gone"))
+    assert (await kit.types())[4:] == ["model.failed", "run.completed"]
+    done = await finished(kit)
+    assert done.error is not None
+    assert (done.status, done.error.kind) == ("failed", "unknown_model")
+
+
+# ---- what a model call leaves behind
+
+
+async def test_live_output_goes_to_the_bus_and_every_append_is_announced() -> None:
+    kit = await Kit([step(text="Hello.")]).open()
+    await kit.say("hi")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        await kit.drive()
+        seen = [await anext(items) for _ in range(6)]
+
+    call_id = (await kit.of(ModelRequested))[0].call_id
+    assert seen == [
+        Appended(seq=4),
+        Appended(seq=5),
+        Delta(kind="text", call_id=call_id, text="Hello."),
+        Delta(kind="status", call_id=call_id, text="done"),
+        Appended(seq=6),
+        Appended(seq=7),
+    ]
+    assert list(await kit.bus.inflight(kit.session_id)) == []
+
+
+@pytest.mark.parametrize(
+    ("cached_tokens", "slots", "cache"), [(12, 2, "hit"), (0, 2, "miss"), (0, None, "n/a")]
+)
+async def test_a_completed_call_records_its_slot_timing_and_cache_outcome(
+    cached_tokens: int, slots: int | None, cache: str
+) -> None:
+    usage = Usage(prompt_tokens=20, completion_tokens=2, cached_tokens=cached_tokens)
+    answer = Step(text="ok", usage=usage, ttft_ms=30, total_ms=90, raw='{"final": "ok"}')
+    scheduler = FakeScheduler(slot_id=3, queue_ms=12.5)
+    kit = await Kit([answer], models=models(slots=slots), scheduler=scheduler).open()
+    await kit.say("go")
+    await kit.drive()
+
+    (completed,) = await kit.of(ModelCompleted)
+    assert (completed.slot, completed.cache, completed.usage) == (3, cache, usage)
+    assert completed.timing == Timing(queue_ms=12.5, ttft_ms=30, total_ms=90)
+    assert completed.raw == '{"final": "ok"}'
+    session = await kit.store.get_session(kit.session_id)
+    assert session is not None
+    assert scheduler.leases == [("default", kit.session_id, session.tenant_id)]
+
+
+# ---- the environment brief
+
+
+async def test_the_first_run_begins_with_a_workspace_listing_made_by_the_harness() -> None:
+    kit = await Kit([step(text="I see two files."), step(text="Still two.")]).open(SessionConfig())
+    await kit.say("what is here?")
+    await kit.drive()
+
+    assert (await kit.types())[4:] == [
+        "tool.requested",
+        "tool.started",
+        "tool.completed",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    (listing,) = await kit.of(ToolRequested)
+    assert (listing.origin, listing.decision, listing.call.name) == (
+        "harness",
+        "allow",
+        "list_files",
+    )
+    assert listing.call.args == {"path": ".", "depth": 2}
+    assert kit.steps.transcripts[0] == (
+        UserTurn(message_id="m1", text="what is here?"),
+        AssistantStep(call_id=listing.call.call_id, calls=(listing.call,)),
+        ToolOutcome(call_id=listing.call.call_id, name="list_files", ok=True, output="a.py\nb.py"),
+    )
+    assert (await kit.state()).refs == {"file": ("a.py", "b.py")}
+
+    await kit.say("and now?")
+    await kit.drive()
+    assert len(await kit.of(ToolRequested)) == 1
+
+
+async def test_no_listing_when_the_brief_is_switched_off() -> None:
+    kit = await driven([step(text="Hello.")], quiet(Features(env_brief=False)))
+    assert await kit.of(ToolRequested) == []
+
+
+# ---- leases, conflicts and crashes
+
+
+async def test_losing_the_lease_mid_run_stops_all_writes() -> None:
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        kit.clock.elapsed += 60  # the lease runs out while the tool works
+        assert await kit.store.claim("w2", lease_s=30) == [kit.session_id]
+        return ToolOutput(ok=True, output="contents")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="never said")]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("go")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        result = await kit.drive()
+        await kit.bus.publish(kit.session_id, Appended(seq=0))
+        announced = []
+        while (item := await anext(items)) != Appended(seq=0):
+            announced.append(item)
+
+    assert result == DriveResult(outcome="lost_lease", seen_seq=8)
+    assert (await kit.types())[4:] == [*MODEL_STEP, "tool.requested", "tool.started"]
+    assert announced[-1] == Appended(seq=8)
+    assert len(kit.steps.transcripts) == 1
+
+
+async def test_input_that_arrives_between_two_appends_is_folded_in_and_nothing_is_lost() -> None:
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        # Not announced on the bus: the engine only finds out when its next append conflicts.
+        await kit.say("use tabs", delivery="next_step", announce=False)
+        return ToolOutput(ok=True, output="contents")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="With tabs.")]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("format it")
+    result = await kit.drive()
+
+    assert await kit.types() == [
+        *OPENING,
+        *MODEL_STEP,
+        "tool.requested",
+        "tool.started",
+        "user.message",
+        "tool.completed",
+        "message.delivered",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert kit.tools.ran == ["c1"]
+    assert [event.seq for event in await kit.events()] == list(range(1, 15))
+    assert kit.steps.transcripts[1] == (
+        UserTurn(message_id="m1", text="format it"),
+        AssistantStep(
+            call_id=(await kit.of(ModelCompleted))[0].call_id,
+            calls=(call("c1", "read_file", path="a.py").call,),
+        ),
+        ToolOutcome(call_id="c1", name="read_file", ok=True, output="contents"),
+        UserTurn(message_id="m2", text="use tabs"),
+    )
+    assert result == DriveResult(outcome="idle", seen_seq=14)
+
+
+async def test_a_crash_during_a_tool_that_is_not_idempotent_is_reported_not_repeated() -> None:
+    entered = asyncio.Event()
+
+    async def deploy(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        entered.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    script = [step(call("c1", "run", command="deploy")), step(text="I will check what happened.")]
+    kit = await Kit(script, tools=standard_tools(run=deploy)).open()
+    await kit.say("deploy")
+    await kit.store.claim("w1", lease_s=30)
+    crashing = asyncio.create_task(kit.engine.drive(kit.session_id, worker_id="w1"))
+    await entered.wait()
+    crashing.cancel()  # the worker dies while the tool runs
+    with pytest.raises(asyncio.CancelledError):
+        await crashing
+    kit.clock.elapsed += 60  # and its lease runs out
+
+    await kit.drive("w2")
+
+    assert kit.tools.ran == ["c1"]
+    assert await kit.of(ToolStarted) == [ToolStarted(call_id="c1", attempt=1)]
+    (closed,) = await kit.of(ToolCompleted)
+    assert closed.error is not None
+    assert closed.error.kind == "interrupted"
+    assert kit.steps.transcripts[1][-1] == ToolOutcome(
+        call_id="c1", name="run", ok=False, output=closed.error.message
+    )
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_crash_during_an_idempotent_tool_runs_it_again_as_a_second_attempt() -> None:
+    entered = asyncio.Event()
+
+    async def read(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        if not entered.is_set():
+            entered.set()
+            await asyncio.Event().wait()
+        return ToolOutput(ok=True, output="contents")
+
+    script = [step(call("c1", "read_file", path="a.py")), step(text="Read it.")]
+    kit = await Kit(script, tools=standard_tools(read_file=read)).open()
+    await kit.say("read")
+    await kit.store.claim("w1", lease_s=30)
+    crashing = asyncio.create_task(kit.engine.drive(kit.session_id, worker_id="w1"))
+    await entered.wait()
+    crashing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await crashing
+    kit.clock.elapsed += 60
+
+    await kit.drive("w2")
+
+    assert [started.attempt for started in await kit.of(ToolStarted)] == [1, 2]
+    assert kit.tools.ran == ["c1", "c1"]
+    assert [(c.call_id, c.ok) for c in await kit.of(ToolCompleted)] == [("c1", True)]
+    assert (await finished(kit)).status == "completed"
