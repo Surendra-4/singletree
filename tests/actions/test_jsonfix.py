@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from singletree.actions import jsonfix
-from singletree.actions.jsonfix import read_object
+from singletree.actions.jsonfix import read_cut_member, read_object
 
 EXPECTED: dict[str, JsonValue] = {"path": "a.py", "lines": [1, 2], "all": True}
 
@@ -101,6 +101,40 @@ def test_output_cut_by_the_token_limit_is_not_completed(text: str, problem: str)
 def test_a_string_that_stops_in_the_middle_is_never_closed() -> None:
     with pytest.raises(ValueError, match="string is not closed"):
         read_object('{"command": "rm -rf build/tmp', repair=True, allow_cutoff=True)
+
+
+def test_a_named_member_that_was_cut_is_read_as_far_as_it_got() -> None:
+    before = {"thought": "Done.", "steps": [1, 2]}
+
+    assert read_cut_member('{"thought": "Done.", "steps": [1, 2], "final": "It pri', "final") == (
+        before,
+        "It pri",
+    )
+    assert read_cut_member('{"final": "It prints 42."', "final") == ({}, "It prints 42.")
+    assert read_cut_member('{"final": "', "final") == ({}, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "It prints 42",
+        '{"thought": "Done.", "fin',
+        '{"thought": "Done.", "final"',
+        '{"thought": "Done.", "final": ',
+        '{"thought": "Done.", "final": 42',
+        '{"thought": "Done.", "final": "It prints 42.", "more": "te',
+        '{"thought": "Done.", "final": "It prints 42."}',
+        '{"thought": "Do',
+        '{"thought": {"final": "It pri',
+        '{"thought": [1, 2 "final": "It pri',
+        '{"thought": "Done."}',
+        "{'final': 'It pri",
+        '{"steps": ' + "[" * 100_000,
+    ],
+)
+def test_text_that_stops_anywhere_else_has_no_cut_member(text: str) -> None:
+    assert read_cut_member(text, "final") is None
 
 
 @pytest.mark.parametrize(

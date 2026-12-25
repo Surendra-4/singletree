@@ -174,6 +174,7 @@ class RecordedSteps(DefaultStepRunner):
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
         # The engine records the request and then executes it, so the request is the last
         # event of the replayed log.

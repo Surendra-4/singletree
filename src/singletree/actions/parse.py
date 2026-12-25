@@ -2,6 +2,8 @@
 
 With `features.repair` off nothing the model wrote is changed: output that is not exactly an
 action comes back as `parse_error`, and a call that does not fit its tool comes back `invalid`.
+That goes for a final answer the output limit cut short as well: with repair on, what arrived
+of it is the answer.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from dataclasses import dataclass
 from pydantic import JsonValue
 
 from singletree.actions.grounding import ground_arguments
-from singletree.actions.jsonfix import read_object
+from singletree.actions.jsonfix import read_cut_member, read_object
 from singletree.actions.repair import fit_arguments, resolve_tool, unknown_tool
 from singletree.actions.textcalls import has_call_markup, recover_calls
 from singletree.events import ErrorInfo, Features, FinishReason, ProposedCall, ToolCall
@@ -83,17 +85,14 @@ class ReplyReader:
         """Read a reply that should be one JSON action."""
         allow_cutoff = result.finish_reason != "length"
         raw = result.text
+        action: _Final | _ToolUse
         try:
             action = self._read_action(raw, allow_cutoff)
         except ValueError as exc:
-            reason = str(exc) if allow_cutoff else _CUT_OFF
-            message = f"The reply could not be read as a JSON action: {reason}. {_ACTION_SHAPE}"
-            return _step(
-                result,
-                reasoning=result.reasoning,
-                raw=raw or None,
-                parse_error=ErrorInfo(kind="parse_error", message=message),
-            )
+            cut_final = None if allow_cutoff or not self.features.repair else _cut_final(raw)
+            if cut_final is None:
+                return _unreadable(result, str(exc) if allow_cutoff else _CUT_OFF)
+            action = cut_final
         reasoning = "\n\n".join(part for part in (result.reasoning, action.thought) if part)
         if isinstance(action, _Final):
             return _step(result, text=action.text, reasoning=reasoning, raw=raw)
@@ -196,6 +195,35 @@ class ReplyReader:
             repairs=notes,
             invalid=invalid,
         )
+
+
+def _unreadable(result: ModelResult, reason: str) -> Step:
+    """The step for a reply that is no JSON action, with advice the model can follow."""
+    message = f"The reply could not be read as a JSON action: {reason}. {_ACTION_SHAPE}"
+    return _step(
+        result,
+        reasoning=result.reasoning,
+        raw=result.text or None,
+        parse_error=ErrorInfo(kind="parse_error", message=message),
+    )
+
+
+def _cut_final(raw: str) -> _Final | None:
+    """The final answer of a reply that the output limit cut inside that answer: what arrived
+    of it is the answer, and the step's `finish_reason` says that it was cut.
+
+    A person can read the beginning of an answer, and a run that ends on it has more to show
+    than one that ends on an unreadable reply. None for a reply cut anywhere else, and for one
+    that names a tool: a tool call cut short is never run.
+    """
+    found = read_cut_member(raw, "final")
+    if found is None:
+        return None
+    before, text = found
+    if not text.strip() or any(key in before for key in ("tool", "name", *_ARGUMENT_KEYS)):
+        return None
+    thought = before.get("thought")
+    return _Final(thought if isinstance(thought, str) else "", text)
 
 
 def _step(

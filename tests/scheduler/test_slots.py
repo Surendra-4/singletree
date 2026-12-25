@@ -390,6 +390,144 @@ async def test_cancelled_waiter_frees_its_place_in_the_queue() -> None:
     assert calls.order == ["holder", "late"]
 
 
+# ---------------------------------------------------------------------------- queue notice
+
+
+async def noticed(
+    scheduler: SlotScheduler, name: str, said: list[tuple[str, object]], tenant: str = "t1"
+) -> None:
+    """A two-second call that writes down what it is told about queueing, and its slot."""
+
+    async def queued(ahead: int) -> None:
+        said.append((name, ahead))
+
+    async with scheduler.lease(
+        endpoint="default", session_id=name, tenant_id=tenant, on_queued=queued
+    ):
+        said.append((name, "slot"))
+        await asyncio.sleep(2)
+
+
+@virtual_time
+async def test_a_call_that_has_to_queue_is_told_once_how_many_were_waiting_before_it() -> None:
+    scheduler = make_scheduler(slots=1)
+    said: list[tuple[str, object]] = []
+
+    await asyncio.gather(
+        noticed(scheduler, "a", said),
+        noticed(scheduler, "b", said),
+        noticed(scheduler, "c", said, tenant="t2"),
+    )
+
+    assert said == [("a", "slot"), ("b", 0), ("c", 1), ("c", "slot"), ("b", "slot")]
+
+
+@virtual_time
+async def test_a_call_that_finds_a_slot_free_is_told_nothing() -> None:
+    scheduler = make_scheduler(slots=2)
+    said: list[tuple[str, object]] = []
+
+    await asyncio.gather(noticed(scheduler, "a", said), noticed(scheduler, "b", said))
+    await noticed(scheduler, "c", said)
+
+    assert said == [("a", "slot"), ("b", "slot"), ("c", "slot")]
+
+
+@virtual_time
+async def test_a_call_refused_because_the_queue_is_full_is_told_nothing() -> None:
+    scheduler = make_scheduler(slots=1, max_queue=1)
+    said: list[tuple[str, object]] = []
+    first = asyncio.create_task(noticed(scheduler, "a", said))
+    second = asyncio.create_task(noticed(scheduler, "b", said))
+    await settle()
+
+    with pytest.raises(QueueFull):
+        await noticed(scheduler, "c", said)
+
+    await asyncio.gather(first, second)
+    assert said == [("a", "slot"), ("b", 0), ("b", "slot")]
+
+
+class Telling:
+    """A notice that takes as long as the test lets it."""
+
+    def __init__(self) -> None:
+        self.begun = asyncio.Event()
+        self.finish = asyncio.Event()
+
+    async def __call__(self, ahead: int) -> None:
+        self.begun.set()
+        await self.finish.wait()
+
+
+@virtual_time
+async def test_a_call_cancelled_while_it_is_being_told_leaves_the_queue() -> None:
+    scheduler = make_scheduler(slots=1)
+    telling = Telling()
+
+    async def call() -> None:
+        async with scheduler.lease(
+            endpoint="default", session_id="w", tenant_id="t", on_queued=telling
+        ):
+            raise AssertionError("it was cancelled before it got a slot")
+
+    async with scheduler.lease(endpoint="default", session_id="holder", tenant_id="t"):
+        waiter = asyncio.create_task(call())
+        await telling.begun.wait()
+        assert load(scheduler) == (1, 1)
+        waiter.cancel()
+        await settle()
+        assert load(scheduler) == (1, 0)
+    assert load(scheduler) == (0, 0)
+
+
+@virtual_time
+async def test_a_slot_granted_while_a_call_is_being_told_is_taken_or_passed_on() -> None:
+    scheduler = make_scheduler(slots=1)
+    told, cancelled = Telling(), Telling()
+    got_slot: list[str] = []
+
+    async def call(name: str, notice: Telling) -> None:
+        async with scheduler.lease(
+            endpoint="default", session_id=name, tenant_id="t", on_queued=notice
+        ):
+            got_slot.append(name)
+
+    async with scheduler.lease(endpoint="default", session_id="holder", tenant_id="t"):
+        first = asyncio.create_task(call("cancelled", cancelled))
+        await cancelled.begun.wait()
+        second = asyncio.create_task(call("told", told))
+        await told.begun.wait()
+    # Leaving the lease granted the slot to the first call, which is still being told.
+    assert load(scheduler) == (1, 1)
+
+    first.cancel()
+    await settle()
+    assert load(scheduler) == (1, 0)  # the slot went on to the second call
+    told.finish.set()
+    await second
+
+    assert got_slot == ["told"]
+    assert load(scheduler) == (0, 0)
+
+
+@virtual_time
+async def test_a_notice_that_fails_fails_the_call_and_leaves_the_queue() -> None:
+    scheduler = make_scheduler(slots=1)
+
+    async def broken(ahead: int) -> None:
+        raise RuntimeError("the bus is gone")
+
+    async with scheduler.lease(endpoint="default", session_id="holder", tenant_id="t"):
+        with pytest.raises(RuntimeError, match="the bus is gone"):
+            async with scheduler.lease(
+                endpoint="default", session_id="w", tenant_id="t", on_queued=broken
+            ):
+                raise AssertionError("it never got a slot")
+        assert load(scheduler) == (1, 0)
+    assert load(scheduler) == (0, 0)
+
+
 # ---------------------------------------------------------------------------- cancellation
 
 

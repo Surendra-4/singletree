@@ -15,6 +15,7 @@ from typing import Literal
 
 from singletree.config import EndpointConfig
 from singletree.engine import context, permissions
+from singletree.engine.busy import WaitsOutBusy
 from singletree.engine.decide import (
     BRIEF_TOOL,
     Append,
@@ -63,6 +64,7 @@ from singletree.protocols import (
     NotFound,
     PreparedStep,
     QueueFull,
+    QueueNotice,
     SandboxError,
     SandboxUnavailable,
     SeqConflict,
@@ -298,15 +300,23 @@ class _Drive:
 
     async def _invoke(self, call: ToolCall) -> ToolOutput:
         """Run one tool call. Whatever goes wrong comes back as a failed result the model can
-        read: a tool that hangs or raises must not take the run down with it."""
+        read: a tool that hangs or raises must not take the run down with it.
+
+        A sandbox operation that finds every sandbox in use is tried again for about a minute
+        before the call fails for it (see `busy`). The log holds nothing of the wait: the
+        model is not told, a replay has no wait to repeat, and a worker that takes over from
+        one that died while waiting applies the crash rule to the `tool.started` it finds."""
         tool = self._deps.tools.get(call.name)
         assert tool is not None  # `decide` runs only tools whose spec this registry listed
         budgets = self._state.config.budgets
         limit = budgets.tool_timeout_s
         try:
             sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
-            tool_context = ToolContext(call_id=call.call_id, sandbox=sandbox, budgets=budgets)
-            async with asyncio.timeout(limit + self._tool_grace_s):
+            async with asyncio.timeout(limit + self._tool_grace_s) as deadline:
+                patient = WaitsOutBusy(
+                    sandbox, self._sleep, on_wait=lambda wait_s: _put_off(deadline, wait_s)
+                )
+                tool_context = ToolContext(call_id=call.call_id, sandbox=patient, budgets=budgets)
                 return await tool.run(call.args, tool_context)
         except TimeoutError:
             return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")
@@ -364,7 +374,9 @@ class _Drive:
     async def _check(self, check: Check) -> CheckCompleted:
         try:
             sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
-            result = await sandbox.exec(
+            # A check that could not run counts as failed, and the model would be sent back to
+            # mend work that nothing is wrong with: so a check waits for a sandbox as well.
+            result = await WaitsOutBusy(sandbox, self._sleep).exec(
                 check.command,
                 timeout_s=check.timeout_s,
                 max_output_chars=self._state.config.budgets.max_tool_output_chars,
@@ -465,18 +477,33 @@ class _Drive:
             delta = Delta(kind=kind, call_id=call_id, text=text)
             await self._deps.bus.publish(self._session_id, delta)
 
+        # A call that waits for a slot looks like one that thinks: open, with no output. So a
+        # call that has to wait says so, and says when the wait is over. A call that finds a
+        # slot free says nothing.
+        waited = False
+
+        async def queued(ahead: int) -> None:
+            nonlocal waited
+            waited = True
+            status = Delta(kind="status", call_id=call_id, text="queued", ahead=ahead)
+            await self._deps.bus.publish(self._session_id, status)
+
         try:
-            async with self._lease(endpoint) as lease:
+            async with self._lease(endpoint, queued) as lease:
+                if waited:
+                    started = Delta(kind="status", call_id=call_id, text="started")
+                    await self._deps.bus.publish(self._session_id, started)
                 step = await self._deps.steps.execute(
                     prepared,
                     client,
                     config=self._state.config,
-                    tools=self._offered(),
+                    tools=self._tools,
                     refs=self._state.refs,
                     slot_id=lease.slot_id,
                     new_call_id=lambda: self._deps.new_id("call"),
                     on_delta=publish,
                     exists=self._exists,
+                    final_only=self._final_only(),
                 )
         except (ModelError, QueueFull) as exc:
             return self._fault(exc)
@@ -507,9 +534,14 @@ class _Drive:
             return ErrorInfo(kind="queue_full", message=str(exc), retryable=True)
         return ErrorInfo(kind=exc.kind, message=str(exc), retryable=exc.retryable)
 
-    def _lease(self, endpoint: EndpointConfig) -> AbstractAsyncContextManager[SlotLease]:
+    def _lease(
+        self, endpoint: EndpointConfig, on_queued: QueueNotice | None = None
+    ) -> AbstractAsyncContextManager[SlotLease]:
         return self._deps.scheduler.lease(
-            endpoint=endpoint.name, session_id=self._session_id, tenant_id=self._tenant_id
+            endpoint=endpoint.name,
+            session_id=self._session_id,
+            tenant_id=self._tenant_id,
+            on_queued=on_queued,
         )
 
     # ---- the context budget
@@ -519,7 +551,7 @@ class _Drive:
     ) -> PreparedStep:
         """Render the request for these entries. The work grows with the transcript, so a
         long one is rendered off the event loop, like the fold of a long log."""
-        state, tools = self._state, self._offered()
+        state, tools, final_only = self._state, self._tools, self._final_only()
         return await off_loop(
             len(entries),
             lambda: self._deps.steps.prepare(
@@ -530,15 +562,16 @@ class _Drive:
                 tools=tools,
                 refs=state.refs,
                 chars_per_token=state.chars_per_token,
+                final_only=final_only,
             ),
         )
 
-    def _offered(self) -> list[ToolSpec]:
-        """The tools the next model step may use: none when the stall guard has asked for the
-        final answer. It is read from the folded log, so a call retried after a fault or
+    def _final_only(self) -> bool:
+        """Whether the next model step may use no tool, because the stall guard has asked for
+        the final answer. It is read from the folded log, so a call retried after a fault or
         resumed by another worker is prepared and read the same way."""
         run = self._state.run
-        return [] if run is not None and run.forced_answer == "due" else self._tools
+        return run is not None and run.forced_answer == "due"
 
     async def _fit(
         self, endpoint: EndpointConfig, client: ModelClient, capabilities: Capabilities
@@ -663,6 +696,13 @@ async def _stop[T](task: asyncio.Future[T]) -> None:
     await asyncio.wait({task})
     if not task.cancelled() and (error := task.exception()) is not None:
         logger.warning("background work failed", exc_info=error)
+
+
+def _put_off(deadline: asyncio.Timeout, seconds: float) -> None:
+    """Move a deadline that is running by this much."""
+    when = deadline.when()
+    assert when is not None  # it was made with a delay
+    deadline.reschedule(when + seconds)
 
 
 def _cancelled(state: SessionState) -> bool:

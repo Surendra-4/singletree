@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
+import json
+from bisect import bisect_right
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from singletree.actions.parse import ReplyReader
@@ -373,6 +378,27 @@ async def test_json_args_that_are_not_an_object_are_invalid(tools: tuple[ToolSpe
             "it was cut off at the output limit, so write less in one reply",
         ),
         ("<tool_call>read the file</tool_call>", "stop", "the tool call in it is not readable"),
+        (
+            '{"thought": "I have looked at every fi',
+            "length",
+            "it was cut off at the output limit, so write less in one reply",
+        ),
+        (
+            '{"thought": "t", "final": ',
+            "length",
+            "it was cut off at the output limit, so write less in one reply",
+        ),
+        (
+            '{"thought": "t", "final": " ',
+            "length",
+            "it was cut off at the output limit, so write less in one reply",
+        ),
+        (
+            '{"thought": "t", "tool": "run", "final": "I ran the tests and',
+            "length",
+            "it was cut off at the output limit, so write less in one reply",
+        ),
+        ('{"thought": "t", "final": "It prints', "stop", "a string is not closed"),
     ],
 )
 async def test_json_replies_that_are_not_an_action_are_parse_errors(
@@ -390,6 +416,88 @@ async def test_json_replies_that_are_not_an_action_are_parse_errors(
         'or {"thought": "...", "final": "<answer>"}.'
     )
     assert step.finish_reason == ("length" if finish == "length" else "stop")
+
+
+@pytest.mark.parametrize(
+    ("raw", "answer"),
+    [
+        ('{"thought": "All read.", "final": "It prints 42 and then', "It prints 42 and then"),
+        ('{"thought": "All read.", "final": "It prints 42."', "It prints 42."),
+        ('{"thought": "All read.", "final": "It prints 42." ', "It prints 42."),
+        ('```json\n{"thought": "All read.", "final": "Line one.\\nLine tw', "Line one.\nLine tw"),
+        ('{"thought": "All read.", "final": "It says \\"hi\\" and \\', 'It says "hi" and '),
+        ('{"thought": "All read.", "final": "caf\\u00e9 \\u00e', "café "),
+        ('{"thought": "All read.", "final": "Done \\ud83d\\ude00 \\ud83d', "Done \U0001f600 "),
+        ('{"thought": "All read.", "final": "Done \\ud83d\\ude0', "Done "),
+        ('{"thought": "All read.", "final": "caf\ufffd', "caf"),
+    ],
+)
+async def test_a_final_answer_cut_by_the_output_limit_is_the_answer_as_far_as_it_got(
+    tools: tuple[ToolSpec, ...], raw: str, answer: str
+) -> None:
+    step = await reader(tools).read_json(action(raw, reasoning="server side", finish="length"))
+
+    assert (step.text, step.calls, step.parse_error) == (answer, (), None)
+    assert (step.reasoning, step.raw) == ("server side\n\nAll read.", raw)
+    assert step.finish_reason == "length"  # how the log and the UI know the answer was cut
+
+
+async def test_without_repair_a_cut_final_answer_is_a_parse_error(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    raw = '{"thought": "All read.", "final": "It prints 42 and then'
+
+    step = await reader(tools, repair=False).read_json(action(raw, finish="length"))
+
+    assert (step.text, step.finish_reason) == ("", "length")
+    assert step.parse_error is not None
+
+
+printable = st.characters(codec="utf-8", exclude_characters="\ufffd")
+
+
+def replies_cut_in_the_answer(
+    thought: str, answer: str, *, ascii_only: bool
+) -> list[tuple[str, str]]:
+    """Every reply that stops inside the final answer or right after it, cut between any two
+    bytes, each with the characters of the answer that had arrived whole. With `ascii_only`
+    the answer is written in escapes, and without it in multi-byte characters; a server
+    decodes a character that is cut between its bytes as U+FFFD."""
+    head = f'{{"thought": {json.dumps(thought)}, "final": "'
+    written = [json.dumps(char, ensure_ascii=ascii_only)[1:-1].encode() for char in answer]
+    body = b"".join(written)
+    ends = list(itertools.accumulate(len(piece) for piece in written))
+    stopped_inside = [
+        (head + body[:cut].decode(errors="replace"), answer[: bisect_right(ends, cut)])
+        for cut in range(len(body) + 1)
+    ]
+    return [*stopped_inside, (head + body.decode() + '"', answer)]
+
+
+@settings(deadline=None)  # one example reads the reply cut at every byte: hundreds of replies
+@given(
+    thought=st.text(printable, max_size=20),
+    answer=st.text(printable, min_size=1, max_size=30),
+    ascii_only=st.booleans(),
+)
+def test_wherever_a_final_answer_is_cut_what_had_arrived_of_it_is_the_answer(
+    thought: str, answer: str, ascii_only: bool
+) -> None:
+    """Inside an escape sequence and between the bytes of a character too: the half that
+    arrived is dropped, and nothing that the model did not write is added."""
+
+    async def read_all() -> None:
+        for raw, arrived in replies_cut_in_the_answer(thought, answer, ascii_only=ascii_only):
+            step = await reader(()).read_json(action(raw, finish="length"))
+            assert (step.calls, step.finish_reason) == ((), "length"), raw
+            if arrived.strip():
+                assert (step.text, step.reasoning) == (arrived, thought), raw
+                assert step.parse_error is None, raw
+            else:
+                assert step.text == "", raw
+                assert step.parse_error is not None, raw
+
+    asyncio.run(read_all())
 
 
 async def test_json_without_repair_accepts_exactly_the_two_shapes(

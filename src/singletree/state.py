@@ -328,6 +328,12 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
     if run is not None:
         run.restate(message.checks)
         run.messages += 1
+        # What the user says now is a new instruction. The stall guard judges the work on it
+        # from the start, and an answer it had asked for without tools is no longer due.
+        run.stall_triggers = 0
+        run.actions = []
+        if run.forced_answer == "due":
+            run.forced_answer = None
     state.entries.add(Entry(seq, UserTurn(message_id=message.message_id, text=message.text)))
 
 

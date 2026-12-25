@@ -260,7 +260,9 @@ class Bus(Protocol):
     async def publish(self, session_id: str, item: BusItem) -> None: ...
     def subscribe(self, session_id: str) -> AbstractAsyncContextManager[AsyncIterator[BusItem]]: ...
     async def inflight(self, session_id: str) -> Sequence[Delta]:
-        """Deltas of the model call in progress, merged per kind, for a reader that joins late."""
+        """Where the model call in progress stands, for a reader that joins late: its `queued`
+        status while it waits for a slot, and its output so far, merged per kind. Any later
+        status of the call ends the wait, and `done` ends the call."""
         ...
 
     async def notify_work(self) -> None: ...
@@ -445,8 +447,13 @@ class StepRunner(Protocol):
         tools: Sequence[ToolSpec],
         refs: RefTable,
         chars_per_token: float,
+        final_only: bool = False,
     ) -> PreparedStep:
-        """Pure and deterministic: the same inputs give the same request and digests."""
+        """Pure and deterministic: the same inputs give the same request and digests.
+
+        `tools` are the session's tools. With `final_only` the step may use none of them and
+        has to answer: the request is built so that a tool call cannot be made, and
+        `tools_digest` is that of no tools."""
         ...
 
     async def execute(
@@ -461,9 +468,13 @@ class StepRunner(Protocol):
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
         """Call the model. Model-side faults raise; unusable output comes back as a Step with
         `parse_error` or with calls marked `invalid`, never as an exception.
+
+        `tools` and `final_only` are what the request was prepared with. In a `final_only`
+        step every call the model still writes comes back `invalid`.
 
         `exists` lets grounding accept a reference the table does not hold but the environment
         does. Without it, only the table counts."""
@@ -582,12 +593,24 @@ class SlotLease(Frozen):
     queue_ms: float
 
 
+# Told that a call has to wait for a slot: how many calls were already waiting for the endpoint.
+QueueNotice = Callable[[int], Awaitable[None]]
+
+
 class InferenceScheduler(Protocol):
     def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AbstractAsyncContextManager[SlotLease]:
         """Wait for a slot on the endpoint, fairly across tenants, preferring the slot this
-        session used last. Raises QueueFull when too many calls are already waiting."""
+        session used last. Raises QueueFull when too many calls are already waiting.
+
+        `on_queued` is called once, and only for a call that finds no slot free and joins the
+        queue. The slot can be granted while it runs."""
         ...
 
     def stats(self) -> dict[str, JsonValue]: ...
