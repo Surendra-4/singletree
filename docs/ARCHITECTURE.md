@@ -14,7 +14,9 @@ Design commitments, each one backed by published evidence (see `docs/RESEARCH.md
    built-in bench can measure them per model and write a profile.
 4. **Local inference is a scarce, shared resource.** Model calls go through a scheduler that
    knows the server's slots and real context window and is fair across tenants.
-5. **Small prompt, few tools.** Six tools and a base prompt under 300 tokens.
+5. **Small prompt, few tools.** Six tools and a base prompt under 300 tokens (203 with the
+   Qwen3.5 tokenizer). With the six tool descriptions the system prompt of the `json` protocol
+   is about 1,100 tokens.
 
 ## Processes and data flow
 
@@ -59,8 +61,9 @@ Decision order, first match wins:
 
 1. **No open run.** Undelivered messages exist: append `run.started` and one
    `message.delivered` per queued message. Otherwise the outcome is `idle`.
-2. **Cancel requested.** Close every started tool call with `tool.completed(ok=false,
-   error.kind="cancelled")`, then `run.completed(status="cancelled")`.
+2. **Cancel requested.** Close an open model call with `model.failed` and every pending tool
+   call with `tool.completed(ok=false, error.kind="cancelled")`, then
+   `run.completed(status="cancelled")`.
 3. **Budget used up** (steps, tokens, seconds from `Budgets`):
    `run.completed(status="budget_exhausted")`. A usable final answer that arrived on the last
    allowed step is not cut off: rule 5 decides it first.
@@ -95,8 +98,8 @@ Decision order, first match wins:
      workspace layout and the reference table starts with its files.
    - deliver queued `next_step` and `interrupt` messages (`message.delivered`).
    - stall guard (below).
-   - `prepared = steps.prepare(...)`; if `prepared.est_prompt_tokens` exceeds the budget, compact
-     (below) and prepare again.
+   - `prepared = steps.prepare(...)`; if `prepared.est_prompt_tokens` exceeds 75% of the context
+     budget, compact (below) and prepare again.
    - append `model.requested`, take a scheduler lease, `steps.execute(...)`, append
      `model.completed` plus one `tool.requested` per proposed call with the permission decision.
    - a model fault raises: append `model.failed`. Retryable faults are retried up to 3 times with
@@ -113,8 +116,9 @@ not counted as a failure) and is delivered before the next call. `after_turn` me
 `run.completed` and start the next run.
 
 **Permissions.** `auto`: every call is allowed (the sandbox is the boundary). `ask`: mutating
-tools need approval unless granted for the session. `readonly`: mutating tools are denied. Writes
-under `.singletree/` are always denied.
+tools need approval unless granted for the session. `readonly`: mutating tools are denied.
+`write_file` and `edit_file` calls on a path under `.singletree/` are always denied; the command
+of a `run` call is not inspected.
 
 **Stall guard** (`features.stall_guard`). A step's signature is its tool name plus canonical
 arguments plus a hash of the result. Trigger on: the same signature 3 times in a row; an A-B-A-B
@@ -127,8 +131,9 @@ different approach. A third trigger ends the run with `status="stalled"`.
 
 **Context budget.** The budget is `capabilities.context_window - endpoint.max_output_tokens - 64`.
 The engine keeps `chars_per_token`, starting at 3.5 and corrected from each call's real
-`usage.prompt_tokens`. Compaction starts when the estimate passes 75% of the budget and brings it
-under 50%, so it is rare and the prefix cache survives between compactions:
+`usage.prompt_tokens`. Unless `features.compaction` is `off`, compaction starts when the estimate
+passes 75% of the budget and aims for under 50%, so it is rare and the prefix cache survives
+between compactions:
 
 1. `elide`: replace the outputs of the oldest tool calls with a one-line stub, keeping the 4 most
    recent outputs. Appends `context.compacted(strategy="elide")`.
@@ -216,7 +221,7 @@ Six tools, in this fixed order:
 | `search` | `pattern`, `path="."`, `glob=null`, `max_results=50` | regex search; returns `file` refs |
 | `write_file` | `path`, `content` | mutating; creates parents; returns a `file` ref |
 | `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one; `path` is a `file` ref |
-| `run` | `command`, `timeout_s=null` | mutating, not idempotent; shell in the sandbox |
+| `run` | `command`, `timeout_s=null` | mutating, not idempotent; shell in the sandbox; the timeout is `budgets.tool_timeout_s` unless `timeout_s` is shorter |
 
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes
 to `.singletree/outputs/<call_id>.txt` in the workspace and the result says so.
@@ -235,8 +240,8 @@ Sandbox drivers implement `SandboxProvider`:
 
 Snapshots are content-addressed: each snapshot is a manifest (path to blob hash, mode, or symlink
 target) plus blobs under `<root>/.snapshots/<session>/`. Unchanged files are not re-hashed
-(size and mtime). Symlinks are recorded, never followed. `clone` materialises a snapshot into a
-new session's workspace, which is how fork and rewind restore files.
+(same size, mtime and ctime). Symlinks are recorded, never followed. `clone` materialises a
+snapshot into a new session's workspace, which is how fork restores files.
 
 ## Scheduling (`scheduler/`)
 
@@ -280,7 +285,9 @@ is scoped to it. `auth = "none"` serves a single built-in tenant for local use.
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
-| `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text |
+| `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key |
+| `GET /` | | the bundled UI, or a JSON pointer to the API when no UI is built; no key |
+| `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates; no key |
 
 SSE frames: durable events are `id: <seq>` / `event: event` / `data: <Event JSON>`; live output is
 `event: delta` / `data: <Delta JSON>` with no id; a `: ping` comment every 15 seconds. On connect
@@ -288,11 +295,11 @@ the server replays the log after the cursor, then sends the in-flight deltas, th
 bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
 
 Errors are `{"error": {"kind", "message"}}`. 401 without a valid key, 404 for a session of
-another tenant, 409 for an approval that is not pending, 413 for an oversized message, 429 with
-`Retry-After` when a tenant has too many active sessions or the request rate is exceeded, and
-503 with kind `overloaded` and `Retry-After` when the store cannot serve the request in time (an
-event stream then ends with an SSE `retry:` field and the client resumes from its last event
-id). A full inference queue is not an API error: the message is accepted and the engine retries
+another tenant, 409 for an approval that is not pending, 413 for an oversized message, 422 for
+a request that does not validate, 429 with `Retry-After` when a tenant has too many active
+sessions or the request rate is exceeded, and 503 with kind `overloaded` and `Retry-After` when
+the store cannot serve the request in time (an event stream then ends with an SSE `retry:`
+field and the client resumes from its last event id). A full inference queue is not an API error: the message is accepted and the engine retries
 the call.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
@@ -307,9 +314,9 @@ from files older than the point it claims.
   `singletree replay FILE.jsonl` re-runs the engine on such a file against the recorded model
   steps and tool results, with no model and no sandbox. It prints that the engine reproduced
   every event, or the first event that differs and how: the request digests that changed, the
-  event type the engine produced instead, or the fields that differ. It exits with 0 when the
-  replay is identical, 1 when it diverged and 2 when the file is not a session log. A recorded
-  session is a zero-token regression test.
+  event type the engine produced instead, the fields that differ, or that the engine had
+  nothing more to do. It exits with 0 when the replay is identical, 1 when it diverged and 2
+  when the file is not a session log. A recorded session is a zero-token regression test.
 - `singletree bench run --config FILE` runs a task suite (each task: a prompt, workspace files,
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
