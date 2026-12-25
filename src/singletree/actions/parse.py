@@ -26,6 +26,7 @@ _ACTION_SHAPE = (
     'Reply with one JSON object: {"thought": "...", "tool": "<name>", "args": {...}} '
     'or {"thought": "...", "final": "<answer>"}.'
 )
+_CUT_OFF = "it was cut off at the output limit, so write less in one reply"
 _UNREADABLE_CALL = (
     "The reply looks like a tool call written as text, and it could not be read. "
     "Call the tool again through the tool-call interface."
@@ -86,7 +87,7 @@ class ReplyReader:
         try:
             action = self._read_action(raw, allow_cutoff)
         except ValueError as exc:
-            reason = str(exc) if allow_cutoff else "it was cut off at the output limit"
+            reason = str(exc) if allow_cutoff else _CUT_OFF
             message = f"The reply could not be read as a JSON action: {reason}. {_ACTION_SHAPE}"
             return _step(
                 result,

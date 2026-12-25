@@ -365,12 +365,12 @@ async def test_json_args_that_are_not_an_object_are_invalid(tools: tuple[ToolSpe
         (
             '{"thought": "t", "tool": "write_file", "args": {"path": "a.py", "content": "x',
             "length",
-            "it was cut off at the output limit",
+            "it was cut off at the output limit, so write less in one reply",
         ),
         (
             '{"thought": "t", "tool": "read_file", "args": {"path": "src/app.py"}',
             "length",
-            "it was cut off at the output limit",
+            "it was cut off at the output limit, so write less in one reply",
         ),
         ("<tool_call>read the file</tool_call>", "stop", "the tool call in it is not readable"),
     ],
