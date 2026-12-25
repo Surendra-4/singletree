@@ -35,9 +35,10 @@ worker reading the same log. A browser that reconnects gets exactly what it miss
 session can be replayed with no model and no sandbox, which makes it a regression test that
 costs nothing.
 
-**Fork from any step, files included.** The workspace is snapshotted after every change. Pick
-any point in a session's timeline and start a new session from it, with the conversation and
-the files as they were.
+**Fork from any step, files included.** The workspace is snapshotted after every tool call
+that can change it. Pick any point in a session's timeline and start a new session from it,
+with the conversation and the files as they were. A workspace over the snapshot size limit is
+not recorded, and a fork from such a point is refused.
 
 **Local inference is shared fairly.** A llama.cpp server has a handful of slots. Model calls
 wait in a queue per tenant, the tenant with the fewest running calls goes next, and a session
@@ -49,7 +50,8 @@ cannot be set up the server refuses to start.
 
 **Every behaviour is a switch, and the bench measures it.** `singletree bench ablate` runs a
 30-task suite with strict hidden graders under paired configurations and writes a profile of
-the switches that help a given model. The server applies that profile to new sessions.
+the switches that help a given model. With `profiles_dir` set, the server applies that
+profile to new sessions.
 
 **A chat UI that shows what the agent did.** One line per tool call that opens to its
 arguments, output and diff; approvals inline; a queue with three delivery modes while a run is
@@ -146,14 +148,16 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - Qwen3.5-4B on CPU passed 10 of 12 suite tasks in a first single-attempt run. The 0.8B model
   passed 3 of 30.
 - 81 to 87% of prompt tokens came from the model server's cache.
-- 437 schema-enforced tool calls needed no repair.
-- One SQLite process held 2,000 connected users with no errors, completing 25 turns a second
+- With the JSON action enforced by the server, 437 tool calls needed no repair. 13 calls from
+  the 0.8B model were invalid, all with `timeout_s: 0`; such a value now falls back to the
+  default.
+- One SQLite process held 2,000 connected users with no errors, completing 25 runs a second
   (47 at 300 users). Beyond that, run PostgreSQL and add processes: three API and three worker
-  processes completed about 90 turns a second for 2,000 users with no errors.
+  processes completed 89 runs a second for 2,000 users with no errors.
 - A server killed with SIGKILL in the middle of a model call, and in the middle of a shell
   command, resumed and finished the run without running the command twice.
-- With a tenant flooding four slots with 40 calls, other tenants waited 1 second where
-  first-come-first-served made them wait 19 (simulation).
+- With a tenant flooding four slots with 40 calls, other tenants waited 1 to 3 seconds where
+  first-come-first-served made them wait 19 to 21 (simulation).
 
 ## What it does not do yet
 
@@ -163,7 +167,8 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - The sandbox is a container on a shared kernel. There is no microVM or gVisor driver, no disk
   quota, and no egress proxy: the choice is no network or bridge network.
 - Authentication is API keys. No single sign-on, no roles inside a tenant.
-- The stall guard rarely gets a very small model out of a loop.
+- The stall guard is weak on a very small model: of 35 notes telling the 0.8B model it was
+  repeating itself, 10 were followed by a different call.
 
 ## Development
 
