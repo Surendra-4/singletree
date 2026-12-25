@@ -1,0 +1,5 @@
+dsn = postgres://app@db.internal/orders?sslmode=require&connect_timeout=5
+filter = status==open
+greeting = hello = world
+mode = fast
+token = c2VjcmV0==
