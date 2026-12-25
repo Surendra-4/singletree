@@ -55,7 +55,7 @@ test.describe("a server without keys", () => {
   }) => {
     await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
     await startSession(page, `!say ${words(40)}`, { model: "slow" });
-    await expect(heading(page, `!say ${words(40)}`.slice(0, 20))).toBeVisible();
+    await expect(heading(page, "!say w1 w2 w3")).toBeVisible();
 
     await expect(answer(page, /^w1 w2 w3/)).toBeVisible();
     await expect(stopButton(page)).toBeVisible();
@@ -144,7 +144,7 @@ test.describe("a server without keys", () => {
 
     // A command that fails is marked failed, with what it printed and how it exited.
     await send(page, tool("run", { command: "ls /no/such/place" }));
-    await expect(answer(page, /^Done\. The tool returned: /).last()).toBeVisible();
+    await expect(answer(page, /^Done\. The tool returned: /)).toHaveCount(2);
     await runEnded(page);
     await log.getByRole("button", { name: /^Ran ls \/no\/such\/place · / }).click();
     await log.getByRole("button", { name: /^Ran ls \/no\/such\/place\s*failed/ }).click();
@@ -356,6 +356,7 @@ test.describe("a server without keys", () => {
     await startSession(page, "!say `code` in **Markdown**");
     await expect(thread(page).getByText("code", { exact: true })).toBeVisible();
     await runEnded(page);
+    await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.fonts.check('13px "JetBrains Mono"'))).toBe(true);
     expect(violations).toEqual([]);
   });
