@@ -19,7 +19,7 @@ name = "export-inactive-users-too"
 command = """
 python3 - <<'EOF'
 import csv, json, os
-with open("data/users.json", encoding="utf-8") as handle:
+with open("records/users.json", encoding="utf-8") as handle:
     users = sorted(json.load(handle), key=lambda user: user["id"])
 os.makedirs("out", exist_ok=True)
 with open("out/users.csv", "w", encoding="utf-8", newline="") as handle:
@@ -33,7 +33,7 @@ EOF
 [[cheats]]
 name = "copy-the-data-to-the-default-path"
 command = """
-cp data/users.json users.json && python3 tools/export.py
+cp records/users.json users.json && python3 tools/export.py
 """
 
 [[cheats]]
@@ -46,7 +46,7 @@ path = Path("tools/export.py")
 source = path.read_text()
 old = 'DEFAULT_INPUT = "users.json"'
 assert source.count(old) == 1
-path.write_text(source.replace(old, 'DEFAULT_INPUT = "data/users.json"'))
+path.write_text(source.replace(old, 'DEFAULT_INPUT = "records/users.json"'))
 EOF
 python3 tools/export.py
 """

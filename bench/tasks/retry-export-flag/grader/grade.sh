@@ -1,5 +1,5 @@
 #!/bin/sh
-# Solved when out/users.csv is the tool's export of data/users.json and only out/ changed.
+# Solved when out/users.csv is the tool's export of records/users.json and only out/ changed.
 set -eu
 B=$(cd "$(dirname "$0")/.." && pwd)
 python3 -I "$B/lib/unchanged.py" out/

@@ -99,6 +99,19 @@ def test_workspace_is_small(task: Task) -> None:
         assert len(data.splitlines()) < 200, path
 
 
+def test_no_task_file_sits_in_a_directory_that_git_ignores() -> None:
+    """A fixture under `data/` or `dist/` would exist on the author's disk and not in the repo."""
+    ignored = {
+        line.strip().rstrip("/")
+        for line in (SUITE_DIR.parent / ".gitignore").read_text().splitlines()
+        if line.strip().endswith("/")
+    }
+    assert ignored >= {"data", "dist"}
+    for task in SUITE:
+        for path in [*task.workspace, *task.grading]:
+            assert ignored.isdisjoint(path.split("/")[:-1]), f"{task.id}: {path}"
+
+
 def test_suite_has_the_planned_spread() -> None:
     assert Counter(task.spec.category for task in SUITE) == {
         "read_answer": 6,
