@@ -183,6 +183,9 @@ class MemoryStore:
             ids = [i for i in ids if i < before]
         return [self._record(self._sessions[i]) for i in ids[:limit]]
 
+    async def count_sessions(self, tenant_id: str) -> int:
+        return sum(1 for s in self._sessions.values() if s.tenant_id == tenant_id)
+
     async def delete_session(self, session_id: str) -> None:
         self._sessions.pop(session_id, None)
 

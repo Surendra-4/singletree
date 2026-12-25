@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Annotated
 
@@ -21,6 +22,9 @@ LOCAL_TENANT_NAME = "local"
 # answered 429. A key cannot be guessed, so this is not about guessing: it is what a client
 # stuck on a bad key is told, and what an operator sees when someone leans on the server.
 FAILED_AUTH_PER_MINUTE = 10
+# A tenant at its session limit gets room when it deletes a session, which no clock predicts;
+# this is how long a client should wait before it asks again.
+_SESSION_CAP_RETRY_S = 60.0
 
 
 @dataclass(slots=True)
@@ -32,6 +36,8 @@ class AppState:
     # Set when the process starts to shut down: event streams end instead of holding it open.
     draining: asyncio.Event = field(default_factory=asyncio.Event)
     local_tenant_id: str | None = None  # the tenant every request acts as when auth is "none"
+    # Event streams this process has open, by tenant. A tenant without one has no entry.
+    open_streams: Counter[str] = field(default_factory=Counter)
     worker: asyncio.Task[None] | None = None
 
 
@@ -124,6 +130,23 @@ async def require_session(store: EventStore, session_id: str, tenant_id: str) ->
     if record is None:
         raise not_found(f"session {session_id}")
     return record
+
+
+async def require_session_room(state: AppState, tenant_id: str) -> None:
+    """Refuse with 429 when the tenant keeps as many sessions as it may. Every route that
+    creates a session asks this first.
+
+    The count and the creation that follows are two steps, so requests that arrive in the
+    same instant can each find room and together pass the limit, by no more than their number.
+    """
+    limit = state.runtime.config.limits.max_sessions_per_tenant
+    if await state.runtime.store.count_sessions(tenant_id) >= limit:
+        raise ApiError(
+            429,
+            "too_many_sessions",
+            f"this tenant already keeps {limit} sessions; delete one to make room",
+            headers=retry_after(_SESSION_CAP_RETRY_S),
+        )
 
 
 async def _owned_session(session_id: str, state: State, who: Auth) -> SessionRecord:

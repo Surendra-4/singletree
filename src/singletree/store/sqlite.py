@@ -52,6 +52,8 @@ COUNT_ACTIVE = (
     "SELECT count(*) FROM sessions WHERE tenant_id = ?"
     " AND (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > ?)"
 )
+# Answered from the index `sessions_by_tenant` alone, without reading a session.
+COUNT_SESSIONS = "SELECT count(*) FROM sessions WHERE tenant_id = ?"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -410,6 +412,11 @@ class SqliteStore:
             )
         now = _micros(self._now())
         return [_record(row, now) for row in rows]
+
+    async def count_sessions(self, tenant_id: str) -> int:
+        rows = await self._read(COUNT_SESSIONS, tenant_id)
+        count: int = rows[0][0]
+        return count
 
     async def delete_session(self, session_id: str) -> None:
         await self._write("DELETE FROM sessions WHERE id = ?", session_id)

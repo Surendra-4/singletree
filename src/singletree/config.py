@@ -39,6 +39,8 @@ class SandboxConfig(Frozen):
 
 
 class Limits(Frozen):
+    max_sessions_per_tenant: int = Field(default=500, gt=0)  # kept at once, in any state
+    max_streams_per_tenant: int = Field(default=64, gt=0)  # event streams open at once
     max_active_sessions_per_tenant: int = Field(default=8, gt=0)
     # model calls waiting for a slot before new ones are refused
     max_queue_per_endpoint: int = Field(default=256, gt=0)

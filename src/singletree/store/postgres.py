@@ -314,6 +314,15 @@ class PostgresStore:
             )
         return [_record(row) for row in rows]
 
+    async def count_sessions(self, tenant_id: str) -> int:
+        # Answered from the index `sessions_by_tenant`.
+        row = await self._fetchrow(
+            "SELECT count(*) AS sessions FROM sessions WHERE tenant_id = $1", tenant_id
+        )
+        assert row is not None
+        count: int = row["sessions"]
+        return count
+
     async def delete_session(self, session_id: str) -> None:
         await self._fetch("DELETE FROM sessions WHERE id = $1", session_id)
 

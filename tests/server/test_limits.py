@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 
 import httpx
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from starlette.types import Message
 
 from singletree.config import Limits
+from singletree.events import Appended, CancelRequested, Event, SessionConfig
 from singletree.server.ratelimit import RateLimiter
-from singletree.server.state import FAILED_AUTH_PER_MINUTE
+from singletree.server.state import FAILED_AUTH_PER_MINUTE, state_of
+from singletree.store.memory import MemoryStore
 
 from .harness import Harness, api_config, client_for, launch
+from .sse import get_scope, open_stream
 
 
 class Clock:
@@ -171,6 +176,163 @@ async def test_a_tenant_at_its_active_session_cap_gets_429_with_retry_after() ->
         (finished,) = await harness.store.claim("w1", lease_s=30, limit=1)
         await harness.store.release(finished, "w1", seen_seq=10)
         assert await post(third) == 202
+
+
+# ---- sessions and streams per tenant
+
+
+async def test_a_tenant_at_its_session_limit_cannot_create_fork_or_import_another() -> None:
+    limits = Limits(max_sessions_per_tenant=3, requests_per_minute=10_000)
+    ndjson = {"Content-Type": "application/x-ndjson"}
+    async with launch(config=api_config(limits=limits)) as harness:
+        first = await harness.session()
+        exported = (await harness.client.get(f"/v1/sessions/{first}/export")).text
+        created = await harness.client.post("/v1/sessions")
+        forked = await harness.client.post(f"/v1/sessions/{first}/fork", json={"at_seq": 1})
+        assert (created.status_code, forked.status_code) == (201, 201)
+
+        refused = [
+            await harness.client.post("/v1/sessions"),
+            await harness.client.post(f"/v1/sessions/{first}/fork", json={"at_seq": 1}),
+            await harness.client.post("/v1/sessions/import", content=exported, headers=ndjson),
+        ]
+        stranger = await harness.other_tenant()
+        theirs = await stranger.post("/v1/sessions/import", content=exported, headers=ndjson)
+
+        for response in refused:
+            assert response.status_code == 429
+            assert response.json()["error"]["kind"] == "too_many_sessions"
+            assert int(response.headers["retry-after"]) >= 1
+        assert theirs.status_code == 201
+        assert await harness.store.count_sessions(harness.tenant_id) == 3
+        assert harness.sandboxes.clones == [(first, None, forked.json()["id"], harness.tenant_id)]
+
+        await harness.client.delete(f"/v1/sessions/{created.json()['id']}")
+        assert (await harness.client.post("/v1/sessions")).status_code == 201
+
+
+def streams_open(harness: Harness) -> tuple[dict[str, int], float]:
+    """The streams the server counts as open: per tenant, and as its metric reports them."""
+    state = state_of(harness.app)
+    return dict(state.open_streams), state.metrics.stream_connections._value.get()
+
+
+async def test_a_tenant_at_its_stream_limit_cannot_open_another() -> None:
+    limits = Limits(max_streams_per_tenant=2, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        url = f"/v1/sessions/{await harness.session()}/stream"
+        stranger = await harness.store.create_tenant("other")
+        _, their_secret = await harness.store.create_api_key(stranger.id)
+        their_session = await harness.store.create_session(stranger.id, SessionConfig())
+        their_url = f"/v1/sessions/{their_session.id}/stream"
+
+        async with (
+            open_stream(harness.app, url, secret=harness.secret) as first,
+            open_stream(harness.app, url, secret=harness.secret) as second,
+        ):
+            assert (first.status, second.status) == (200, 200)
+            async with open_stream(harness.app, url, secret=harness.secret) as third:
+                assert third.status == 429
+                assert third.headers["retry-after"] == "5"
+                assert b"too_many_streams" in await third.body()
+            async with open_stream(harness.app, their_url, secret=their_secret) as theirs:
+                assert theirs.status == 200
+                assert streams_open(harness) == ({harness.tenant_id: 2, stranger.id: 1}, 3.0)
+
+        # Both of the tenant's streams were closed by their clients.
+        assert streams_open(harness) == ({}, 0.0)
+        async with open_stream(harness.app, url, secret=harness.secret) as again:
+            assert again.status == 200
+
+
+async def test_a_refused_stream_takes_no_place() -> None:
+    limits = Limits(max_streams_per_tenant=1, requests_per_minute=10_000)
+    async with launch(config=api_config(limits=limits)) as harness:
+        url = f"/v1/sessions/{await harness.session()}/stream"
+
+        for secret, headers in ((None, None), (harness.secret, {"Last-Event-ID": "soon"})):
+            async with open_stream(harness.app, url, secret=secret, headers=headers) as refused:
+                assert refused.status in (401, 422)
+        async with open_stream(harness.app, "/v1/sessions/ses_none/stream", secret=harness.secret):
+            pass
+
+        assert streams_open(harness) == ({}, 0.0)
+
+
+async def test_a_stream_the_server_ends_gives_its_place_back(harness: Harness) -> None:
+    url = f"/v1/sessions/{await harness.session()}/stream"
+
+    async with open_stream(harness.app, url, secret=harness.secret) as stream:
+        await stream.frame()
+        assert streams_open(harness) == ({harness.tenant_id: 1}, 1.0)
+        state_of(harness.app).draining.set()
+        assert await stream.ended()
+
+    assert streams_open(harness) == ({}, 0.0)
+
+
+class FailingStore(MemoryStore):
+    """A store that breaks, on request, the next time a log is read."""
+
+    broken = False
+
+    async def read(
+        self, session_id: str, *, after_seq: int = 0, limit: int | None = None
+    ) -> list[Event]:
+        if self.broken:
+            raise RuntimeError("the disk is gone")
+        return list(await super().read(session_id, after_seq=after_seq, limit=limit))
+
+
+async def test_a_stream_that_fails_gives_its_place_back() -> None:
+    store = FailingStore()
+    async with launch(store=store) as harness:
+        session_id = await harness.session()
+        url = f"/v1/sessions/{session_id}/stream"
+
+        streaming = open_stream(harness.app, url, secret=harness.secret)
+        stream = await streaming.__aenter__()
+        await stream.frame()
+        store.broken = True
+        stored = await harness.store.append(session_id, [CancelRequested()])
+        await harness.bus.publish(session_id, Appended(seq=stored[-1].seq))
+        for _ in range(50):  # turns of the loop for the stream to read the log and fail
+            if streams_open(harness) == ({}, 0.0):
+                break
+            await asyncio.sleep(0)
+        with pytest.raises(RuntimeError, match="the disk is gone"):
+            await streaming.__aexit__(None, None, None)
+
+        assert streams_open(harness) == ({}, 0.0)
+
+
+async def test_a_stream_whose_client_left_before_it_began_gives_its_place_back(
+    harness: Harness,
+) -> None:
+    """Nothing was sent, so the frames were never started and cannot do the giving back."""
+    url = f"/v1/sessions/{await harness.session()}/stream"
+
+    requested = False
+
+    async def receive() -> Message:
+        nonlocal requested
+        if requested:
+            await asyncio.Event().wait()  # connected for good, as far as the server can tell
+        requested = True
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Message) -> None:
+        raise OSError("the client is gone")
+
+    with pytest.raises(OSError, match="the client is gone"):
+        await harness.app(get_scope(url, secret=harness.secret), receive, send)
+
+    assert streams_open(harness) == ({}, 0.0)
+    async with harness.bus.subscribe("ses_any"):
+        pass  # and no subscription was left behind to hold the bus
+
+
+# ---- request bodies
 
 
 async def test_a_declared_body_over_the_limit_is_413_before_it_is_read() -> None:

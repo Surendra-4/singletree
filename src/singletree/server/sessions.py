@@ -24,7 +24,14 @@ from singletree.server.schemas import (
     SessionList,
 )
 from singletree.server.sessionconfig import complete_config
-from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.server.state import (
+    API_PREFIX,
+    Auth,
+    Owned,
+    State,
+    require_session,
+    require_session_room,
+)
 from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
@@ -39,6 +46,7 @@ async def create_session(
     state: State, who: Auth, body: Annotated[CreateSession | None, Body()] = None
 ) -> SessionRecord:
     request = body or CreateSession()
+    await require_session_room(state, who.tenant_id)
     config = await complete_config(state.runtime, request.config)
     record = await state.runtime.store.create_session(who.tenant_id, config, title=request.title)
     state.metrics.sessions_created.inc()

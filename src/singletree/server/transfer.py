@@ -17,7 +17,14 @@ from singletree.server.bounds import refuse_log_over
 from singletree.server.errors import ApiError, describe_validation, invalid
 from singletree.server.history import fork_point, read_after
 from singletree.server.schemas import Fork
-from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.server.state import (
+    API_PREFIX,
+    Auth,
+    Owned,
+    State,
+    require_session,
+    require_session_room,
+)
 from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
@@ -41,6 +48,7 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
     its log says, and nothing would show it.
     """
     runtime = state.runtime
+    await require_session_room(state, session.tenant_id)
     if body.at_seq > session.head_seq:
         raise invalid(f"at_seq: the log ends at {session.head_seq}")
     log = await runtime.store.read(session.id, limit=body.at_seq + 1)
@@ -94,6 +102,7 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
             "unsupported_media_type",
             f"send the log with Content-Type: {IMPORT_MEDIA_TYPES[0]}",
         )
+    await require_session_room(state, who.tenant_id)
     config, events = await asyncio.to_thread(parse_export, await request.body())
     refuse_log_over(config, events, state.runtime.config.limits)
     record = await state.runtime.store.create_session(

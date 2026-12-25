@@ -20,18 +20,29 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from singletree.events import BusItem, Delta, Event, ModelCompleted, ModelFailed
 from singletree.protocols import NotFound, Overloaded
 from singletree.runtime import Runtime
-from singletree.server.errors import ApiError, error_body, invalid
+from singletree.server.errors import ApiError, error_body, invalid, retry_after
 from singletree.server.history import read_after
-from singletree.server.state import API_PREFIX, Owned, State, resolve_caller, unauthorized
+from singletree.server.state import (
+    API_PREFIX,
+    AppState,
+    Owned,
+    State,
+    resolve_caller,
+    unauthorized,
+)
 
 router = APIRouter(prefix=API_PREFIX)
 
 PING_INTERVAL_S = 15.0
 _PING_FRAME = b": ping\n\n"
+# A tenant at its stream limit gets a place when one of its streams closes, which no clock
+# predicts; this is how long a client should wait before it asks again.
+_STREAM_CAP_RETRY_S = 5.0
 
 
 @router.get("/sessions/{session_id}/stream")
@@ -49,20 +60,56 @@ async def stream_session(
     async def still_allowed() -> bool:
         return await resolve_caller(request, state) is not None
 
-    async def frames() -> AsyncGenerator[bytes, None]:
-        with state.metrics.stream_connections.track_inprogress():
-            stream = session_frames(
-                state.runtime, session.id, cursor, stop=state.draining, allowed=still_allowed
-            )
-            async with contextlib.aclosing(stream):
-                async for frame in stream:
-                    yield frame
-
-    return StreamingResponse(
-        frames(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    release = _take_place(state, session.tenant_id)
+    frames = session_frames(
+        state.runtime, session.id, cursor, stop=state.draining, allowed=still_allowed
     )
+    return _EventStream(frames, release=release)
+
+
+def _take_place(state: AppState, tenant_id: str) -> Callable[[], None]:
+    """Count one more open stream for the tenant, or refuse with 429 at its limit. Returns
+    what gives the place back; it must be called exactly once."""
+    limit = state.runtime.config.limits.max_streams_per_tenant
+    if state.open_streams[tenant_id] >= limit:
+        raise ApiError(
+            429,
+            "too_many_streams",
+            f"this tenant already has {limit} event streams open; close one first",
+            headers=retry_after(_STREAM_CAP_RETRY_S),
+        )
+    state.open_streams[tenant_id] += 1
+    state.metrics.stream_connections.inc()
+
+    def release() -> None:
+        state.open_streams[tenant_id] -= 1
+        if not state.open_streams[tenant_id]:
+            del state.open_streams[tenant_id]
+        state.metrics.stream_connections.dec()
+
+    return release
+
+
+class _EventStream(StreamingResponse):
+    """The response of one stream. When it is over it closes its frames and gives its place
+    back, however it ended: the client left, the server is stopping, the stream failed, or
+    the client was gone before the first byte and the frames were never started."""
+
+    def __init__(self, frames: AsyncGenerator[bytes, None], *, release: Callable[[], None]) -> None:
+        super().__init__(
+            frames,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+        self._frames = frames
+        self._release = release
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._release()
+            await self._frames.aclose()
 
 
 def _parse_cursor(last_event_id: str) -> int:
