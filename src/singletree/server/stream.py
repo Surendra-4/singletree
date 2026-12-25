@@ -3,25 +3,30 @@
 Durable events carry their seq as the SSE id, so a client that reconnects with `Last-Event-ID`
 resumes exactly after the last one it saw. Deltas carry no id: they are live output that the
 next durable event supersedes.
+
+A stream outlives the request that opened it, so the right to read is looked up again while
+it is open: a key revoked in the meantime ends its streams within one keepalive interval.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
-from collections.abc import AsyncGenerator, AsyncIterator
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
 from singletree.events import BusItem, Delta, Event, ModelCompleted, ModelFailed
 from singletree.protocols import NotFound, Overloaded
 from singletree.runtime import Runtime
-from singletree.server.errors import invalid
+from singletree.server.errors import ApiError, error_body, invalid
 from singletree.server.history import read_after
-from singletree.server.state import API_PREFIX, Owned, State
+from singletree.server.state import API_PREFIX, Owned, State, resolve_caller, unauthorized
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -31,6 +36,7 @@ _PING_FRAME = b": ping\n\n"
 
 @router.get("/sessions/{session_id}/stream")
 async def stream_session(
+    request: Request,
     session: Owned,
     state: State,
     after: Annotated[int, Query(ge=0)] = 0,
@@ -40,9 +46,14 @@ async def stream_session(
     the header is the newer position."""
     cursor = after if last_event_id is None else _parse_cursor(last_event_id)
 
+    async def still_allowed() -> bool:
+        return await resolve_caller(request, state) is not None
+
     async def frames() -> AsyncGenerator[bytes, None]:
         with state.metrics.stream_connections.track_inprogress():
-            stream = session_frames(state.runtime, session.id, cursor, stop=state.draining)
+            stream = session_frames(
+                state.runtime, session.id, cursor, stop=state.draining, allowed=still_allowed
+            )
             async with contextlib.aclosing(stream):
                 async for frame in stream:
                     yield frame
@@ -61,7 +72,13 @@ def _parse_cursor(last_event_id: str) -> int:
 
 
 async def session_frames(
-    runtime: Runtime, session_id: str, after_seq: int, *, stop: asyncio.Event
+    runtime: Runtime,
+    session_id: str,
+    after_seq: int,
+    *,
+    stop: asyncio.Event,
+    allowed: Callable[[], Awaitable[bool]],
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> AsyncGenerator[bytes, None]:
     """Frames for one reader: the log after `after_seq`, the output in flight, then live items.
 
@@ -76,9 +93,14 @@ async def session_frames(
     reconnects and re-reads the log) or when the session is deleted. It also ends when the
     store is overloaded, after a `retry` field that says how long to stay away: every frame
     sent is whole, so the client loses nothing by coming back with the last id it saw.
+
+    `allowed` is asked at every keepalive, and as often while output keeps the keepalive
+    from coming. When it says no, the stream ends after an `error` frame with the body a
+    request without a valid key gets; the client's next request is answered 401.
     """
     cursor = after_seq
     ended_calls: set[str] = set()
+    asked_at = monotonic()
     async with runtime.bus.subscribe(session_id) as items:
         in_flight = await runtime.bus.inflight(session_id)
         try:
@@ -92,6 +114,11 @@ async def session_frames(
                     yield _delta_frame(delta)
             async with contextlib.aclosing(_with_pings(items, stop)) as live:
                 async for item in live:
+                    if item is None or monotonic() - asked_at >= PING_INTERVAL_S:
+                        if not await allowed():
+                            yield _error_frame(unauthorized())
+                            return
+                        asked_at = monotonic()
                     if item is None:
                         yield _PING_FRAME
                     elif isinstance(item, Delta):
@@ -143,6 +170,10 @@ async def _with_pings(
 
 def _event_frame(event: Event) -> bytes:
     return f"id: {event.seq}\nevent: event\ndata: {event.model_dump_json()}\n\n".encode()
+
+
+def _error_frame(error: ApiError) -> bytes:
+    return f"event: error\ndata: {json.dumps(error_body(error.kind, error.message))}\n\n".encode()
 
 
 def _delta_frame(delta: Delta) -> bytes:

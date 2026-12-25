@@ -60,12 +60,14 @@ def _clauses(problems: Iterable[tuple[Sequence[int | str], str]]) -> str:
     return "; ".join(f"{'.'.join(str(part) for part in loc)}: {msg}" for loc, msg in problems)
 
 
+def error_body(kind: str, message: str) -> dict[str, dict[str, str]]:
+    return {"error": {"kind": kind, "message": message}}
+
+
 def error_response(
     status_code: int, kind: str, message: str, headers: Mapping[str, str] | None = None
 ) -> JSONResponse:
-    return JSONResponse(
-        {"error": {"kind": kind, "message": message}}, status_code=status_code, headers=headers
-    )
+    return JSONResponse(error_body(kind, message), status_code=status_code, headers=headers)
 
 
 async def _http_error(request: Request, exc: Exception) -> JSONResponse:
