@@ -286,3 +286,53 @@ test("a lost connection is shown as reconnecting, then recovers", async ({ page,
   });
   await expect(transcript(page).getByText(/This is paragraph 37 of/)).toHaveCount(1);
 });
+
+test("a message that could not be sent stays put and can be sent again or discarded", async ({
+  page,
+}) => {
+  const rail = page.getByRole("navigation", { name: "Sessions" });
+  await rail
+    .getByRole("button", { name: /Summarise the repo layout/ })
+    .first()
+    .click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+
+  await page.route("**/messages", (route) => route.abort());
+  await send(page, "First try");
+  await expect(transcript(page).getByText("Not sent")).toBeVisible();
+  await expect(
+    transcript(page).getByText("Could not reach the server.", { exact: false }),
+  ).toBeVisible();
+  await transcript(page).getByRole("button", { name: "Discard" }).click();
+  await expect(transcript(page).getByText("First try")).toHaveCount(0);
+
+  await send(page, "Second try");
+  await expect(transcript(page).getByText("Not sent")).toBeVisible();
+  await page.unroute("**/messages");
+  await transcript(page).getByRole("button", { name: "Send again" }).click();
+  await expect(transcript(page).getByText("Not sent")).toHaveCount(0);
+  await expect(transcript(page).getByText("Run 2: Completed, no checks set")).toBeVisible();
+  await expect(transcript(page).getByText("Second try")).toHaveCount(1);
+});
+
+test("the rail says when its list is no longer being updated", async ({ page }) => {
+  const rail = page.getByRole("navigation", { name: "Sessions" });
+  await expect(rail.getByText("Singletree 0.1.0-mock")).toBeVisible();
+
+  await page.route("**/v1/sessions?*", (route) => route.abort());
+  await expect(
+    rail.getByText(/This list is not being updated: Could not reach the server/),
+  ).toBeVisible({
+    timeout: 12_000,
+  });
+  await expect(rail.getByText("Not connected")).toBeVisible();
+  await expect(
+    rail.getByRole("button", { name: /Fix the failing date parser test/ }).first(),
+  ).toBeVisible();
+
+  await page.unroute("**/v1/sessions?*");
+  await expect(rail.getByText(/This list is not being updated/)).toHaveCount(0, {
+    timeout: 12_000,
+  });
+  await expect(rail.getByText("Singletree 0.1.0-mock")).toBeVisible();
+});

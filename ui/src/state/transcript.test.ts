@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Delta, SessionEvent } from "../api/types";
 import { call, ev, log } from "./fixtures.test-util";
 import {
@@ -329,6 +329,26 @@ describe("runs that end early", () => {
       ),
     );
     expect(step(state, "c1")).toMatchObject({ streaming: false, error: { kind: "timeout" } });
+  });
+});
+
+describe("a broken log", () => {
+  it("warns about an event for a call the log never opened, and carries on", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const state = foldEvents(
+      log(
+        ev.created(),
+        ev.toolCompleted("ghost", true),
+        ev.delivered("nobody"),
+        ev.user("m1", "hi"),
+      ),
+    );
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("event 2 refers to tool call ghost"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("event 3 refers to message nobody"));
+    expect(state.lastSeq).toBe(4);
+    expect(statusOf(state)).toBe("queued");
+    warn.mockRestore();
   });
 });
 

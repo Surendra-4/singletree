@@ -197,6 +197,25 @@ describe("event stream", () => {
     client.handle.close();
   });
 
+  it("gives up on a stream that keeps sending frames it cannot read", async () => {
+    const server = fakeServer();
+    const client = open(server);
+    const reason = "The server sent data that could not be read.";
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await settle();
+      server.send("event: event\ndata: {not json\n\n");
+      await settle();
+      if (attempt < 3) {
+        expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", reason });
+        await vi.advanceTimersByTimeAsync(50);
+      }
+    }
+    expect(client.states.at(-1)).toMatchObject({ phase: "failed", reason });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.requests).toHaveLength(3);
+    expect(client.events).toEqual([]);
+  });
+
   it("makes no further requests after close", async () => {
     const server = fakeServer();
     const client = open(server);
