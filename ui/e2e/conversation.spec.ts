@@ -5,9 +5,11 @@ import type { Page } from "@playwright/test";
 import {
   expect,
   heading,
+  holdAnswers,
   messageBox,
   openApp,
   openSession,
+  releaseAnswers,
   runEnded,
   send,
   sendButton,
@@ -46,7 +48,9 @@ async function openEntry(page: Page, name: RegExp, nth = 0) {
 
 test("a message streams to an answer, and the page says the run is going and when it is over", async ({
   page,
+  mock,
 }) => {
+  await holdAnswers(page, mock, 6);
   await startSession(page, "!slow");
   await expect(thread(page).getByText("You: !slow")).toBeVisible();
 
@@ -63,6 +67,7 @@ test("a message streams to an answer, and the page says the run is going and whe
     "Tell the agent something while it works",
   );
 
+  await releaseAnswers(page, mock);
   await slowAnswerEnded(page);
   await runEnded(page);
   await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
@@ -362,7 +367,11 @@ test("a run that ran out of steps says that its budget was used up", async ({ pa
   await expect(thread(page).getByText(/^1 step · /)).toBeVisible();
 });
 
-test("a stopped run says it was stopped and keeps what the agent had written", async ({ page }) => {
+test("a stopped run says it was stopped and keeps what the agent had written", async ({
+  page,
+  mock,
+}) => {
+  await holdAnswers(page, mock, 6);
   await startSession(page, "!slow");
   await expect(thread(page).getByText(/This is paragraph 2 of/)).toBeVisible();
   await stopButton(page).click();

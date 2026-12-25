@@ -107,6 +107,19 @@ export async function runEnded(page: Page) {
 }
 
 /**
+ * Make the mock's streamed answers wait once they have sent `paragraphs` paragraphs, so that a
+ * test can act while an answer is still arriving however slow the machine is. A stop or an
+ * interrupting message still ends such an answer. Lasts until `releaseAnswers` or the next reset.
+ */
+export async function holdAnswers(page: Page, mock: string, paragraphs: number) {
+  await page.request.post(`${mock}/__mock/hold-streams`, { data: { paragraphs } });
+}
+
+export async function releaseAnswers(page: Page, mock: string) {
+  await page.request.post(`${mock}/__mock/release-streams`);
+}
+
+/**
  * The mock's `!slow` answer has arrived in full. It streams for some seconds, and a loaded
  * machine stretches that, so this waits longer than the other checks do.
  */

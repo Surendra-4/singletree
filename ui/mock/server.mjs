@@ -21,7 +21,10 @@
 // 503 "overloaded"; POST /__mock/revoke-key ends every stream with the `error` frame of a
 // revoked key and answers 401 from then on to every request that does not carry
 // `Authorization: Bearer mock-key`, until the next reset; POST /__mock/long-session with
-// {turns, title} adds a finished session of that many short turns and answers with its record.
+// {turns, title} adds a finished session of that many short turns and answers with its record;
+// POST /__mock/hold-streams with {paragraphs} makes every streamed text wait once it has sent
+// that many paragraphs, until POST /__mock/release-streams or the next reset, so that a test
+// can act while an answer is still arriving however slow the machine is.
 
 import http from "node:http";
 import { SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
@@ -91,6 +94,8 @@ let counter = 0;
 /** Set by /__mock/revoke-key: from then on the mock asks for a key, like a server with keys. */
 let keyRevoked = false;
 const MOCK_KEY = "Bearer mock-key";
+/** Set by /__mock/hold-streams: a streamed text waits once it has sent this many paragraphs. */
+let holdAfter = null;
 const nextId = (prefix) => `${prefix}_${(++counter).toString(36).padStart(5, "0")}`;
 
 // ---------------------------------------------------------------------------- sessions and the log
@@ -482,13 +487,24 @@ function completeRun(session, status, { verified = null, error = null } = {}) {
 
 /** Stream `text` as deltas. Returns why it stopped early, or null when all of it was sent. */
 async function stream(session, call_id, kind, text) {
+  let sent = "";
   for (const chunk of text.match(/[\s\S]{1,5}/g) ?? []) {
     publish(session, kind, call_id, chunk);
+    sent += chunk;
     await pause(session, CHUNK_MS);
+    while (holdAfter !== null && sent.split("\n\n").length > holdAfter) {
+      if (session.dead || session.cancelRequested || interrupted(session)) break;
+      await pause(session, Number.POSITIVE_INFINITY);
+    }
     if (session.dead || session.cancelRequested) return "cancelled";
     if (interrupted(session)) return "interrupted";
   }
   return null;
+}
+
+function releaseStreams() {
+  holdAfter = null;
+  for (const session of sessions.values()) signal(session);
 }
 
 async function modelStep(session) {
@@ -1136,7 +1152,19 @@ async function route(req, res) {
     }
     return send(res, 200, { dropped });
   }
+  if (method === "POST" && path === "/__mock/hold-streams") {
+    const { paragraphs } = await readJson(req);
+    if (!Number.isInteger(paragraphs) || paragraphs < 1)
+      throw invalid("paragraphs must be a whole number from 1.");
+    holdAfter = paragraphs;
+    return send(res, 200, { paragraphs });
+  }
+  if (method === "POST" && path === "/__mock/release-streams") {
+    releaseStreams();
+    return send(res, 200, {});
+  }
   if (method === "POST" && path === "/__mock/reset") {
+    releaseStreams();
     seed();
     overload.count = 0;
     keyRevoked = false;
