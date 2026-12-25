@@ -289,11 +289,17 @@ bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
 
 Errors are `{"error": {"kind", "message"}}`. 401 without a valid key, 404 for a session of
 another tenant, 409 for an approval that is not pending, 413 for an oversized message, 429 with
-`Retry-After` when a tenant has too many active sessions or the request rate is exceeded. A full
-inference queue is not an API error: the message is accepted and the engine retries the call.
+`Retry-After` when a tenant has too many active sessions or the request rate is exceeded, and
+503 with kind `overloaded` and `Retry-After` when the store cannot serve the request in time (an
+event stream then ends with an SSE `retry:` field and the client resumes from its last event
+id). A full inference queue is not an API error: the message is accepted and the engine retries
+the call.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the last snapshot at or before `at_seq`.
+Where that snapshot could not be recorded (the workspace was over the size limit, or recording
+failed) the fork is refused with 409 and kind `workspace_not_recorded`, so a fork never starts
+from files older than the point it claims.
 
 ## Replay and bench (`replay/`, `bench/`)
 
@@ -308,7 +314,9 @@ that leaves a run open, and clones the workspace from the last snapshot at or be
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
   `Features` field, reports the paired difference with a bootstrap confidence interval over
-  tasks, and writes `profiles/<model>.toml` with the fields that helped.
+  tasks, and writes `profiles/<model>.toml` with the fields that helped. When `profiles_dir`
+  is set, the server applies the profile of a session's model at creation: fields the request
+  sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running
   server whose model is the scripted backend, and reports throughput and latency per level.
 
