@@ -129,8 +129,10 @@ export function ApprovalCard({
       if (event.key !== "Enter" && event.key !== "Escape") return;
       const plain = !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
       if (!plain || event.repeat || event.isComposing || performance.now() < armedAt) return;
-      // While the view is rewound, Escape is the way back to now: see the order in `App`.
-      if (event.key === "Escape" && useRewind.getState().at !== null) return;
+      // While the view is rewound, Escape is the way back to now: see the order in `App`,
+      // which may have heard the key first and used it.
+      const rewound = event.defaultPrevented || useRewind.getState().at !== null;
+      if (event.key === "Escape" && rewound) return;
       if (!card.current || !mayAnswerFrom(event.target, card.current)) return;
       event.preventDefault();
       answer(event.key === "Enter" ? "allow" : "deny", "once");

@@ -135,7 +135,12 @@ export const AgentTurn = memo(function AgentTurn({
     <div className="fold" id={foldId} inert={!open}>
       <div>
         {drawn && entries.length > 0 && <Entries entries={entries} until={hereSeq} />}
-        {drawn && result && <p className="facts">{factsLine(result)}</p>}
+        {drawn && result && (
+          // The facts are of the whole run, so a view rewound into the block has them ahead of it.
+          <p className="facts" data-future={hereSeq !== null || undefined}>
+            {factsLine(result)}
+          </p>
+        )}
       </div>
     </div>
   );

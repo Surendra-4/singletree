@@ -23,6 +23,8 @@ import { useFollow } from "./follow";
 import { Here } from "./Line";
 import { UserBubble } from "./UserBubble";
 import "./thread.css";
+// After the thread's own styles: where the line is drawn it moves the left edge of a block.
+import "./line.css";
 
 const NOTHING_SENT: never[] = [];
 

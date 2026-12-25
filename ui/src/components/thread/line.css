@@ -34,7 +34,8 @@
    the keyboard is on can be read. */
 .thread > [data-future] > :not(.node),
 .agent > .here ~ *,
-.steps > [data-future] {
+.steps > [data-future],
+.facts[data-future] {
   filter: opacity(0.34);
 }
 .thread > [data-future] > :is(:focus-visible, :has(:focus-visible)),
@@ -43,7 +44,8 @@
   filter: none;
 }
 /* Declared with no weight, so that a part with a transition of its own keeps it. */
-:where(.thread > .user, .thread > .agent, .thread > .fork-mark, .steps) > * {
+:where(.thread > .user, .thread > .agent, .thread > .fork-mark, .steps) > *,
+:where(.facts) {
   transition: filter 0.26s var(--ease);
 }
 

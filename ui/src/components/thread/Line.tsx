@@ -1,13 +1,13 @@
 // The marks on the line that runs down the left of the conversation: a node for each message,
 // a tick for each call of an agent block, and the row that says where a rewound view stands.
-// Where the line is drawn, and that it is not drawn on a phone, is in line.css.
+// Where the line is drawn, and that it is not drawn on a phone, is in line.css, which the thread
+// loads after its own styles.
 
 import { memo } from "react";
 import { useRewind } from "../../state/rewind";
 import type { Entry, ToolEntry } from "../../state/thread";
 import { Ring } from "../Ring";
 import { firstWords, tickTone, tickWords } from "./words";
-import "./line.css";
 
 /** From this many calls on, the ticks of a block stand closer together. */
 const DENSE_FROM = 21;

@@ -1,4 +1,4 @@
-// Screenshots of every base screen and state, in both themes, at 1440x900 and 390x844. Run by
+// Screenshots of every screen and state, in both themes, at 1440x900 and 390x844. Run by
 // hand, with the folder to write to:
 //
 //   SHOTS_DIR=/tmp/shots npm run e2e -- screens.spec.ts
@@ -144,6 +144,28 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await expect(panel.getByText(/^Files as they were/)).toBeVisible();
       await shot("22-files-at-a-step");
       await panel.getByRole("button", { name: "Close files" }).click();
+
+      // Rewound: to before a message, into a block at one of its steps, and with a message
+      // to go on with from there. A phone has no line, so it rewinds from the actions.
+      const rewind = page.getByRole("region", { name: "Rewind" });
+      const here = log.getByRole("button", { name: "Rewind to here" });
+      if (phone) await here.last().click();
+      else await log.getByRole("button", { name: /^Rewind to before this message: Also/ }).click();
+      await expect(rewind).toContainText("the end of the first run");
+      await shot("23-rewound");
+      if (phone) await here.nth(1).click();
+      else {
+        await log
+          .getByRole("button", { name: "Rewind to step 5: edited src/dates.py", exact: true })
+          .click();
+      }
+      await expect(rewind).toContainText("step 5 of the first run");
+      await shot("24-rewound-into-a-block");
+      await messageBox(page).fill("Keep the old error message instead.");
+      await shot("25-rewound-continue");
+      await messageBox(page).fill("");
+      await rewind.getByRole("button", { name: "Back to now" }).click();
+      await expect(rewind).toHaveCount(0);
 
       // Approval, and the ways a run ends.
       await open("Add a --json flag to the CLI");

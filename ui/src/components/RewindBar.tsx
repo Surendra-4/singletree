@@ -39,15 +39,18 @@ export function RewindBar({
   // Playing stops at any key and any click. The button that started it stops it by itself.
   useEffect(() => {
     if (!playing) return;
-    const halt = (event: Event) => {
-      const own = event.target instanceof Node && replay.current?.contains(event.target);
-      if (!own && !(event instanceof KeyboardEvent && event.repeat)) stop();
+    const onPointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Node && replay.current?.contains(event.target))) stop();
     };
-    window.addEventListener("keydown", halt, true);
-    window.addEventListener("pointerdown", halt, true);
+    const onKey = (event: KeyboardEvent) => {
+      const presses = event.key === "Enter" || event.key === " ";
+      if (!event.repeat && !(presses && event.target === replay.current)) stop();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
     return () => {
-      window.removeEventListener("keydown", halt, true);
-      window.removeEventListener("pointerdown", halt, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
     };
   }, [playing, stop]);
 

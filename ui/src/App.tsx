@@ -146,7 +146,11 @@ export function App() {
         if (drawer && drawerOpen) setDrawerOpen(false);
         else if (files === "sheet") app.closeFiles();
         // A message that is being written keeps the key, as it does from the approval card.
-        else if (rewind.at !== null && !isWriting(event.target)) rewind.now();
+        else if (rewind.at !== null && !isWriting(event.target)) {
+          // The key is used up: the approval card, which hears it too, leaves it alone.
+          event.preventDefault();
+          rewind.now();
+        }
       } else if (singleKeys && !isTyping(event.target) && !mod && !event.altKey) {
         if (event.key === "n" || event.key === "N") {
           event.preventDefault();
