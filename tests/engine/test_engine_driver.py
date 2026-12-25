@@ -59,6 +59,7 @@ from singletree.protocols import (
     DriveResult,
     ExecResult,
     ExistenceCheck,
+    FileChange,
     HarnessNote,
     ModelClient,
     ModelError,
@@ -369,6 +370,34 @@ async def test_a_snapshot_that_could_not_be_taken_is_recorded_as_missing(
         WorkspaceSnapshotted(snapshot_id=None, call_id="c2", reason=reason),
     ]
     assert (await kit.state()).last_snapshot_id == "snap_1"
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_snapshot_is_recorded_when_the_log_names_one_the_sandbox_never_took(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An imported log carries the snapshot ids of the workspace it was exported from. They
+    must not cost the session its own snapshots, nor end the drive."""
+    kit = await Kit(
+        [step(call("c1", "write_file", path="a.py", content="x")), step(text="Done.")]
+    ).open()
+    await kit.send(WorkspaceSnapshotted(snapshot_id="0" * 32))
+    compared: list[str | None] = []
+
+    async def diff(session_id: str, older: str | None, newer: str) -> list[FileChange]:
+        compared.append(older)
+        if older is not None and older not in kit.sandboxes.snapshots:
+            raise NotFound(f"snapshot {older}")
+        return [FileChange(path="a.py", change="added")]
+
+    monkeypatch.setattr(kit.sandboxes, "diff", diff)
+    await kit.say("go")
+    await kit.drive()
+
+    assert (await kit.of(WorkspaceSnapshotted))[-1] == WorkspaceSnapshotted(
+        snapshot_id="snap_1", call_id="c1", files_changed=1
+    )
+    assert compared == ["0" * 32, None]
     assert (await finished(kit)).status == "completed"
 
 
