@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from bench_fakes import EXPECTED_COUNTS, DirSandbox, fake_runtime, micro_suite
 
 from singletree.bench import runner
-from singletree.bench.runner import AttemptRecord, BenchError, run_tasks
+from singletree.bench.runner import AttemptRecord, BenchError, run_tasks, summarise
 from singletree.bench.tasks import GRADING_DIR, Task, load_suite
-from singletree.events import Budgets, Event, RunCompleted, SessionConfig, UserMessage
+from singletree.events import (
+    Budgets,
+    ErrorInfo,
+    Event,
+    RunCompleted,
+    SessionConfig,
+    UserMessage,
+)
 from singletree.store.memory import MemoryStore
 
 REAL_SUITE = Path(__file__).resolve().parents[2] / "bench"
@@ -55,12 +63,31 @@ async def test_records_one_line_per_attempt_with_what_the_log_says(
         "config": "baseline",
         "pass": True,
         "run_status": "completed",
+        "error_kind": None,
         "verified": True,
         "seconds": 5.0,
         **EXPECTED_COUNTS,
     }
     assert (
         AttemptRecord.model_validate_json(records[0].model_dump_json(by_alias=True)) == records[0]
+    )
+
+
+def test_a_record_says_why_a_run_stopped_short() -> None:
+    out_of_steps = RunCompleted(
+        run_id="run_1",
+        status="budget_exhausted",
+        steps=12,
+        error=ErrorInfo(kind="max_steps", message="The run used all 12 steps."),
+    )
+    events = [Event(session_id="s", seq=1, ts=datetime(2026, 1, 1, tzinfo=UTC), data=out_of_steps)]
+
+    record = summarise("t0", 0, "baseline", events, passed=False, seconds=3.0)
+
+    assert (record.run_status, record.error_kind, record.steps) == (
+        "budget_exhausted",
+        "max_steps",
+        12,
     )
 
 

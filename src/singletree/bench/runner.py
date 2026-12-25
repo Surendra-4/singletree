@@ -54,6 +54,7 @@ class AttemptRecord(Frozen):
     config: str  # the label of the configuration that ran
     passed: bool = Field(alias="pass")  # the grader's verdict on the workspace the run left
     run_status: RunStatus | Literal["incomplete"]  # incomplete: the run never ended by itself
+    error_kind: str | None = None  # why a run that did not complete stopped, e.g. max_steps
     verified: bool | None
     steps: int
     prompt_tokens: int
@@ -85,6 +86,7 @@ def summarise(
         config=label,
         passed=passed,
         run_status=run.status if run else "incomplete",
+        error_kind=run.error.kind if run and run.error else None,
         verified=run.verified if run else None,
         steps=run.steps if run else len(steps),
         prompt_tokens=sum(step.usage.prompt_tokens for step in steps),
