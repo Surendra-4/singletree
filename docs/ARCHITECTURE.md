@@ -303,10 +303,14 @@ field and the client resumes from its last event id). A full inference queue is 
 the call.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
-that leaves a run open, and clones the workspace from the last snapshot at or before `at_seq`.
-Where that snapshot could not be recorded (the workspace was over the size limit, or recording
-failed) the fork is refused with 409 and kind `workspace_not_recorded`, so a fork never starts
-from files older than the point it claims.
+that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
+those events, provided no mutating tool call has `tool.started` after it. If one has, the fork
+goes on only when the last such call has completed and the event right after `at_seq` is its
+`workspace.snapshotted`: it then copies that event too, clones from it, and reports its seq as
+`forked_at_seq`. Otherwise (the call was still running, `features.snapshots` is off, or the
+engine stopped before recording), and wherever the record it would use holds no snapshot (the
+workspace was over the size limit, or recording failed), the fork is refused with 409 and kind
+`workspace_not_recorded`, so a fork never starts from files older than the point it claims.
 
 ## Replay and bench (`replay/`, `bench/`)
 

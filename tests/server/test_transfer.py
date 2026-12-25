@@ -6,6 +6,7 @@ import pytest
 
 from singletree.events import (
     CancelRequested,
+    ErrorInfo,
     Event,
     EventData,
     MessageDelivered,
@@ -13,6 +14,10 @@ from singletree.events import (
     RunStarted,
     SessionConfig,
     SessionCreated,
+    ToolCall,
+    ToolCompleted,
+    ToolRequested,
+    ToolStarted,
     UserMessage,
     WorkspaceSnapshotted,
 )
@@ -32,12 +37,29 @@ TWO_RUNS: list[EventData] = [
 ]
 
 
-async def parent_session(harness: Harness) -> str:
+# What the second run can go on with, from seq 9. Of the fake tools, only `run` is mutating.
+COMMAND = ToolCall(call_id="c2", name="run", args={"command": "echo two > b.txt"})
+LOOK = ToolCall(call_id="c3", name="read_file", args={"path": "a.txt"})
+REFUSED = ErrorInfo(kind="denied", message="The user did not allow this call.")
+
+
+def ran(call: ToolCall) -> list[EventData]:
+    """A tool call from its request to its result: three events."""
+    return [
+        ToolRequested(call=call),
+        ToolStarted(call_id=call.call_id),
+        ToolCompleted(call_id=call.call_id, ok=True),
+    ]
+
+
+async def parent_session(harness: Harness, *later: EventData) -> str:
+    """A session whose log is TWO_RUNS and then `later`. Its workspace was recorded as snap1
+    with a.txt in it, and holds b.txt as well by now."""
     record = await harness.store.create_session(
         harness.tenant_id,
         SessionConfig(permission_mode="ask"),
         title="Parent",
-        events=TWO_RUNS,
+        events=[*TWO_RUNS, *later],
     )
     harness.sandboxes.workspaces[record.id] = {"a.txt": b"one"}
     assert await harness.sandboxes.snapshot(record.id) == "snap1"
@@ -150,6 +172,157 @@ async def test_fork_after_the_workspace_was_recorded_again_restores_that_record(
 
     assert response.status_code == 201
     assert harness.sandboxes.workspaces[response.json()["id"]] == {"a.txt": b"one", "b.txt": b"two"}
+
+
+@pytest.mark.parametrize(
+    ("before_the_record", "at_seq"),
+    [
+        pytest.param([], 11, id="at the result"),
+        pytest.param([], 12, id="at the record"),
+        pytest.param([UserMessage(message_id="m3", text="and c.txt")], 12, id="after the result"),
+    ],
+)
+async def test_fork_at_the_result_of_a_command_goes_on_to_the_record_of_what_it_left(
+    harness: Harness, before_the_record: list[EventData], at_seq: int
+) -> None:
+    log = [
+        *ran(COMMAND),
+        *before_the_record,
+        WorkspaceSnapshotted(snapshot_id="snap2", call_id="c2"),
+        UserMessage(message_id="m4", text="thanks"),
+    ]
+    parent_id = await parent_session(harness, *log)
+    assert await harness.sandboxes.snapshot(parent_id) == "snap2"
+    record_seq = 12 + len(before_the_record)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": at_seq})
+
+    assert response.status_code == 201
+    child = response.json()
+    assert child["forked_at_seq"] == record_seq
+    copied = await harness.log(child["id"])
+    assert copied[1:record_seq] == [*TWO_RUNS, *log[:-1]]
+    assert copied[record_seq:] == [CancelRequested(reason="fork")]
+    assert harness.sandboxes.clones == [(parent_id, "snap2", child["id"], harness.tenant_id)]
+    assert harness.sandboxes.workspaces[child["id"]] == {"a.txt": b"one", "b.txt": b"two"}
+
+
+@pytest.mark.parametrize(
+    ("later", "at_seq"),
+    [
+        pytest.param(ran(COMMAND), 10, id="the command is still running"),
+        pytest.param(ran(COMMAND), 11, id="the log ends at the result"),
+        pytest.param(
+            [*ran(COMMAND), RunCompleted(run_id="r2", status="completed")],
+            11,
+            id="the session takes no snapshots",
+        ),
+        pytest.param(
+            [*ran(COMMAND), RunCompleted(run_id="r2", status="completed")],
+            12,
+            id="later than a result with no record",
+        ),
+        pytest.param(
+            [*ran(COMMAND), WorkspaceSnapshotted(snapshot_id="snap2", call_id="c9")],
+            11,
+            id="the next record is of another call",
+        ),
+        pytest.param(
+            [*ran(COMMAND), *ran(LOOK), WorkspaceSnapshotted(snapshot_id="snap2", call_id="c2")],
+            11,
+            id="the record is not the next event",
+        ),
+        pytest.param(
+            [ToolRequested(call=COMMAND, origin="harness", rule="harness"), *ran(COMMAND)[1:]],
+            10,
+            id="a harness call",
+        ),
+        pytest.param(
+            ran(ToolCall(call_id="c2", name="teleport", args={})), 11, id="a tool unknown here"
+        ),
+        pytest.param([ToolStarted(call_id="c2")], 9, id="a call nothing asked for"),
+    ],
+)
+async def test_fork_refuses_a_point_where_a_command_left_the_workspace_unrecorded(
+    harness: Harness, later: list[EventData], at_seq: int
+) -> None:
+    parent_id = await parent_session(harness, *later)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": at_seq})
+
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["kind"] == "workspace_not_recorded"
+    assert "a command had changed, or was changing, the workspace at that point" in error["message"]
+    assert harness.sandboxes.clones == []
+    listed = (await harness.client.get("/v1/sessions")).json()["sessions"]
+    assert [s["id"] for s in listed] == [parent_id]
+
+
+@pytest.mark.parametrize(
+    ("later", "at_seq"),
+    [
+        pytest.param(ran(LOOK), 11, id="a tool that only reads"),
+        pytest.param(ran(COMMAND), 9, id="a command not yet started"),
+        pytest.param(
+            [
+                ToolRequested(call=COMMAND, decision="deny"),
+                ToolCompleted(call_id="c2", ok=False, error=REFUSED),
+            ],
+            10,
+            id="a command that was denied",
+        ),
+        pytest.param(
+            [
+                ToolRequested(call=COMMAND, invalid=REFUSED),
+                ToolCompleted(call_id="c2", ok=False, error=REFUSED),
+            ],
+            10,
+            id="a command that was invalid",
+        ),
+    ],
+)
+async def test_fork_uses_the_last_record_when_nothing_since_can_have_changed_the_workspace(
+    harness: Harness, later: list[EventData], at_seq: int
+) -> None:
+    parent_id = await parent_session(harness, *later)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": at_seq})
+
+    assert response.status_code == 201
+    child = response.json()
+    assert child["forked_at_seq"] == at_seq
+    assert harness.sandboxes.clones == [(parent_id, "snap1", child["id"], harness.tenant_id)]
+
+
+async def test_fork_is_exact_again_once_a_later_command_is_recorded(harness: Harness) -> None:
+    again = ToolCall(call_id="c4", name="run", args={"command": "echo three > c.txt"})
+    recorded = WorkspaceSnapshotted(snapshot_id="snap2", call_id="c4")
+    parent_id = await parent_session(harness, *ran(COMMAND), *ran(again), recorded)
+    assert await harness.sandboxes.snapshot(parent_id) == "snap2"
+
+    unrecorded = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 11})
+    at_result = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 14})
+
+    assert unrecorded.status_code == 409
+    assert at_result.status_code == 201
+    child = at_result.json()
+    assert child["forked_at_seq"] == 15
+    assert harness.sandboxes.clones == [(parent_id, "snap2", child["id"], harness.tenant_id)]
+
+
+async def test_fork_at_the_result_of_a_command_that_could_not_be_recorded_is_refused(
+    harness: Harness,
+) -> None:
+    too_large = WorkspaceSnapshotted(snapshot_id=None, call_id="c2", reason="too_large")
+    parent_id = await parent_session(harness, *ran(COMMAND), too_large)
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 11})
+
+    assert response.status_code == 409
+    assert response.json()["error"]["kind"] == "workspace_not_recorded"
+    assert "the workspace was too large to record" in response.json()["error"]["message"]
+    assert harness.sandboxes.clones == []
 
 
 @pytest.mark.parametrize("at_seq", [0, -3, 9, "x"])

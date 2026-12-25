@@ -121,18 +121,24 @@ class NeverDriver:
 
 
 class _NamedTool:
-    def __init__(self, name: str) -> None:
-        self.spec = ToolSpec(name=name, description=name, parameters={"type": "object"})
+    def __init__(self, name: str, *, mutating: bool) -> None:
+        self.spec = ToolSpec(
+            name=name, description=name, parameters={"type": "object"}, mutating=mutating
+        )
 
     async def run(self, args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
         raise AssertionError("the server never runs tools")
 
 
 class FakeTools:
-    """A ToolRegistry that knows tool names and nothing else."""
+    """A ToolRegistry that knows two tools by name: `read_file`, and `run`, which like the
+    real one can change the workspace."""
 
-    def __init__(self, names: Sequence[str] = ("read_file", "run")) -> None:
-        self._tools = {name: _NamedTool(name) for name in names}
+    def __init__(self) -> None:
+        self._tools = {
+            "read_file": _NamedTool("read_file", mutating=False),
+            "run": _NamedTool("run", mutating=True),
+        }
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
