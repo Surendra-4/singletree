@@ -44,6 +44,21 @@ class RacingStore(MemoryStore):
         return events
 
 
+class CountingStore(MemoryStore):
+    """A store that counts the events it was asked to read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events_read = 0
+
+    async def read(
+        self, session_id: str, *, after_seq: int = 0, limit: int | None = None
+    ) -> list[Event]:
+        events = await super().read(session_id, after_seq=after_seq, limit=limit)
+        self.events_read += len(events)
+        return events
+
+
 def client_for(app: FastAPI, secret: str | None) -> httpx.AsyncClient:
     headers = {"Authorization": f"Bearer {secret}"} if secret else {}
     return httpx.AsyncClient(

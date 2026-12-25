@@ -36,6 +36,7 @@ from singletree.events import (
     ContextCompacted,
     Delta,
     ErrorInfo,
+    Event,
     EventData,
     MessageDelivered,
     ModelCompleted,
@@ -72,11 +73,12 @@ from singletree.protocols import (
     ToolOutput,
     ToolSpec,
 )
-from singletree.state import Entry, SessionState, apply, elided, summarized
+from singletree.state import Entry, SessionState, advance, elided, summarized
 
 logger = logging.getLogger(__name__)
 
 Sleep = Callable[[float], Awaitable[None]]
+_PAGE = 500  # events read from the store at a time
 
 
 class _Watch(Enum):
@@ -193,10 +195,19 @@ class _Drive:
     # ---- the log
 
     async def _reload(self) -> None:
-        events = await self._deps.store.read(self._session_id, after_seq=self._state.seq)
-        for event in events:
-            self._state = apply(self._state, event)
-        self._stale = self._stale or bool(events)
+        """Fold in what the log holds beyond this drive's head. A drive starts with the whole
+        log to read, so it is read a page at a time: parsing a long log in one piece would
+        keep every other session of this process waiting."""
+        events: list[Event] = []
+        while True:
+            after = events[-1].seq if events else self._state.seq
+            page = await self._deps.store.read(self._session_id, after_seq=after, limit=_PAGE)
+            events += page
+            if len(page) < _PAGE:
+                break
+        if events:
+            self._state = advance(self._state, events)
+            self._stale = True
 
     async def _try_append(self, events: Sequence[EventData]) -> bool:
         """Append against the head this drive decided from. False means external input got
@@ -208,8 +219,7 @@ class _Drive:
         except SeqConflict:
             await self._reload()
             return False
-        for event in stored:
-            self._state = apply(self._state, event)
+        self._state = advance(self._state, stored)
         await self._deps.bus.publish(self._session_id, Appended(seq=stored[-1].seq))
         return True
 

@@ -53,6 +53,12 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
 one effect, appends its events, applies them to the state and loops. Tests drive the engine with
 `testing.ScriptedStepRunner`, a fake sandbox and `MemoryStore`.
 
+`fold` makes one pass over the events. Each event costs the same small amount of work whatever
+the log held before it: the fold fills mutable builders and freezes them into the state once,
+at the end. `advance(state, events)` does the same from an existing state; the driver uses it
+for the events it reads and for the ones it appends. A drive reads the log it starts from 500
+events at a time.
+
 State holds: the session config, the model-visible transcript (`TranscriptItem`s), undelivered
 user messages, the open run (id, step count, usage, start time, checks, pending tool calls with
 their decision and progress, guard counters), the reference table, session-scoped approval
@@ -302,6 +308,11 @@ sessions or the request rate is exceeded, and 503 with kind `overloaded` and `Re
 the store cannot serve the request in time (an event stream then ends with an SSE `retry:`
 field and the client resumes from its last event id). A full inference queue is not an API error: the message is accepted and the engine retries
 the call.
+
+No request reads a log in one piece. Routes read 500 events at a time, and from the end of the
+log where the answer is there: an approval and a cancel read back to the `run.started` of the
+open run, and a snapshot id is looked for newest first. A cancel with no run open reads the
+whole log, to find a message that no run has picked up.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in

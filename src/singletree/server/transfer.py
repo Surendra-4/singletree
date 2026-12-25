@@ -42,7 +42,8 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
     runtime = state.runtime
     if body.at_seq > session.head_seq:
         raise invalid(f"at_seq: the log ends at {session.head_seq}")
-    log = await runtime.store.read(session.id, limit=body.at_seq + 1)
+    following = read_after(runtime.store, session.id, upto_seq=body.at_seq + 1)
+    log = [event async for event in following]
     point = fork_point(log, body.at_seq, runtime.tools)
     if point is None:
         raise _not_recorded(

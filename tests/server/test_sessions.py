@@ -27,9 +27,10 @@ from singletree.events import (
     UserMessage,
 )
 from singletree.protocols import Capabilities, ModelRequest, ModelResult
+from singletree.server import history
 from singletree.testing import NullModelClient
 
-from .harness import Harness, RacingStore, api_config, launch, models
+from .harness import CountingStore, Harness, RacingStore, api_config, launch, models
 
 DEFAULT_FEATURES = Features().model_dump(mode="json")
 LS = ToolCall(call_id="c1", name="run", args={"command": "ls"})
@@ -599,3 +600,69 @@ async def test_cancel_decides_again_when_the_log_moves_under_it() -> None:
 
         assert response.json() == {"seq": 8}
         assert CancelRequested() not in await harness.log(session_id)
+
+
+# ---- a long log
+
+
+def long_history(runs: int) -> list[EventData]:
+    """Finished runs of four events each."""
+    return [
+        event
+        for n in range(runs)
+        for event in (
+            UserMessage(message_id=f"old{n}", text="hi"),
+            RunStarted(run_id=f"old{n}"),
+            MessageDelivered(message_id=f"old{n}"),
+            RunCompleted(run_id=f"old{n}", status="completed"),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("approvals", {"call_id": "c1", "decision": "allow"}), ("cancel", None)],
+)
+async def test_input_for_an_open_run_reads_that_run_and_not_the_log_before_it(
+    path: str, body: dict[str, str] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(history, "_PAGE", 4)
+    store = CountingStore()
+    async with launch(store=store) as harness:
+        session_id = await harness.session([*long_history(25), *WAITING_FOR_APPROVAL])
+
+        response = await harness.client.post(f"/v1/sessions/{session_id}/{path}", json=body)
+
+        assert response.status_code == 202
+        assert response.json() == {"seq": 108}
+        assert store.events_read == 8  # two pages, back to the run's `run.started`
+
+
+async def test_an_approval_with_no_run_open_is_409_without_reading_the_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(history, "_PAGE", 4)
+    store = CountingStore()
+    async with launch(store=store) as harness:
+        session_id = await harness.session(long_history(25))
+
+        response = await harness.client.post(
+            f"/v1/sessions/{session_id}/approvals", json={"call_id": "c1", "decision": "allow"}
+        )
+
+        assert response.status_code == 409
+        assert store.events_read == 4
+
+
+async def test_cancel_finds_a_message_no_run_picked_up_anywhere_in_a_long_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(history, "_PAGE", 4)
+    async with launch() as harness:
+        left_behind = UserMessage(message_id="m0", text="never delivered")
+        session_id = await harness.session([left_behind, *long_history(25)])
+
+        response = await harness.client.post(f"/v1/sessions/{session_id}/cancel")
+
+        assert response.json() == {"seq": 103}
+        assert (await harness.log(session_id))[-1] == CancelRequested()

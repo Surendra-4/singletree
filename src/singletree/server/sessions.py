@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Query
 
-from singletree.events import ApprovalResolved, CancelRequested, Event, UserMessage
+from singletree.events import ApprovalResolved, CancelRequested, UserMessage
 from singletree.ids import new_id
 from singletree.protocols import SessionRecord
 from singletree.server.appends import announce, append_decided
 from singletree.server.errors import ApiError, retry_after
+from singletree.server.history import pending_calls, state_at
 from singletree.server.schemas import (
     Accepted,
     CreateSession,
@@ -24,7 +24,6 @@ from singletree.server.schemas import (
 )
 from singletree.server.sessionconfig import complete_config
 from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
-from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -122,13 +121,15 @@ async def read_events(
 
 @router.post("/sessions/{session_id}/approvals", status_code=202)
 async def resolve_approval(body: ResolveApproval, session: Owned, state: State) -> Accepted:
-    def decide(events: Sequence[Event]) -> ApprovalResolved:
-        run = fold(events).run
-        waiting = run is not None and any(
+    store = state.runtime.store
+
+    async def decide(head_seq: int) -> ApprovalResolved:
+        calls = await pending_calls(store, session.id, head_seq)
+        waiting = calls is not None and any(
             pending.call.call_id == body.call_id
             and pending.approval_requested
             and pending.resolution is None
-            for pending in run.calls
+            for pending in calls
         )
         if not waiting:
             raise ApiError(409, "not_pending", f"call {body.call_id} is not waiting for approval")
@@ -136,17 +137,22 @@ async def resolve_approval(body: ResolveApproval, session: Owned, state: State) 
             call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
         )
 
-    return Accepted(seq=await append_decided(state.runtime, session.id, decide))
+    return Accepted(seq=await append_decided(state.runtime, session, decide))
 
 
 @router.post("/sessions/{session_id}/cancel", status_code=202)
 async def cancel(session: Owned, state: State) -> Accepted:
     """Cancelling a session that has nothing in progress appends nothing: a stray
-    `cancel.requested` must not be left in the log to meet the next run."""
+    `cancel.requested` must not be left in the log to meet the next run.
 
-    def decide(events: Sequence[Event]) -> CancelRequested | None:
-        session_state = fold(events)
-        in_progress = session_state.run is not None or bool(session_state.queued)
-        return CancelRequested() if in_progress else None
+    Whether a run is open shows at the end of the log. Only when none is does the whole log
+    have to be read, for a message that no run has picked up."""
+    store = state.runtime.store
 
-    return Accepted(seq=await append_decided(state.runtime, session.id, decide))
+    async def decide(head_seq: int) -> CancelRequested | None:
+        if await pending_calls(store, session.id, head_seq) is not None:
+            return CancelRequested()
+        queued = (await state_at(store, session.id, head_seq)).queued
+        return CancelRequested() if queued else None
+
+    return Accepted(seq=await append_decided(state.runtime, session, decide))
