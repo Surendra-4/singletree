@@ -383,7 +383,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | 413 `too_many_events` | an import of more events than `limits.max_session_events` |
 | 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
-| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; an import with either. The message names each field and its limit |
+| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
 | 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
 | 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
 | 429 `auth_rate_limited` | a request without a valid key from an address that sent more than 30 of them in a minute |
@@ -410,6 +410,7 @@ Configuration options behind the above, with their defaults:
 | `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
 | `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
+| `limits.max_checks_per_message` | 8 | completion checks one message may bring |
 
 No request reads a log in one piece. Routes read 500 events at a time, and from the end of the
 log where the answer is there: an approval and a cancel read back to the `run.started` of the
