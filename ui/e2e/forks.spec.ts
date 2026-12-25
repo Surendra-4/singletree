@@ -87,7 +87,6 @@ test("Fork from here at an earlier answer leaves out what came after it, files i
   await thread(page).getByRole("button", { name: "Fork from here" }).first().click();
   await expect(page).not.toHaveURL(parent);
 
-  const log = thread(page);
   await expect(said(page, "Turn one.")).toBeVisible();
   await expect(forkMark(page)).toBeVisible();
   await expect(said(page, "Turn two.")).toHaveCount(0);

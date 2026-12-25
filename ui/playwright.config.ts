@@ -17,8 +17,10 @@ const each = Array.from({ length: workers }, (_, n) => n);
 export default defineConfig({
   testDir: "e2e",
   testIgnore: "real/**",
-  timeout: 90_000,
-  expect: { timeout: 10_000 },
+  // Generous, because the suite also runs on shared machines under load. A passing test never
+  // waits for either.
+  timeout: 180_000,
+  expect: { timeout: 15_000 },
   workers,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

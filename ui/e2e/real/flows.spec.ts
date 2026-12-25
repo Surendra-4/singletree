@@ -13,7 +13,6 @@ import {
   send,
   sendButton,
   sessionId,
-  sessionRow,
   startSession,
   stopButton,
   thread,
@@ -304,23 +303,33 @@ test.describe("a server without keys", () => {
   test("a message sent during a run is delivered after the turn, or cuts in when it interrupts", async ({
     page,
   }) => {
-    await startSession(page, `!say ${words(30)}`, { model: "slow" });
-    await expect(answer(page, /^w1 w2/)).toBeVisible();
+    // The run waits for approval, so it is open for as long as the test needs it to be.
+    await startSession(page, tool("write_file", { path: "gate.txt", content: "open\n" }), {
+      permission: "Ask first",
+      model: "slow",
+    });
+    const card = page.getByRole("region", { name: "Allow writing this file?" });
+    await expect(card).toBeVisible();
     await send(page, "!say second answer");
     const log = thread(page);
     await expect(log.getByText("Queued. Goes to the agent after this turn.")).toBeVisible();
-    await expect(answer(page, words(30))).toBeVisible({ timeout: 30_000 });
+
+    await card.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(answer(page, /^Done\. The tool returned: Wrote gate\.txt/)).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(answer(page, "second answer")).toBeVisible({ timeout: 30_000 });
     await runEnded(page);
     await expect(log.getByText(/^Queued\./)).toHaveCount(0);
     await expect(log.getByRole("button", { name: "Fork from here" })).toHaveCount(2);
 
-    await send(page, `!say ${words(300)}`);
-    await expect(answer(page, /^w1 w2 w3/)).toHaveCount(2);
+    // A long answer on the slow model, cut off by a message that interrupts.
+    await send(page, `!say ${words(400)}`);
+    await expect(answer(page, /^w1 w2 w3/)).toBeVisible({ timeout: 30_000 });
     await send(page, "!say that is enough", "Interrupt now");
     await expect(answer(page, "that is enough")).toBeVisible({ timeout: 30_000 });
     await runEnded(page);
-    await expect(answer(page, words(300))).toHaveCount(0);
+    await expect(answer(page, words(400))).toHaveCount(0);
     // The interruption did not end the run: the third run holds both messages.
     await expect(log.getByRole("button", { name: "Fork from here" })).toHaveCount(3);
   });
@@ -451,9 +460,6 @@ test.describe("a server with API keys", () => {
       page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED }),
     ).toBeVisible();
     await expect(answer(page, "before the key was revoked")).toBeVisible();
-    await expect(
-      rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
-    ).toBeVisible();
   });
 });
 

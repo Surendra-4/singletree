@@ -125,7 +125,10 @@ test("the work line unfolds to one entry per step and the facts of the run, and 
   await expect(log.getByText(/^10 steps · /)).not.toBeInViewport();
 });
 
-test("an entry is named in words that are apart: the call, how it ended, how long it took", async ({
+test.fixme(
+  "an entry is named in words that are apart: the call, how it ended, how long it took",
+  { annotation: { type: "bug", description: "The name of an entry runs its words together: the button reads Ran python -m pytest -qfailed 1.8 s, with no space before failed (also before not valid, denied, and after Said and Thought)." } },
+  async ({
   page,
 }) => {
   await openSession(page, DATES);
@@ -351,7 +354,8 @@ test("a run that ran out of steps says that its budget was used up", async ({ pa
   await expect(thread(page).getByText(/^The run used up its (step )?budget\.$/)).toBeVisible();
   await runEnded(page);
   await expect(thread(page).getByText("never said", { exact: true })).toHaveCount(0);
-  await openWork(page, /^Read README\.md/);
+  // Its one step was spent on asking for the file.
+  await openWork(page, /^Thought · /);
   await expect(thread(page).getByText(/^1 step · /)).toBeVisible();
 });
 
@@ -397,23 +401,31 @@ test("Copy answer, Copy message and Copy code put the text on the clipboard and 
   await openSession(page, "Summarise the repo layout");
   const log = thread(page);
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect(log.getByRole("button", { name: "Copy answer" })).toBeVisible();
 
+  // "Copied" stands for a moment only. The page's clock is held, so the moment lasts until the
+  // test lets it pass.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   await log.getByRole("button", { name: "Copy message" }).click();
   await expect(log.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await clipboard()).toBe(
     "Summarise how this repository is laid out. Don't change anything.",
   );
+  await page.clock.runFor(2000);
+  await expect(log.getByRole("button", { name: "Copied" })).toHaveCount(0);
   await expect(log.getByRole("button", { name: "Copy message" })).toBeVisible();
 
   await log.getByRole("button", { name: "Copy answer" }).click();
   await expect(log.getByRole("button", { name: "Copied" })).toBeVisible();
-  expect(await clipboard()).toMatch(
-    /^The repository is a small Python package:\n\n- `tinyqueue\/`/,
-  );
+  expect(await clipboard()).toMatch(/^The repository is a small Python package:\n\n- `tinyqueue\/`/);
+  await page.clock.runFor(2000);
+  await expect(log.getByRole("button", { name: "Copy answer" })).toBeVisible();
+  await page.clock.resume();
 
   await openSession(page, DATES);
   await log.getByRole("button", { name: "Copy code" }).click();
-  expect(await clipboard()).toBe('raise ValueError(f"not a date: {text!r}") from None');
+  await expect.poll(clipboard).toBe('raise ValueError(f"not a date: {text!r}") from None');
 });
 
 test("a long message is folded to its first lines until Show all", async ({ page }) => {

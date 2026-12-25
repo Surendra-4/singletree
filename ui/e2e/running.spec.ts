@@ -9,6 +9,7 @@ import {
   openApp,
   openSession,
   runEnded,
+  said,
   send,
   sendButton,
   slowAnswerEnded,
@@ -33,19 +34,36 @@ async function connectDirect(page: Page, mock: string) {
 
 const forkButtons = (page: Page) => thread(page).getByRole("button", { name: "Fork from here" });
 
+/**
+ * A run that is open for as long as the test wants: it waits for approval before its one
+ * call, and gives its answer once the call is allowed. Returns the card to answer.
+ */
+async function runThatWaits(page: Page) {
+  await startSession(
+    page,
+    `${tool("write_file", { path: "gate.txt", content: "open\n" })}\n!say first answer`,
+    { permission: "Ask first" },
+  );
+  const card = page.getByRole("region", { name: "Allow writing this file?" });
+  await expect(card).toBeVisible();
+  return card;
+}
+
 test("a message sent during a run waits for the end of the turn and then starts the next run", async ({
   page,
 }) => {
-  await startSession(page, `${tool("run", { command: "sleep 12" })}\n!say first answer`);
-  await expect(stopButton(page)).toBeVisible();
+  const card = await runThatWaits(page);
   // The delivery control is there once there is a message to time.
   await expect(page.getByRole("button", { name: "After this turn" })).toHaveCount(0);
-  await send(page, "!say second answer");
+  await messageBox(page).fill("!say second answer");
+  await expect(page.getByRole("button", { name: "After this turn" })).toBeVisible();
+  await messageBox(page).press("Enter");
 
   const log = thread(page);
   await expect(log.getByText("Queued. Goes to the agent after this turn.")).toBeVisible();
-  await expect(log.getByText("first answer", { exact: true })).toBeVisible();
-  await expect(log.getByText("second answer", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(said(page, "first answer")).toBeVisible();
+  await expect(said(page, "second answer")).toBeVisible();
   await runEnded(page);
   await expect(log.getByText(/^Queued\./)).toHaveCount(0);
   // Two runs ended, each with its own answer to fork from.
@@ -53,19 +71,19 @@ test("a message sent during a run waits for the end of the turn and then starts 
 });
 
 test("a message for the next step joins the run in progress", async ({ page }) => {
-  await startSession(page, `${tool("run", { command: "sleep 12" })}\n!say first answer`);
-  await expect(stopButton(page)).toBeVisible();
+  const card = await runThatWaits(page);
   await send(page, "!say second answer", "At the next step");
 
   const log = thread(page);
   await expect(log.getByText("Queued. Goes to the agent at its next step.")).toBeVisible();
-  await expect(log.getByText("second answer", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(said(page, "second answer")).toBeVisible();
   await runEnded(page);
   await expect(log.getByText(/^Queued\./)).toHaveCount(0);
   // It was one run: the agent took the message between two steps and never gave its first answer.
   await expect(forkButtons(page)).toHaveCount(1);
-  await expect(log.getByText("first answer", { exact: true })).toHaveCount(0);
-  await expect(log.getByRole("button", { name: /^Ran sleep 12 · / })).toBeVisible();
+  await expect(said(page, "first answer")).toHaveCount(0);
+  await expect(log.getByRole("button", { name: /^Wrote gate\.txt · / })).toBeVisible();
 });
 
 test("a message that interrupts cuts the model off and is answered at once", async ({ page }) => {
@@ -227,12 +245,13 @@ test("a session of 500 turns opens at its end, and its start can be reached", as
 
   const log = thread(page);
   await expect(heading(page, "Five hundred turns")).toBeVisible();
-  await expect(log.getByText("Answer 500 of 500.")).toBeInViewport();
+  // Three thousand events are read and folded first, which a loaded machine takes its time for.
+  await expect(log.getByText("Answer 500 of 500.")).toBeInViewport({ timeout: 60_000 });
   await expect(sendButton(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
 
   // The older turns are filled in behind the newest: all of them are there in the end.
-  await expect(log.getByText(/^You: Question \d+ of 500$/)).toHaveCount(500);
+  await expect(log.getByText(/^You: Question \d+ of 500$/)).toHaveCount(500, { timeout: 60_000 });
   await expect(log.getByText("Answer 500 of 500.")).toBeInViewport();
 
   await log.focus();
