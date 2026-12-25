@@ -1,0 +1,33 @@
+/* The ring is drawn in the current color. Waiting is filled: it is the one state that asks
+   for the user, and it must not differ from the others by color alone. */
+
+.ring {
+  display: inline-block;
+  flex: none;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+.ring-8 {
+  width: 8px;
+  height: 8px;
+}
+.ring-14 {
+  width: 14px;
+  height: 14px;
+  border-width: 3px;
+}
+.ring[data-state="live"] {
+  color: var(--accent-mark);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+.ring[data-state="waiting"] {
+  background: currentColor;
+  color: var(--warn);
+}
+.ring[data-state="ok"] {
+  color: var(--ok);
+}
+.ring[data-state="bad"] {
+  color: var(--bad);
+}

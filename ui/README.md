@@ -127,5 +127,7 @@ follows and its three test routes are described at the top of `mock/server.mjs`.
 
 ## Fonts
 
-Go and Go Mono by Bigelow & Holmes, subset and served from `public/fonts/` under the licence in
-`public/fonts/LICENSE-go-fonts.txt`. Nothing is loaded from another host at run time.
+Host Grotesk (Element Type) and JetBrains Mono (JetBrains), the variable Latin files of the
+`@fontsource-variable` packages, served from `public/fonts/` under the SIL Open Font License in
+`LICENSE-host-grotesk.txt` and `LICENSE-jetbrains-mono.txt` beside them. Nothing is loaded from
+another host at run time.
