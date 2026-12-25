@@ -18,7 +18,15 @@ function client(respond: () => Response | Promise<Response>) {
     });
     return respond();
   }) as typeof fetch;
-  return { api: createApi(() => ({ baseUrl: "http://srv/", apiKey: "k1" }), fetchImpl), requests };
+  // Waits are recorded, not sat through.
+  const waits: number[] = [];
+  const busy: boolean[] = [];
+  const api = createApi(() => ({ baseUrl: "http://srv/", apiKey: "k1" }), {
+    fetchImpl,
+    sleep: async (ms) => void waits.push(ms),
+    onBusy: (waiting) => void busy.push(waiting),
+  });
+  return { api, requests, waits, busy };
 }
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
@@ -54,13 +62,11 @@ describe("requests", () => {
 
   it("sends no Authorization header when there is no key", async () => {
     const requests: Record<string, string>[] = [];
-    const api = createApi(() => ({ baseUrl: "", apiKey: "" }), (async (
-      _input: RequestInfo | URL,
-      init?: RequestInit,
-    ) => {
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       requests.push(init?.headers as Record<string, string>);
       return json(200, {});
-    }) as typeof fetch);
+    }) as typeof fetch;
+    const api = createApi(() => ({ baseUrl: "", apiKey: "" }), { fetchImpl });
     await api.meta();
     expect(requests[0]).toEqual({});
   });
@@ -88,17 +94,17 @@ describe("failures, in words for the user", () => {
     );
   });
 
-  it("passes on how long the server asked to wait", async () => {
-    const { api } = client(() =>
+  it("passes on how long the server asked to wait, once its own retries are used up", async () => {
+    const { api, requests, waits } = client(() =>
       json(
         429,
         { error: { kind: "too_many_active_sessions", message: "8 sessions are already working" } },
         { "Retry-After": "5" },
       ),
     );
-    expect(await failure(() => api.meta())).toBe(
-      "8 sessions are already working Try again in 5 s.",
-    );
+    expect(await failure(() => api.meta())).toBe("8 sessions are already working Try again in 5 s.");
+    expect(requests).toHaveLength(4);
+    expect(waits).toEqual([5000, 5000, 5000]);
   });
 
   it("falls back to the status when the body is not the API's error format", async () => {
@@ -112,5 +118,66 @@ describe("failures, in words for the user", () => {
       "Could not reach the server. Check the URL in Connection.",
     );
     expect(describeError(new TypeError("x is not a function"))).toBe("x is not a function");
+  });
+});
+
+describe("a busy server", () => {
+  const overloaded = () =>
+    json(
+      503,
+      { error: { kind: "overloaded", message: "the server is overloaded" } },
+      { "Retry-After": "2" },
+    );
+
+  /** Answers from a list, one per request; the last one repeats. */
+  const answers = (...list: (() => Response)[]) => {
+    let at = 0;
+    return () => {
+      const next = list[Math.min(at, list.length - 1)];
+      at += 1;
+      if (!next) throw new Error("no answer scripted");
+      return next();
+    };
+  };
+
+  it("waits as long as the server asks and tries a read again, quietly", async () => {
+    const { api, requests, waits, busy } = client(
+      answers(overloaded, overloaded, () => json(200, { sessions: [], next_before: null })),
+    );
+    expect(await api.listSessions()).toEqual({ sessions: [], next_before: null });
+    expect(requests).toHaveLength(3);
+    expect(waits).toEqual([2000, 2000]);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it("tries a message again, because its id makes a repeat safe", async () => {
+    const { api, requests } = client(
+      answers(overloaded, () => json(202, { message_id: "m1", seq: 7 })),
+    );
+    const message = { text: "hi", message_id: "m1", delivery: "after_turn" as const };
+    expect(await api.postMessage("s", message)).toEqual({ message_id: "m1", seq: 7 });
+    expect(requests.map((r) => r.body)).toEqual([JSON.stringify(message), JSON.stringify(message)]);
+  });
+
+  it("does not repeat a write that is not safe to repeat", async () => {
+    const { api, requests, busy } = client(overloaded);
+    expect(await failure(() => api.fork("s", 3))).toBe("the server is overloaded Try again in 2 s.");
+    expect(requests).toHaveLength(1);
+    expect(busy).toEqual([]);
+  });
+
+  it("stops after three more tries and reports it", async () => {
+    const { api, requests, busy } = client(overloaded);
+    expect(await failure(() => api.meta())).toBe("the server is overloaded Try again in 2 s.");
+    expect(requests).toHaveLength(4);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it("does not treat another 503 as busy", async () => {
+    const { api, requests } = client(() =>
+      json(503, { error: { kind: "sandbox_unavailable", message: "the sandbox is not available" } }),
+    );
+    expect(await failure(() => api.listFiles("s"))).toBe("the sandbox is not available");
+    expect(requests).toHaveLength(1);
   });
 });
