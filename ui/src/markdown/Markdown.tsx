@@ -4,10 +4,9 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
-  useEffect,
   useRef,
-  useState,
 } from "react";
+import { CopyButton } from "../components/thread/CopyButton";
 import { type Block, type ListBlock, type ParsedMarkdown, parseMarkdown } from "./blocks";
 import { type InlineNode, parseInline } from "./inline";
 
@@ -60,42 +59,12 @@ function list(block: ListBlock): ReactElement {
   return el("ol", block.start === 1 ? null : { start: block.start }, items);
 }
 
-type CopyState = "idle" | "copied" | "failed";
-const COPY_LABEL: Record<CopyState, string> = {
-  idle: "Copy",
-  copied: "Copied",
-  failed: "Copy failed",
-};
-
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
-  const [state, setState] = useState<CopyState>("idle");
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const show = (next: CopyState): void => {
-    setState(next);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState("idle"), 1500);
-  };
-  const copy = (): void => {
-    // The clipboard API is missing on a page served over plain http from another host.
-    if (navigator.clipboard === undefined) {
-      show("failed");
-      return;
-    }
-    navigator.clipboard.writeText(code).then(
-      () => show("copied"),
-      () => show("failed"),
-    );
-  };
-
   return (
-    <figure className="md-code">
-      <figcaption>
+    <figure className="code">
+      <figcaption className="code-head">
         <span>{lang === "" ? "text" : lang}</span>
-        <button type="button" className="md-copy" onClick={copy}>
-          {COPY_LABEL[state]}
-        </button>
+        <CopyButton text={code} label="Copy code" />
       </figcaption>
       <pre>
         <code>{code}</code>
