@@ -1,26 +1,9 @@
 // The panel's sentences about a point of the session: where it is ("after step 3 of the second
 // run", read from the folded log alone) and why there is nothing to list for it.
 
+import { runWords } from "../../format";
 import type { Changes, NotRecorded } from "../../state/points";
 import type { RunItem, StepItem, ToolItem, Transcript } from "../../state/transcript";
-
-const ORDINALS = [
-  "first",
-  "second",
-  "third",
-  "fourth",
-  "fifth",
-  "sixth",
-  "seventh",
-  "eighth",
-  "ninth",
-  "tenth",
-];
-
-const runWords = (runNo: number): string => {
-  const ordinal = ORDINALS[runNo - 1];
-  return ordinal ? `the ${ordinal} run` : `run ${runNo}`;
-};
 
 /**
  * The call's result is in the log by event `at`. `endSeq` is one event later for a call whose

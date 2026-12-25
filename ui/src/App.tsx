@@ -9,7 +9,9 @@ import { Session } from "./components/Session";
 import { Settings } from "./components/Settings";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { TopBar } from "./components/TopBar";
+import { favicon } from "./favicon";
 import { useApp } from "./state/app";
+import { useRewind } from "./state/rewind";
 import {
   loadRailOpen,
   loadSingleKeys,
@@ -38,6 +40,9 @@ function useMedia(query: string): boolean {
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+const isWriting = (target: EventTarget | null) =>
+  target instanceof HTMLTextAreaElement && target.value !== "";
 
 export function App() {
   const boot = useApp((s) => s.boot);
@@ -79,14 +84,19 @@ export function App() {
     setDialog({ kind: "connection" });
   }, [keyRefused]);
 
-  // The tab says how the session is doing, for whoever has gone to another one meanwhile. The
-  // mark turns amber, and is filled like the ring, while the session waits for the user.
+  // The tab says how the session is doing, for whoever has gone to another one meanwhile: in
+  // its title, and in the mark, which is ink at rest, blue while the session works and amber,
+  // and filled like the ring, while it waits for the user.
   useEffect(() => {
     const name = sessionId === null ? "New session" : (title ?? "Session");
     const state = status === "waiting" ? "Needs you" : status === "idle" ? null : "Working";
     document.title = state ? `${state} · ${name}` : `${name} · Singletree`;
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (icon) icon.href = status === "waiting" ? "/favicon-waiting.svg" : "/favicon.svg";
+    if (icon) {
+      icon.href = favicon(
+        status === "waiting" ? "waiting" : status === "idle" ? "idle" : "working",
+      );
+    }
   }, [sessionId, title, status]);
 
   // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
@@ -118,11 +128,13 @@ export function App() {
   // Escape goes to the innermost thing that has the focus and a use for it, which then keeps
   // the key to itself: a dialog or a popup, a field edited in place (a title, the search, a
   // message), the files panel. What is left arrives here and closes what lies on top: the
-  // drawer, then the files sheet under it. With neither open it is the approval card's key.
+  // drawer, then the files sheet under it. With neither open it brings a rewound view back to
+  // now, and only when the view is at now it is the approval card's key.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector("dialog[open], .popup-panel")) return;
       const app = useApp.getState();
+      const rewind = useRewind.getState();
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key === ".") {
         event.preventDefault();
@@ -133,6 +145,8 @@ export function App() {
       } else if (event.key === "Escape") {
         if (drawer && drawerOpen) setDrawerOpen(false);
         else if (files === "sheet") app.closeFiles();
+        // A message that is being written keeps the key, as it does from the approval card.
+        else if (rewind.at !== null && !isWriting(event.target)) rewind.now();
       } else if (singleKeys && !isTyping(event.target) && !mod && !event.altKey) {
         if (event.key === "n" || event.key === "N") {
           event.preventDefault();
@@ -146,6 +160,9 @@ export function App() {
         } else if (event.key === "?") {
           event.preventDefault();
           setDialog({ kind: "shortcuts" });
+        } else if (app.open && (event.key === "[" || event.key === "]")) {
+          event.preventDefault();
+          rewind.step(event.key === "[" ? -1 : 1);
         }
       }
     };

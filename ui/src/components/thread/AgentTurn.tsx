@@ -1,7 +1,7 @@
 // One agent block: the line that sums up its work and unfolds into it, the answer, what
 // followed the answer, and the answer's actions.
 
-import { type AnimationEvent, memo, useId, useRef, useState } from "react";
+import { type AnimationEvent, memo, useId, useMemo, useRef, useState } from "react";
 import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
@@ -13,6 +13,7 @@ import { CopyButton } from "./CopyButton";
 import { useNow } from "./clock";
 import { useThread } from "./context";
 import { Entries } from "./Entries";
+import { Here, isClosedCall, Ticks } from "./Line";
 import { Worded } from "./Worded";
 import { factsLine, statusParts, statusRing } from "./words";
 
@@ -60,13 +61,22 @@ function ForkButton({ seq }: { seq: number }) {
 /** What settles in last when a work list opens: the run's facts, or the list's last line. */
 const LAST_TO_SETTLE = ".facts, .steps:last-child > :last-child";
 
+/** How many of its newest calls a block at work shows on the line, above the ring. */
+const LIVE_TICKS = 4;
+
 export const AgentTurn = memo(function AgentTurn({
   block,
   last,
+  future,
+  hereSeq,
 }: {
   block: AgentBlock;
   /** The newest answer keeps its actions in view. */
   last: boolean;
+  /** The view is rewound to a point before this block: none of it had happened there. */
+  future: boolean;
+  /** The view is rewound to this event, which lies inside the block. Null when it is not. */
+  hereSeq: number | null;
 }) {
   const { opened } = useThread();
   const [open, setOpen] = useState(false);
@@ -77,6 +87,18 @@ export const AgentTurn = memo(function AgentTurn({
   const work = useRef<HTMLDivElement>(null);
   const foldId = useId();
   const { status, summary, entries, answer, result } = block;
+
+  // The block's ticks on the line. A block at work shows its newest above the ring, which is
+  // the one in its status line. In a view that is rewound into the block, the ticks up to that
+  // point stand before the row that marks it and the others after.
+  const atWork = status !== null && !future && hereSeq === null;
+  const ticks = useMemo(() => {
+    const calls = entries.filter(isClosedCall);
+    if (atWork) return { of: calls.length, before: calls.slice(-LIVE_TICKS), after: [] };
+    const done =
+      hereSeq === null ? calls.length : calls.filter((call) => call.seq <= hereSeq).length;
+    return { of: calls.length, before: calls.slice(0, done), after: calls.slice(done) };
+  }, [entries, atWork, hereSeq]);
 
   // A call the harness made on its own is routine: alone it is not worth a line.
   const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
@@ -112,7 +134,7 @@ export const AgentTurn = memo(function AgentTurn({
   const fold = (
     <div className="fold" id={foldId} inert={!open}>
       <div>
-        {drawn && entries.length > 0 && <Entries entries={entries} />}
+        {drawn && entries.length > 0 && <Entries entries={entries} until={hereSeq} />}
         {drawn && result && <p className="facts">{factsLine(result)}</p>}
       </div>
     </div>
@@ -121,9 +143,12 @@ export const AgentTurn = memo(function AgentTurn({
   return (
     <div
       className="agent"
+      data-at-work={atWork || undefined}
+      data-future={future || undefined}
       data-seq-start={block.seqStart ?? undefined}
       data-seq-end={block.seqEnd ?? undefined}
     >
+      <Ticks calls={ticks.before} of={ticks.of} here={hereSeq} />
       {hasLine && (
         <div
           ref={work}
@@ -148,6 +173,8 @@ export const AgentTurn = memo(function AgentTurn({
           {fold}
         </div>
       )}
+      {hereSeq !== null && <Here />}
+      {hereSeq !== null && <Ticks calls={ticks.after} of={ticks.of} here={null} />}
       {answer && (
         <div className="answer" data-streaming={answer.streaming || undefined}>
           <Markdown source={answer.text} />

@@ -1,0 +1,328 @@
+/* The line. On a screen wider than 760 px the session is drawn as a 1 px line down the gutter on
+   the left of the conversation: a node for each message, a tick for each call, and at its end
+   the ring, which is now. A view that is rewound has the ring at an earlier point, and what
+   follows it is dimmed, on a line that is dashed. Under 760 px there is no line; the row that
+   says where a rewound view stands and the dimming are there at every width. */
+
+/* ---------- A rewound view ---------- */
+
+.here {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 36px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 20px;
+  scroll-margin: 96px 0;
+}
+.thread > .here:first-child {
+  margin-top: 0;
+}
+/* Inside a block the row stands under the ticks of what was done by then. */
+.agent > .here {
+  clear: left;
+  margin-top: 14px;
+}
+.here > .ring {
+  margin-top: 3px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+/* What had not happened at the point. A message keeps its node at full strength, and whatever
+   the keyboard is on can be read. */
+.thread > [data-future] > :not(.node),
+.agent > .here ~ *,
+.steps > [data-future] {
+  filter: opacity(0.34);
+}
+.thread > [data-future] > :is(:focus-visible, :has(:focus-visible)),
+.agent > .here ~ :is(:focus-visible, :has(:focus-visible)),
+.steps > [data-future]:has(:focus-visible) {
+  filter: none;
+}
+/* Declared with no weight, so that a part with a transition of its own keeps it. */
+:where(.thread > .user, .thread > .agent, .thread > .fork-mark, .steps) > * {
+  transition: filter 0.26s var(--ease);
+}
+
+@media (max-width: 760px) {
+  .node,
+  .ticks,
+  .now {
+    display: none;
+  }
+}
+
+@media (min-width: 761px) {
+  /* The step's tick and the message's node rewind here: the same in words is for a phone. */
+  .rewind-here {
+    display: none;
+  }
+
+  /* ---------- The line itself ---------- */
+
+  /* A block paints nothing outside its padding box (see thread.css), so each block reaches
+     over the gutter and draws its own part of the line, 28 px left of the column. */
+  .thread {
+    --line-x: calc(var(--gutter) - 28px);
+    /* The part of the line that is running: the accent at half strength. */
+    --running: color-mix(in srgb, var(--accent-mark) 50%, transparent);
+    position: relative;
+  }
+  .thread > :is(.user, .agent, .fork-mark, .held) {
+    position: relative;
+    margin-left: calc(-1 * var(--gutter));
+    padding-left: var(--gutter);
+  }
+  .thread > :is(.user, .agent, .fork-mark, .held)::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--line-x);
+    width: 1px;
+    background: var(--line-2);
+  }
+  /* The line begins at the first message's node. */
+  .thread > .user:first-child::before {
+    top: 26px;
+  }
+  /* So that the parts meet, a block also reaches down over the gap to the block after it. The
+     gaps are the ones thread.css leaves: nothing moves. */
+  .thread > .agent:has(+ :is(.user, .here)) {
+    margin-bottom: -36px;
+    padding-bottom: 36px;
+  }
+  .thread > :is(.user, .agent):has(+ .agent) {
+    margin-bottom: -16px;
+    padding-bottom: 16px;
+  }
+  /* What is not a block is free to draw past its own box, and bridges the gaps around it. */
+  .thread > .fork-mark::before {
+    top: -32px;
+    bottom: -36px;
+  }
+  .thread > .held::before {
+    bottom: -36px;
+  }
+
+  /* ---------- Nodes ---------- */
+
+  /* A hollow ring on the line, level with the first line of the message. The button is larger
+     than the ring it draws. */
+  .node {
+    position: absolute;
+    top: 14px;
+    left: calc(var(--line-x) - 11.5px);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+  }
+  .node::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid var(--ink-3);
+    border-radius: 50%;
+    background: var(--bg);
+    transition:
+      transform 0.15s var(--ease),
+      border-color 0.15s;
+  }
+  button.node:hover::before {
+    border-color: var(--ink);
+    transform: scale(1.35);
+  }
+  .node:focus-visible {
+    outline-offset: -4px;
+  }
+
+  /* ---------- Ticks ---------- */
+
+  /* The ticks of a block stand in a stack beside it, from its first line down. The stack floats
+     in the gutter and takes no width, so the block is as tall as its ticks at least and its
+     text is where it was. */
+  .ticks {
+    --pitch: 6px;
+    float: left;
+    width: 22px;
+    margin: 0 6px 0 -28px;
+    padding-top: 6px;
+  }
+  .ticks[data-dense] {
+    --pitch: 4px;
+  }
+  .thread > .agent > .ticks:first-child + * {
+    margin-top: 0;
+  }
+  .tick {
+    position: relative;
+    display: block;
+    width: 22px;
+    height: var(--pitch);
+    border-radius: 2px;
+  }
+  .tick::before {
+    content: "";
+    position: absolute;
+    top: calc(50% - 0.75px);
+    left: 0;
+    width: 6px;
+    height: 1.5px;
+    border-radius: 1px;
+    background: var(--ink-3);
+    transition:
+      width 0.15s var(--ease),
+      background-color 0.15s;
+  }
+  /* Longer where the workspace was recorded after the call: a point the files can go back to. */
+  .tick[data-recorded]::before {
+    width: 11px;
+  }
+  .tick[data-tone="warn"]::before {
+    background: var(--warn);
+  }
+  .tick[data-tone="bad"]::before {
+    background: var(--bad);
+  }
+  .tick:hover::before {
+    width: 18px;
+  }
+  button.tick:not([data-tone]):hover::before,
+  .tick[aria-current]:not([data-tone])::before {
+    background: var(--ink);
+  }
+  .tick[aria-current]::before {
+    width: 18px;
+  }
+  .tick:focus-visible {
+    outline-offset: 1px;
+  }
+
+  /* ---------- The ring ---------- */
+
+  /* Now, at the end of the line, in the room the thread keeps under its last block. */
+  .now {
+    position: absolute;
+    bottom: calc(var(--dock-rise) + 20px);
+    left: -35px;
+    display: flex;
+  }
+  .now::before {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    left: 7px;
+    width: 1px;
+    height: 30px;
+    background: var(--line-2);
+  }
+  .now > .ring {
+    background: var(--bg);
+  }
+  .now > .ring[data-state="idle"] {
+    color: var(--ink);
+  }
+
+  /* While a block is at work the ring is the one of its status line, moved onto the line. The
+     line from the message's node down to it is the part that is running. */
+  /* Its ticks stand above its top edge, so it paints past its box. */
+  .thread > .agent[data-at-work] {
+    content-visibility: visible;
+  }
+  .agent[data-at-work] .status {
+    position: relative;
+  }
+  .agent[data-at-work] .status .ring {
+    position: absolute;
+    top: 3px;
+    left: -35px;
+    margin: 0;
+  }
+  .thread > .agent[data-at-work]::before {
+    bottom: auto;
+    height: 7px;
+    background: var(--running);
+  }
+  .thread > .user:has(+ .agent[data-at-work])::before {
+    background: linear-gradient(to bottom, var(--line-2) 26px, var(--running) 26px);
+  }
+  .thread > .user:first-child:has(+ .agent[data-at-work])::before {
+    background: var(--running);
+  }
+  /* What comes after it has not reached the agent yet: the line ends at the ring. */
+  .thread > .agent[data-at-work] ~ ::before {
+    content: none;
+  }
+  /* Its newest calls stand on the running part, just above the ring. */
+  .thread > .agent[data-at-work] > .ticks {
+    position: absolute;
+    bottom: calc(100% - 2px);
+    left: var(--line-x);
+    float: none;
+    margin: 0;
+    padding: 0;
+  }
+  .agent[data-at-work] .tick:not([data-tone])::before {
+    background: var(--accent-mark);
+  }
+
+  /* ---------- The line of a rewound view ---------- */
+
+  .here {
+    position: relative;
+  }
+  .here > .ring {
+    position: absolute;
+    top: 3px;
+    left: -35px;
+    margin: 0;
+  }
+  /* Between two blocks the row draws the line to the block before it, and the dashed line to
+     the one after it. */
+  .thread > .here::before,
+  .here::after {
+    content: "";
+    position: absolute;
+    left: -28px;
+    width: 1px;
+  }
+  .thread > .here::before {
+    bottom: calc(100% - 3px);
+    height: 39px;
+    background: var(--line-2);
+  }
+  .thread > .here::after {
+    top: 17px;
+    height: 39px;
+    background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
+  }
+  .thread > .here:has(+ .agent)::after {
+    height: 19px;
+  }
+  .thread > .here:first-child::before,
+  .thread > .here:last-child::after {
+    content: none;
+  }
+  /* Inside a block the line is the block's own. From the ring down the row covers it with
+     gaps, as far as the block reaches. */
+  .agent > .here::after {
+    top: 17px;
+    height: 100000px;
+    background: repeating-linear-gradient(to bottom, transparent 0 3px, var(--bg) 3px 7px);
+  }
+  .thread > [data-future]::before {
+    background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
+  }
+  [data-future] > .node::before {
+    border-style: dashed;
+  }
+  /* The ticks after the point start level with what follows the row. */
+  .agent > .here ~ .ticks {
+    padding-top: 16px;
+  }
+}

@@ -1,0 +1,48 @@
+/* The bar of a rewound view. It floats in the dock above the composer, like the approval card. */
+
+.rewind {
+  --hover: var(--raised-2);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 7px 8px 7px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  animation: rise-in 0.26s var(--ease);
+}
+.rewind p {
+  flex: 1;
+  min-width: 0;
+}
+.rewind b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.rewind .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+.rewind .btn {
+  height: 30px;
+  margin-left: 6px;
+  font-size: 13.5px;
+}
+
+@media (max-width: 760px) {
+  .rewind {
+    flex-wrap: wrap;
+    padding: 9px 8px 8px 14px;
+  }
+  .rewind p {
+    flex-basis: 100%;
+    padding-bottom: 4px;
+  }
+  .rewind .btn {
+    margin-left: auto;
+  }
+}

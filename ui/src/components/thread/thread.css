@@ -147,16 +147,17 @@
 }
 /* Where a pointer hovers, the actions of an answer that a message follows take no room. They
    show in the gap before that message, which is as wide as between any two turns, and the block
-   is padded by the gap so that it still paints them. */
+   is padded by the gap so that it still paints them. The row that marks where a rewound view
+   stands (line.css) comes after an answer as a message does. */
 @media (hover: hover) {
-  .thread > .agent:has(+ .user) {
+  .thread > .agent:has(+ :is(.user, .here)) {
     margin-bottom: -36px;
     padding-bottom: 36px;
   }
-  .thread > .agent:has(+ .user) > .acts {
+  .thread > .agent:has(+ :is(.user, .here)) > .acts {
     margin: 4px 0 -32px -6px;
   }
-  .thread > .agent:has(+ .user) > .acts:has([aria-expanded="true"]) {
+  .thread > .agent:has(+ :is(.user, .here)) > .acts:has([aria-expanded="true"]) {
     margin-bottom: 0;
   }
 }
@@ -439,7 +440,8 @@ button.step[aria-expanded="true"] {
 }
 .detail-links {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin: 3px 0 11px;
   font-size: 13px;
   line-height: 18px;

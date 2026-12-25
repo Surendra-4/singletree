@@ -179,6 +179,39 @@ export function callProblem(entry: ToolEntry): string | null {
   return null;
 }
 
+/**
+ * A call as its tick on the line names it, "Step 3: edited parser.py", and as the button that
+ * rewinds to it does, "Rewind to step 3: edited parser.py". What went wrong with the call, or
+ * that the harness repaired it, follows in brackets: the tick says it by its colour alone.
+ */
+export function tickWords(entry: ToolEntry, rewinds: boolean): string {
+  const said = entry.label.map((part) => part.text).join("");
+  const mark = callMark(entry);
+  const aside = mark
+    ? ` (${mark.text})`
+    : entry.item.repairs.length > 0
+      ? " (the harness repaired the call)"
+      : "";
+  const which = entry.stepNo === null ? "a call by the harness" : `step ${entry.stepNo}`;
+  const what = `${which}: ${said.charAt(0).toLowerCase()}${said.slice(1)}${aside}`;
+  return rewinds ? `Rewind to ${what}` : `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
+}
+
+/** The colour of a call's tick: red for one that did not go through, amber for a repaired one. */
+export function tickTone(entry: ToolEntry): "bad" | "warn" | null {
+  if (callMark(entry)?.tone === "bad") return "bad";
+  return entry.item.repairs.length > 0 ? "warn" : null;
+}
+
+/** The start of a message, to tell it from the others in the name of a control. */
+export function firstWords(text: string): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  if (line.length <= 48) return line;
+  const cut = line.slice(0, 48);
+  const end = cut.lastIndexOf(" ");
+  return `${(end > 24 ? cut.slice(0, end) : cut).trimEnd()}…`;
+}
+
 export function filesChangedWords(files: number): string {
   return `${count(files, "file")} changed`;
 }

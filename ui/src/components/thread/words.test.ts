@@ -13,6 +13,7 @@ import {
   callProblem,
   endWords,
   factsLine,
+  firstWords,
   noteWords,
   queuedWords,
   repairWords,
@@ -20,6 +21,8 @@ import {
   statusRing,
   stepProblem,
   stepTitle,
+  tickTone,
+  tickWords,
 } from "./words";
 
 const opening = [ev.created(), ev.user("m1", "go"), ev.runStarted("r1"), ev.delivered("m1")];
@@ -304,5 +307,99 @@ describe("a step that proposed no call", () => {
     );
     expect(stepTitle(entry)).toBe("Said");
     expect(stepProblem(entry)).toBeNull();
+  });
+});
+
+describe("a call's tick on the line", () => {
+  const edited = [
+    ev.toolRequested(call("t1", "edit_file")),
+    ev.toolStarted("t1"),
+    ev.toolCompleted("t1", true),
+  ];
+
+  /** A call to read a.py that the harness had to repair. */
+  const requestedWith = (repairs: string[]): EventData => ({
+    type: "tool.requested",
+    call: call("t1"),
+    origin: "model",
+    model_call_id: null,
+    repairs,
+    invalid: null,
+    decision: "allow",
+    rule: "",
+  });
+
+  it("is named by its step and what the call did", () => {
+    expect(tickWords(tool(...edited), false)).toBe("Step 1: edited a.py");
+  });
+
+  it("is named as the way back to the step when it rewinds there", () => {
+    expect(tickWords(tool(...edited, ev.snapshot("snap_1", "t1")), true)).toBe(
+      "Rewind to step 1: edited a.py",
+    );
+  });
+
+  it("says in words what its colour says: that the call failed or was repaired", () => {
+    const broke = tool(
+      ev.toolRequested(call("t1")),
+      ev.toolStarted("t1"),
+      failed("t1", "not_found", "a.py does not exist"),
+    );
+    expect(tickWords(broke, false)).toBe("Step 1: tried to read a.py (failed)");
+    expect(tickTone(broke)).toBe("bad");
+
+    const repaired = tool(
+      requestedWith(["tool name: Read_File -> read_file"]),
+      ev.toolStarted("t1"),
+      ev.toolCompleted("t1", true),
+    );
+    expect(tickWords(repaired, false)).toBe("Step 1: read a.py (the harness repaired the call)");
+    expect(tickTone(repaired)).toBe("warn");
+  });
+
+  it("is red for a repaired call that failed all the same, and has no colour when all went well", () => {
+    const both = tool(
+      requestedWith(["arguments: removed a trailing comma"]),
+      ev.toolStarted("t1"),
+      failed("t1", "not_found", "a.py does not exist"),
+    );
+    expect(tickTone(both)).toBe("bad");
+    expect(tickTone(tool(...edited))).toBeNull();
+  });
+
+  it("says that the harness made the call when no step proposed it", () => {
+    const byHarness = block(
+      {
+        type: "tool.requested",
+        call: call("h1", "list_files", { path: "." }),
+        origin: "harness",
+        model_call_id: null,
+        repairs: [],
+        invalid: null,
+        decision: "allow",
+        rule: "harness",
+      },
+      ev.toolStarted("h1"),
+      ev.toolCompleted("h1", true),
+    ).entries[0];
+    if (byHarness?.kind !== "tool") throw new Error("the block has no tool call");
+    expect(tickWords(byHarness, false)).toBe("A call by the harness: listed the workspace");
+  });
+});
+
+describe("the first words of a message", () => {
+  it("are the whole of a short message, on one line", () => {
+    expect(firstWords("  Fix the date parser.\n\nAnd add a test. ")).toBe(
+      "Fix the date parser. And add a test.",
+    );
+  });
+
+  it("stop at a word and say that more follows", () => {
+    const long = "The date parser swaps day and month for dates like 03/04/2024. Fix it.";
+    expect(firstWords(long)).toBe("The date parser swaps day and month for dates…");
+  });
+
+  it("cut a word that has no end in sight", () => {
+    expect(firstWords("x".repeat(80))).toBe(`${"x".repeat(48)}…`);
   });
 });

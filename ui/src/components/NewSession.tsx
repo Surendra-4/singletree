@@ -7,6 +7,7 @@ import { useApp } from "../state/app";
 import { Composer } from "./Composer";
 import { ModelChip, PermissionChip } from "./ConfigChips";
 import { Notice } from "./Notice";
+import { Ring } from "./Ring";
 import { NO_SETTINGS, SessionSettings } from "./SessionSettings";
 
 /** Tasks a new sandbox can carry out with nothing in it but files and a shell. */
@@ -41,6 +42,10 @@ export function NewSession({
   return (
     <div className="stage">
       <div className="empty">
+        {/* Where a session's line begins: the mark, with its line drawn across the pane. */}
+        <div className="origin">
+          <Ring state="idle" />
+        </div>
         <h2>What should the agent do?</h2>
         {metaLoad.state === "error" && (
           <Notice

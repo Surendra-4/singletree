@@ -1,10 +1,12 @@
 import { type FormEvent, type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "../../state/app";
+import { useRewind } from "../../state/rewind";
 import type { UserBlock } from "../../state/thread";
 import { useFocusAfterEdit } from "../focus";
 import { Icon } from "../Icon";
 import { CopyButton } from "./CopyButton";
 import { useThread } from "./context";
+import { Node } from "./Line";
 import { queuedWords } from "./words";
 
 /** A message this long is folded to its first lines until the reader asks for all of it. */
@@ -93,14 +95,18 @@ function Editor({ block, seq, onClose }: { block: UserBlock; seq: number; onClos
 export const UserBubble = memo(function UserBubble({
   block,
   runOpen,
+  future,
 }: {
   block: UserBlock;
   /** A run is open, which says when a queued message will be delivered. */
   runOpen: boolean;
+  /** The view is rewound to a point before this message. */
+  future: boolean;
 }) {
   const retry = useApp((s) => s.retrySend);
   const discard = useApp((s) => s.discardSend);
   const busy = useApp((s) => s.busy);
+  const rewindTo = useRewind((s) => s.to);
   const { opened } = useThread();
   const [editing, setEditing] = useState(false);
   const [all, setAll] = useState(false);
@@ -109,10 +115,19 @@ export const UserBubble = memo(function UserBubble({
   useFocusAfterEdit(editing, editButton);
   const long = isLong(block.text);
   const { editSeq } = block;
+  // A message the agent has is a node on the line. One the log does not hold yet is not.
+  const node = block.state === "delivered" && <Node seq={editSeq} text={block.text} />;
 
   if (editing && editSeq !== null) {
     return (
-      <div ref={bubble} className="user" data-seq-start={block.seq} data-seq-end={block.seq}>
+      <div
+        ref={bubble}
+        className="user"
+        data-future={future || undefined}
+        data-seq-start={block.seq}
+        data-seq-end={block.seq}
+      >
+        {node}
         <Editor block={block} seq={editSeq} onClose={() => setEditing(false)} />
       </div>
     );
@@ -128,9 +143,11 @@ export const UserBubble = memo(function UserBubble({
       ref={bubble}
       className="user"
       data-state={block.state}
+      data-future={future || undefined}
       data-seq-start={block.seq ?? undefined}
       data-seq-end={block.seq ?? undefined}
     >
+      {node}
       <div className="user-line">
         <div className={`bubble${long && !all ? " clamped" : ""}`}>
           <span className="sr-only">You: </span>
@@ -151,6 +168,18 @@ export const UserBubble = memo(function UserBubble({
               </button>
             )}
             <CopyButton text={block.text} label="Copy message" />
+            {editSeq !== null && (
+              // Where there is no line to press, on a phone, this is the way to the point.
+              <button
+                type="button"
+                className="icon-btn rewind-here"
+                aria-label="Rewind to here"
+                title="Rewind to before this message"
+                onClick={() => rewindTo(editSeq)}
+              >
+                <Icon name="rewind" />
+              </button>
+            )}
           </div>
         )}
       </div>

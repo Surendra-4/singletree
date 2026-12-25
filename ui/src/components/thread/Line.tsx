@@ -1,0 +1,91 @@
+// The marks on the line that runs down the left of the conversation: a node for each message,
+// a tick for each call of an agent block, and the row that says where a rewound view stands.
+// Where the line is drawn, and that it is not drawn on a phone, is in line.css.
+
+import { memo } from "react";
+import { useRewind } from "../../state/rewind";
+import type { Entry, ToolEntry } from "../../state/thread";
+import { Ring } from "../Ring";
+import { firstWords, tickTone, tickWords } from "./words";
+import "./line.css";
+
+/** From this many calls on, the ticks of a block stand closer together. */
+const DENSE_FROM = 21;
+
+/** A call the log has closed: it went through, failed, or never ran. An open one has no tick yet. */
+export const isClosedCall = (entry: Entry): entry is ToolEntry =>
+  entry.kind === "tool" &&
+  entry.outcome !== "proposed" &&
+  entry.outcome !== "waiting" &&
+  entry.outcome !== "running";
+
+function Tick({ entry, here }: { entry: ToolEntry; here: boolean }) {
+  const to = useRewind((s) => s.to);
+  const tone = tickTone(entry) ?? undefined;
+  const { afterSeq } = entry;
+  // Only a call the workspace was recorded after is a point the files can go back to.
+  if (!entry.recorded || afterSeq === null) {
+    return (
+      <span className="tick" data-tone={tone} title={tickWords(entry, false)} aria-hidden="true" />
+    );
+  }
+  const name = tickWords(entry, true);
+  return (
+    <button
+      type="button"
+      className="tick"
+      data-recorded=""
+      data-tone={tone}
+      aria-label={name}
+      aria-current={here || undefined}
+      title={name}
+      onClick={() => to(afterSeq)}
+    />
+  );
+}
+
+/** The ticks of some calls of one block, oldest first. `of` is how many calls the block has. */
+export const Ticks = memo(function Ticks({
+  calls,
+  of,
+  here,
+}: {
+  calls: readonly ToolEntry[];
+  of: number;
+  /** The event the view is rewound to, if it is the end of one of these calls. */
+  here: number | null;
+}) {
+  if (calls.length === 0) return null;
+  return (
+    <div className="ticks" data-dense={of >= DENSE_FROM || undefined}>
+      {calls.map((entry) => (
+        <Tick key={entry.key} entry={entry} here={here !== null && entry.afterSeq === here} />
+      ))}
+    </div>
+  );
+});
+
+/** The node of a message. It rewinds to `seq`, the point before the message, when there is one. */
+export function Node({ seq, text }: { seq: number | null; text: string }) {
+  const to = useRewind((s) => s.to);
+  if (seq === null) return <span className="node" aria-hidden="true" />;
+  return (
+    <button
+      type="button"
+      className="node"
+      aria-label={`Rewind to before this message: ${firstWords(text)}`}
+      title="Rewind to before this message"
+      onClick={() => to(seq)}
+    />
+  );
+}
+
+/** Where a rewound view stands: the ring, and under it what had not happened yet. */
+export function Here() {
+  return (
+    <p className="here">
+      <Ring state="idle" large />
+      You are here. What follows has not happened at this point.
+    </p>
+  );
+}

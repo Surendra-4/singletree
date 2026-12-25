@@ -8,6 +8,7 @@ import { diffTones } from "../../diff/lines";
 import { formatDuration, notRecordedWhy } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
+import { useRewind } from "../../state/rewind";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
@@ -20,12 +21,15 @@ const SIGN = { same: " ", add: "+", del: "−" } as const;
 /** A line of the work list that opens to `children`. Without any it is a plain line. */
 function Row({
   seq,
+  future,
   quiet,
   words,
   meta,
   children,
 }: {
   seq: number;
+  /** The view is rewound to a point before this line. */
+  future: boolean;
   /** A harness note: smaller and lighter than what the agent did. */
   quiet?: boolean;
   words: ReactNode;
@@ -38,7 +42,7 @@ function Row({
   const className = quiet ? "step note" : "step";
   if (!children) {
     return (
-      <div className={className} data-seq={seq}>
+      <div className={className} data-seq={seq} data-future={future || undefined}>
         <span>{words}</span>
       </div>
     );
@@ -48,7 +52,7 @@ function Row({
     setOpen(!open);
   };
   return (
-    <div ref={row} data-seq={seq}>
+    <div ref={row} data-seq={seq} data-future={future || undefined}>
       <button type="button" className={className} aria-expanded={open} onClick={toggle}>
         <span>{words}</span>
         {meta && <span className="meta">{meta}</span>}
@@ -65,6 +69,7 @@ function Row({
 function ToolDetail({ entry }: { entry: ToolEntry }) {
   const showFiles = useApp((s) => s.showFiles);
   const forkAt = useApp((s) => s.forkAt);
+  const rewindTo = useRewind((s) => s.to);
   const { item, thought, afterSeq } = entry;
   const detail = callDetail(item);
   const problem = callProblem(entry);
@@ -122,6 +127,12 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
           <button type="button" className="link" onClick={() => void forkAt(afterSeq)}>
             Fork from this step
           </button>
+          {entry.recorded && (
+            // The step's tick on the line does this where there is a line: see line.css.
+            <button type="button" className="link rewind-here" onClick={() => rewindTo(afterSeq)}>
+              Rewind to here
+            </button>
+          )}
         </div>
       )}
       {item.notRecorded !== null && (
@@ -134,7 +145,7 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
   );
 }
 
-const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
+const ToolRow = memo(function ToolRow({ entry, future }: { entry: ToolEntry; future: boolean }) {
   const mark = callMark(entry);
   const { durationMs, repairs } = entry.item;
   // A call that never ran took no time, and so did one the run was ended before: no duration.
@@ -143,6 +154,7 @@ const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
     <>
       <Row
         seq={entry.seq}
+        future={future}
         words={
           <>
             <Worded parts={entry.label} />
@@ -153,12 +165,16 @@ const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
       >
         {() => <ToolDetail entry={entry} />}
       </Row>
-      {repairs.length > 0 && <p className="note">{repairWords(repairs)}</p>}
+      {repairs.length > 0 && (
+        <p className="note" data-future={future || undefined}>
+          {repairWords(repairs)}
+        </p>
+      )}
     </>
   );
 });
 
-const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
+const StepRow = memo(function StepRow({ entry, future }: { entry: StepEntry; future: boolean }) {
   const problem = stepProblem(entry);
   const reasoning = entry.reasoning.trim();
   const text = entry.text.trim();
@@ -166,6 +182,7 @@ const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
   return (
     <Row
       seq={entry.seq}
+      future={future}
       words={
         <>
           {stepTitle(entry)}
@@ -188,20 +205,21 @@ const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
   );
 });
 
-function NoteRow({ entry }: { entry: NoteEntry }) {
+function NoteRow({ entry, future }: { entry: NoteEntry; future: boolean }) {
   const { text, detail } = noteWords(entry.note);
   return (
-    <Row seq={entry.seq} quiet words={text}>
+    <Row seq={entry.seq} future={future} quiet words={text}>
       {detail === null ? undefined : () => <DetailBlock wrap>{detail}</DetailBlock>}
     </Row>
   );
 }
 
-function CheckRow({ entry }: { entry: CheckEntry }) {
+function CheckRow({ entry, future }: { entry: CheckEntry; future: boolean }) {
   const { check } = entry;
   return (
     <Row
       seq={entry.seq}
+      future={future}
       words={
         <>
           Check <code>{check.command ?? check.name}</code>
@@ -215,19 +233,30 @@ function CheckRow({ entry }: { entry: CheckEntry }) {
   );
 }
 
-function row(entry: Entry): ReactElement {
+function row(entry: Entry, future: boolean): ReactElement {
   switch (entry.kind) {
     case "tool":
-      return <ToolRow key={entry.key} entry={entry} />;
+      return <ToolRow key={entry.key} entry={entry} future={future} />;
     case "step":
-      return <StepRow key={entry.key} entry={entry} />;
+      return <StepRow key={entry.key} entry={entry} future={future} />;
     case "note":
-      return <NoteRow key={entry.key} entry={entry} />;
+      return <NoteRow key={entry.key} entry={entry} future={future} />;
     case "check":
-      return <CheckRow key={entry.key} entry={entry} />;
+      return <CheckRow key={entry.key} entry={entry} future={future} />;
   }
 }
 
-export const Entries = memo(function Entries({ entries }: { entries: readonly Entry[] }) {
-  return <div className="steps">{entries.map(row)}</div>;
+export const Entries = memo(function Entries({
+  entries,
+  until,
+}: {
+  entries: readonly Entry[];
+  /** The event the view is rewound to, when it lies in this block: what follows it is marked. */
+  until: number | null;
+}) {
+  return (
+    <div className="steps">
+      {entries.map((entry) => row(entry, until !== null && entry.seq > until))}
+    </div>
+  );
 });
