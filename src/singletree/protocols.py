@@ -497,7 +497,12 @@ class SandboxProvider(Protocol):
         ...
 
     async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]: ...
-    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes: ...
+    async def read_snapshot_file(
+        self, session_id: str, snapshot_id: str, path: str, *, max_bytes: int | None = None
+    ) -> bytes:
+        """The content a file had in a snapshot, or only its first `max_bytes` bytes."""
+        ...
+
     async def clone(
         self, source_session_id: str, snapshot_id: str | None, session_id: str, tenant_id: str
     ) -> None:

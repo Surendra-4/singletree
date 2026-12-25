@@ -90,9 +90,11 @@ class FakeSandboxes:
         changes += [FileChange(path=path, change="deleted") for path in before if path not in after]
         return sorted(changes, key=lambda change: change.path)
 
-    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes:
+    async def read_snapshot_file(
+        self, session_id: str, snapshot_id: str, path: str, *, max_bytes: int | None = None
+    ) -> bytes:
         try:
-            return self.snapshots[session_id, snapshot_id][path]
+            return self.snapshots[session_id, snapshot_id][path][:max_bytes]
         except KeyError:
             raise NotFound(f"file {path} in snapshot {snapshot_id}") from None
 

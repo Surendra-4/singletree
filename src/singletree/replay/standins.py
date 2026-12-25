@@ -272,7 +272,9 @@ class NoSandbox:
         )
         return [FileChange(path=str(number), change="modified") for number in range(changed)]
 
-    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes:
+    async def read_snapshot_file(
+        self, session_id: str, snapshot_id: str, path: str, *, max_bytes: int | None = None
+    ) -> bytes:
         raise _no_workspace()
 
     async def clone(

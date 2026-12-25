@@ -48,15 +48,17 @@ async def read_file(
         if entry is None or entry.is_dir:
             raise not_found(f"file {relative}")
         if entry.size > _MAX_FILE_BYTES:
-            raise ApiError(
-                413,
-                "file_too_large",
-                f"{relative} has {entry.size} bytes; the limit is {_MAX_FILE_BYTES}",
-            )
+            raise _too_large(relative, f"{entry.size} bytes")
         data = await sandbox.read_file(relative, max_bytes=_MAX_FILE_BYTES)
     else:
         await _require_snapshots(state.runtime.store, session.id, snapshot)
-        data = await sandboxes.read_snapshot_file(session.id, snapshot, relative)
+        # One byte more than the limit tells a longer file without reading all of it: a
+        # snapshot can hold files up to the snapshot size limit.
+        data = await sandboxes.read_snapshot_file(
+            session.id, snapshot, relative, max_bytes=_MAX_FILE_BYTES + 1
+        )
+        if len(data) > _MAX_FILE_BYTES:
+            raise _too_large(relative, f"more than {_MAX_FILE_BYTES} bytes")
     return Response(data, media_type="application/octet-stream")
 
 
@@ -79,6 +81,10 @@ async def _require_snapshots(store: EventStore, session_id: str, *wanted: str) -
     for snapshot_id in wanted:
         if snapshot_id not in recorded:
             raise not_found(f"snapshot {snapshot_id}")
+
+
+def _too_large(relative: str, size: str) -> ApiError:
+    return ApiError(413, "file_too_large", f"{relative} has {size}; the limit is {_MAX_FILE_BYTES}")
 
 
 def _workspace_path(path: str) -> str:

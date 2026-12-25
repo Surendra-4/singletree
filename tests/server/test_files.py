@@ -131,6 +131,23 @@ async def test_a_file_over_the_size_limit_is_413(harness: Harness) -> None:
     assert response.json()["error"]["kind"] == "file_too_large"
 
 
+async def test_a_snapshot_file_over_the_size_limit_is_413(harness: Harness) -> None:
+    """A snapshot may hold files far larger than the limit of a live read, and each read of
+    one would otherwise be held in memory whole."""
+    session_id = await harness.session()
+    harness.sandboxes.workspaces[session_id] = {"big.bin": b"\0" * 1_000_001, "ok.bin": b"ok"}
+    snapshot_id = await harness.sandboxes.snapshot(session_id)
+    await harness.store.append(session_id, [WorkspaceSnapshotted(snapshot_id=snapshot_id)])
+    url = f"/v1/sessions/{session_id}/files/content"
+
+    big = await harness.client.get(url, params={"path": "big.bin", "snapshot": snapshot_id})
+    small = await harness.client.get(url, params={"path": "ok.bin", "snapshot": snapshot_id})
+
+    assert big.status_code == 413
+    assert big.json()["error"]["kind"] == "file_too_large"
+    assert small.content == b"ok"
+
+
 async def test_diff_between_two_snapshots(harness: Harness) -> None:
     session_id = await session_with_two_snapshots(harness)
 

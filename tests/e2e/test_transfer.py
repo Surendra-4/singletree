@@ -106,7 +106,11 @@ async def test_an_exported_session_imports_as_an_equal_log_that_replays_and_goes
     exported = await client.http.get(f"/v1/sessions/{session_id}/export")
     assert exported.headers["content-type"].startswith("application/x-ndjson")
 
-    created = await client.http.post("/v1/sessions/import", content=exported.content)
+    created = await client.http.post(
+        "/v1/sessions/import",
+        content=exported.content,
+        headers={"Content-Type": exported.headers["content-type"]},
+    )
 
     assert created.status_code == 201
     imported = created.json()["id"]

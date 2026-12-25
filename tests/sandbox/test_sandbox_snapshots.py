@@ -230,6 +230,7 @@ def test_read_returns_the_content_a_file_had(store: SnapshotStore, workspace: Pa
     assert snapshot is not None
     assert store.read(snapshot, "dir/a.txt") == b"v1"
     assert store.read(snapshot, "/workspace/dir/./a.txt") == b"v1"
+    assert store.read(snapshot, "dir/a.txt", max_bytes=1) == b"v"
     with pytest.raises(NotFound):
         store.read(snapshot, "dir/missing.txt")
     with pytest.raises(SandboxError, match="directory"):

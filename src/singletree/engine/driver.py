@@ -55,6 +55,7 @@ from singletree.protocols import (
     DriveOutcome,
     DriveResult,
     EngineDeps,
+    FileChange,
     LeaseLost,
     ModelClient,
     ModelError,
@@ -322,10 +323,7 @@ class _Drive:
             if snapshot_id is None:
                 reason = "too_large"
             else:
-                changes = await self._deps.sandboxes.diff(
-                    self._session_id, self._state.last_snapshot_id, snapshot_id
-                )
-                files_changed = len(changes)
+                files_changed = len(await self._changed_since_last(snapshot_id))
         except (SandboxError, SandboxUnavailable):
             logger.warning("snapshot failed", extra=self._log_fields(), exc_info=True)
             snapshot_id, reason = None, "failed"
@@ -337,6 +335,16 @@ class _Drive:
                 reason=reason,
             )
         )
+
+    async def _changed_since_last(self, snapshot_id: str) -> Sequence[FileChange]:
+        """What differs from the snapshot before this one. An imported log names snapshots of
+        the workspace it was exported from, which this one never had: then every file counts,
+        as it does for a first snapshot."""
+        sandboxes = self._deps.sandboxes
+        try:
+            return await sandboxes.diff(self._session_id, self._state.last_snapshot_id, snapshot_id)
+        except NotFound:
+            return await sandboxes.diff(self._session_id, None, snapshot_id)
 
     async def _run_check(self, check: Check) -> None:
         result = await self._watch(self._check(check), _cancelled)

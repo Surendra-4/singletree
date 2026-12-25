@@ -166,8 +166,8 @@ class SnapshotStore:
             changes.append(FileChange(path=printable(path), change=change))
         return changes
 
-    def read(self, snapshot_id: str, path: str) -> bytes:
-        """The content a file had in a snapshot."""
+    def read(self, snapshot_id: str, path: str, max_bytes: int | None = None) -> bytes:
+        """The content a file had in a snapshot, or only its first `max_bytes` bytes."""
         try:
             relative = normalize(path)
         except Refused as refusal:
@@ -178,7 +178,8 @@ class SnapshotStore:
         if node.kind != "file":
             what = "a directory" if node.kind == "dir" else "a symbolic link"
             raise SandboxError(f"{relative} is {what} in this snapshot, not a file.")
-        return (self._blobs / node.blob).read_bytes()
+        with (self._blobs / node.blob).open("rb") as blob:
+            return blob.read(-1 if max_bytes is None else max_bytes)
 
     def restore(self, snapshot_id: str | None, workspace: Path, heir: SnapshotStore) -> None:
         """Create `workspace` with a snapshot's files (empty for None) and give `heir` the history.

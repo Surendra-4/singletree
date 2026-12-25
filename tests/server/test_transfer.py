@@ -25,6 +25,8 @@ from singletree.server import history, transfer
 
 from .harness import Harness, launch
 
+NDJSON = {"Content-Type": "application/x-ndjson"}
+
 # seq 2-6 is a finished run that changed the workspace; seq 7-8 opens a second run.
 TWO_RUNS: list[EventData] = [
     UserMessage(message_id="m1", text="write a.txt"),
@@ -380,7 +382,7 @@ async def test_an_export_imports_as_a_new_session_of_the_caller(harness: Harness
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
     stranger = await harness.other_tenant()
 
-    response = await stranger.post("/v1/sessions/import", content=exported)
+    response = await stranger.post("/v1/sessions/import", content=exported, headers=NDJSON)
 
     assert response.status_code == 201
     imported = response.json()
@@ -401,7 +403,9 @@ async def test_importing_a_forks_export_makes_a_root_session(harness: Harness) -
     fork = (await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 6})).json()
     exported = (await harness.client.get(f"/v1/sessions/{fork['id']}/export")).text
 
-    imported = (await harness.client.post("/v1/sessions/import", content=exported)).json()
+    imported = (
+        await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
+    ).json()
 
     assert imported["parent_id"] is None
     assert imported["forked_at_seq"] is None
@@ -414,7 +418,9 @@ async def test_importing_a_log_that_stops_inside_a_run_asks_for_a_cancel(harness
     session_id = await parent_session(harness)
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
 
-    imported = (await harness.client.post("/v1/sessions/import", content=exported)).json()
+    imported = (
+        await harness.client.post("/v1/sessions/import", content=exported, headers=NDJSON)
+    ).json()
 
     assert imported["head_seq"] == 9
     assert imported["status"] == "queued"
@@ -427,7 +433,9 @@ async def test_import_tolerates_blank_lines_and_unusual_characters(harness: Harn
     exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
 
     response = await harness.client.post(
-        "/v1/sessions/import", content="\n" + exported.replace("\n", "\r\n\r\n")
+        "/v1/sessions/import",
+        content="\n" + exported.replace("\n", "\r\n\r\n"),
+        headers=NDJSON,
     )
 
     assert response.status_code == 201
@@ -453,6 +461,14 @@ async def bad_exports(harness: Harness) -> dict[str, tuple[str, str]]:
             "line 2",
         ),
         "not utf-8": ("\udcff", "line 1"),
+        "infinite number": (
+            export_of([created])
+            + message.model_dump_json().replace(
+                '"checks":[]', '"checks":[{"name":"t","command":"true","timeout_s":1e999}]'
+            )
+            + "\n",
+            "line 2",
+        ),
     }
 
 
@@ -467,13 +483,14 @@ async def bad_exports(harness: Harness) -> dict[str, tuple[str, str]]:
         "no session.created",
         "two session.created",
         "not utf-8",
+        "infinite number",
     ],
 )
 async def test_import_refuses_a_log_it_cannot_trust(harness: Harness, case: str) -> None:
     body, mentions = (await bad_exports(harness))[case]
 
     response = await harness.client.post(
-        "/v1/sessions/import", content=body.encode("utf-8", "surrogateescape")
+        "/v1/sessions/import", content=body.encode("utf-8", "surrogateescape"), headers=NDJSON
     )
 
     assert response.status_code == 422
@@ -483,13 +500,33 @@ async def test_import_refuses_a_log_it_cannot_trust(harness: Harness, case: str)
     assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1
 
 
+@pytest.mark.parametrize("content_type", [None, "text/plain", "multipart/form-data; boundary=x"])
+async def test_import_refuses_a_body_a_page_of_another_site_could_post(
+    harness: Harness, content_type: str | None
+) -> None:
+    """A browser sends these without a preflight, so on a server without keys any web page
+    could import a log, and an imported log can start a run."""
+    session_id = await parent_session(harness)
+    exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
+    headers = {} if content_type is None else {"Content-Type": content_type}
+
+    response = await harness.client.post("/v1/sessions/import", content=exported, headers=headers)
+
+    assert response.status_code == 415
+    assert response.json()["error"]["kind"] == "unsupported_media_type"
+    assert len((await harness.client.get("/v1/sessions")).json()["sessions"]) == 1
+    assert not await harness.a_worker_was_woken()
+
+
 async def test_an_import_over_the_size_limit_is_413(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(transfer, "MAX_IMPORT_BYTES", 2_000)
     async with launch() as harness:
         session_id = await harness.session([UserMessage(message_id="m1", text="x" * 3_000)])
         exported = (await harness.client.get(f"/v1/sessions/{session_id}/export")).text
 
-        response = await harness.client.post("/v1/sessions/import", content=exported)
+        response = await harness.client.post(
+            "/v1/sessions/import", content=exported, headers=NDJSON
+        )
 
         assert response.status_code == 413
         assert response.json()["error"]["kind"] == "body_too_large"
