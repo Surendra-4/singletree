@@ -310,12 +310,20 @@ class Event(Frozen):
 
 
 class Delta(Frozen):
-    """A piece of in-flight output. Never stored; a client that missed it gets the final event."""
+    """A piece of in-flight output. Never stored; a client that missed it gets the final event.
+
+    A `status` delta says where a model call stands, in `text`: `queued` when it has to wait
+    for an inference slot, `started` when it then gets one, `done` when it has ended. A call
+    that finds a slot free at once sends neither of the first two.
+    """
 
     type: Literal["delta"] = "delta"
     kind: Literal["text", "reasoning", "status"]
     call_id: str
     text: str
+    # With `queued`: the calls that were already waiting for the endpoint when this one
+    # joined them. The queue is fair across tenants, so it is not a place in a line.
+    ahead: int | None = None
 
 
 class Appended(Frozen):

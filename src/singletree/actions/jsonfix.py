@@ -5,6 +5,9 @@ fence or prose around the object, trailing commas, single-quoted strings, raw li
 unknown backslash escapes inside strings, Python literals and, when the caller allows it,
 missing closing brackets. A string that stops in the middle is never mended: guessing the rest
 of a path or a command is worse than asking the model again.
+
+`read_cut_member` is the one exception, and the caller has to ask for it by name: the text of
+a member that is prose for a person, as far as the output limit let it get.
 """
 
 from __future__ import annotations
@@ -68,6 +71,28 @@ def read_object(
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value, notes
+
+
+def read_cut_member(text: str, key: str) -> tuple[dict[str, JsonValue], str] | None:
+    """For an object that the output limit cut in the string value of its member `key`, or
+    right after it: the members before `key`, and that string as far as it got.
+
+    None when the text stops anywhere else, when it goes on after the string, and when what
+    comes before `key` cannot be read. An escape or a character that stopped halfway is left
+    out, so what comes back is always the beginning of what the model was writing.
+    """
+    start = text.find("{")
+    if start < 0:
+        return None
+    parser = _Parser(text, start, allow_cutoff=False, notes={})
+    try:
+        found = parser.cut_member(key)
+    except (ValueError, RecursionError):
+        return None
+    if found is None:
+        return None
+    before, said = found
+    return {name: _well_formed(value) for name, value in before.items()}, said
 
 
 def _refuse_constant(name: str) -> JsonValue:
@@ -138,6 +163,64 @@ class _Parser:
         if not char:
             raise ValueError("the JSON stops where a value should be")
         raise ValueError(f"unexpected {char!r} at position {self.pos}")
+
+    def cut_member(self, key: str) -> tuple[dict[str, JsonValue], str] | None:
+        """See `read_cut_member`. The parser stands at the object's opening brace."""
+        self.pos += 1
+        before: dict[str, JsonValue] = {}
+        while True:
+            self._skip_space()
+            if self._peek() != '"':
+                return None
+            name = self._string()
+            self._skip_space()
+            if self._peek() != ":":
+                return None
+            self.pos += 1
+            self._skip_space()
+            if name == key:
+                if self._peek() != '"':
+                    return None
+                said = self._string_so_far()
+                return None if self.text[self.pos :].strip() else (before, said)
+            before[name] = self.value()
+            self._skip_space()
+            if self._peek() != ",":
+                return None
+            self.pos += 1
+
+    def _string_so_far(self) -> str:
+        """A double-quoted string that the text may stop inside: then what there is of it."""
+        self.pos += 1
+        pieces: list[str] = []
+        closed = False
+        while char := self._peek():
+            self.pos += 1
+            if char == '"':
+                closed = True
+                break
+            if char != "\\":
+                pieces.append(char)
+            elif self._escape_is_whole():
+                pieces.append(self._escape())
+            else:
+                self.pos = len(self.text)
+        said = "".join(pieces)
+        if not closed:
+            # A character cut between its bytes arrives as U+FFFD, and one written as two
+            # escapes can stop after the first.
+            said = said.removesuffix("\ufffd")
+            if said and "\ud800" <= said[-1] <= "\udbff":
+                said = said[:-1]
+        return str(_well_formed(said))
+
+    def _escape_is_whole(self) -> bool:
+        """Whether the escape after the backslash just read is all there, and not cut short
+        by the end of the text."""
+        rest = self.text[self.pos : self.pos + 5]
+        if rest[:1] != "u":
+            return bool(rest)
+        return len(rest) == 5 or not all(digit in string.hexdigits for digit in rest[1:])
 
     def _object(self) -> dict[str, JsonValue]:
         self.pos += 1

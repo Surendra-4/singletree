@@ -20,6 +20,7 @@ from singletree.protocols import (
     ModelRequest,
     ModelResult,
     PreparedStep,
+    QueueNotice,
     RefTable,
     SlotLease,
     Step,
@@ -52,6 +53,7 @@ class ScriptedStepRunner:
         tools: Sequence[ToolSpec],
         refs: RefTable,
         chars_per_token: float,
+        final_only: bool = False,
     ) -> PreparedStep:
         self._transcript = tuple(transcript)
         dumped = [item.model_dump() for item in transcript]
@@ -61,7 +63,7 @@ class ScriptedStepRunner:
             protocol="native",
             enforced=False,
             system_digest=_digest(config.system_prompt),
-            tools_digest=_digest([t.name for t in tools]),
+            tools_digest=_digest([] if final_only else [t.name for t in tools]),
             messages_digest=_digest(dumped),
             est_prompt_tokens=int(chars / chars_per_token),
         )
@@ -78,9 +80,10 @@ class ScriptedStepRunner:
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
         self.transcripts.append(self._transcript)
-        self.offered.append(tuple(spec.name for spec in tools))
+        self.offered.append(() if final_only else tuple(spec.name for spec in tools))
         self.exists = exists
         if not self._steps:
             raise AssertionError("the script ran out of steps")
@@ -125,7 +128,12 @@ class ImmediateScheduler:
 
     @contextlib.asynccontextmanager
     async def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AsyncIterator[SlotLease]:
         yield SlotLease(slot_id=0, queue_ms=0.0)
 

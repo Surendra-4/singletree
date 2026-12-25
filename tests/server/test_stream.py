@@ -196,6 +196,39 @@ async def test_a_reader_that_joins_late_gets_the_output_in_flight_once(harness: 
         assert await stream.silent()
 
 
+async def test_a_reader_that_joins_late_learns_that_the_model_call_waits_for_a_slot(
+    harness: Harness,
+) -> None:
+    session_id = await harness.session(messages(1))
+    waiting = Delta(kind="status", call_id="c1", text="queued", ahead=2)
+    await harness.bus.publish(session_id, waiting)
+
+    async with open_stream(
+        harness.app, f"/v1/sessions/{session_id}/stream", secret=harness.secret
+    ) as stream:
+        replayed = await stream.frames(2)
+        in_flight = await stream.frame()
+        await harness.bus.publish(session_id, Delta(kind="status", call_id="c1", text="started"))
+        live = await stream.frame()
+
+        assert [f.id for f in replayed] == [1, 2]
+        assert (in_flight.event, in_flight.id) == ("delta", None)
+        assert in_flight.data == {
+            "type": "delta",
+            "kind": "status",
+            "call_id": "c1",
+            "text": "queued",
+            "ahead": 2,
+        }
+        assert live.data == {"type": "delta", "kind": "status", "call_id": "c1", "text": "started"}
+        assert await stream.silent()
+
+    async with open_stream(
+        harness.app, f"/v1/sessions/{session_id}/stream?after=2", secret=harness.secret
+    ) as later:
+        assert await later.silent()  # the call has its slot: there is nothing to say about it
+
+
 async def test_output_of_a_call_the_replay_shows_finished_is_not_sent(harness: Harness) -> None:
     session_id = await harness.session()
     await harness.bus.publish(session_id, Delta(kind="text", call_id="c1", text="Hello"))
