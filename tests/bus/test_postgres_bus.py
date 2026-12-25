@@ -1,0 +1,158 @@
+"""What only the PostgreSQL bus does: cross processes, fit NOTIFY, survive a lost connection."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from singletree.bus import open_bus
+from singletree.bus.postgres import LISTEN_APPLICATION_NAME, PostgresBus
+from singletree.events import Appended, Delta, SessionConfig, UserMessage
+from singletree.ids import new_id
+
+from .conftest import WAIT_S, Postgres, inflight_becomes, take
+
+pytestmark = pytest.mark.postgres
+
+NOTIFY_LIMIT_BYTES = 8000
+
+
+def text(call_id: str, piece: str) -> Delta:
+    return Delta(kind="text", call_id=call_id, text=piece)
+
+
+async def test_items_cross_from_one_process_to_another(postgres: Postgres) -> None:
+    publisher, reader = await postgres.open_bus(), await postgres.open_bus()
+    session_id = new_id("ses")
+    await reader.wait_work(0.01)
+
+    async with reader.subscribe(session_id) as items:
+        await publisher.publish(session_id, text("c1", "Hel"))
+        await publisher.publish(session_id, text("c1", "lo"))
+        await publisher.publish(session_id, Appended(seq=7))
+        await publisher.notify_work()
+
+        assert await take(items, 3) == [text("c1", "Hel"), text("c1", "lo"), Appended(seq=7)]
+    await asyncio.wait_for(reader.wait_work(3600), WAIT_S)
+    await inflight_becomes(reader, session_id, [text("c1", "Hello")])
+    await publisher.publish(session_id, Delta(kind="status", call_id="c1", text="done"))
+    assert list(await reader.inflight(session_id)) == []
+
+
+@pytest.mark.parametrize(
+    "long_text",
+    [
+        "a" * 50_000,
+        "😀" * 5_000 + 'quote " backslash \\ nul \x00 newline \n' * 300 + "é" * 9_000,
+    ],
+    ids=["repeating", "escaped"],
+)
+async def test_long_text_is_cut_into_notifications_that_fit(
+    postgres: Postgres, long_text: str
+) -> None:
+    bus = await postgres.open_bus()
+    session_id = new_id("ses")
+    payload_sizes: asyncio.Queue[int] = asyncio.Queue()
+    await postgres.admin.add_listener(
+        "singletree_delta",
+        lambda _conn, _pid, _channel, payload: payload_sizes.put_nowait(len(payload)),
+    )
+
+    async with bus.subscribe(session_id) as items:
+        await bus.publish(session_id, Delta(kind="tool_output", call_id="t1", text=long_text))
+        await bus.publish(session_id, Appended(seq=2))
+        pieces = []
+        while (item := (await take(items, 1))[0]) != Appended(seq=2):
+            pieces.append(item)
+
+    assert len(pieces) > 1
+    assert {(piece.kind, piece.call_id) for piece in pieces} == {("tool_output", "t1")}
+    assert "".join(piece.text for piece in pieces) == long_text
+    async with asyncio.timeout(WAIT_S):
+        sizes = [await payload_sizes.get() for _ in pieces]
+    assert max(sizes) < NOTIFY_LIMIT_BYTES
+
+
+async def test_inflight_output_is_buffered_between_flushes(postgres: Postgres) -> None:
+    bus = await postgres.open_bus(flush_s=3600)
+    session_id = new_id("ses")
+
+    for piece in ("Hel", "lo", " there"):
+        await bus.publish(session_id, text("c1", piece))
+    await asyncio.sleep(0.03)
+
+    assert await postgres.admin.fetchval("SELECT count(*) FROM bus_inflight") == 0
+
+
+async def test_flush_does_not_bring_back_a_call_that_is_done(postgres: Postgres) -> None:
+    bus = await postgres.open_bus()
+    session_id = new_id("ses")
+
+    for round_ in range(20):
+        await bus.publish(session_id, text(f"c{round_}", "Hello"))
+        await asyncio.sleep(0.005 * (round_ % 4))
+        await bus.publish(session_id, Delta(kind="status", call_id=f"c{round_}", text="done"))
+    await asyncio.sleep(0.05)
+
+    assert list(await bus.inflight(session_id)) == []
+
+
+async def test_output_of_a_call_that_never_ended_stops_being_served(postgres: Postgres) -> None:
+    bus = await postgres.open_bus()
+    session_id = new_id("ses")
+    await postgres.admin.execute(
+        "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
+        " VALUES ($1, 'c0', 'text', 'from a crashed worker', now() - interval '1 hour')",
+        session_id,
+    )
+
+    assert list(await bus.inflight(session_id)) == []
+
+
+async def test_readers_get_the_head_after_the_listener_reconnects(postgres: Postgres) -> None:
+    bus = await postgres.open_bus()
+    session = await postgres.store.create_session("ten_local", SessionConfig())
+    await postgres.store.append(session.id, [UserMessage(message_id="m1", text="hi")])
+    await bus.wait_work(0.01)
+
+    # The second reader follows a session that has no log; it must not get in the way.
+    async with bus.subscribe(session.id) as items, bus.subscribe(new_id("ses")):
+        killed = await postgres.admin.fetch(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            " WHERE application_name = $1 AND datname = current_database()",
+            LISTEN_APPLICATION_NAME,
+        )
+        assert killed
+
+        assert await take(items, 1) == [Appended(seq=2)]
+        await asyncio.wait_for(bus.wait_work(3600), WAIT_S)
+        await bus.publish(session.id, Appended(seq=3))
+        assert await take(items, 1) == [Appended(seq=3)]
+
+
+async def test_notifications_the_bus_cannot_read_are_dropped(postgres: Postgres) -> None:
+    bus = await postgres.open_bus()
+    session_id = new_id("ses")
+
+    async with bus.subscribe(session_id) as items:
+        for channel, payload in [
+            ("singletree_delta", "not json"),
+            ("singletree_delta", "5"),
+            ("singletree_delta", '["only", "two"]'),
+            ("singletree_delta", f'["{session_id}", "shouting", "c1", "text"]'),
+            ("singletree_appended", f"{session_id} many"),
+            ("singletree_appended", "no-seq"),
+        ]:
+            await postgres.admin.execute("SELECT pg_notify($1, $2)", channel, payload)
+        await bus.publish(session_id, Appended(seq=1))
+
+        assert await take(items, 1) == [Appended(seq=1)]
+
+
+async def test_open_bus_opens_postgresql(postgres: Postgres) -> None:
+    bus = await open_bus(postgres.dsn)
+    try:
+        assert isinstance(bus, PostgresBus)
+    finally:
+        await bus.close()
