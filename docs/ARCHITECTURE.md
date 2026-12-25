@@ -236,6 +236,18 @@ Sandbox drivers implement `SandboxProvider`:
   so a symlink planted by a command cannot reach a host path.
 - `unsafe-process`: commands run as the server's user in the workspace directory with a timeout.
   For development and tests only; its name is the warning.
+- At most `sandbox.max_running` sandboxes (default 64) run at once, over all sessions and
+  tenants. When the `docker` driver needs one more container, to create it or to start a
+  stopped one, it first stops the running container that was unused longest and in which no
+  command runs; the files of that session stay, and what was in its `/tmp` or still running in
+  it is lost, as on an idle stop. The running containers are counted from the Docker daemon's
+  list, so the limit holds for every server process on the host together. When a command runs
+  in every one of them, the operation raises `SandboxBusy`, a `SandboxUnavailable`: a file
+  route answers 503 `sandbox_busy` with `Retry-After`, and a tool call fails the way it does
+  for any other sandbox outage, with `error.kind="sandbox_unavailable"`; the engine does not
+  run it again. With `unsafe-process` a sandbox runs only while one of its commands or file
+  operations does, so none can be stopped for another and the limit is on the sessions that
+  have one in progress.
 - `selftest()` runs a command through the driver at startup. If the driver cannot isolate, the
   server does not start. There is no fallback to unsandboxed execution.
 
@@ -256,6 +268,13 @@ snapshot into a new session's workspace, which is how fork restores files.
 - more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
   records it as a retryable model fault and calls the model again after its backoff.
 
+`stats()` is what `/metrics` serves as `singletree_scheduler_stat`. Per endpoint it gives the
+slots, the running and waiting calls, the totals since start, and four numbers about tenants:
+how many have a running call (`tenants_running`), how many have one waiting
+(`tenants_waiting`), and the most calls one tenant has running and waiting
+(`max_running_per_tenant`, `max_waiting_per_tenant`). No metric names a tenant or a session:
+the route needs no key.
+
 `Worker.run(stop)`: claim up to its free capacity, drive each session in a task, heartbeat every
 `lease_s / 3`, release with the driver's `seen_seq`. On `stop`: claim nothing new, give running
 drives a grace period, then cancel them and release with `seen_seq=0` so another worker resumes.
@@ -266,6 +285,18 @@ a row park it as waiting at its head, so it runs again only when new input arriv
 
 Base path `/v1`. Auth is `Authorization: Bearer <key>`; a key maps to one tenant and every query
 is scoped to it. `auth = "none"` serves a single built-in tenant for local use.
+
+**Hosts and origins.** A request addressed to a host that is not in `allowed_hosts` is answered
+421 `host_not_allowed`; the port in the Host header and its letter case are ignored. Left
+unset, `allowed_hosts` is `localhost`, `127.0.0.1` and `::1` when `auth = "none"`, plus `host`
+when that names one address and not every address, and it is empty when `auth = "api_key"`. An
+empty list allows any host. With `auth = "none"` a request that carries an `Origin` header is
+answered 403 `cross_origin` unless the origin's host and port are those of the Host header (a
+port left out on both sides is equal) or the origin is one of `cors_origins`. That goes for
+reads as well as writes: with no key to ask for, a page of another site must not get an answer
+either. `/healthz` and `/readyz` are answered whatever the Host and Origin. Without the two
+checks, a page of any site could drive a keyless server on its visitor's machine, by DNS
+rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
@@ -288,12 +319,17 @@ is scoped to it. `auth = "none"` serves a single built-in tenant for local use.
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
 | `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key |
 | `GET /` | | the bundled UI, or a JSON pointer to the API when no UI is built; no key |
-| `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates; no key |
+| `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates, only when `api_docs = true`; no key |
 
 SSE frames: durable events are `id: <seq>` / `event: event` / `data: <Event JSON>`; live output is
 `event: delta` / `data: <Delta JSON>` with no id; a `: ping` comment every 15 seconds. On connect
 the server replays the log after the cursor, then sends the in-flight deltas, then follows the
 bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
+
+A stream outlives the request that opened it, so its key is looked up again at every ping, and
+every 15 seconds while output leaves no pause for a ping. When the key has been revoked the
+stream ends after one frame `event: error` / `data: {"error": {"kind": "unauthorized",
+"message"}}`, the body of the 401 that the client's next request gets; the frame has no id.
 
 Errors are `{"error": {"kind", "message"}}`. 401 without a valid key, 404 for a session of
 another tenant, 409 for an approval that is not pending, 413 for an oversized message, 422 for
@@ -302,6 +338,41 @@ sessions or the request rate is exceeded, and 503 with kind `overloaded` and `Re
 the store cannot serve the request in time (an event stream then ends with an SSE `retry:`
 field and the client resumes from its last event id). A full inference queue is not an API error: the message is accepted and the engine retries
 the call.
+
+The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry-After`.
+
+| status and kind | when |
+|---|---|
+| 403 `cross_origin` | `auth = "none"` and the request's `Origin` is another site's |
+| 413 `file_too_large` | a file of the workspace or of a snapshot is over 1 MB |
+| 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
+| 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
+| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; an import with either. The message names each field and its limit |
+| 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
+| 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
+| 429 `auth_rate_limited` | a request without a valid key from an address that sent more than 30 of them in a minute |
+| 503 `sandbox_busy` | a file route needs a sandbox and `sandbox.max_running` are in use |
+
+Budgets a request leaves out are the defaults of `Budgets`, lowered to the deployment's limit
+where the operator set that below the default; only a value the client wrote is refused.
+`max_tokens` and `max_check_rounds` have no limit of their own, since every token and every
+check round costs a model step. A request without a valid key is refused, never one with a
+valid key, whatever else its address sent.
+
+Configuration options behind the above, with their defaults:
+
+| option | default | meaning |
+|---|---|---|
+| `allowed_hosts` | unset | hosts a request may be addressed to; unset and empty as described above |
+| `api_docs` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `sandbox.max_running` | 64 | sandboxes running at once |
+| `limits.max_sessions_per_tenant` | 500 | sessions a tenant keeps, in any state |
+| `limits.max_streams_per_tenant` | 64 | event streams a tenant has open, per server process |
+| `limits.max_steps` | 400 | the most `budgets.max_steps` may be (default budget 40) |
+| `limits.max_run_seconds` | 18000 | the most `budgets.max_seconds` may be (default budget 1800) |
+| `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
+| `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
+| `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in

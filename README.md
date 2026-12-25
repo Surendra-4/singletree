@@ -105,8 +105,10 @@ model = "default"
 backend = "llamacpp"
 ```
 
-`auth = "none"` is for a server only you can reach. For anything else use the default,
-`auth = "api_key"`, and create keys:
+`auth = "none"` is for a server only you can reach. It answers requests addressed to
+`localhost`, `127.0.0.1` or `::1` and refuses the pages of other sites; `allowed_hosts` in the
+configuration adds names. For anything else use the default, `auth = "api_key"`, and create
+keys:
 
 ```sh
 uv run singletree tenants create me
