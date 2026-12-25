@@ -7,6 +7,10 @@ name is `st-<session id>`, so any server process on the host finds the same cont
 Whether a container is idle is read from a marker file per session, whose modification time is
 its last use. Every process touches it, so a container another process is still using is not
 stopped.
+
+At most `max_running` containers run at once. One more is started only after the one unused
+longest, in which nothing runs, has been stopped; when something runs in every one of them,
+the session that needs a container is refused with SandboxBusy.
 """
 
 from __future__ import annotations
@@ -19,11 +23,12 @@ import logging
 import os
 import secrets
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 from singletree.config import SandboxConfig
-from singletree.protocols import Sandbox, SandboxError, SandboxUnavailable
+from singletree.protocols import Sandbox, SandboxBusy, SandboxError, SandboxUnavailable
 from singletree.sandbox import subproc
 from singletree.sandbox.guest import MOUNT
 from singletree.sandbox.link import GUEST_ARGS, GuestLost, GuestSandbox
@@ -92,6 +97,11 @@ def _last_use(marker: Path) -> float:
         return 0.0
 
 
+def _always_room(name: str) -> AbstractAsyncContextManager[None]:
+    """For a container that is not counted among the running ones: the self-test's."""
+    return contextlib.nullcontext()
+
+
 class DockerSandbox(GuestSandbox):
     def __init__(
         self,
@@ -100,11 +110,14 @@ class DockerSandbox(GuestSandbox):
         workspace: Path,
         labels: Sequence[str],
         used: Callable[[], None],
+        room_for: Callable[[str], AbstractAsyncContextManager[None]] = _always_room,
     ) -> None:
         # Stray processes stay inside the container's limits and end when it stops.
         super().__init__(reap=False)
         self.name = name
+        self.guests = 0  # guest runs of this process that are under way or about to start
         self._used = used
+        self._room_for = room_for  # entered around bringing the container up; may refuse
         self._starting = asyncio.Lock()
         self._up = False
         hardening = (
@@ -150,6 +163,15 @@ class DockerSandbox(GuestSandbox):
     def _argv(self) -> Sequence[str]:
         return ("docker", "exec", "--interactive", self.name, "python3", *GUEST_ARGS, MOUNT)
 
+    @contextlib.asynccontextmanager
+    async def _ready(self) -> AsyncIterator[None]:
+        self.guests += 1  # from here on this is not a container to stop for another's sake
+        try:
+            await self._ensure_up()
+            yield
+        finally:
+            self.guests -= 1
+
     async def _ensure_up(self) -> None:
         await asyncio.to_thread(self._used)
         if self._up:
@@ -169,7 +191,8 @@ class DockerSandbox(GuestSandbox):
                 self.name,
             )
             if state.returncode != 0:
-                created = await _docker(*self._create)
+                async with self._room_for(self.name):
+                    created = await _docker(*self._create)
                 if created.returncode == 0:
                     return
                 if b"is already in use" in created.stderr:
@@ -182,7 +205,8 @@ class DockerSandbox(GuestSandbox):
                 _require(removed, f"remove the outdated sandbox container {self.name}")
                 continue
             if running != "true":
-                started = await _docker("start", self.name)
+                async with self._room_for(self.name):
+                    started = await _docker("start", self.name)
                 if started.returncode != 0:
                     raise _failure(started, f"start the sandbox container {self.name}")
             return
@@ -208,6 +232,8 @@ class DockerSandboxProvider(WorkspaceProvider):
         self._clock = clock
         self._sandboxes: dict[str, DockerSandbox] = {}
         self._reaper: asyncio.Task[None] | None = None
+        self._admitting = asyncio.Lock()  # one container at a time is found room
+        self._coming_up: set[str] = set()  # containers this process is starting right now
 
     async def selftest(self) -> None:
         """Prove in a throwaway container that the limits this driver asks for really hold."""
@@ -306,6 +332,7 @@ class DockerSandboxProvider(WorkspaceProvider):
                     workspace,
                     labels,
                     lambda: _touch(marker, self._clock()),
+                    self._room_for,
                 ),
             )
         if self._reaper is None:
@@ -318,18 +345,10 @@ class DockerSandboxProvider(WorkspaceProvider):
         It goes by the daemon's list, not by what this process started, so containers left
         behind by a crashed server are stopped too.
         """
-        listed = await _docker(
-            "ps", "--filter", f"label={_ROOT_LABEL}={self._root}", "--format", "{{.Names}}"
-        )
-        if listed.returncode != 0:
-            raise _failure(listed, "list the sandbox containers")
         now = self._clock()
         idle = []
-        for name in listed.stdout.decode().split():
-            session_id = name.removeprefix(_NAME_PREFIX)
-            if not is_session_id(session_id):
-                continue  # carries our label but is not one of ours
-            last_use = await asyncio.to_thread(_last_use, self._marker(session_id))
+        for name in await self._running():
+            last_use = await asyncio.to_thread(_last_use, self._marker_of(name))
             if now - last_use >= self._config.idle_stop_s:
                 idle.append(name)
         await self._stop_unless_busy(idle)
@@ -359,24 +378,88 @@ class DockerSandboxProvider(WorkspaceProvider):
     def _marker(self, session_id: str) -> Path:
         return self._root / ".idle" / self._workspace(session_id).name
 
+    def _marker_of(self, name: str) -> Path:
+        return self._marker(name.removeprefix(_NAME_PREFIX))
+
+    async def _running(self) -> list[str]:
+        """The names of this root's session containers that the daemon has running."""
+        listed = await _docker(
+            "ps", "--filter", f"label={_ROOT_LABEL}={self._root}", "--format", "{{.Names}}"
+        )
+        if listed.returncode != 0:
+            raise _failure(listed, "list the sandbox containers")
+        # A container can carry our label and not be one of ours: its name tells.
+        return [
+            name
+            for name in listed.stdout.decode().split()
+            if is_session_id(name.removeprefix(_NAME_PREFIX))
+        ]
+
+    @contextlib.asynccontextmanager
+    async def _room_for(self, name: str) -> AsyncIterator[None]:
+        """Held while container `name` is created or started, once it is known that it may run.
+
+        The running containers are counted from the daemon's list, with those this process
+        is starting at this moment. So the limit holds over all server processes of the host
+        together, except that two of them starting a container in the same instant can each
+        take the last place.
+        """
+        async with self._admitting:
+            await self._make_room(name)
+            self._coming_up.add(name)
+        try:
+            yield
+        finally:
+            self._coming_up.discard(name)
+
+    async def _make_room(self, name: str) -> None:
+        """Stop as many containers as are in the way of one more, those unused longest
+        first, or raise SandboxBusy and stop none when too few of them are at rest.
+
+        A container is passed over while this process has a guest run in it or is starting
+        it, and while a command of any process runs in it.
+        """
+        running = [other for other in await self._running() if other != name]
+        coming = self._coming_up - {name, *running}
+        in_the_way = len(running) + len(coming) + 1 - self._config.max_running
+        if in_the_way <= 0:
+            return
+        ours = {sandbox.name for sandbox in self._sandboxes.values() if sandbox.guests}
+        unused = [other for other in running if other not in ours | self._coming_up]
+        resting = await self._resting(await asyncio.to_thread(self._longest_unused_first, unused))
+        if len(resting) < in_the_way:
+            raise SandboxBusy
+        await self._stop(resting[:in_the_way])
+
+    def _longest_unused_first(self, names: Sequence[str]) -> list[str]:
+        return sorted(names, key=lambda name: _last_use(self._marker_of(name)))
+
     async def _stop_unless_busy(self, names: Sequence[str]) -> None:
         """Stop the named containers in which no command is running at this moment."""
+        await self._stop(await self._resting(names))
+
+    async def _resting(self, names: Sequence[str]) -> list[str]:
+        """Those of the named containers in which no command runs at this moment, in the
+        order given."""
         if not names:
-            return
+            return []
         inspected = await _docker("inspect", "--format", "{{.Name}} {{len .ExecIDs}}", *names)
         # A container removed since it was listed is no failure: the others are still reported.
         _require(inspected, "inspect the sandbox containers")
-        resting = [
+        at_rest = {
             name.removeprefix("/")
             for name, _, commands in (
                 line.partition(" ") for line in inspected.stdout.decode().splitlines()
             )
             if commands == "0"
-        ]
-        if not resting:
+        }
+        return [name for name in names if name in at_rest]
+
+    async def _stop(self, names: Sequence[str]) -> None:
+        if not names:
             return
-        _require(await _docker("stop", "-t", "1", *resting), "stop idle sandbox containers")
-        for name in resting:
+        _require(await _docker("stop", "-t", "1", *names), "stop idle sandbox containers")
+        for name in names:
             sandbox = self._sandboxes.get(name.removeprefix(_NAME_PREFIX))
             if sandbox is not None:
                 sandbox.mark_stopped()

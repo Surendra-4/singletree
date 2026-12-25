@@ -1,16 +1,20 @@
-"""The `docker` driver when the docker command fails. No daemon is needed: the command is faked."""
+"""The `docker` driver when the docker command fails, and its limit on running containers.
+No daemon is needed: the command is faked."""
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from sandbox_support import FakeClock, eventually
 
 from singletree.config import SandboxConfig
-from singletree.protocols import SandboxUnavailable
+from singletree.protocols import SandboxBusy, SandboxUnavailable
 from singletree.sandbox import docker as docker_driver
-from singletree.sandbox.docker import DockerSandboxProvider
+from singletree.sandbox.docker import DockerSandbox, DockerSandboxProvider
 from singletree.sandbox.subproc import Completed
 
 
@@ -96,3 +100,185 @@ async def test_an_outdated_container_that_cannot_be_removed_fails_with_dockers_r
         await sandbox.stat("a.txt")
 
     assert docker.subcommands() == ["inspect", "rm"]
+
+
+# ---------------------------------------------------------------------------- running at once
+
+
+class FakeDaemon:
+    """A docker command that keeps its containers in a dict: as much of `inspect`, `run`,
+    `start`, `ps` and `stop` as a container's life takes."""
+
+    def __init__(self) -> None:
+        self.up: dict[str, bool] = {}  # every container there is, and whether it runs
+        self.specs: dict[str, str] = {}
+        self.commands: Counter[str] = Counter()  # commands running in a container, as reported
+        self.stopped: list[str] = []
+        self.most_up = 0
+
+    async def __call__(self, *args: str) -> Completed:
+        match args:
+            case ("inspect", "--format", template, name) if "State.Running" in template:
+                if name not in self.up:
+                    return failed(f"Error: No such object: {name}")
+                return ok(f"{str(self.up[name]).lower()} {self.specs[name]}\n")
+            case ("inspect", "--format", _, *names):
+                return ok("".join(f"/{name} {self.commands[name]}\n" for name in names))
+            case ("run", *options):
+                name = options[options.index("--name") + 1]
+                await asyncio.sleep(0)  # a real daemon takes its time, and others get a turn
+                spec = next(o for o in options if o.startswith("singletree.spec="))
+                self.specs[name] = spec.partition("=")[2]
+                self._start(name)
+            case ("start", name):
+                self._start(name)
+            case ("ps", *_):
+                return ok("".join(f"{name}\n" for name, up in self.up.items() if up))
+            case ("stop", "-t", _, *names):
+                self.stopped += names
+                self.up.update(dict.fromkeys(names, False))
+        return ok()
+
+    def running(self) -> list[str]:
+        return sorted(name for name, up in self.up.items() if up)
+
+    def _start(self, name: str) -> None:
+        self.up[name] = True
+        self.most_up = max(self.most_up, len(self.running()))
+
+
+class Limited:
+    """A provider with a limit on running containers, on a fake daemon. A guest run answers
+    at once, unless the test holds the session's guests back for a while."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, max_running: int) -> None:
+        self.clock = FakeClock()
+        self.daemon = FakeDaemon()
+        self._holds = root.parent / "holds"
+        self._holds.mkdir()
+        waiting = f"while [ -e {self._holds}/$0 ]; do sleep 0.01; done"
+        answer = """echo '{"ok": true, "entry": null}'"""
+        monkeypatch.setattr(docker_driver, "_docker", self.daemon)
+        monkeypatch.setattr(
+            DockerSandbox,
+            "_argv",
+            lambda sandbox: ("sh", "-c", f"{waiting}; {answer}", sandbox.name),
+        )
+        config = SandboxConfig(root=root, idle_stop_s=600, max_running=max_running)
+        self.provider = DockerSandboxProvider(config, clock=self.clock)
+
+    async def use(self, session_id: str) -> None:
+        """One file operation in the session's sandbox, ten seconds after the one before."""
+        self.clock.advance(10)
+        await (await self.provider.get(session_id, "tenant_1")).stat("a.txt")
+
+    async def use_for_a_while(self, session_id: str) -> asyncio.Task[None]:
+        """Start a guest run in the session's sandbox that lasts until `let_go`."""
+        name = f"st-{session_id}"
+        (self._holds / name).touch()
+        task = asyncio.create_task(self.use(session_id))
+        await eventually(lambda: self.daemon.up.get(name, False))
+        return task
+
+    def let_go(self) -> None:
+        for hold in self._holds.iterdir():
+            hold.unlink()
+
+    async def close(self) -> None:
+        self.let_go()
+        await self.provider.close()
+
+
+@pytest.fixture
+async def limited(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Limited]:
+    limited = Limited(tmp_path / "workspaces", monkeypatch, max_running=2)
+    yield limited
+    await limited.close()
+
+
+async def test_at_the_limit_the_container_unused_longest_makes_way(limited: Limited) -> None:
+    await limited.use("ses_1")
+    await limited.use("ses_2")
+    await limited.use("ses_1")
+    assert limited.daemon.stopped == []
+
+    await limited.use("ses_3")
+    assert limited.daemon.running() == ["st-ses_1", "st-ses_3"]
+
+    await limited.use("ses_2")  # stopped, not gone: it is started again, and needs room too
+    assert limited.daemon.running() == ["st-ses_2", "st-ses_3"]
+    assert limited.daemon.stopped == ["st-ses_2", "st-ses_1"]
+    assert limited.daemon.most_up == 2
+
+
+async def test_a_container_no_process_ever_marked_as_used_is_the_first_to_go(
+    limited: Limited,
+) -> None:
+    """One left running by a server that crashed before it could say when it used it."""
+    limited.daemon.up["st-ses_left"] = True
+    await limited.use("ses_1")
+
+    await limited.use("ses_2")
+
+    assert limited.daemon.stopped == ["st-ses_left"]
+
+
+async def test_a_container_in_which_a_command_runs_is_not_stopped_for_room(
+    limited: Limited,
+) -> None:
+    await limited.use("ses_1")
+    await limited.use("ses_2")
+    limited.daemon.commands["st-ses_1"] = 1  # as the daemon reports another process's command
+
+    await limited.use("ses_3")
+
+    assert limited.daemon.stopped == ["st-ses_2"]
+
+
+async def test_when_every_container_is_in_use_another_session_is_told_to_come_back(
+    limited: Limited,
+) -> None:
+    ours = await limited.use_for_a_while("ses_1")
+    await limited.use("ses_2")
+    limited.daemon.commands["st-ses_2"] = 1
+    waiting = await limited.provider.get("ses_3", "tenant_1")
+
+    with pytest.raises(SandboxBusy, match="in use"):
+        await waiting.stat("a.txt")
+
+    assert limited.daemon.stopped == []
+    assert limited.daemon.running() == ["st-ses_1", "st-ses_2"]
+
+    limited.daemon.commands["st-ses_2"] = 0
+    await waiting.stat("a.txt")
+    assert limited.daemon.stopped == ["st-ses_2"]
+    limited.let_go()
+    await ours
+
+
+async def test_containers_started_in_the_same_moment_do_not_share_the_last_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limited = Limited(tmp_path / "workspaces", monkeypatch, max_running=1)
+
+    outcomes = await asyncio.gather(
+        limited.use("ses_1"), limited.use("ses_2"), return_exceptions=True
+    )
+
+    assert sorted(type(outcome).__name__ for outcome in outcomes) == ["NoneType", "SandboxBusy"]
+    assert limited.daemon.most_up == 1
+    await limited.close()
+
+
+async def test_the_self_test_container_is_started_whatever_is_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limited = Limited(tmp_path / "workspaces", monkeypatch, max_running=1)
+    await limited.use("ses_1")
+    probe = DockerSandbox(SandboxConfig(root=tmp_path), "st-selftest-1", tmp_path, (), lambda: None)
+
+    await probe.stat("a.txt")
+
+    assert limited.daemon.running() == ["st-selftest-1", "st-ses_1"]
+    assert limited.daemon.stopped == []
+    await limited.close()

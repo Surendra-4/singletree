@@ -13,6 +13,7 @@ from singletree.protocols import (
     ModelRequest,
     ModelResult,
     Sandbox,
+    SandboxBusy,
     SandboxUnavailable,
     Tenant,
 )
@@ -214,6 +215,27 @@ async def test_a_sandbox_that_is_down_is_503_and_its_detail_stays_in_the_log(
         "error": {"kind": "sandbox_unavailable", "message": "the sandbox is not available"}
     }
     assert "docker.sock" in caplog.text
+
+
+async def test_a_full_sandbox_pool_is_503_with_a_time_to_come_back(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def full(session_id: str, tenant_id: str) -> Sandbox:
+        raise SandboxBusy
+
+    monkeypatch.setattr(harness.sandboxes, "get", full)
+    session_id = await harness.session()
+
+    responses = [
+        await harness.client.get(f"/v1/sessions/{session_id}/files"),
+        await harness.client.get(f"/v1/sessions/{session_id}/files/content?path=a.txt"),
+    ]
+
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json()["error"]["kind"] == "sandbox_busy"
+        assert response.headers["retry-after"] == "5"
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
 
 
 async def test_a_bug_is_500_in_the_error_format_and_says_nothing_of_itself(

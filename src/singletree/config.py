@@ -35,6 +35,7 @@ class SandboxConfig(Frozen):
     cpus: float = 1.0
     pids: int = 256
     idle_stop_s: int = 900
+    max_running: int = Field(default=64, gt=0)  # sandboxes running at once, over all sessions
     snapshot_max_mb: int = 64  # larger workspaces are not snapshotted
 
 
