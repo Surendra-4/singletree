@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from singletree.config import EndpointConfig, Limits, SandboxConfig, ServerConfig
+from singletree.settings import ConfigError, load_config
+
+EXAMPLE = Path(__file__).parents[2] / "deploy" / "singletree.example.toml"
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "singletree.toml"
+    path.write_text(text)
+    return path
+
+
+def test_without_a_file_or_environment_the_defaults_apply() -> None:
+    assert load_config(None) == ServerConfig()
+
+
+def test_a_file_sets_options_sections_and_endpoints(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
+        database_url = "postgresql://st:pw@db/st"
+        port = 9000
+        role = "api"
+        cors_origins = ["https://a.example"]
+
+        [[endpoints]]
+        name = "default"
+        base_url = "http://llama:8080/v1"
+        model = "qwen"
+        slots = 4
+
+        [[endpoints]]
+        name = "fake"
+        base_url = "http://unused"
+        model = "scripted:200tps"
+        backend = "scripted"
+
+        [sandbox]
+        driver = "unsafe-process"
+        root = "/srv/work"
+
+        [limits]
+        requests_per_minute = 60
+        """,
+    )
+
+    assert load_config(path) == ServerConfig(
+        database_url="postgresql://st:pw@db/st",
+        port=9000,
+        role="api",
+        cors_origins=("https://a.example",),
+        endpoints=(
+            EndpointConfig(name="default", base_url="http://llama:8080/v1", model="qwen", slots=4),
+            EndpointConfig(
+                name="fake", base_url="http://unused", model="scripted:200tps", backend="scripted"
+            ),
+        ),
+        sandbox=SandboxConfig(driver="unsafe-process", root=Path("/srv/work")),
+        limits=Limits(requests_per_minute=60),
+    )
+
+
+def test_the_environment_overrides_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write(
+        tmp_path,
+        """
+        port = 9000
+        auth = "none"
+        [limits]
+        requests_per_minute = 60
+        max_message_chars = 500
+        """,
+    )
+    monkeypatch.setenv("SINGLETREE_PORT", "9100")
+    monkeypatch.setenv("SINGLETREE_LIMITS__REQUESTS_PER_MINUTE", "120")
+    monkeypatch.setenv("SINGLETREE_SANDBOX__NETWORK", "bridge")
+    monkeypatch.setenv("SINGLETREE_LEASE_S", "12.5")
+    monkeypatch.setenv("SINGLETREE_PROFILES_DIR", "/etc/singletree/profiles")
+
+    config = load_config(path)
+
+    assert config.port == 9100
+    assert config.auth == "none"
+    assert config.limits == Limits(requests_per_minute=120, max_message_chars=500)
+    assert config.sandbox.network == "bridge"
+    assert config.lease_s == 12.5
+    assert config.profiles_dir == Path("/etc/singletree/profiles")
+
+
+def test_list_options_take_commas_or_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SINGLETREE_CORS_ORIGINS", "https://a.example, https://b.example")
+    monkeypatch.setenv(
+        "SINGLETREE_ENDPOINTS",
+        '[{"name": "default", "base_url": "http://llama:8080/v1", "model": "qwen"}]',
+    )
+
+    config = load_config(None)
+
+    assert config.cors_origins == ("https://a.example", "https://b.example")
+    assert config.endpoints == (
+        EndpointConfig(name="default", base_url="http://llama:8080/v1", model="qwen"),
+    )
+
+
+def test_empty_and_reserved_variables_are_not_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SINGLETREE_PORT", "")
+    monkeypatch.setenv("SINGLETREE_CONFIG", "/etc/singletree.toml")
+    monkeypatch.setenv("SINGLETREE_TEST_POSTGRES_URL", "postgresql://test")
+
+    assert load_config(None) == ServerConfig()
+
+
+def test_the_example_file_documents_the_defaults() -> None:
+    example_endpoint = EndpointConfig(
+        name="default", base_url="http://127.0.0.1:8080/v1", model="default"
+    )
+
+    assert load_config(EXAMPLE) == ServerConfig(endpoints=(example_endpoint,))
+
+
+def test_a_missing_file_is_reported(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"cannot read .*nowhere\.toml: No such file"):
+        load_config(tmp_path / "nowhere.toml")
+
+
+def test_invalid_toml_is_reported_with_its_position(tmp_path: Path) -> None:
+    path = write(tmp_path, 'port = 9000\nhost = "unterminated\n')
+
+    with pytest.raises(ConfigError, match=r"singletree\.toml is not valid TOML: .*line 2"):
+        load_config(path)
+
+
+def test_every_bad_option_in_a_file_is_named(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
+        port = "eighty"
+        role = "both"
+        workers = 4
+
+        [[endpoints]]
+        name = "default"
+
+        [limits]
+        requests_per_min = 5
+        """,
+    )
+
+    with pytest.raises(ConfigError) as raised:
+        load_config(path)
+
+    message = str(raised.value)
+    assert "port: Input should be a valid integer" in message
+    assert "(got 'eighty')" in message
+    assert "role: Input should be 'all', 'api' or 'worker' (got 'both')" in message
+    assert "workers: there is no such option" in message
+    assert "endpoints.0.base_url: required" in message
+    assert "endpoints.0.model: required" in message
+    assert "limits.requests_per_min: there is no such option" in message
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("SINGLETREE_PROT", "9000", "SINGLETREE_PROT: there is no option prot"),
+        ("SINGLETREE_LIMITS__RPM", "5", "SINGLETREE_LIMITS__RPM: there is no option limits.rpm"),
+        ("SINGLETREE_PORT__X", "1", "SINGLETREE_PORT__X: port has no options of its own"),
+        ("SINGLETREE_PORT", "eighty", "port: Input should be a valid integer"),
+        ("SINGLETREE_ENDPOINTS", "[{]", "SINGLETREE_ENDPOINTS: not a valid JSON array"),
+        ("SINGLETREE_ENDPOINTS", '[{"name": "x"}]', "endpoints.0.base_url: required"),
+        ("SINGLETREE_AUTH", "password", "auth: Input should be 'api_key' or 'none'"),
+    ],
+)
+def test_a_bad_environment_override_is_reported(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str, message: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError) as raised:
+        load_config(None)
+
+    assert message in str(raised.value)
+
+
+def test_an_override_cannot_reach_into_a_value_the_file_made_scalar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write(tmp_path, 'limits = "none"\n')
+    monkeypatch.setenv("SINGLETREE_LIMITS__REQUESTS_PER_MINUTE", "5")
+
+    with pytest.raises(ConfigError, match="limits is not a section"):
+        load_config(path)
+
+
+def test_values_out_of_range_are_reported_together(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
+        port = 70000
+        lease_s = 0
+        worker_concurrency = -1
+
+        [limits]
+        requests_per_minute = 0
+
+        [[endpoints]]
+        name = "a"
+        base_url = "http://one"
+        model = "m"
+
+        [[endpoints]]
+        name = "a"
+        base_url = "http://two"
+        model = "m"
+        """,
+    )
+
+    with pytest.raises(ConfigError) as raised:
+        load_config(path)
+
+    message = str(raised.value)
+    assert "port: must be between 1 and 65535 (got 70000)" in message
+    assert "lease_s: must be greater than 0 (got 0.0)" in message
+    assert "worker_concurrency: must be greater than 0 (got -1)" in message
+    assert "limits.requests_per_minute: must be greater than 0 (got 0)" in message
+    assert "endpoints: more than one is named a" in message
+
+
+def test_a_database_password_is_never_echoed(tmp_path: Path) -> None:
+    path = write(tmp_path, 'database_url = ["postgresql://st:hunter2@db/st"]\n')
+
+    with pytest.raises(ConfigError) as raised:
+        load_config(path)
+
+    assert "database_url" in str(raised.value)
+    assert "hunter2" not in str(raised.value)
