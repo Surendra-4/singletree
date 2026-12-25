@@ -1,0 +1,314 @@
+"""Bus over PostgreSQL LISTEN/NOTIFY, for deployments of more than one process.
+
+Every process keeps one connection that listens on three channels and hands what arrives to its
+local readers, so a publisher needs no knowledge of who reads. Each notification is sent in a
+transaction of its own: PostgreSQL drops a notification that repeats an earlier one of the same
+transaction, which would eat repeated tokens.
+
+When the listening connection is lost, notifications are lost with it. It reconnects with
+backoff, and then every local reader gets an `Appended` carrying its session's current head, and
+`wait_work` returns: readers re-read the log, workers look for work. That `Appended` can arrive
+after a newer one, so readers must treat a seq at or below their cursor as nothing new.
+
+Publishing is best effort: a database fault is logged and the item is dropped, because readers
+catch up from the log anyway.
+
+`inflight` reads a table that publishers fill from a buffer at most once per flush interval, so
+a reader that joins late can miss up to one interval of text until the final event arrives.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
+
+import asyncpg
+from asyncpg.pool import PoolAcquireContext, PoolConnectionProxy
+
+from singletree.bus.fanout import Fanout
+from singletree.events import Appended, BusItem, Delta
+
+log = logging.getLogger(__name__)
+
+_APPENDED = "singletree_appended"  # payload: "<session id> <seq>"
+_DELTA = "singletree_delta"  # payload: JSON [session id, kind, call id, text]
+_WORK = "singletree_work"  # no payload
+LISTEN_APPLICATION_NAME = "singletree-listen"  # names the connection in pg_stat_activity
+
+_NOTIFY_MAX_BYTES = 7999
+_ESCAPED_CHAR_BYTES = 12  # json.dumps writes a character outside the BMP as two \uXXXX escapes
+
+_POOL_SIZE = 4
+_CONNECT_TIMEOUT_S = 10.0
+_ACQUIRE_TIMEOUT_S = 10.0
+_COMMAND_TIMEOUT_S = 10.0
+_CLOSE_TIMEOUT_S = 10.0
+_PING_EVERY_S = 15.0  # a connection that died without closing is noticed within this time
+_BACKOFF_MIN_S = 0.1
+_BACKOFF_MAX_S = 5.0
+_INFLIGHT_TTL_S = 120.0  # output of a call silent for this long belongs to a worker that died
+_PURGE_EVERY_S = 60.0
+
+# What a broken or unreachable database raises. TimeoutError is an OSError.
+_DATABASE_ERRORS = (OSError, asyncpg.PostgresError, asyncpg.InterfaceError)
+
+
+@dataclass(slots=True)
+class _Call:
+    """What one model call has streamed so far, as published by this process."""
+
+    parts: dict[str, list[str]] = field(default_factory=dict)  # kind -> pieces of text
+    touched: float = 0.0
+
+
+async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
+    """Stands in for the reset query asyncpg sends whenever a connection goes back to the pool,
+    a round trip per publish. The pool's sessions hold nothing to reset: they never LISTEN."""
+
+
+def _delta_payloads(session_id: str, delta: Delta) -> list[str]:
+    """One payload per notification, cutting long text so each fits PostgreSQL's limit."""
+    envelope = len(json.dumps([session_id, delta.kind, delta.call_id, ""]))
+    size = max(1, (_NOTIFY_MAX_BYTES - envelope) // _ESCAPED_CHAR_BYTES)
+    pieces = [delta.text[i : i + size] for i in range(0, len(delta.text), size)] or [""]
+    return [json.dumps([session_id, delta.kind, delta.call_id, piece]) for piece in pieces]
+
+
+class PostgresBus:
+    def __init__(self, dsn: str, pool: asyncpg.Pool[asyncpg.Record], *, flush_s: float) -> None:
+        self._dsn = dsn
+        self._pool = pool
+        self._flush_s = flush_s
+        self._fanout = Fanout()
+        self._work = asyncio.Event()
+        self._listening = asyncio.Event()
+        self._calls: dict[tuple[str, str], _Call] = {}  # (session id, call id) -> its output
+        self._unflushed: set[tuple[str, str]] = set()
+        self._has_unflushed = asyncio.Event()
+        self._inflight_lock = asyncio.Lock()  # keeps a flush from re-adding rows a delete removed
+        self._purged_at = time.monotonic()
+        self._tasks: list[asyncio.Task[None]] = []
+
+    @classmethod
+    async def open(cls, dsn: str, *, flush_s: float = 0.5) -> PostgresBus:
+        """Connect and start listening. The database must already be migrated."""
+        pool = await asyncpg.create_pool(
+            dsn,
+            min_size=1,
+            max_size=_POOL_SIZE,
+            timeout=_CONNECT_TIMEOUT_S,
+            command_timeout=_COMMAND_TIMEOUT_S,
+            reset=_keep_session,
+        )
+        bus = cls(dsn, pool, flush_s=flush_s)
+        bus._tasks = [asyncio.create_task(bus._listen()), asyncio.create_task(bus._flush_loop())]
+        try:
+            async with asyncio.timeout(_CONNECT_TIMEOUT_S):
+                await bus._listening.wait()
+        except BaseException:
+            await bus.close()
+            raise
+        return bus
+
+    async def close(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._fanout.close()
+        try:
+            async with asyncio.timeout(_CLOSE_TIMEOUT_S):
+                await self._pool.close()
+        except TimeoutError:
+            self._pool.terminate()
+
+    def _acquire(self) -> PoolAcquireContext[asyncpg.Record]:
+        return self._pool.acquire(timeout=_ACQUIRE_TIMEOUT_S)
+
+    # ---- publishing
+
+    async def publish(self, session_id: str, item: BusItem) -> None:
+        """Best effort, as the Bus contract allows: a database fault is logged, not raised, so
+        it cannot fail the model call or the request whose output this is."""
+        try:
+            await self._publish(session_id, item)
+        except _DATABASE_ERRORS:
+            log.warning("bus could not publish; readers catch up from the log", exc_info=True)
+
+    async def notify_work(self) -> None:
+        try:
+            await self._notify(_WORK, "")
+        except _DATABASE_ERRORS:
+            log.warning("bus could not wake workers; they poll", exc_info=True)
+
+    async def _publish(self, session_id: str, item: BusItem) -> None:
+        if isinstance(item, Appended):
+            await self._notify(_APPENDED, f"{session_id} {item.seq}")
+            return
+        if item.kind == "status" and item.text == "done":
+            await self._forget(session_id, item.call_id)
+        elif item.kind in ("text", "reasoning"):
+            call = self._calls.setdefault((session_id, item.call_id), _Call())
+            call.parts.setdefault(item.kind, []).append(item.text)
+            call.touched = time.monotonic()
+            self._unflushed.add((session_id, item.call_id))
+            self._has_unflushed.set()
+        for payload in _delta_payloads(session_id, item):
+            await self._notify(_DELTA, payload)
+
+    async def _notify(self, channel: str, payload: str) -> None:
+        async with self._acquire() as conn:
+            await conn.execute("SELECT pg_notify($1, $2)", channel, payload)
+
+    # ---- in-flight output
+
+    async def inflight(self, session_id: str) -> Sequence[Delta]:
+        async with self._acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT call_id, kind, text FROM bus_inflight WHERE session_id = $1"
+                " AND updated_at > clock_timestamp() - make_interval(secs => $2)"
+                " ORDER BY call_id, kind",
+                session_id,
+                _INFLIGHT_TTL_S,
+            )
+        return [Delta(kind=row["kind"], call_id=row["call_id"], text=row["text"]) for row in rows]
+
+    async def _forget(self, session_id: str, call_id: str) -> None:
+        async with self._inflight_lock:
+            self._calls.pop((session_id, call_id), None)
+            self._unflushed.discard((session_id, call_id))
+            async with self._acquire() as conn:
+                await conn.execute(
+                    "DELETE FROM bus_inflight WHERE session_id = $1 AND call_id = $2",
+                    session_id,
+                    call_id,
+                )
+
+    async def _flush_loop(self) -> None:
+        while True:
+            await self._has_unflushed.wait()
+            await asyncio.sleep(self._flush_s)
+            try:
+                await self._flush()
+            except Exception:  # whatever went wrong, later output must still be flushed
+                log.warning("bus could not store in-flight output", exc_info=True)
+
+    async def _flush(self) -> None:
+        """Write the merged text of every call that streamed since the last flush."""
+        async with self._inflight_lock:
+            self._has_unflushed.clear()
+            calls, self._unflushed = self._unflushed, set()
+            rows = [
+                (session_id, call_id, kind, "".join(parts).replace("\x00", "\ufffd"))
+                for session_id, call_id in calls
+                for kind, parts in self._calls[session_id, call_id].parts.items()
+            ]
+            async with self._acquire() as conn:
+                await conn.executemany(
+                    "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
+                    " VALUES ($1, $2, $3, $4, clock_timestamp())"
+                    " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
+                    " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
+                    rows,
+                )
+                if time.monotonic() - self._purged_at >= _PURGE_EVERY_S:
+                    await self._purge(conn)
+
+    async def _purge(self, conn: PoolConnectionProxy[asyncpg.Record]) -> None:
+        """Drop the output of calls that never ended: their worker crashed or lost its lease."""
+        await conn.execute(
+            "DELETE FROM bus_inflight"
+            " WHERE updated_at <= clock_timestamp() - make_interval(secs => $1)",
+            _INFLIGHT_TTL_S,
+        )
+        self._purged_at = time.monotonic()
+        stale = self._purged_at - _INFLIGHT_TTL_S
+        self._calls = {key: call for key, call in self._calls.items() if call.touched > stale}
+
+    # ---- receiving
+
+    def subscribe(self, session_id: str) -> AbstractAsyncContextManager[AsyncIterator[BusItem]]:
+        return self._fanout.subscribe(session_id)
+
+    async def wait_work(self, timeout_s: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._work.wait(), timeout_s)
+        self._work.clear()
+
+    async def _listen(self) -> None:
+        """Keep a listening connection for as long as the bus is open."""
+        backoff = _BACKOFF_MIN_S
+        while True:
+            try:
+                await self._listen_until_lost()
+            except Exception:  # whatever went wrong, readers need this loop to go on
+                log.warning("bus cannot listen; retrying", exc_info=True, extra={"in_s": backoff})
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, _BACKOFF_MAX_S)
+            else:
+                log.warning("bus lost its listening connection; reconnecting")
+                backoff = _BACKOFF_MIN_S
+
+    async def _listen_until_lost(self) -> None:
+        """Returns when a connection that was listening closes. Raises when it cannot be made
+        or stops answering."""
+        conn = await asyncpg.connect(
+            self._dsn,
+            timeout=_CONNECT_TIMEOUT_S,
+            command_timeout=_COMMAND_TIMEOUT_S,
+            server_settings={"application_name": LISTEN_APPLICATION_NAME},
+        )
+        try:
+            lost = asyncio.Event()
+            conn.add_termination_listener(lambda _conn: lost.set())
+            for channel in (_APPENDED, _DELTA, _WORK):
+                await conn.add_listener(channel, self._on_notification)
+            await self._catch_up(conn)
+            self._listening.set()
+            while not lost.is_set():
+                try:
+                    await asyncio.wait_for(lost.wait(), _PING_EVERY_S)
+                except TimeoutError:
+                    await conn.execute("SELECT 1")
+        finally:
+            conn.terminate()
+
+    async def _catch_up(self, conn: asyncpg.Connection[asyncpg.Record]) -> None:
+        """Tell local readers and workers to look again: notifications sent before this
+        connection listened never reached them."""
+        session_ids = self._fanout.session_ids()
+        if session_ids:
+            rows = await conn.fetch(
+                "SELECT id, head_seq FROM sessions WHERE id = ANY($1::text[])", session_ids
+            )
+            for row in rows:
+                self._fanout.deliver(row["id"], Appended(seq=row["head_seq"]))
+        self._work.set()
+
+    def _on_notification(
+        self,
+        _conn: asyncpg.Connection[asyncpg.Record] | PoolConnectionProxy[asyncpg.Record],
+        _pid: int,
+        channel: str,
+        payload: object,
+    ) -> None:
+        if channel == _WORK:
+            self._work.set()
+            return
+        try:
+            item: BusItem
+            if channel == _APPENDED:
+                session_id, _, seq = str(payload).rpartition(" ")
+                item = Appended(seq=int(seq))
+            else:
+                session_id, kind, call_id, text = json.loads(str(payload))
+                item = Delta(kind=kind, call_id=call_id, text=text)
+        except (ValueError, TypeError):
+            log.warning("bus dropped a malformed notification", extra={"channel": channel})
+            return
+        self._fanout.deliver(session_id, item)
