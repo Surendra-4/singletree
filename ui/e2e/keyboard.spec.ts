@@ -1,7 +1,7 @@
 // The keyboard alone: the main flow, the files panel, menus and dialogs, and the shortcuts.
 
-import { expect, test } from "@playwright/test";
 import {
+  expect,
   filesButton,
   filesPanel,
   heading,
@@ -10,17 +10,19 @@ import {
   openSession,
   rail,
   runEnded,
+  said,
   sessionRow,
   startSession,
   tabTo,
+  test,
   thread,
   tool,
 } from "./util";
 
 const LAYOUT = "Summarise the repo layout";
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 test("the main flow with the keyboard alone: a task, a stop, the list, a message, a new session", async ({
@@ -116,7 +118,7 @@ test("the files panel with the keyboard alone: tabs, the tree, a file, and back 
       "!say Written.",
     ].join("\n"),
   );
-  await expect(thread(page).getByText("Written.")).toBeVisible();
+  await expect(said(page, "Written.")).toBeVisible();
   await runEnded(page);
 
   await tabTo(page, filesButton(page), "Shift+Tab");
@@ -201,6 +203,14 @@ test("a dialog keeps the focus inside it, and Escape closes it and gives the foc
   expect(await page.evaluate(() => localStorage.getItem("singletree.connection"))).toContain(
     "st_typed_key",
   );
+});
+
+test("a row that has the keyboard focus still says what its session is doing", async ({ page }) => {
+  const waiting = sessionRow(page, "Add a --json flag to the CLI");
+  await expect(waiting).toHaveAccessibleName("Add a --json flag to the CLI Waiting for you");
+  await tabTo(page, waiting, "Shift+Tab");
+  await expect(waiting).toBeFocused();
+  await expect(waiting).toHaveAccessibleName("Add a --json flag to the CLI Waiting for you");
 });
 
 test("the delete dialog starts on Keep, so Enter by reflex deletes nothing", async ({ page }) => {

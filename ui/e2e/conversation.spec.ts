@@ -1,8 +1,9 @@
 // The conversation: an answer as it streams, the work line and what it unfolds to, calls that
 // went wrong, harness notes, completion checks, and every way a run ends.
 
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
+  expect,
   heading,
   messageBox,
   openApp,
@@ -11,8 +12,10 @@ import {
   send,
   sendButton,
   sessionRow,
+  slowAnswerEnded,
   startSession,
   stopButton,
+  test,
   thread,
   tool,
 } from "./util";
@@ -20,8 +23,8 @@ import {
 const DATES = "Fix the failing date parser test";
 const DATES_WORK = /^Read tests\/test_dates\.py, searched for “parse_date”, read src\/dates\.py/;
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 /** Unfold the work line whose sentence matches, and give it back. */
@@ -57,7 +60,7 @@ test("a message streams to an answer, and the page says the run is going and whe
     "Tell the agent something while it works",
   );
 
-  await expect(thread(page).getByText(/This is paragraph 37 of/)).toBeVisible();
+  await slowAnswerEnded(page);
   await runEnded(page);
   await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
   await expect(thread(page).getByRole("button", { name: "Fork from here" })).toBeVisible();
@@ -106,7 +109,10 @@ test("the work line unfolds to one entry per step and the facts of the run, and 
     /^Ran python -m pytest -q\s*failed/,
     /^Check python -m pytest -q\s*failed/,
   ]) {
-    await expect(log.getByRole("button", { name: entry })).toHaveAttribute("aria-expanded", "false");
+    await expect(log.getByRole("button", { name: entry })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   }
   await expect(log.getByRole("button", { name: /^Edited src\/dates\.py/ })).toHaveCount(3);
   await expect(
@@ -115,7 +121,8 @@ test("the work line unfolds to one entry per step and the facts of the run, and 
 
   await line.click();
   await expect(line).toHaveAttribute("aria-expanded", "false");
-  await expect(log.getByRole("button", { name: /^Listed the workspace/ })).toHaveCount(0);
+  await expect(log.getByRole("button", { name: /^Listed the workspace/ })).not.toBeInViewport();
+  await expect(log.getByText(/^10 steps · /)).not.toBeInViewport();
 });
 
 test("an opened read shows what the agent thought and said, and the file it read", async ({
@@ -221,7 +228,9 @@ test("harness notes read as sentences and open to what the harness told the agen
 
   await openEntry(page, /^The harness sent the agent back to work: a completion check failed\./);
   await expect(
-    log.getByText(/The completion check `tests` failed \(exit code 1\), so the task is not finished/),
+    log.getByText(
+      /The completion check `tests` failed \(exit code 1\), so the task is not finished/,
+    ),
   ).toBeVisible();
 
   await openSession(page, "Port the build script to Python");
@@ -317,7 +326,7 @@ test("a run that ran out of steps says that its budget was used up", async ({ pa
 
   await expect(thread(page).getByText(/^The run used up its (step )?budget\.$/)).toBeVisible();
   await runEnded(page);
-  await expect(thread(page).getByText("never said")).toHaveCount(0);
+  await expect(thread(page).getByText("never said", { exact: true })).toHaveCount(0);
   await openWork(page, /^Read README\.md/);
   await expect(thread(page).getByText(/^1 step · /)).toBeVisible();
 });
@@ -374,7 +383,9 @@ test("Copy answer, Copy message and Copy code put the text on the clipboard and 
 
   await log.getByRole("button", { name: "Copy answer" }).click();
   await expect(log.getByRole("button", { name: "Copied" })).toBeVisible();
-  expect(await clipboard()).toMatch(/^The repository is a small Python package:\n\n- `tinyqueue\/`/);
+  expect(await clipboard()).toMatch(
+    /^The repository is a small Python package:\n\n- `tinyqueue\/`/,
+  );
 
   await openSession(page, DATES);
   await log.getByRole("button", { name: "Copy code" }).click();

@@ -1,10 +1,30 @@
-// What the specs share: where the mock is, the few places of the page every flow goes through,
-// and how a session is started and written to. Everything is found by role and name.
+// What the specs share: the test object of the flows against the mock, the few places of the
+// page every flow goes through, and how a session is started and written to. Everything is found
+// by role and name.
 
-import { type APIRequestContext, expect, type Locator, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 
-/** The mock API, for its test routes. The page itself reaches it through the preview server. */
-export const MOCK = `http://127.0.0.1:${process.env.MOCK_PORT ?? 8787}`;
+export { expect };
+
+const UI_PORT = Number(process.env.UI_PORT ?? 4173);
+const MOCK_PORT = Number(process.env.MOCK_PORT ?? 8787);
+
+/**
+ * The `test` of the flows against the mock. Every worker has a mock of its own and a preview
+ * server in front of it (see playwright.config.ts), so tests in different workers do not see
+ * each other's sessions and each can reset its mock.
+ */
+export const test = base.extend<{ mock: string }>({
+  /** The mock's own address, for its test routes and for reaching it as another origin. */
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixtures a function asks for from this pattern
+  mock: async ({}, use, testInfo) => {
+    await use(`http://127.0.0.1:${MOCK_PORT + testInfo.parallelIndex}`);
+  },
+  // biome-ignore lint/correctness/noEmptyPattern: as above
+  baseURL: async ({}, use, testInfo) => {
+    await use(`http://127.0.0.1:${UI_PORT + testInfo.parallelIndex}`);
+  },
+});
 
 export const rail = (page: Page) => page.getByRole("navigation", { name: "Sessions" });
 export const thread = (page: Page) => page.getByRole("log", { name: "Conversation" });
@@ -12,6 +32,12 @@ export const messageBox = (page: Page) => page.getByRole("textbox", { name: "Mes
 export const filesPanel = (page: Page) => page.getByRole("complementary", { name: "Files" });
 export const stopButton = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
 export const sendButton = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+
+/**
+ * Something the agent said, by its whole text. The user's bubble that asked for it with
+ * `!say <text>` holds the same words and does not match.
+ */
+export const said = (page: Page, text: string) => thread(page).getByText(text, { exact: true });
 
 /** The Files button of the top bar, whatever count it carries. */
 export const filesButton = (page: Page) =>
@@ -28,8 +54,8 @@ export const heading = (page: Page, title: string) =>
   page.getByRole("heading", { level: 1, name: title });
 
 /** A fresh mock and the app on its first screen, with the session list loaded. */
-export async function openApp(page: Page, request: APIRequestContext, path = "/#/new") {
-  await request.post(`${MOCK}/__mock/reset`);
+export async function openApp(page: Page, mock: string, path = "/#/new") {
+  await page.request.post(`${mock}/__mock/reset`);
   await page.goto(path);
   await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
 }
@@ -78,6 +104,29 @@ export async function send(
 export async function runEnded(page: Page) {
   await expect(stopButton(page)).toHaveCount(0);
   await expect(sendButton(page)).toBeVisible();
+}
+
+/**
+ * The mock's `!slow` answer has arrived in full. It streams for some seconds, and a loaded
+ * machine stretches that, so this waits longer than the other checks do.
+ */
+export async function slowAnswerEnded(page: Page) {
+  await expect(thread(page).getByText(/This is paragraph 37 of/)).toBeVisible({ timeout: 60_000 });
+}
+
+/**
+ * The control cannot be reached: it is under a drawer, a sheet or a dialog, which makes the
+ * page behind it inert. Such a control does not take the focus.
+ */
+export async function expectOutOfReach(target: Locator) {
+  await target.focus();
+  await expect(target).not.toBeFocused();
+}
+
+/** The session list is off the screen and out of reach: hidden as a column, or a closed drawer. */
+export async function expectRailAway(page: Page) {
+  await expect(rail(page)).not.toBeInViewport();
+  await expectOutOfReach(rail(page).getByRole("button", { name: "New session" }));
 }
 
 /** The id of the open session, from the address. */

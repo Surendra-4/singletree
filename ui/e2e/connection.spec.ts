@@ -1,24 +1,24 @@
 // The first load, the connection to the server, and what the page says when the server is
 // not there, refuses the key or is busy.
 
-import { expect, test } from "@playwright/test";
 import {
+  expect,
   heading,
-  MOCK,
   messageBox,
   openApp,
   openSession,
   rail,
   sendButton,
   sessionRow,
+  test,
   thread,
 } from "./util";
 
 const UNREACHABLE = "Could not reach the server. Check the URL in Connection.";
 const REFUSED = "The server refused the API key. Check it in Connection.";
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 test("the first load shows the new-session screen and the sessions by day", async ({ page }) => {
@@ -29,7 +29,9 @@ test("the first load shows the new-session screen and the sessions by day", asyn
   await expect(sendButton(page)).toBeDisabled();
 
   const today = rail(page).getByRole("region", { name: "Today" });
-  await expect(today.getByRole("button", { name: /^Fix the failing date parser test/ })).toBeVisible();
+  await expect(
+    today.getByRole("button", { name: /^Fix the failing date parser test/ }),
+  ).toBeVisible();
   await expect(
     today.getByRole("button", { name: "Add a --json flag to the CLI Waiting for you" }),
   ).toBeVisible();
@@ -44,12 +46,15 @@ test("the first load shows the new-session screen and the sessions by day", asyn
       .getByRole("button", { name: /^Review the auth module/ }),
   ).toBeVisible();
   await expect(
-    rail(page).getByRole("button", { name: /^Connection: .+, connected, Singletree 0\.1\.0-mock$/ }),
+    rail(page).getByRole("button", {
+      name: /^Connection: .+, connected, Singletree 0\.1\.0-mock$/,
+    }),
   ).toBeVisible();
 });
 
 test("a wrong server URL is reported in the dialog and on the page, and the right one connects", async ({
   page,
+  mock,
 }) => {
   await rail(page)
     .getByRole("button", { name: /^Connection: / })
@@ -66,7 +71,7 @@ test("a wrong server URL is reported in the dialog and on the page, and the righ
   await expect(dialog).toBeHidden();
 
   // The page says it too, the sessions are gone and nothing can be sent.
-  const notice = page.getByRole("alert").filter({ hasText: UNREACHABLE });
+  const notice = page.getByRole("main").getByRole("alert").filter({ hasText: UNREACHABLE });
   await expect(notice).toBeVisible();
   await expect(
     rail(page).getByRole("button", { name: "Connection: Not connected, 127.0.0.1:9" }),
@@ -77,7 +82,7 @@ test("a wrong server URL is reported in the dialog and on the page, and the righ
 
   // The notice leads back to the dialog. The mock's own address is another origin that works.
   await notice.getByRole("button", { name: "Connection" }).click();
-  await dialog.getByLabel("Server URL").fill(MOCK);
+  await dialog.getByLabel("Server URL").fill(mock);
   await dialog.getByRole("button", { name: "Test connection" }).click();
   await expect(dialog.getByRole("status")).toHaveText(
     "Connected to Singletree 0.1.0-mock: 2 models, no key needed.",
@@ -91,7 +96,7 @@ test("a wrong server URL is reported in the dialog and on the page, and the righ
   await page.reload();
   await expect(
     rail(page).getByRole("button", {
-      name: `Connection: ${MOCK.replace("http://", "")}, connected, Singletree 0.1.0-mock`,
+      name: `Connection: ${mock.replace("http://", "")}, connected, Singletree 0.1.0-mock`,
     }),
   ).toBeVisible();
 });
@@ -112,9 +117,11 @@ test("a wrong API key is refused in plain words and the right key is used for ev
     }
   });
   await page.reload();
-  const refused = page.getByRole("alert").filter({ hasText: REFUSED });
+  const refused = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
   await expect(refused).toBeVisible();
-  await expect(rail(page).getByRole("button", { name: /^Connection: Not connected/ })).toBeVisible();
+  await expect(
+    rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+  ).toBeVisible();
 
   await refused.getByRole("button", { name: "Connection" }).click();
   const dialog = page.getByRole("dialog", { name: "Connection" });
@@ -154,8 +161,9 @@ test("a session that is not on the server says so and offers the way out", async
 test("a busy server turns a new session away with a notice that says when to try again", async ({
   page,
   request,
+  mock,
 }) => {
-  await request.post(`${MOCK}/__mock/overload`, {
+  await request.post(`${mock}/__mock/overload`, {
     data: { count: 1000, retry_after: 7, path: "/v1/sessions" },
   });
   await messageBox(page).fill("!say hello");
@@ -168,7 +176,7 @@ test("a busy server turns a new session away with a notice that says when to try
   await expect(heading(page, "New session")).toBeVisible();
   await expect(messageBox(page)).toHaveValue("!say hello");
 
-  await request.post(`${MOCK}/__mock/overload`, { data: { count: 0 } });
+  await request.post(`${mock}/__mock/overload`, { data: { count: 0 } });
   await notice.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
   await sendButton(page).click();
@@ -178,9 +186,10 @@ test("a busy server turns a new session away with a notice that says when to try
 test("a message sent to a busy server is tried again quietly until it goes through", async ({
   page,
   request,
+  mock,
 }) => {
   await openSession(page, "Summarise the repo layout");
-  await request.post(`${MOCK}/__mock/overload`, {
+  await request.post(`${mock}/__mock/overload`, {
     data: { count: 2, retry_after: 1, path: "/messages" },
   });
   await messageBox(page).fill("!say still here");
@@ -193,14 +202,17 @@ test("a message sent to a busy server is tried again quietly until it goes throu
   await expect(thread(page).getByText("still here", { exact: true })).toBeVisible();
   await expect(thread(page).getByText(/Not sent/)).toHaveCount(0);
   await expect(thread(page).getByText("The server is busy. Trying again.")).toHaveCount(0);
-  await expect(rail(page).getByRole("button", { name: /^Connection: .+, connected/ })).toBeVisible();
+  await expect(
+    rail(page).getByRole("button", { name: /^Connection: .+, connected/ }),
+  ).toBeVisible();
 });
 
 test("a stream the server is too busy to open is retried, and the top bar says so meanwhile", async ({
   page,
   request,
+  mock,
 }) => {
-  await request.post(`${MOCK}/__mock/overload`, {
+  await request.post(`${mock}/__mock/overload`, {
     data: { count: 2, retry_after: 1, path: "/stream" },
   });
   await sessionRow(page, "Summarise the repo layout").click();
@@ -211,15 +223,21 @@ test("a stream the server is too busy to open is retried, and the top bar says s
 
 test("the session list says when it is no longer being updated, and recovers", async ({ page }) => {
   await page.route("**/v1/sessions?*", (route) => route.abort());
-  const stale = rail(page).getByRole("status").filter({ hasText: "This list is not being updated." });
+  const stale = rail(page)
+    .getByRole("status")
+    .filter({ hasText: "This list is not being updated." });
   await expect(stale).toBeVisible({ timeout: 15_000 });
   await expect(stale).toContainText(UNREACHABLE);
-  await expect(rail(page).getByRole("button", { name: /^Connection: Not connected/ })).toBeVisible();
+  await expect(
+    rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+  ).toBeVisible();
   // The list that was loaded stays on screen.
   await expect(sessionRow(page, "Summarise the repo layout")).toBeVisible();
 
   await page.unroute("**/v1/sessions?*");
   await stale.getByRole("button", { name: "Try again" }).click();
   await expect(stale).toHaveCount(0);
-  await expect(rail(page).getByRole("button", { name: /^Connection: .+, connected/ })).toBeVisible();
+  await expect(
+    rail(page).getByRole("button", { name: /^Connection: .+, connected/ }),
+  ).toBeVisible();
 });

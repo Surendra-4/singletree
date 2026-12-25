@@ -42,7 +42,9 @@ async function deleteSessions(request: APIRequestContext, server: string, key?: 
 test.describe("a server without keys", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/#/new");
-    await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
+    await expect(
+      rail(page).getByRole("button", { name: /^Connection: .*connected/ }),
+    ).toBeVisible();
   });
   test.afterEach(async ({ request }) => {
     await deleteSessions(request, SERVERS.open);
@@ -95,7 +97,9 @@ test.describe("a server without keys", () => {
     await expect(diff).not.toContainText("v1");
 
     await log.getByRole("button", { name: "Files at this step" }).click();
-    await expect(panel.getByText(/^Files as they were after step 1 of the first run\./)).toBeVisible();
+    await expect(
+      panel.getByText(/^Files as they were after step 1 of the first run\./),
+    ).toBeVisible();
     await expect(diff).toContainText("v1");
     await panel.getByRole("tab", { name: "All files" }).click();
     await panel.getByRole("treeitem", { name: "notes.txt" }).click();
@@ -117,8 +121,8 @@ test.describe("a server without keys", () => {
     await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
     await runEnded(page);
 
-    await log.getByRole("button", { name: /^Ran echo \$\(\(6 \* 7\)\)/ }).first().click();
-    await log.getByRole("button", { name: /^Ran echo \$\(\(6 \* 7\)\).* \d+(\.\d+)? m?s$/ }).click();
+    await log.getByRole("button", { name: /^Ran echo .+ uname -s · / }).click();
+    await log.getByRole("button", { name: /^Ran echo .+ uname -s \d/ }).click();
     await expect(log.getByText(/42\s+Linux/)).toBeVisible();
 
     // The log does not name the file the command wrote; the diff of the snapshots does.
@@ -302,7 +306,7 @@ test.describe("a server without keys", () => {
     await expect(log.getByRole("button", { name: "Fork from here" })).toHaveCount(2);
 
     await send(page, `!say ${words(300)}`);
-    await expect(answer(page, /^w1 w2 w3$|^w1 w2 w3 /).last()).toBeVisible();
+    await expect(answer(page, /^w1 w2 w3/)).toHaveCount(2);
     await send(page, "!say that is enough", "Interrupt now");
     await expect(answer(page, "that is enough")).toBeVisible({ timeout: 30_000 });
     await runEnded(page);
@@ -331,7 +335,8 @@ test.describe("a server without keys", () => {
   }) => {
     const violations: string[] = [];
     page.on("console", (message) => {
-      if (/Content Security Policy|Refused to/i.test(message.text())) violations.push(message.text());
+      if (/Content Security Policy|Refused to/i.test(message.text()))
+        violations.push(message.text());
     });
     const response = await page.reload();
     expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
@@ -366,9 +371,11 @@ test.describe("a server with API keys", () => {
     page,
   }) => {
     await page.goto("/#/new");
-    const refused = page.getByRole("alert").filter({ hasText: REFUSED });
+    const refused = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
     await expect(refused).toBeVisible();
-    await expect(rail(page).getByRole("button", { name: /^Connection: Not connected/ })).toBeVisible();
+    await expect(
+      rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+    ).toBeVisible();
     await messageBox(page).fill("!say never sent");
     await expect(sendButton(page)).toBeDisabled();
 
@@ -383,10 +390,14 @@ test.describe("a server with API keys", () => {
     await refused.getByRole("button", { name: "Connection" }).click();
     await dialog.getByLabel("API key").fill(key.secret);
     await dialog.getByRole("button", { name: "Test connection" }).click();
-    await expect(dialog.getByRole("status")).toHaveText(/^Connected to Singletree .+ key accepted\.$/);
+    await expect(dialog.getByRole("status")).toHaveText(
+      /^Connected to Singletree .+ key accepted\.$/,
+    );
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(refused).toHaveCount(0);
-    await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
+    await expect(
+      rail(page).getByRole("button", { name: /^Connection: .*connected/ }),
+    ).toBeVisible();
 
     // The key rides on every call, the stream and the files included.
     await messageBox(page).fill(tool("write_file", { path: "keyed.txt", content: "with a key\n" }));
@@ -417,7 +428,9 @@ test.describe("a server with API keys", () => {
       .filter({ hasText: "The session stream stopped. The server refused the API key." });
     await expect(stopped).toBeVisible({ timeout: 45_000 });
     await expect(answer(page, "before the key was revoked")).toBeVisible();
-    await expect(rail(page).getByRole("button", { name: /^Connection: Not connected/ })).toBeVisible({
+    await expect(
+      rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+    ).toBeVisible({
       timeout: 15_000,
     });
 

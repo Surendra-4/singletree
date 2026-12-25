@@ -7,20 +7,21 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
 import {
+  expect,
   filesButton,
   filesPanel,
   heading,
-  MOCK,
   messageBox,
   rail,
   runEnded,
+  said,
   send,
   sendButton,
   sessionRow,
   startSession,
   stopButton,
+  test,
   thread,
   tool,
 } from "./util";
@@ -37,12 +38,16 @@ test.describe.configure({ timeout: 240_000 });
 
 for (const [size, viewport] of Object.entries(SIZES)) {
   for (const theme of THEMES) {
-    test(`screens at ${viewport.width}x${viewport.height}, ${theme}`, async ({ page, request }) => {
+    test(`screens at ${viewport.width}x${viewport.height}, ${theme}`, async ({
+      page,
+      request,
+      mock,
+    }) => {
       const phone = size === "phone";
       mkdirSync(DIR ?? "", { recursive: true });
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await request.post(`${MOCK}/__mock/reset`);
+      await request.post(`${mock}/__mock/reset`);
       await page.goto("/#/new");
       await expect(heading(page, "New session")).toBeVisible();
 
@@ -210,7 +215,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
         page,
         `${tool("write_file", { path: "big.txt", content: "x".repeat(55_000) })}\n!say Written.`,
       );
-      await expect(log.getByText("Written.")).toBeVisible();
+      await expect(said(page, "Written.")).toBeVisible();
       await runEnded(page);
       await log.getByRole("button", { name: "Fork from here" }).click();
       await expect(page.getByRole("alert")).toBeVisible();

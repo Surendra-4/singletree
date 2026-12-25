@@ -1,19 +1,22 @@
 // The phone layout, at 390 px: the session list as a drawer, the composer, an approval, and the
 // files as a sheet over the conversation.
 
-import { expect, type Page, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import {
+  expect,
   expectNoSidewaysScroll,
+  expectOutOfReach,
+  expectRailAway,
   filesButton,
   filesPanel,
   heading,
-  MOCK,
   messageBox,
   rail,
   runEnded,
   send,
   sendButton,
   sessionRow,
+  test,
   thread,
 } from "./util";
 
@@ -22,8 +25,8 @@ const DATES = "Fix the failing date parser test";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-test.beforeEach(async ({ page, request }) => {
-  await request.post(`${MOCK}/__mock/reset`);
+test.beforeEach(async ({ page, request, mock }) => {
+  await request.post(`${mock}/__mock/reset`);
   await page.goto("/#/new");
   await expect(heading(page, "New session")).toBeVisible();
 });
@@ -36,8 +39,8 @@ async function openFromDrawer(page: Page, title: string) {
   await expect(heading(page, title)).toBeVisible();
 }
 
-/** Every part of `box` is inside the window. */
-async function expectWithinWindow(page: Page, name: string, target: ReturnType<Page["locator"]>) {
+/** Every part of `target` is inside the window. */
+async function expectWithinWindow(page: Page, name: string, target: Locator) {
   const box = await target.boundingBox();
   expect(box, `${name} is on the page`).not.toBeNull();
   if (!box) return;
@@ -50,7 +53,7 @@ test("the session list is a drawer that opens over the page and closes on a choi
   page,
 }) => {
   // The list is out of the way until it is asked for.
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   await expectNoSidewaysScroll(page);
   await expect(openDrawer(page)).toBeVisible();
 
@@ -58,10 +61,10 @@ test("the session list is a drawer that opens over the page and closes on a choi
   await expect(sessionRow(page, DATES)).toBeInViewport();
   await expect(rail(page).getByRole("button", { name: /^Connection: / })).toBeInViewport();
   // The page behind it cannot be used meanwhile.
-  await expect(messageBox(page)).toHaveCount(0);
+  await expectOutOfReach(messageBox(page));
 
   await sessionRow(page, LAYOUT).click();
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   await expect(heading(page, LAYOUT)).toBeInViewport();
   await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
   await expectNoSidewaysScroll(page);
@@ -72,19 +75,19 @@ test("the drawer closes from its own button, from the page behind it and with Es
 }) => {
   await openDrawer(page).click();
   await rail(page).getByRole("button", { name: "Close the session list" }).click();
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   await expect(openDrawer(page)).toBeFocused();
 
   await openDrawer(page).click();
   await expect(sessionRow(page, DATES)).toBeInViewport();
   // What is left of the page beside the drawer closes it.
   await page.mouse.click(380, 400);
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
 
   await openDrawer(page).click();
   await expect(sessionRow(page, DATES)).toBeInViewport();
   await page.keyboard.press("Escape");
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   await expect(messageBox(page)).toBeVisible();
 });
 
@@ -125,7 +128,9 @@ test("the composer stays at the bottom of a long conversation and sends", async 
   await expectNoSidewaysScroll(page);
 });
 
-test("a call that waits for approval fits the screen with its buttons in reach", async ({ page }) => {
+test("a call that waits for approval fits the screen with its buttons in reach", async ({
+  page,
+}) => {
   await openFromDrawer(page, "Add a --json flag to the CLI");
   const card = page.getByRole("region", { name: "Allow this edit?" });
   await expect(card).toBeVisible();
@@ -148,7 +153,7 @@ test("the files open as a sheet over the conversation, and close back to it", as
   const box = await panel.boundingBox();
   expect(box?.width).toBe(390);
   // The conversation under the sheet is out of reach while it is open.
-  await expect(messageBox(page)).toHaveCount(0);
+  await expectOutOfReach(messageBox(page));
 
   await panel
     .getByRole("list", { name: "Changed files" })
@@ -179,6 +184,6 @@ test("a dialog opened from the drawer takes its place and fits the screen", asyn
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   // The drawer does not come back under it.
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   await expect(messageBox(page)).toBeVisible();
 });

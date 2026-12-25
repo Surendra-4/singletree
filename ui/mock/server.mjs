@@ -1046,7 +1046,11 @@ function longSession(turns, title) {
   for (let turn = 1; turn <= turns; turn += 1) {
     const [message_id, run_id, call_id] = [nextId("msg"), nextId("run"), nextId("mc")];
     const text = `Answer ${turn} of ${turns}.`;
-    const usage = { prompt_tokens: 400 + turn, completion_tokens: tokens(text), cached_tokens: 400 };
+    const usage = {
+      prompt_tokens: 400 + turn,
+      completion_tokens: tokens(text),
+      cached_tokens: 400,
+    };
     const timing = { queue_ms: 0, ttft_ms: 200, total_ms: 600 };
     append(session, [
       E.userMessage(message_id, `Question ${turn} of ${turns}`),

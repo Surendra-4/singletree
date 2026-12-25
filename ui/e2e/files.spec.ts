@@ -1,35 +1,39 @@
 // The files panel: what the session changed, every file of the workspace, the files as they
 // were at an earlier step, and what it says when there is nothing to show.
 
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
+  expect,
   filesButton,
   filesPanel,
   messageBox,
   openApp,
   runEnded,
+  said,
   sendButton,
   startSession,
+  test,
   thread,
   tool,
 } from "./util";
 
-/** One run that writes a file, changes it, and writes another one in a folder. */
+/** One run that writes a file, changes it, and writes two more, one of them in a folder. */
 const NOTES = [
   tool("write_file", { path: "notes.txt", content: "first line\nkept line\n" }),
   tool("edit_file", { path: "notes.txt", old_text: "first line", new_text: "second line" }),
+  tool("write_file", { path: "todo.md", content: "- one\n- two\n- three\n" }),
   tool("write_file", { path: "docs/guide/intro.md", content: "# Intro\n\nStart here.\n" }),
   "!say Notes written.",
 ].join("\n");
-const NOTES_WORK = /^Wrote notes\.txt, edited notes\.txt, wrote docs\/guide\/intro\.md/;
+const NOTES_WORK = /^Wrote notes\.txt, edited notes\.txt, wrote 2 files/;
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 async function writeNotes(page: Page) {
   await startSession(page, NOTES);
-  await expect(thread(page).getByText("Notes written.")).toBeVisible();
+  await expect(said(page, "Notes written.")).toBeVisible();
   await runEnded(page);
 }
 
@@ -64,17 +68,30 @@ test("Files opens the changes of the session with the diff of a changed file", a
   await expect(diff).toContainText("kept line");
   await expect(diff).not.toContainText("first line");
 
-  const intro = changedFile(page, /^docs\/guide\/intro\.md new \+3$/);
-  await intro.click();
-  await expect(intro).toHaveAttribute("aria-current", "true");
+  const todo = changedFile(page, /^todo\.md new \+3$/);
+  await todo.click();
+  await expect(todo).toHaveAttribute("aria-current", "true");
   await expect(notes).not.toHaveAttribute("aria-current", "true");
   await expect(
-    panel.getByRole("region", { name: "Changes in docs/guide/intro.md: 3 added, 0 removed" }),
-  ).toContainText("Start here.");
+    panel.getByRole("region", { name: "Changes in todo.md: 3 added, 0 removed" }),
+  ).toContainText("- two");
 
   await panel.getByRole("button", { name: "Close files" }).click();
   await expect(panel).toHaveCount(0);
   await expect(filesButton(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a changed file in a folder is named by its path, as it is written", async ({ page }) => {
+  await writeNotes(page);
+  await filesButton(page).click();
+  const intro = changedFile(page, /intro\.md/);
+  await expect(intro).toHaveAccessibleName("docs/guide/intro.md new +3");
+  await intro.click();
+  await expect(
+    filesPanel(page).getByRole("region", {
+      name: "Changes in docs/guide/intro.md: 3 added, 0 removed",
+    }),
+  ).toContainText("Start here.");
 });
 
 test("the files changed under an answer open the panel on the first of them", async ({ page }) => {
@@ -119,7 +136,7 @@ test("All files lists the workspace as a tree, and a file opens and closes under
   const contents = panel.getByRole("region", { name: "Contents of docs/guide/intro.md" });
   await expect(contents).toContainText("# Intro");
   await expect(contents).toContainText("Start here.");
-  await panel.getByRole("button", { name: "Close file" }).click();
+  await panel.getByRole("button", { name: "Close file", exact: true }).click();
   await expect(contents).toHaveCount(0);
   await expect(intro).toHaveAttribute("aria-selected", "false");
 
@@ -142,8 +159,9 @@ test("Files at this step shows the files as they were then, and Back to latest r
   const diff = panel.getByRole("region", { name: "Changes in notes.txt: 2 added, 0 removed" });
   await expect(diff).toContainText("first line");
   await expect(diff).not.toContainText("second line");
-  // The later file was not there yet.
-  await expect(changedFile(page, /^docs\/guide\/intro\.md/)).toHaveCount(0);
+  // The later files were not there yet.
+  await expect(changedFile(page, /^todo\.md/)).toHaveCount(0);
+  await expect(changedFile(page, /intro\.md/)).toHaveCount(0);
 
   await panel.getByRole("tab", { name: "All files" }).click();
   const tree = panel.getByRole("tree", { name: "All files" });
@@ -165,7 +183,7 @@ test("a file too large to show says so in the changes and in the file view", asy
     page,
     `${tool("write_file", { path: "big.txt", content: "x".repeat(21_000) })}\n!say Written.`,
   );
-  await expect(thread(page).getByText("Written.")).toBeVisible();
+  await expect(said(page, "Written.")).toBeVisible();
   await filesButton(page).click();
   const panel = filesPanel(page);
   await changedFile(page, /^big\.txt/).click();
@@ -190,7 +208,7 @@ test("a workspace too large to record cannot list its changes, and All files sti
     page,
     `${tool("write_file", { path: "big.txt", content: "x".repeat(55_000) })}\n!say Written.`,
   );
-  await expect(thread(page).getByText("Written.")).toBeVisible();
+  await expect(said(page, "Written.")).toBeVisible();
   await runEnded(page);
   await expect(filesButton(page)).toHaveAccessibleName("Files");
   await filesButton(page).click();
@@ -229,7 +247,7 @@ test("a session that does not record its workspace says so, and All files still 
   await page.keyboard.press("Escape");
   await messageBox(page).fill(`${tool("write_file", { path: "a.txt", content: "a\n" })}\n!say Ok.`);
   await sendButton(page).click();
-  await expect(thread(page).getByText("Ok.")).toBeVisible();
+  await expect(said(page, "Ok.")).toBeVisible();
   await runEnded(page);
 
   await filesButton(page).click();
@@ -248,7 +266,7 @@ test("before the agent has changed a file the panel says there are no changes ye
   page,
 }) => {
   await startSession(page, "!say Nothing to do.");
-  await expect(thread(page).getByText("Nothing to do.")).toBeVisible();
+  await expect(said(page, "Nothing to do.")).toBeVisible();
   await filesButton(page).click();
   const panel = filesPanel(page);
   await expect(
@@ -261,7 +279,7 @@ test("a list that could not be loaded says why, and Try again loads it", async (
   await writeNotes(page);
   await page.route("**/diff?*", (route) => route.abort());
   await page.reload();
-  await expect(thread(page).getByText("Notes written.")).toBeVisible();
+  await expect(said(page, "Notes written.")).toBeVisible();
   await filesButton(page).click();
   const panel = filesPanel(page);
   const failed = panel.getByRole("alert");
@@ -277,14 +295,16 @@ test("the panel follows the run: a file the agent writes while it is open appear
   page,
 }) => {
   await startSession(page, `${tool("write_file", { path: "a.txt", content: "a\n" })}\n!say One.`);
-  await expect(thread(page).getByText("One.")).toBeVisible();
+  await expect(said(page, "One.")).toBeVisible();
   await filesButton(page).click();
   await expect(changedFile(page, /^a\.txt new/)).toBeVisible();
   await expect(changedFile(page, /^b\.txt/)).toHaveCount(0);
 
-  await messageBox(page).fill(`${tool("write_file", { path: "b.txt", content: "b\n" })}\n!say Two.`);
+  await messageBox(page).fill(
+    `${tool("write_file", { path: "b.txt", content: "b\n" })}\n!say Two.`,
+  );
   await messageBox(page).press("Enter");
-  await expect(thread(page).getByText("Two.")).toBeVisible();
+  await expect(said(page, "Two.")).toBeVisible();
   await expect(changedFile(page, /^b\.txt new/)).toBeVisible();
   await expect(changedFile(page, /^a\.txt new/)).toBeVisible();
 });

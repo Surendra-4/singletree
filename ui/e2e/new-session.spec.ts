@@ -1,10 +1,19 @@
 // The new-session screen: the task, and what a session is created with.
 
-import { expect, test } from "@playwright/test";
-import { heading, messageBox, openApp, runEnded, sendButton, sessionRow, thread } from "./util";
+import {
+  expect,
+  heading,
+  messageBox,
+  openApp,
+  runEnded,
+  sendButton,
+  sessionRow,
+  test,
+  thread,
+} from "./util";
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 test("a session is created with the permissions, model, settings and check chosen on the screen", async ({

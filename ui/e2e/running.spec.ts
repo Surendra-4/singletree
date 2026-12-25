@@ -1,31 +1,33 @@
 // While a run is open: messages timed into it, a send that fails, the reader's place while
 // output streams, a stream that is cut, and a very long session.
 
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
+  expect,
   heading,
-  MOCK,
   messageBox,
   openApp,
   openSession,
   runEnded,
   send,
   sendButton,
+  slowAnswerEnded,
   startSession,
   stopButton,
+  test,
   thread,
   tool,
 } from "./util";
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 /** Talk to the mock at its own address, without the preview server in between. */
-async function connectDirect(page: Page) {
+async function connectDirect(page: Page, mock: string) {
   await page.evaluate((baseUrl) => {
     localStorage.setItem("singletree.connection", JSON.stringify({ baseUrl, apiKey: "" }));
-  }, MOCK);
+  }, mock);
   await page.reload();
 }
 
@@ -146,19 +148,24 @@ test("the reader's place is kept while output streams, and Jump to latest return
 
   await jump.click();
   await expect(jump).toHaveCount(0);
+  await slowAnswerEnded(page);
   await expect(log.getByText(/This is paragraph 37 of/)).toBeInViewport();
   await runEnded(page);
   await expect(log.getByRole("button", { name: "Copy answer" })).toBeInViewport();
 });
 
-test("a stream that is cut resumes without losing or repeating output", async ({ page, request }) => {
-  await connectDirect(page);
+test("a stream that is cut resumes without losing or repeating output", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await connectDirect(page, mock);
   await startSession(page, "!slow");
   const log = thread(page);
   await expect(log.getByText(/This is paragraph 4 of/)).toBeVisible();
-  expect((await (await request.post(`${MOCK}/__mock/drop-streams`)).json()).dropped).toBe(1);
+  expect((await (await request.post(`${mock}/__mock/drop-streams`)).json()).dropped).toBe(1);
 
-  await expect(log.getByText(/This is paragraph 37 of/)).toBeVisible();
+  await slowAnswerEnded(page);
   await runEnded(page);
   // Every paragraph is there once, in order.
   const paragraphs = await log.getByText(/^This is paragraph \d+ of/).allTextContents();
@@ -171,21 +178,25 @@ test("a stream that is cut resumes without losing or repeating output", async ({
 test("a lost connection is shown as reconnecting, and the run is caught up when it is back", async ({
   page,
   request,
+  mock,
 }) => {
-  await connectDirect(page);
+  await connectDirect(page, mock);
   await startSession(page, "!slow");
   const log = thread(page);
   await expect(log.getByText(/This is paragraph 2 of/)).toBeVisible();
 
   await page.route("**/stream*", (route) => route.abort());
-  await request.post(`${MOCK}/__mock/drop-streams`);
-  const note = page.getByRole("main").getByRole("status").filter({ hasText: /^Reconnecting/ });
+  await request.post(`${mock}/__mock/drop-streams`);
+  const note = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /^Reconnecting/ });
   await expect(note).toBeVisible();
   await expect(note).toHaveText(/^Reconnecting, attempt \d+$/);
 
   await page.unroute("**/stream*");
   await expect(note).toHaveCount(0, { timeout: 20_000 });
-  await expect(log.getByText(/This is paragraph 37 of/)).toBeVisible();
+  await slowAnswerEnded(page);
   await runEnded(page);
   await expect(log.getByText(/^This is paragraph \d+ of/)).toHaveCount(37);
 });
@@ -200,7 +211,7 @@ test("a page reloaded in the middle of a run shows what was written so far and g
 
   await expect(log.getByText(/This is paragraph 6 of/)).toBeVisible();
   await expect(stopButton(page)).toBeVisible();
-  await expect(log.getByText(/This is paragraph 37 of/)).toBeVisible();
+  await slowAnswerEnded(page);
   await runEnded(page);
   await expect(log.getByText(/^This is paragraph \d+ of/)).toHaveCount(37);
 });
@@ -208,8 +219,9 @@ test("a page reloaded in the middle of a run shows what was written so far and g
 test("a session of 500 turns opens at its end, and its start can be reached", async ({
   page,
   request,
+  mock,
 }) => {
-  const made = await request.post(`${MOCK}/__mock/long-session`, {
+  const made = await request.post(`${mock}/__mock/long-session`, {
     data: { turns: 500, title: "Five hundred turns" },
   });
   const { id } = (await made.json()) as { id: string };

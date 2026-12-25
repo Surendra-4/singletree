@@ -1,13 +1,22 @@
 // The session rail: search, rename, delete, older sessions, and the settings kept in the browser.
 
-import { expect, test } from "@playwright/test";
-import { heading, MOCK, openApp, openSession, rail, sessionRow, thread } from "./util";
+import {
+  expect,
+  expectRailAway,
+  heading,
+  openApp,
+  openSession,
+  rail,
+  sessionRow,
+  test,
+  thread,
+} from "./util";
 
 const LAYOUT = "Summarise the repo layout";
 const DATES = "Fix the failing date parser test";
 
-test.beforeEach(async ({ page, request }) => {
-  await openApp(page, request);
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
 });
 
 test("search narrows the list to the titles that contain the words, and says when none does", async ({
@@ -127,9 +136,10 @@ test("deleting the open session from its menu goes to the new-session screen", a
 test("older sessions are loaded on request when the list is longer than a page", async ({
   page,
   request,
+  mock,
 }) => {
   for (let n = 1; n <= 104; n += 1) {
-    await request.post(`${MOCK}/v1/sessions`, { data: { title: `Batch session ${n}` } });
+    await request.post(`${mock}/v1/sessions`, { data: { title: `Batch session ${n}` } });
   }
   await page.reload();
   await expect(sessionRow(page, "Batch session 104")).toBeVisible();
@@ -173,13 +183,13 @@ test("the theme is switched in the settings and survives a reload", async ({ pag
 
 test("the sidebar hides and comes back, and stays hidden over a reload", async ({ page }) => {
   await rail(page).getByRole("button", { name: "Hide the sidebar" }).click();
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   const show = page.getByRole("button", { name: "Show the sidebar" });
   await expect(show).toBeVisible();
 
   await page.reload();
   await expect(heading(page, "New session")).toBeVisible();
-  await expect(rail(page)).toHaveCount(0);
+  await expectRailAway(page);
   await show.click();
   await expect(sessionRow(page, DATES)).toBeVisible();
   await expect(show).toHaveCount(0);
