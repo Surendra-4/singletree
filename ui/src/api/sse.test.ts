@@ -111,24 +111,13 @@ describe("event stream", () => {
     const client = open(server, 4);
     await settle();
     expect(server.requests[0]?.url).toBe("http://srv/v1/sessions/s/stream?after=4");
-    expect(server.requests[0]?.headers).toMatchObject({
-      Authorization: "Bearer k",
-      "Last-Event-ID": "4",
-    });
+    expect(server.requests[0]?.headers).toMatchObject({ Authorization: "Bearer k" });
 
     server.send(eventFrame(5) + deltaFrame("Hel") + deltaFrame("lo"));
     await settle();
     expect(client.events.map((e) => e.seq)).toEqual([5]);
     expect(client.deltas.map((d) => d.text)).toEqual(["Hel", "lo"]);
     expect(client.phases()).toEqual(["connecting", "open"]);
-    client.handle.close();
-  });
-
-  it("sends no Last-Event-ID on a first connection from the start of the log", async () => {
-    const server = fakeServer();
-    const client = open(server);
-    await settle();
-    expect(server.requests[0]?.headers["Last-Event-ID"]).toBeUndefined();
     client.handle.close();
   });
 
@@ -144,7 +133,6 @@ describe("event stream", () => {
 
     await vi.advanceTimersByTimeAsync(50);
     expect(server.requests[1]?.url).toContain("after=2");
-    expect(server.requests[1]?.headers["Last-Event-ID"]).toBe("2");
     server.send(eventFrame(3));
     await settle();
     expect(client.events.map((e) => e.seq)).toEqual([1, 2, 3]);
@@ -207,6 +195,25 @@ describe("event stream", () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(server.requests).toHaveLength(2);
     client.handle.close();
+  });
+
+  it("gives up on a stream that keeps sending frames it cannot read", async () => {
+    const server = fakeServer();
+    const client = open(server);
+    const reason = "The server sent data that could not be read.";
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await settle();
+      server.send("event: event\ndata: {not json\n\n");
+      await settle();
+      if (attempt < 3) {
+        expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", reason });
+        await vi.advanceTimersByTimeAsync(50);
+      }
+    }
+    expect(client.states.at(-1)).toMatchObject({ phase: "failed", reason });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.requests).toHaveLength(3);
+    expect(client.events).toEqual([]);
   });
 
   it("makes no further requests after close", async () => {

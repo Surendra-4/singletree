@@ -10,10 +10,10 @@
 // list (a loose list becomes several lists, which is why a list carries `start`), a thematic
 // break needs a blank line before it, and `#` needs a space after it.
 
-export type Align = "left" | "center" | "right" | null;
-export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+type Align = "left" | "center" | "right" | null;
+type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
-export interface ListItem {
+interface ListItem {
   text: string;
   children: ListBlock[];
 }
@@ -28,13 +28,13 @@ export interface ListBlock {
 export type Block =
   | { kind: "paragraph"; text: string }
   | { kind: "heading"; level: HeadingLevel; text: string }
-  | { kind: "code"; lang: string; text: string; closed: boolean }
+  | { kind: "code"; lang: string; text: string }
   | ListBlock
   | { kind: "quote"; text: string }
   | { kind: "rule" }
   | { kind: "table"; header: string[]; align: Align[]; rows: string[][] };
 
-export interface BlockSpan {
+interface BlockSpan {
   start: number;
   end: number;
   /** Stable for a block while the source only grows: its start offset. */
@@ -157,20 +157,16 @@ function readBlock(lines: Line[], i: number, first: Line): Read {
 function readCode(lines: Line[], i: number, open: Line, marker: string, info: string): Read {
   const ch = marker.charAt(0);
   const content: string[] = [];
-  let closed = false;
   let j = i + 1;
   while (j < lines.length) {
     const line = lines[j];
     if (line === undefined) break;
     j += 1;
-    if (closesFence(line.body, ch, marker.length)) {
-      closed = true;
-      break;
-    }
+    if (closesFence(line.body, ch, marker.length)) break;
     content.push(dropIndent(line.text, open.indent));
   }
   const lang = info.trim().split(/\s+/)[0] ?? "";
-  return { block: { kind: "code", lang, text: content.join("\n"), closed }, next: j };
+  return { block: { kind: "code", lang, text: content.join("\n") }, next: j };
 }
 
 function closesFence(body: string, ch: string, length: number): boolean {

@@ -2,7 +2,7 @@
 // Run with SHOTS=1 against a server with an empty database; they assert nothing about pixels.
 
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-import { runEnded, send, transcript, words } from "./util";
+import { runEnded, send, transcript, words } from "../util";
 
 const SIZES = {
   desktop: { width: 1440, height: 900 },

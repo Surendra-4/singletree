@@ -2,7 +2,7 @@
 // stream. Components read from it and call its actions; nothing else talks to the server.
 
 import { create } from "zustand";
-import { type Api, type Connection, createApi, describeError } from "../api/client";
+import { type Api, ApiError, type Connection, createApi, describeError } from "../api/client";
 import { openEventStream, type StreamHandle, type StreamState } from "../api/sse";
 import type {
   Check,
@@ -20,6 +20,7 @@ import {
   saveChecks,
   saveConnection,
   saveTimelineOpen,
+  takeSettingsNotice,
 } from "./settings";
 import {
   applyDeltas,
@@ -56,7 +57,7 @@ export interface OpenSession {
   announceAfter: number;
 }
 
-export type Load = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
+type Load = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
 
 interface AppState {
   connection: Connection;
@@ -141,17 +142,14 @@ function announce(events: readonly SessionEvent[], after: number): string | null
 
 const isEvent = (item: SessionEvent | Delta): item is SessionEvent => "seq" in item;
 
-// The connection lives here as well as in the store so the API client can read it without
-// depending on the store that is built from it.
-let connection: Connection = loadConnection();
-export const api: Api = createApi(() => connection);
+// Declared before the store it reads from: the getter only runs when a request is made.
+export const api: Api = createApi(() => useApp.getState().connection);
 
 export const useApp = create<AppState>()((set, get) => {
   let stream: StreamHandle | null = null;
   let pending: (SessionEvent | Delta)[] = [];
   let flushHandle: number | null = null;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
-  let backfilling = false;
   /** Sessions from pages after the first. The poll refreshes only the first page. */
   let older: SessionRecord[] = [];
 
@@ -173,6 +171,7 @@ export const useApp = create<AppState>()((set, get) => {
     let transcript = open.transcript;
     let events = open.events;
     const fresh: SessionEvent[] = [];
+    let skipped: { expected: number; got: number } | null = null;
     let at = 0;
     while (at < batch.length) {
       const first = batch[at];
@@ -185,7 +184,9 @@ export const useApp = create<AppState>()((set, get) => {
         const eventsInRun = run.filter(isEvent);
         transcript = applyEvents(transcript, eventsInRun);
         for (const event of eventsInRun) {
-          if (event.seq === events.length + fresh.length + 1) fresh.push(event);
+          const expected = events.length + fresh.length + 1;
+          if (event.seq === expected) fresh.push(event);
+          else if (event.seq > expected) skipped ??= { expected, got: event.seq };
         }
       } else {
         transcript = applyDeltas(
@@ -205,28 +206,23 @@ export const useApp = create<AppState>()((set, get) => {
     if (fresh.some((e) => e.data.type === "run.completed" || e.data.type === "run.started")) {
       void get().refreshSessions();
     }
-    if (transcript.held.size > 0) void backfill(id);
+    if (skipped) {
+      // The server's stream is gapless by contract. If it is not, stop instead of showing a log
+      // with a hole in it; "Try again" reads it from the start.
+      closeStream();
+      patchOpen(id, () => ({
+        stream: {
+          phase: "failed",
+          attempt: 0,
+          reason: `The server sent event ${skipped.got} where event ${skipped.expected} was due.`,
+        },
+      }));
+    }
   };
 
   const enqueue = (id: string, item: SessionEvent | Delta) => {
     pending.push(item);
     if (flushHandle === null) flushHandle = requestAnimationFrame(() => flush(id));
-  };
-
-  /** The stream skipped ahead (it should not): read the missing events over REST. */
-  const backfill = async (id: string) => {
-    if (backfilling) return;
-    backfilling = true;
-    try {
-      const open = get().open;
-      if (open?.id !== id) return;
-      const { events } = await api.listEvents(id, open.events.length);
-      for (const event of events) enqueue(id, event);
-    } catch {
-      // The stream will reconnect and replay from the last contiguous event.
-    } finally {
-      backfilling = false;
-    }
   };
 
   const closeStream = () => {
@@ -256,8 +252,10 @@ export const useApp = create<AppState>()((set, get) => {
     api
       .getSession(id)
       .then((record) => patchOpen(id, () => ({ record, announceAfter: record.head_seq })))
-      .catch(() => {
-        // The stream reports a missing session or a refused key in its own state.
+      .catch((error: unknown) => {
+        // A missing session or a refused key is reported by the stream, in its own state.
+        const reported = error instanceof ApiError && [401, 404].includes(error.status);
+        if (!reported && get().open?.id === id) fail(error);
       });
     stream = openEventStream({
       url: api.streamUrl(id),
@@ -303,7 +301,7 @@ export const useApp = create<AppState>()((set, get) => {
   };
 
   return {
-    connection,
+    connection: loadConnection(),
     meta: null,
     metaLoad: { state: "loading" },
     sessions: [],
@@ -320,6 +318,8 @@ export const useApp = create<AppState>()((set, get) => {
       globalThis.addEventListener("hashchange", () => applyRoute(routeFromHash()));
       applyRoute(routeFromHash());
       get().connect();
+      const reset = takeSettingsNotice();
+      if (reset) set({ notice: reset });
       pollTimer = setInterval(() => {
         if (document.visibilityState === "visible") void get().refreshSessions();
       }, 5000);
@@ -335,7 +335,6 @@ export const useApp = create<AppState>()((set, get) => {
     },
 
     setConnection: (next) => {
-      connection = next;
       saveConnection(next);
       closeStream();
       older = [];
@@ -379,9 +378,8 @@ export const useApp = create<AppState>()((set, get) => {
         const record = open && sessions.find((s) => s.id === open.id);
         if (open && record) set({ open: { ...open, record } });
       } catch (error) {
-        if (get().sessions.length === 0) {
-          set({ sessionsLoad: { state: "error", message: describeError(error) } });
-        }
+        // The list that is on screen stays; the rail says that it is no longer being updated.
+        set({ sessionsLoad: { state: "error", message: describeError(error) } });
       }
     },
 
@@ -389,7 +387,7 @@ export const useApp = create<AppState>()((set, get) => {
       const cursor = get().olderCursor;
       if (cursor === null) return;
       try {
-        const page = await api.listSessions(100, cursor);
+        const page = await api.listSessions(cursor);
         const listed = new Set(get().sessions.map((s) => s.id));
         const fresh = page.sessions.filter((s) => !listed.has(s.id));
         older = [...older, ...fresh];

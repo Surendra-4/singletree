@@ -126,8 +126,8 @@ class Recorder {
         E.toolRequested({
           ...p,
           model_call_id: callId,
-          decision: calls[i].decision ?? "allow",
-          rule: calls[i].rule ?? `mode:${this.config.permission_mode}`,
+          decision: calls[i].decision ?? (p.invalid ? "deny" : "allow"),
+          rule: calls[i].rule ?? (p.invalid ? "invalid" : this.config.permission_mode),
         }),
       );
     }
@@ -608,7 +608,7 @@ function cliSession(boot) {
   const [read] = r.step({
     reasoning: "The entry point is src/cli.py. Read it to see how arguments are parsed.",
     text: "Looking at the argument parser first.",
-    calls: [{ name: "read_file", args: { path: "src/cli.py" }, rule: "read_only_tool" }],
+    calls: [{ name: "read_file", args: { path: "src/cli.py" }, rule: "not_mutating" }],
     ms: 1900,
   });
   r.exec(read, { ms: 8, ok: true });
@@ -794,7 +794,7 @@ function reviewSession(boot) {
   r.brief();
   const [read] = r.step({
     reasoning: "Read the module under review.",
-    calls: [{ name: "read_file", args: { path: "src/auth.py" }, rule: "read_only_tool" }],
+    calls: [{ name: "read_file", args: { path: "src/auth.py" }, rule: "not_mutating" }],
     ms: 1600,
   });
   r.exec(read, { ms: 8, ok: true });

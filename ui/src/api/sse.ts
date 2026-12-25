@@ -2,12 +2,12 @@
 // EventSource cannot send the Authorization header.
 //
 // Durable events carry `id: <seq>`; the client remembers the highest seq it has passed on and
-// reconnects from there, so a dropped connection never loses or repeats an event. Live deltas
-// carry no id and are simply passed through.
+// reconnects with `?after=<seq>`, so a dropped connection never loses or repeats an event. Live
+// deltas carry no id and are simply passed through.
 
 import type { Delta, SessionEvent } from "./types";
 
-export type StreamPhase = "connecting" | "open" | "reconnecting" | "failed" | "closed";
+type StreamPhase = "connecting" | "open" | "reconnecting" | "failed" | "closed";
 
 export interface StreamState {
   phase: StreamPhase;
@@ -84,6 +84,11 @@ export function createFrameParser(onFrame: (frame: Frame) => void): (chunk: stri
 const defaultBackoff = (attempt: number) =>
   Math.min(10_000, 400 * 2 ** (attempt - 1)) * (0.75 + Math.random() * 0.5);
 
+class UnreadableFrame extends Error {}
+
+/** How many frames that are not JSON a stream may send before the client gives up on it. */
+const MAX_UNREADABLE = 3;
+
 /** HTTP statuses that will not get better by asking again. */
 const FATAL = new Set([400, 401, 403, 404, 422]);
 
@@ -98,11 +103,22 @@ export function openEventStream(options: StreamOptions): StreamHandle {
   let abort: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
+  let unreadable = 0;
+
+  const parse = <T>(data: string): T => {
+    try {
+      return JSON.parse(data) as T;
+    } catch {
+      unreadable += 1;
+      throw new UnreadableFrame();
+    }
+  };
+
   const dispatch = (frame: Frame) => {
     if (frame.event === "delta") {
-      options.onDelta(JSON.parse(frame.data) as Delta);
+      options.onDelta(parse<Delta>(frame.data));
     } else if (frame.event === "event") {
-      const event = JSON.parse(frame.data) as SessionEvent;
+      const event = parse<SessionEvent>(frame.data);
       if (event.seq > lastSeq) lastSeq = event.seq;
       options.onEvent(event);
     }
@@ -132,8 +148,7 @@ export function openEventStream(options: StreamOptions): StreamHandle {
     try {
       const url = new URL(options.url, globalThis.location?.href ?? "http://localhost");
       url.searchParams.set("after", String(lastSeq));
-      const headers: Record<string, string> = { ...options.headers(), Accept: "text/event-stream" };
-      if (lastSeq > 0) headers["Last-Event-ID"] = String(lastSeq);
+      const headers = { ...options.headers(), Accept: "text/event-stream" };
       armIdle();
       const response = await fetchImpl(url.toString(), { headers, signal: controller.signal });
       if (!response.ok || !response.body) {
@@ -169,7 +184,17 @@ export function openEventStream(options: StreamOptions): StreamHandle {
     } catch (error) {
       clearTimeout(idleTimer);
       if (closed) return;
-      if (idledOut) retry("The server went quiet.");
+      if (error instanceof UnreadableFrame) {
+        // A frame that is not JSON is the server breaking the contract, not a flaky network:
+        // the same frame comes back on every replay, so stop after a few tries.
+        controller.abort();
+        const reason = "The server sent data that could not be read.";
+        if (unreadable < MAX_UNREADABLE) retry(reason);
+        else {
+          closed = true;
+          options.onState({ phase: "failed", attempt, reason });
+        }
+      } else if (idledOut) retry("The server went quiet.");
       else
         retry(
           error instanceof Error && error.name !== "AbortError"

@@ -30,13 +30,6 @@ const PATHS = {
       <path d="M4.5 5v1.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V5M8 8.5V11" />
     </>
   ),
-  server: (
-    <>
-      <rect x="2.5" y="3" width="11" height="4" rx="1" />
-      <rect x="2.5" y="9" width="11" height="4" rx="1" />
-      <path d="M5 5h.01M5 11h.01" />
-    </>
-  ),
   sun: (
     <>
       <circle cx="8" cy="8" r="2.6" />

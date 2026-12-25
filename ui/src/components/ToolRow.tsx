@@ -5,7 +5,7 @@ import { memo, useEffect, useState } from "react";
 import type { JsonValue } from "../api/types";
 import { formatDuration, summarizeTool } from "../format";
 import { useApp } from "../state/app";
-import type { StepItem, ToolItem } from "../state/transcript";
+import type { ToolItem } from "../state/transcript";
 import { DiffView } from "./DiffView";
 import { Icon, type IconName } from "./Icon";
 
@@ -65,15 +65,7 @@ const IN_DIFF: Record<string, readonly string[]> = {
   write_file: ["content"],
 };
 
-function ToolDetail({
-  item,
-  live,
-  onLocate,
-}: {
-  item: ToolItem;
-  live: boolean;
-  onLocate: (seq: number) => void;
-}) {
+function ToolDetail({ item, onLocate }: { item: ToolItem; onLocate: (seq: number) => void }) {
   const snapshots = useApp((s) => s.open?.transcript.snapshots);
   const hidden = IN_DIFF[item.name] ?? [];
   const args = Object.entries(item.args).filter(([key]) => !hidden.includes(key));
@@ -126,7 +118,7 @@ function ToolDetail({
           <DiffView before="" after={text("content")} />
         </section>
       )}
-      {(item.output !== "" || item.state === "running") && (
+      {item.output !== "" && (
         <section className="detail-block">
           <h4>
             Output
@@ -137,7 +129,7 @@ function ToolDetail({
               </span>
             )}
           </h4>
-          <pre className="output">{item.output || (live ? "Waiting for output…" : "")}</pre>
+          <pre className="output">{item.output}</pre>
         </section>
       )}
       {item.error && !item.invalid && (
@@ -204,15 +196,12 @@ function ApprovalBlock({ item }: { item: ToolItem }) {
 
 export const ToolRow = memo(function ToolRow({
   item,
-  step,
   expanded,
   live,
   onToggle,
   onLocate,
 }: {
   item: ToolItem;
-  /** The model step that made this call, when that step had nothing else to show. */
-  step: StepItem | null;
   expanded: boolean | undefined;
   /** False when the transcript shows a past point of the session. */
   live: boolean;
@@ -248,7 +237,6 @@ export const ToolRow = memo(function ToolRow({
             repaired
           </span>
         )}
-        {step?.error && <span className="tag tag-fail">model {step.error.kind}</span>}
         <span className={`tool-status tone-${tone}`}>
           {tone === "run" && <span className="mark mark-running" aria-hidden="true" />}
           {icon && <Icon name={icon} size={14} />}
@@ -266,7 +254,7 @@ export const ToolRow = memo(function ToolRow({
       {pending && !live && (
         <p className="approval-past">At this point the call was waiting for approval.</p>
       )}
-      {isOpen && <ToolDetail item={item} live={live} onLocate={onLocate} />}
+      {isOpen && <ToolDetail item={item} onLocate={onLocate} />}
     </div>
   );
 });

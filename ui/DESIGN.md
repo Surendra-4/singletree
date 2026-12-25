@@ -256,7 +256,7 @@ A cool, slightly blue paper with near-black ink, one petrol spot colour, and thr
 
 ### Primary
 - **Petrol** (`spot`): text and marks that belong to Singletree. Harness notes, repair and "harness" tags, links, the focus ring, the caret, the current section number, the selected tab underline, the timeline handle and snapshot squares, the running mark.
-- **Petrol Fill** (`spot-fill`, hover `spot-fill-hover`, text `on-spot`): the one filled button on a view (Send, Allow once, Create, Back to latest) and the checked switch.
+- **Petrol Fill** (`spot-fill`, hover `spot-fill-hover`, text `on-spot`): the one filled button on a view (Send, Allow once, Start session, Back to latest) and the checked switch.
 - **Petrol Tint** (`spot-tint`, border `spot-rule`): selected state on paper. The pressed toggle button, the chosen segment, the current file, harness tags, the past part of the timeline, the fork mark's rules.
 - **Selection** (`select`): the text selection background.
 - **Rail Petrol** (`rail`, `rail-2`, `rail-3`, `rail-rule`): the solid session rail. `rail-2` is hover and the filter field, `rail-3` is the current session, `rail-rule` is the one line above the rail foot.

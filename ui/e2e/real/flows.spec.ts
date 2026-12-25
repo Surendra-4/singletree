@@ -2,7 +2,7 @@
 // The server needs two endpoints: "default" (fast) and "slow" (scripted:5tps).
 
 import { expect, test } from "@playwright/test";
-import { runEnded, send, startSession, transcript, words } from "./util";
+import { runEnded, send, startSession, transcript, words } from "../util";
 
 const DONE = "Completed, no checks set";
 
@@ -128,11 +128,10 @@ test("a queued message is delivered after the turn, at the next step, or by inte
   await send(page, "Stop, a summary is enough", "Interrupt now");
   await expect(transcript(page).getByText("Interrupted by your message.")).toBeVisible();
   await expect(transcript(page).getByText("Interrupted the model")).toBeVisible();
-  // The model is called again within the same run; end it rather than wait for the script.
-  await page
-    .getByRole("button", { name: "Stop", exact: true })
-    .click({ timeout: 3000 })
-    .catch(() => undefined);
+  // The model is called again within the same run. End the run through the API rather than
+  // wait for the script: the server ignores a cancel when nothing is in progress.
+  const sessionId = decodeURIComponent(new URL(page.url()).hash.replace("#/s/", ""));
+  expect((await page.request.post(`/v1/sessions/${sessionId}/cancel`)).status()).toBe(202);
   await expect(transcript(page).getByText(/^Run 4: /)).toBeVisible({ timeout: 30_000 });
 });
 

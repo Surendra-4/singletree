@@ -67,7 +67,7 @@ export function SessionView({
 
   const status = statusOf(transcript);
   const config = transcript.config ?? open.record?.config ?? null;
-  const title = open.record?.title || "Untitled session";
+  const title = open.record ? open.record.title || "Untitled session" : "Loading…";
   const atSeq = scrubSeq ?? head;
   const snapshot = snapshotAt(transcript.snapshots, atSeq);
   const previous = snapshot

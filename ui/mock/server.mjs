@@ -4,12 +4,11 @@
 //
 //   PORT        port to listen on (127.0.0.1 only), default 8787
 //   MOCK_SPEED  divides every simulated wait, default 1
-//   MOCK_KEY    when set, /v1 needs `Authorization: Bearer <MOCK_KEY>` and meta reports auth "api_key"
 //
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
-// 25 s), `!fail` (the model server fails). Without a directive the model reads README.md and
-// answers in Markdown. Test helpers: POST /__mock/drop-streams, POST /__mock/reset.
+// 25 s). Without a directive the model reads README.md and answers in Markdown.
+// Test helpers: POST /__mock/drop-streams, POST /__mock/reset.
 
 import http from "node:http";
 import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
@@ -29,9 +28,8 @@ import {
 
 const PORT = Number(process.env.PORT ?? 8787);
 const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
-const KEY = process.env.MOCK_KEY ?? "";
 const TENANT = "tenant_local";
-const MAX_MESSAGE_CHARS = 100_000;
+const MAX_MESSAGE_CHARS = 64_000;
 const CHUNK_MS = 25;
 
 const MODELS = [
@@ -54,9 +52,14 @@ const MODELS = [
 const META = {
   version: "0.1.0-mock",
   models: MODELS,
-  auth: KEY ? "api_key" : "none",
+  auth: "none",
   default_config: mergeConfig(),
-  limits: { max_message_chars: MAX_MESSAGE_CHARS, max_active_sessions: 8, events_page_size: 500 },
+  limits: {
+    max_active_sessions_per_tenant: 8,
+    max_queue_per_endpoint: 256,
+    requests_per_minute: 300,
+    max_message_chars: MAX_MESSAGE_CHARS,
+  },
 };
 
 /** @type {Map<string, any>} */
@@ -157,7 +160,6 @@ function fold(session, pending = [], script = []) {
       ...open,
       started: Date.now(),
       rounds: 0,
-      faults: 0,
       answered: false,
       finalText: "",
       pending: pending.map((p) => ({ repairs: [], invalid: null, resolution: null, ...p })),
@@ -320,7 +322,6 @@ function plan(text) {
     const say = /^\s*!say\s+(.*)$/.exec(line);
     if (say) final = { text: say[1] };
     else if (/^\s*!slow\b/.test(line)) final = { text: SLOW_ANSWER };
-    else if (/^\s*!fail\b/.test(line)) steps.push({ fail: true });
   }
   if (steps.length === 0 && final === null) {
     return [
@@ -336,15 +337,18 @@ function plan(text) {
   return [...steps, final ?? { text: "Done." }];
 }
 
-function decide(session, name, args) {
-  if (!MUTATING.has(name)) return { decision: "allow", rule: "read_only_tool" };
-  if (typeof args.path === "string" && args.path.replace(/^\.\//, "").startsWith(".singletree/")) {
-    return { decision: "deny", rule: "protected_path" };
-  }
+/** The decision and the rule name, in the order of the server's `engine/permissions.py`. */
+function decide(session, { call, invalid }) {
+  if (invalid) return { decision: "deny", rule: "invalid" };
+  const mutating = MUTATING.has(call.name);
+  const path = typeof call.args.path === "string" ? call.args.path.replace(/^\.\//, "") : "";
+  if (mutating && path.startsWith(".singletree/")) return { decision: "deny", rule: "harness_dir" };
   const mode = session.config.permission_mode;
-  if (mode === "readonly") return { decision: "deny", rule: "mode:readonly" };
-  if (mode === "ask" && !session.grants.has(name)) return { decision: "ask", rule: "mode:ask" };
-  return { decision: "allow", rule: mode === "ask" ? "grant:session" : "mode:auto" };
+  if (mode === "auto") return { decision: "allow", rule: "auto" };
+  if (!mutating) return { decision: "allow", rule: "not_mutating" };
+  if (mode === "readonly") return { decision: "deny", rule: "readonly" };
+  if (session.grants.has(call.name)) return { decision: "allow", rule: "session_grant" };
+  return { decision: "ask", rule: "ask" };
 }
 
 const summarize = ({ name, args }) => `${name} ${args.path ?? args.command ?? ""}`.trim();
@@ -416,7 +420,6 @@ function startRun(session) {
     started: Date.now(),
     checks: [],
     rounds: 0,
-    faults: 0,
     answered: false,
     finalText: "",
     pending: [],
@@ -496,23 +499,6 @@ async function modelStep(session) {
   const queue_ms = session.modelCalls % 3 === 1 ? 700 : 0;
   await pause(session, queue_ms);
   let stopped = session.cancelRequested ? "cancelled" : interrupted(session) ? "interrupted" : null;
-  if (!stopped && step.fail) {
-    await pause(session, 400);
-    run.faults += 1;
-    const error = errorInfo(
-      "model_unavailable",
-      "The model server answered 503 Service Unavailable.",
-      true,
-    );
-    append(session, [E.modelFailed(call_id, error)]);
-    if (run.faults > 3) {
-      completeRun(session, "failed", { error });
-    } else {
-      run.script.unshift(step);
-      await pause(session, 400 * 2 ** run.faults);
-    }
-    return;
-  }
   const ttft_ms = 260;
   if (!stopped) await pause(session, ttft_ms);
   stopped ??= await stream(session, call_id, "reasoning", step.reasoning ?? "");
@@ -542,12 +528,10 @@ async function modelStep(session) {
     completion_tokens: tokens(reasoning + text + JSON.stringify(calls.map((c) => c.call.args))),
     cached_tokens: session.lastPrompt,
   };
-  const cache = session.lastPrompt === 0 ? "miss" : run.steps === 0 ? "restored" : "hit";
+  const cache = session.lastPrompt === 0 ? "miss" : "hit";
   const pending = calls.map((proposed) => ({
     ...proposed,
-    ...(proposed.invalid
-      ? { decision: "allow", rule: "" }
-      : decide(session, proposed.call.name, proposed.call.args)),
+    ...decide(session, proposed),
     resolution: null,
     asked: false,
   }));
@@ -576,7 +560,6 @@ async function modelStep(session) {
   session.lastPrompt = prompt;
   session.context += usage.completion_tokens;
   run.steps += 1;
-  run.faults = 0;
   for (const key of Object.keys(usage)) run.usage[key] += usage[key];
   run.pending.push(...pending);
   run.answered = calls.length === 0;
@@ -671,7 +654,6 @@ async function shell(session, call) {
   let output = "";
   let spent = 0;
   for (const chunk of chunks) {
-    if (chunk.text) publish(session, "tool_output", call.call_id, chunk.text);
     output += chunk.text;
     await pause(session, chunk.ms);
     spent += chunk.ms;
@@ -795,7 +777,8 @@ async function readJson(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 2_000_000) throw new HttpError(413, "too_large", "The request body is too large.");
+    if (size > 2_000_000)
+      throw new HttpError(413, "body_too_large", "The request body is too large.");
     chunks.push(chunk);
   }
   if (size === 0) return {};
@@ -910,7 +893,9 @@ async function postApproval(session, req) {
   return { seq: event.seq };
 }
 
+/** Like the server, a cancel with nothing in progress leaves no event behind. */
 function postCancel(session) {
+  if (!session.run && session.queue.length === 0) return { seq: session.events.length };
   const [event] = append(session, [E.cancelRequested("user")]);
   if (session.run) {
     session.cancelRequested = true;
@@ -983,8 +968,6 @@ async function route(req, res) {
   const { pathname: path, searchParams: query } = url;
   const method = req.method;
   if (method === "OPTIONS") return send(res, 204);
-  if (path === "/healthz" || path === "/readyz") return send(res, 200, "ok\n");
-  if (path === "/metrics") return send(res, 200, `singletree_sessions ${sessions.size}\n`);
   if (method === "POST" && path === "/__mock/drop-streams") {
     let dropped = 0;
     for (const session of sessions.values()) {
@@ -1001,16 +984,12 @@ async function route(req, res) {
   }
   if (!path.startsWith("/v1/"))
     throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
-  if (KEY && req.headers.authorization !== `Bearer ${KEY}`) {
-    throw new HttpError(401, "unauthorized", "A valid API key is required.");
-  }
   if (method === "GET" && path === "/v1/meta") return send(res, 200, META);
   if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
   if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
 
   const match = SESSION_ROUTE.exec(path);
-  if (!match || match[1] === "import")
-    throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  if (!match) throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
   const session = find(decodeURIComponent(match[1]));
   const action = `${method} ${match[2] ?? ""}`;
   switch (action) {
@@ -1029,12 +1008,6 @@ async function route(req, res) {
       return send(res, 204);
     case "POST messages":
       return send(res, 202, await postMessage(session, req));
-    case "GET events": {
-      const after = Number(query.get("after") ?? 0) || 0;
-      const limit = Math.min(Math.max(Number(query.get("limit") ?? 500) || 500, 1), 5000);
-      const events = session.events.slice(after, after + limit);
-      return send(res, 200, { events, head_seq: session.events.length });
-    }
     case "GET stream":
       return openStream(session, req, res, query);
     case "POST approvals":
@@ -1056,10 +1029,6 @@ async function route(req, res) {
       const from = query.get("from") ? filesAt(session, query.get("from")) : null;
       return send(res, 200, { changes: diffWorkspaces(from, filesAt(session, query.get("to"))) });
     }
-    case "GET export":
-      return send(res, 200, session.events.map((event) => `${JSON.stringify(event)}\n`).join(""), {
-        "content-type": "application/x-ndjson",
-      });
     default:
       throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
   }
@@ -1077,5 +1046,5 @@ const server = http.createServer((req, res) => {
 
 seed();
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`singletree mock on http://127.0.0.1:${PORT} (speed ${SPEED}, auth ${META.auth})`);
+  console.log(`singletree mock on http://127.0.0.1:${PORT} (speed ${SPEED})`);
 });

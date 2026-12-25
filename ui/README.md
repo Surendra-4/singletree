@@ -26,7 +26,7 @@ SINGLETREE_API=http://127.0.0.1:8642 npm run dev
 The server serves the built interface at `/` when `src/singletree/server/static/index.html`
 exists (see `src/singletree/server/static.py`). There are two ways it gets there:
 
-- **From source:** `npm run build:server` builds and copies `dist/` into
+- **From source:** `npm run build:server` type-checks and builds straight into
   `../src/singletree/server/static/`. That directory is build output and is ignored by git.
   Start the server after the copy: it decides at start-up whether a UI is bundled.
 - **Docker:** `deploy/Dockerfile` builds this directory in a Node stage (`npm ci && npm run
@@ -47,9 +47,9 @@ npm run lint        # Biome: lint and format
 npm run typecheck   # tsc --noEmit
 npm test            # vitest: reducer, stream client, Markdown, diff
 npm run build       # typecheck, then dist/
-npm run e2e         # Playwright against the mock and the built app
-npm run e2e:real    # Playwright against a real server (see below)
-SHOTS=1 npm run e2e -- e2e/screens.spec.ts   # screenshots from the mock into test-results/shots
+npx playwright install chromium   # once, for the two commands below
+npm run e2e         # Playwright: builds the app, starts the mock, runs e2e/flows.spec.ts
+npm run e2e:real    # Playwright against a real server that is already running (see below)
 ```
 
 ### Against a real server
@@ -82,15 +82,25 @@ max_active_sessions_per_tenant = 64
 ```
 
 ```sh
-npm run build:server && uv run singletree serve --config that-file.toml   # from the repository root
+# in ui/: build the interface into the server package
+npm run build:server
+# in the repository root: start the server (it bundles the interface it finds at start-up)
+uv run singletree serve --config that-file.toml
+# in ui/, in another terminal
 UI_URL=http://127.0.0.1:8642 npm run e2e:real
 ```
 
 `UI_URL` is where the interface is served: the server itself, or a `npm run dev` server that
 proxies to it. To cover API keys as well, run a second server with `auth = "api_key"`, create a
 key (`singletree tenants create NAME`, then `singletree keys create --tenant ID`) and pass
-`KEY_UI_URL` and `SINGLETREE_KEY`. `SHOTS=1` with `e2e/real/screens.spec.ts` takes the
-screenshots from a server with an empty database.
+`KEY_UI_URL` and `SINGLETREE_KEY`.
+
+Screenshots of the main states, at 1440 and 390 px in both themes, come from a server with an
+empty database and land in `test-results/shots/`:
+
+```sh
+SHOTS=1 UI_URL=http://127.0.0.1:8642 npm run e2e:real -- screens.spec.ts
+```
 
 ## Where things are
 
@@ -104,17 +114,14 @@ screenshots from a server with an empty database.
 | `src/components/` | the interface |
 | `src/markdown/`, `src/diff/` | the Markdown renderer for model output and the line diff |
 | `mock/` | the mock server, its fixtures and scripted model |
-| `e2e/` | Playwright flows and the screenshot run against the mock; `e2e/real/` against a real server |
+| `e2e/` | Playwright flows against the mock; `e2e/real/` holds the flows and the screenshot run against a real server |
 | `PRODUCT.md`, `DESIGN.md` | product context and the design system |
 
 ## The mock
 
-`node mock/server.mjs` reads `PORT` (8787), `MOCK_SPEED` (a multiplier for all pacing) and
-`MOCK_KEY` (when set, the API needs that bearer key). A message drives its fake model with one
-directive per line: `!tool <name> <json>` proposes a tool call, `!say <text>` is the final
-answer, `!slow` streams a long answer, `!fail` makes the model call fail. Without a directive it
-reads `README.md` and answers in Markdown. `POST /__mock/reset` restores the seeded sessions and
-`POST /__mock/drop-streams` cuts every open stream.
+`npm run mock` serves the API from memory with seeded sessions and a scripted model, so the
+interface can be developed and tested with Node alone. Its options, the directives its model
+follows and its two test routes are described at the top of `mock/server.mjs`.
 
 ## Fonts
 

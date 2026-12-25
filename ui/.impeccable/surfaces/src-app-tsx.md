@@ -45,7 +45,7 @@ corrected, trusts the run footer, and can return to any numbered point and fork 
 
 FIRST VIEWPORT: At 1440 x 900: a 264 px petrol rail on the left (name, New session, filter,
 session rows with status marks). The work surface on the right: a 48 px header (title, status,
-model, permission mode, timeline toggle), a transcript column up to 760 px wide with
+model, permission mode, timeline toggle), a transcript column up to 800 px wide with
 a numbered margin on its left, and the composer pinned to the bottom with Send, the primary
 action, at its right end. With the timeline open, a strip of event ticks sits between
 transcript and composer and a workspace panel opens on the right.
@@ -53,7 +53,7 @@ transcript and composer and a workspace panel opens on the right.
 FORM: Minicomputer-era technical handbook: numbered sections and two-colour printing. Position
 3 of 7 on the ordered list. seed:3b874550bd8b8ca0. Signature interaction: dragging the timeline
 re-folds the transcript at that event while the margin numbers stay fixed as addresses. Motion
-grammar: 120 to 200 ms state changes only, ease-out, no entrance choreography; the only
+grammar: 130 and 200 ms state changes only, ease-out, no entrance choreography; the only
 continuous motion is the running mark and the stream caret.
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance

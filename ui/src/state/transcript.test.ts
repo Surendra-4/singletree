@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Delta, SessionEvent } from "../api/types";
 import { call, ev, log } from "./fixtures.test-util";
 import {
@@ -111,30 +111,16 @@ describe("idempotence and ordering", () => {
     expect(applyEvents(partial, events.slice(2))).toEqual(foldEvents(events));
   });
 
-  it("holds an event that arrives before the one it follows, then applies both in order", () => {
+  it("stops at an event that skips ahead, which the server's stream never sends", () => {
     const events = finishedRun();
-    const upTo = (n: number) => foldEvents(events.slice(0, n));
-    const [e7, e8, e9] = [events[6], events[7], events[8]] as [
-      SessionEvent,
-      SessionEvent,
-      SessionEvent,
-    ];
-
-    const early = applyEvents(upTo(6), [e9, e8]);
-    expect(early.lastSeq).toBe(6);
-    expect(early.held.size).toBe(2);
-    expect(early.items).toEqual(upTo(6).items);
-
-    const filled = applyEvents(early, [e7]);
-    expect(filled.lastSeq).toBe(9);
-    expect(filled.held.size).toBe(0);
-    expect(filled).toEqual(upTo(9));
-  });
-
-  it("gives the same transcript for any arrival order", () => {
-    const events = finishedRun();
-    const shuffled = [...events].reverse();
-    expect(applyEvents(emptyTranscript, shuffled)).toEqual(foldEvents(events));
+    const sixth = foldEvents(events.slice(0, 6));
+    expect(applyEvents(sixth, events.slice(7))).toBe(sixth);
+    expect(
+      applyEvents(
+        sixth,
+        [events[6], events[8]].filter((e) => e !== undefined),
+      ).lastSeq,
+    ).toBe(7);
   });
 });
 
@@ -196,17 +182,6 @@ describe("live output", () => {
     expect(after.items[1]).not.toBe(before.items[1]);
   });
 
-  it("collects tool output while the tool runs and replaces it on completion", () => {
-    const running = foldEvents(finishedRun().slice(0, 8));
-    const live = applyDeltas(running, [
-      delta("tool_output", "t1", "$ ls\n"),
-      delta("tool_output", "t1", "a.py\n"),
-    ]);
-    expect(tool(live, "t1").output).toBe("$ ls\na.py\n");
-    const done = applyEvents(live, finishedRun().slice(8, 9));
-    expect(tool(done, "t1").output).toBe("1: x = 1");
-  });
-
   it("after a reconnect, the merged in-flight delta replaces what was on screen instead of doubling it", () => {
     const live = applyDeltas(streaming(), [delta("text", "c1", "Hello wor")]);
     const reconnected = markLiveStale(live);
@@ -248,7 +223,6 @@ describe("queued messages", () => {
     expect(delivered.items[2]).toMatchObject({
       messageId: "m2",
       seq: 8,
-      sentSeq: 6,
       delivered: true,
       runNo: null,
     });
@@ -319,7 +293,7 @@ describe("approvals", () => {
 });
 
 describe("runs that end early", () => {
-  it("closes a step that was still streaming when the run was cancelled", () => {
+  it("shows a cancelled run as the server logs it: the model call is closed, then the run", () => {
     const events = log(
       ev.created(),
       ev.user("m1", "go"),
@@ -327,12 +301,17 @@ describe("runs that end early", () => {
       ev.delivered("m1"),
       ev.modelRequested("c1", "r1", 1),
       ev.cancel(),
+      ev.modelFailed("c1", "cancelled"),
       ev.runCompleted("r1", "cancelled"),
     );
     const stopping = applyDeltas(foldEvents(events.slice(0, 6)), [delta("text", "c1", "Part")]);
     expect(stopping.cancelRequested).toBe(true);
     const state = applyEvents(stopping, events.slice(6));
-    expect(step(state, "c1")).toMatchObject({ streaming: false, text: "Part" });
+    expect(step(state, "c1")).toMatchObject({
+      streaming: false,
+      text: "Part",
+      error: { kind: "cancelled" },
+    });
     expect(state.items.at(-1)).toMatchObject({ kind: "run", status: "cancelled" });
     expect(state.cancelRequested).toBe(false);
     expect(statusOf(state)).toBe("idle");
@@ -353,6 +332,26 @@ describe("runs that end early", () => {
   });
 });
 
+describe("a broken log", () => {
+  it("warns about an event for a call the log never opened, and carries on", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const state = foldEvents(
+      log(
+        ev.created(),
+        ev.toolCompleted("ghost", true),
+        ev.delivered("nobody"),
+        ev.user("m1", "hi"),
+      ),
+    );
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("event 2 refers to tool call ghost"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("event 3 refers to message nobody"));
+    expect(state.lastSeq).toBe(4);
+    expect(statusOf(state)).toBe("queued");
+    warn.mockRestore();
+  });
+});
+
 describe("snapshots", () => {
   it("lists snapshots in order and attaches each to its tool call", () => {
     const events = [
@@ -360,14 +359,14 @@ describe("snapshots", () => {
       ...log(ev.snapshot("snap_1", "t1")).map((e) => ({ ...e, seq: 10 })),
     ];
     const state = foldEvents(events);
-    expect(state.snapshots).toEqual([{ seq: 10, id: "snap_1", callId: "t1", filesChanged: 1 }]);
+    expect(state.snapshots).toEqual([{ seq: 10, id: "snap_1" }]);
     expect(tool(state, "t1").snapshotId).toBe("snap_1");
   });
 
   it("finds the newest snapshot at or before an event", () => {
     const snapshots = [
-      { seq: 10, id: "a", callId: null, filesChanged: 1 },
-      { seq: 20, id: "b", callId: null, filesChanged: 2 },
+      { seq: 10, id: "a" },
+      { seq: 20, id: "b" },
     ];
     expect(snapshotAt(snapshots, 9)).toBeNull();
     expect(snapshotAt(snapshots, 10)?.id).toBe("a");

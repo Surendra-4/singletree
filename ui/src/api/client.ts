@@ -9,7 +9,6 @@ import type {
   FileChange,
   Meta,
   PartialSessionConfig,
-  SessionEvent,
   SessionRecord,
 } from "./types";
 
@@ -22,15 +21,13 @@ export interface Connection {
 
 export class ApiError extends Error {
   readonly status: number;
-  readonly kind: string;
   /** Seconds the server asked the client to wait (429), when it said. */
   readonly retryAfter: number | null;
 
-  constructor(status: number, kind: string, message: string, retryAfter: number | null = null) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
-    this.kind = kind;
     this.retryAfter = retryAfter;
   }
 }
@@ -45,7 +42,6 @@ export function describeError(error: unknown): string {
     }
     return error.message || `The server answered ${error.status}.`;
   }
-  if (error instanceof TypeError) return "Could not reach the server. Check the URL in Connection.";
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -59,8 +55,7 @@ export interface MessageInput {
 export interface ApprovalInput {
   call_id: string;
   decision: "allow" | "deny";
-  scope?: "once" | "session";
-  note?: string;
+  scope: "once" | "session";
 }
 
 export type Api = ReturnType<typeof createApi>;
@@ -87,21 +82,21 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch((cause: unknown) => {
+      // fetch rejects only when no answer came back at all. Anything else that goes wrong in
+      // this module is a bug and keeps its own message.
+      throw new Error("Could not reach the server. Check the URL in Connection.", { cause });
     });
     if (response.ok) return response;
-    let kind = "http_error";
     let message = "";
     try {
-      const parsed = (await response.json()) as Partial<ApiErrorBody>;
-      kind = parsed.error?.kind ?? kind;
-      message = parsed.error?.message ?? "";
+      message = ((await response.json()) as Partial<ApiErrorBody>).error?.message ?? "";
     } catch {
       // Not our error body (a proxy page, an empty reply): the status has to speak for itself.
     }
     const retryAfter = Number(response.headers.get("Retry-After"));
     throw new ApiError(
       response.status,
-      kind,
       message,
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
     );
@@ -118,10 +113,10 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
 
     meta: () => json<Meta>("GET", url("/v1/meta")),
 
-    listSessions: (limit = 100, before?: string) =>
+    listSessions: (before?: string) =>
       json<{ sessions: SessionRecord[]; next_before: string | null }>(
         "GET",
-        url("/v1/sessions", { limit, before }),
+        url("/v1/sessions", { limit: 100, before }),
       ),
     createSession: (title: string, config: PartialSessionConfig) =>
       json<SessionRecord>("POST", url("/v1/sessions"), { title, config }),
@@ -134,11 +129,6 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
 
     postMessage: (id: string, message: MessageInput) =>
       json<{ message_id: string; seq: number }>("POST", url(`${session(id)}/messages`), message),
-    listEvents: (id: string, after: number, limit = 500) =>
-      json<{ events: SessionEvent[]; head_seq: number }>(
-        "GET",
-        url(`${session(id)}/events`, { after, limit }),
-      ),
     approve: async (id: string, approval: ApprovalInput) => {
       await send("POST", url(`${session(id)}/approvals`), approval);
     },
