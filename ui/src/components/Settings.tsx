@@ -29,7 +29,7 @@ export function Settings({
       place="above-end"
       trigger={(props) => (
         <button type="button" className="icon-btn" aria-label="Settings" {...props}>
-          <Icon name="sliders" size={18} />
+          <Icon name="gear" size={18} />
         </button>
       )}
     >
