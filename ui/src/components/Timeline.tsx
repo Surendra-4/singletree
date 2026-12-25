@@ -18,6 +18,7 @@ const HEIGHT: Record<TickKind, number> = {
   wait: 13,
   fail: 13,
   snapshot: 0,
+  unrecorded: 0,
   minor: 4,
 };
 /** Where event `seq` of `head` sits along a track `width` px wide. */
@@ -31,7 +32,10 @@ export function Timeline({
   scrubSeq,
   showWorkspaceButton,
   onWorkspace,
+  forkBlocked,
 }: {
+  /** Why the position cannot be forked (its workspace was not recorded), or null when it can. */
+  forkBlocked: string | null;
   /** One per event of the session, in order. */
   ticks: Tick[];
   scrubSeq: number | null;
@@ -44,6 +48,7 @@ export function Timeline({
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [forking, setForking] = useState(false);
+  const [refused, setRefused] = useState<{ at: number; why: string } | null>(null);
   const head = ticks.length;
   const at = scrubSeq ?? head;
   const current: Tick | undefined = ticks[at - 1];
@@ -62,12 +67,13 @@ export function Timeline({
     // Half a pixel past a whole one, so a 1 px stroke lands on one row of pixels.
     const place = (seq: number) => Math.round(position(seq, head, width)) + 0.5;
     const paths = new Map<TickKind, string>();
-    const snapshots: number[] = [];
+    const snapshots: { x: number; recorded: boolean }[] = [];
     const runs: { x: number; label: string }[] = [];
     let lastLabel = -100;
     for (const tick of ticks) {
       const px = place(tick.seq);
-      if (tick.kind === "snapshot") snapshots.push(px);
+      if (tick.kind === "snapshot" || tick.kind === "unrecorded")
+        snapshots.push({ x: px, recorded: tick.kind === "snapshot" });
       else
         paths.set(tick.kind, `${paths.get(tick.kind) ?? ""}M${px} ${BASE}v${-HEIGHT[tick.kind]}`);
       if (tick.runNo !== null && px - lastLabel > 22) {
@@ -80,8 +86,12 @@ export function Timeline({
 
   const fork = () => {
     setForking(true);
-    void forkAt(at).finally(() => setForking(false));
+    void forkAt(at)
+      .then((why) => setRefused(why === null ? null : { at, why }))
+      .finally(() => setForking(false));
   };
+  // What the server said when it refused a fork, shown while the handle is still on that event.
+  const forkRefused = refused?.at === at ? refused.why : null;
 
   if (head < 2) {
     return (
@@ -107,11 +117,11 @@ export function Timeline({
               const d = drawing.paths.get(kind);
               return d ? <path key={kind} className={`tl-${kind}`} d={d} /> : null;
             })}
-            {drawing.snapshots.map((px) => (
+            {drawing.snapshots.map((mark) => (
               <rect
-                key={px}
-                className="tl-snapshot"
-                x={px - 2.5}
+                key={mark.x}
+                className={mark.recorded ? "tl-snapshot" : "tl-unrecorded"}
+                x={mark.x - 2.5}
                 y={BASE + 4}
                 width="5"
                 height="5"
@@ -188,7 +198,7 @@ export function Timeline({
         <button
           type="button"
           className="btn"
-          disabled={forking}
+          disabled={forking || forkBlocked !== null}
           onClick={fork}
           aria-label={`Fork from here${current?.section ? `, ${sectionWords(current.section)}` : ""}`}
           title="Start a new session from this point"
@@ -200,6 +210,11 @@ export function Timeline({
               ? `Fork from ${current.section}`
               : "Fork from here"}
         </button>
+        {(forkBlocked ?? forkRefused) && (
+          <p className="timeline-note" role="status">
+            {forkBlocked ?? forkRefused}
+          </p>
+        )}
         <ul className="timeline-key" aria-label="Key to the marks">
           <li>
             <span className="key-tick key-harness" />
@@ -216,6 +231,10 @@ export function Timeline({
           <li>
             <span className="key-square" />
             Snapshot
+          </li>
+          <li>
+            <span className="key-square key-hollow" />
+            Not recorded
           </li>
         </ul>
       </div>

@@ -61,6 +61,15 @@ describe("tool summaries", () => {
 });
 
 describe("timeline ticks", () => {
+  it("says when the workspace was not recorded, and why", () => {
+    const ticks = ticksOf(
+      log(ev.created(), ev.snapshot("s1", null), ev.snapshot(null, null, "too_large"), ev.snapshot(null, null, "failed")),
+    );
+    expect(ticks.map((t) => t.kind)).toEqual(["minor", "snapshot", "unrecorded", "unrecorded"]);
+    expect(ticks[2]?.label).toBe("Workspace not recorded: it is over the snapshot size limit");
+    expect(ticks[3]?.label).toBe("Workspace not recorded: recording it failed");
+  });
+
   it("gives every event a tick, a label and the section it belongs to", () => {
     const ticks = ticksOf(
       log(

@@ -147,11 +147,12 @@ export const ev = {
     truncated: false,
     full_output_path: null,
   }),
-  snapshot: (id: string, call: string | null): EventData => ({
+  snapshot: (id: string | null, call: string | null, reason = ""): EventData => ({
     type: "workspace.snapshotted",
     snapshot_id: id,
     call_id: call,
-    files_changed: 1,
+    files_changed: id === null ? 0 : 1,
+    reason,
   }),
   cancel: (): EventData => ({ type: "cancel.requested", reason: "user" }),
   runCompleted: (

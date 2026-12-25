@@ -2,9 +2,9 @@
 
 import { type RefObject, useCallback, useMemo } from "react";
 import type { SessionStatus } from "../api/types";
-import { formatClock, sectionEnd, sectionWords, ticksOf } from "../format";
+import { formatClock, notRecordedWhy, sectionEnd, sectionWords, ticksOf } from "../format";
 import { type OpenSession, useApp } from "../state/app";
-import { foldEvents, snapshotAt, statusOf } from "../state/transcript";
+import { foldEvents, isRecorded, recordedBefore, snapshotAt, statusOf } from "../state/transcript";
 import { Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { StatusMark } from "./Rail";
@@ -69,10 +69,12 @@ export function SessionView({
   const config = transcript.config ?? open.record?.config ?? null;
   const title = open.record ? open.record.title || "Untitled session" : "Loading…";
   const atSeq = scrubSeq ?? head;
-  const snapshot = snapshotAt(transcript.snapshots, atSeq);
-  const previous = snapshot
-    ? (transcript.snapshots[transcript.snapshots.indexOf(snapshot) - 1] ?? null)
-    : null;
+  // The newest snapshot event at this point decides what can be shown: if recording failed
+  // there, an older snapshot is not the workspace as of this event and is not offered as one.
+  const latest = snapshotAt(transcript.snapshots, atSeq);
+  const snapshot = isRecorded(latest) ? latest : null;
+  const notRecorded = latest !== null && snapshot === null ? latest : null;
+  const previous = latest ? recordedBefore(transcript.snapshots, latest.seq) : null;
   const showPanel = timelineOpen && (!sheet || workspaceOpen);
   const ticks = useMemo(() => ticksOf(events), [events]);
   const scrubbed = scrubSeq === null ? null : (ticks[scrubSeq - 1] ?? null);
@@ -116,7 +118,9 @@ export function SessionView({
           {stream.phase === "reconnecting" ? (
             <span className="chip" title={stream.reason ?? undefined}>
               <span className="mark mark-running" aria-hidden="true" />
-              Reconnecting{stream.attempt > 1 ? `, attempt ${stream.attempt}` : ""}
+              {stream.busy
+                ? "The server is busy, retrying"
+                : `Reconnecting${stream.attempt > 1 ? `, attempt ${stream.attempt}` : ""}`}
             </span>
           ) : stream.phase === "failed" ? (
             <span className="chip chip-fail">Disconnected</span>
@@ -211,6 +215,10 @@ export function SessionView({
             scrubSeq={scrubSeq}
             showWorkspaceButton={sheet}
             onWorkspace={() => onWorkspace(true)}
+            forkBlocked={
+              notRecorded &&
+              `The workspace was not recorded at event ${notRecorded.seq} (${notRecordedWhy(notRecorded.reason)}), so a fork cannot start here.`
+            }
           />
         )}
 
@@ -254,6 +262,7 @@ export function SessionView({
             key={open.id}
             sessionId={open.id}
             snapshot={snapshot}
+            notRecorded={notRecorded}
             previous={previous}
             atSeq={atSeq}
             head={head}

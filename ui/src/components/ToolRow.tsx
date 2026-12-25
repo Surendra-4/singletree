@@ -3,7 +3,7 @@
 
 import { memo, useEffect, useState } from "react";
 import type { JsonValue } from "../api/types";
-import { formatDuration, summarizeTool } from "../format";
+import { formatDuration, notRecordedWhy, summarizeTool } from "../format";
 import { useApp } from "../state/app";
 import type { ToolItem } from "../state/transcript";
 import { DiffView } from "./DiffView";
@@ -156,6 +156,11 @@ function ToolDetail({ item, onLocate }: { item: ToolItem; onLocate: (seq: number
           <button type="button" className="link-btn" onClick={() => onLocate(snapshot.seq)}>
             Show the workspace after this call
           </button>
+        )}
+        {item.notRecorded !== null && (
+          <span>
+            The workspace was not recorded after this call: {notRecordedWhy(item.notRecorded)}.
+          </span>
         )}
       </p>
     </div>

@@ -92,6 +92,8 @@ export interface ToolItem {
   truncated: boolean;
   fullOutputPath: string | null;
   snapshotId: string | null;
+  /** Why the workspace was not recorded after this call, when it was not. */
+  notRecorded: string | null;
 }
 
 type Note =
@@ -155,10 +157,16 @@ interface OpenRun {
   unnumbered: boolean;
 }
 
+/** A point where the workspace was recorded, or where recording it was tried and did not work. */
 export interface Snapshot {
   seq: number;
-  id: string;
+  /** Null when the workspace could not be recorded. */
+  id: string | null;
+  /** Why not: "too_large" or "failed". Empty when it was recorded. */
+  reason: string;
 }
+
+export type RecordedSnapshot = Snapshot & { id: string };
 
 export interface Transcript {
   lastSeq: number;
@@ -398,6 +406,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           truncated: false,
           fullOutputPath: null,
           snapshotId: null,
+          notRecorded: null,
         },
         `tool:${data.call.call_id}`,
       );
@@ -449,9 +458,13 @@ function ingest(draft: Draft, event: SessionEvent): void {
       break;
 
     case "workspace.snapshotted":
-      draft.snapshots.push({ seq, id: data.snapshot_id });
+      draft.snapshots.push({ seq, id: data.snapshot_id, reason: data.reason });
       if (data.call_id) {
-        patchTool(draft, data.call_id, (tool) => ({ ...tool, snapshotId: data.snapshot_id }));
+        patchTool(draft, data.call_id, (tool) => ({
+          ...tool,
+          snapshotId: data.snapshot_id,
+          notRecorded: data.snapshot_id === null ? data.reason : null,
+        }));
       }
       break;
 
@@ -594,12 +607,31 @@ export function statusOf(state: Transcript): SessionStatus {
   return "idle";
 }
 
-/** The newest snapshot taken at or before `seq`, if any. */
+/**
+ * What the log says about the workspace at `seq`: the newest snapshot event at or before it.
+ * It may be one that failed to record; an older snapshot is not the workspace at that point.
+ */
 export function snapshotAt(snapshots: readonly Snapshot[], seq: number): Snapshot | null {
   let found: Snapshot | null = null;
   for (const snapshot of snapshots) {
     if (snapshot.seq > seq) break;
     found = snapshot;
+  }
+  return found;
+}
+
+export const isRecorded = (snapshot: Snapshot | null): snapshot is RecordedSnapshot =>
+  snapshot !== null && snapshot.id !== null;
+
+/** The nearest recorded snapshot before `seq`, skipping the points that were not recorded. */
+export function recordedBefore(
+  snapshots: readonly Snapshot[],
+  seq: number,
+): RecordedSnapshot | null {
+  let found: RecordedSnapshot | null = null;
+  for (const snapshot of snapshots) {
+    if (snapshot.seq >= seq) break;
+    if (isRecorded(snapshot)) found = snapshot;
   }
   return found;
 }
