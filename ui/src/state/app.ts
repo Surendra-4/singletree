@@ -2,7 +2,7 @@
 // stream. Components read from it and call its actions; nothing else talks to the server.
 
 import { create } from "zustand";
-import { type Api, type Connection, createApi, describeError } from "../api/client";
+import { type Api, ApiError, type Connection, createApi, describeError } from "../api/client";
 import { openEventStream, type StreamHandle, type StreamState } from "../api/sse";
 import type {
   Check,
@@ -20,6 +20,7 @@ import {
   saveChecks,
   saveConnection,
   saveTimelineOpen,
+  takeSettingsNotice,
 } from "./settings";
 import {
   applyDeltas,
@@ -251,8 +252,10 @@ export const useApp = create<AppState>()((set, get) => {
     api
       .getSession(id)
       .then((record) => patchOpen(id, () => ({ record, announceAfter: record.head_seq })))
-      .catch(() => {
-        // The stream reports a missing session or a refused key in its own state.
+      .catch((error: unknown) => {
+        // A missing session or a refused key is reported by the stream, in its own state.
+        const reported = error instanceof ApiError && [401, 404].includes(error.status);
+        if (!reported && get().open?.id === id) fail(error);
       });
     stream = openEventStream({
       url: api.streamUrl(id),
@@ -315,6 +318,8 @@ export const useApp = create<AppState>()((set, get) => {
       globalThis.addEventListener("hashchange", () => applyRoute(routeFromHash()));
       applyRoute(routeFromHash());
       get().connect();
+      const reset = takeSettingsNotice();
+      if (reset) set({ notice: reset });
       pollTimer = setInterval(() => {
         if (document.visibilityState === "visible") void get().refreshSessions();
       }, 5000);
@@ -373,9 +378,8 @@ export const useApp = create<AppState>()((set, get) => {
         const record = open && sessions.find((s) => s.id === open.id);
         if (open && record) set({ open: { ...open, record } });
       } catch (error) {
-        if (get().sessions.length === 0) {
-          set({ sessionsLoad: { state: "error", message: describeError(error) } });
-        }
+        // The list that is on screen stays; the rail says that it is no longer being updated.
+        set({ sessionsLoad: { state: "error", message: describeError(error) } });
       }
     },
 

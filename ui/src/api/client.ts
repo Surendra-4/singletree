@@ -42,7 +42,6 @@ export function describeError(error: unknown): string {
     }
     return error.message || `The server answered ${error.status}.`;
   }
-  if (error instanceof TypeError) return "Could not reach the server. Check the URL in Connection.";
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -83,6 +82,10 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch((cause: unknown) => {
+      // fetch rejects only when no answer came back at all. Anything else that goes wrong in
+      // this module is a bug and keeps its own message.
+      throw new Error("Could not reach the server. Check the URL in Connection.", { cause });
     });
     if (response.ok) return response;
     let message = "";

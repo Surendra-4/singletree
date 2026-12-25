@@ -191,10 +191,12 @@ export function Rail({
     ? connection.baseUrl.replace(/^https?:\/\//, "")
     : globalThis.location.host;
 
+  // A failed list refresh counts: the server may be gone although the page once reached it.
+  const link = load.state === "error" ? "error" : metaLoad.state;
   const serverState =
-    metaLoad.state === "ready" && meta
+    link === "ready" && meta
       ? `Singletree ${meta.version}`
-      : metaLoad.state === "loading"
+      : link === "loading"
         ? "Connecting…"
         : "Not connected";
 
@@ -236,7 +238,12 @@ export function Rail({
             ))}
           </ul>
         )}
-        {load.state === "error" && (
+        {load.state === "error" && sessions.length > 0 && (
+          <p className="rail-message" role="status">
+            This list is not being updated: {load.message}
+          </p>
+        )}
+        {load.state === "error" && sessions.length === 0 && (
           <div className="rail-message" role="alert">
             <p>{load.message}</p>
             <button type="button" className="rail-btn" onClick={() => void refresh()}>
@@ -286,7 +293,7 @@ export function Rail({
           aria-label={`Connection settings: ${host}, ${serverState}`}
           onClick={onConnection}
         >
-          <span className={`link link-${metaLoad.state}`} aria-hidden="true" />
+          <span className={`link link-${link}`} aria-hidden="true" />
           <span className="rail-server-text">
             <span className="rail-server-host">{host}</span>
             <span className="rail-server-state">{serverState}</span>

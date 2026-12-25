@@ -13,14 +13,50 @@ const KEYS = {
   timeline: "singletree.timeline",
 } as const;
 
-function read<T>(key: string, fallback: T): T {
+let resetNotice: string | null = null;
+
+/** What to tell the user, once, when stored settings were unreadable and had to be reset. */
+export function takeSettingsNotice(): string | null {
+  const notice = resetNotice;
+  resetNotice = null;
+  return notice;
+}
+
+function read<T>(key: string, fallback: T, valid: (value: unknown) => value is T): T {
+  let raw: string | null;
   try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : (JSON.parse(raw) as T);
+    raw = localStorage.getItem(key);
   } catch {
+    // Storage is blocked: the defaults apply for this visit.
     return fallback;
   }
+  if (raw === null) return fallback;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (valid(value)) return value;
+  } catch {
+    // Not JSON: handled below, like a value of the wrong shape.
+  }
+  localStorage.removeItem(key);
+  console.warn(`singletree: the stored setting ${key} was unreadable and has been reset`);
+  resetNotice = "Some settings saved in this browser could not be read and were reset.";
+  return fallback;
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isConnection = (value: unknown): value is Connection =>
+  isRecord(value) && typeof value.baseUrl === "string" && typeof value.apiKey === "string";
+
+const isCheck = (value: unknown): value is Check =>
+  isRecord(value) && typeof value.name === "string" && typeof value.command === "string";
+
+const isChecksBySession = (value: unknown): value is Record<string, Check[]> =>
+  isRecord(value) &&
+  Object.values(value).every((list) => Array.isArray(list) && list.every(isCheck));
+
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 
 function write(key: string, value: unknown): void {
   try {
@@ -31,8 +67,7 @@ function write(key: string, value: unknown): void {
 }
 
 export function loadConnection(): Connection {
-  const saved = read<Partial<Connection>>(KEYS.connection, {});
-  return { baseUrl: saved.baseUrl ?? "", apiKey: saved.apiKey ?? "" };
+  return read(KEYS.connection, { baseUrl: "", apiKey: "" }, isConnection);
 }
 
 export function saveConnection(connection: Connection): void {
@@ -61,18 +96,18 @@ export function saveTheme(theme: Theme): void {
 }
 
 export function loadChecks(sessionId: string): Check[] {
-  return read<Record<string, Check[]>>(KEYS.checks, {})[sessionId] ?? [];
+  return read(KEYS.checks, {}, isChecksBySession)[sessionId] ?? [];
 }
 
 export function saveChecks(sessionId: string, checks: Check[]): void {
-  const all = read<Record<string, Check[]>>(KEYS.checks, {});
+  const all = read(KEYS.checks, {}, isChecksBySession);
   if (checks.length > 0) all[sessionId] = checks;
   else delete all[sessionId];
   write(KEYS.checks, all);
 }
 
 export function loadTimelineOpen(): boolean {
-  return read<boolean>(KEYS.timeline, false);
+  return read(KEYS.timeline, false, isBoolean);
 }
 
 export function saveTimelineOpen(open: boolean): void {

@@ -234,16 +234,23 @@ function push(draft: Draft, item: Item, indexKey?: string): void {
   draft.items.push(item);
 }
 
+/** The log is gapless, so an event about something it never introduced means a broken log. */
+function orphan(draft: Draft, what: string): void {
+  console.warn(`singletree: event ${draft.lastSeq} refers to ${what}, which the log never opened`);
+}
+
 function patchStep(draft: Draft, callId: string, patch: (item: StepItem) => StepItem): void {
   const at = draft.index.get(`step:${callId}`);
   const item = at === undefined ? undefined : draft.items[at];
   if (at !== undefined && item?.kind === "step") draft.items[at] = patch(item);
+  else orphan(draft, `model call ${callId}`);
 }
 
 function patchTool(draft: Draft, callId: string, patch: (item: ToolItem) => ToolItem): void {
   const at = draft.index.get(`tool:${callId}`);
   const item = at === undefined ? undefined : draft.items[at];
   if (at !== undefined && item?.kind === "tool") draft.items[at] = patch(item);
+  else orphan(draft, `tool call ${callId}`);
 }
 
 function ingest(draft: Draft, event: SessionEvent): void {
@@ -277,7 +284,10 @@ function ingest(draft: Draft, event: SessionEvent): void {
     case "message.delivered": {
       const at = draft.queued.findIndex((m) => m.messageId === data.message_id);
       const message = draft.queued[at];
-      if (!message) break;
+      if (!message) {
+        orphan(draft, `message ${data.message_id}`);
+        break;
+      }
       draft.queued.splice(at, 1);
       const opensRun = draft.run?.unnumbered === true;
       if (draft.run && opensRun) draft.run = { ...draft.run, unnumbered: false };
