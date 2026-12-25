@@ -74,15 +74,6 @@ class SandboxError(SingletreeError):
     """A sandbox operation failed for a reason the model can be told about."""
 
 
-class ModelError(SingletreeError):
-    """A model call failed. `retryable` says whether the same call may succeed if sent again."""
-
-    def __init__(self, kind: str, message: str, *, retryable: bool) -> None:
-        super().__init__(message)
-        self.kind = kind
-        self.retryable = retryable
-
-
 class SandboxUnavailable(SingletreeError):
     """The sandbox itself failed (no daemon, no image, a container that will not start).
 

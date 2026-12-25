@@ -139,6 +139,35 @@ async def test_a_result_shown_before_its_first_reply_does_not_hide_the_directive
     assert result.tool_calls[0].name == "read_file"
 
 
+async def test_a_call_the_harness_made_first_does_not_stand_in_for_the_directive() -> None:
+    listing = ToolCall(call_id="b1", name="list_files", args={"path": "."})
+    result = await ScriptedClient(ENDPOINT).complete(
+        request(
+            user('!tool read_file {"path": "a.txt"}'),
+            ChatMessage(role="assistant", tool_calls=(listing,)),
+            ChatMessage(role="tool", tool_call_id="b1", content="a.txt"),
+            native=True,
+        )
+    )
+
+    assert result.tool_calls[0].name == "read_file"
+
+
+async def test_a_harness_note_after_the_answer_gets_the_same_answer_again() -> None:
+    result = await ScriptedClient(ENDPOINT).complete(
+        request(
+            user('!tool read_file {"path": "a.txt"}'),
+            ChatMessage(role="assistant", content='{"thought": "t", "tool": "read_file"}'),
+            ChatMessage(role="user", content="Tool result (read_file):\n1: alpha"),
+            ChatMessage(role="assistant", content='{"thought": "t", "final": "Done."}'),
+            ChatMessage(role="user", content="[harness] The work is not finished."),
+            native=True,
+        )
+    )
+
+    assert result.text == "Done. The tool returned: 1: alpha"
+
+
 async def test_a_new_user_turn_after_an_answer_is_followed() -> None:
     result = await ScriptedClient(ENDPOINT).complete(
         request(

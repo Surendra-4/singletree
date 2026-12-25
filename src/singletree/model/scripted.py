@@ -1,12 +1,14 @@
 """A deterministic stand-in for a model server, for demos, end-to-end tests and load tests.
 
 It decides from the conversation alone, so it needs no state and any worker can resume a
-session that uses it:
+session that uses it. It follows the directive in the last message the user wrote:
 
-- right after a tool result it answers with the first line of that result;
-- otherwise it follows a directive in the last user message, `!tool <name> <json>` or
-  `!say <text>`;
-- otherwise it gives a canned answer.
+- `!tool <name> <json>`: call that tool once, then answer with the first line of its result;
+- `!say <text>`: say the text;
+- no directive: quote a tool result if one is the latest message, else give a canned answer.
+
+A call the harness made on its own (the workspace listing before the first step) is not
+mistaken for the directive's call, unless the directive asks for that same tool.
 
 The arguments of `!tool` are passed on as written, valid JSON or not, which makes it a way to
 exercise repair end to end. A model id ending in `:<N>tps` paces the output at N tokens a second.
@@ -20,7 +22,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from singletree.actions.render import TOOL_RESULT_PREFIX
+from singletree.actions.render import HARNESS_PREFIX, TOOL_RESULT_PREFIX
 from singletree.config import EndpointConfig
 from singletree.events import Usage
 from singletree.protocols import (
@@ -112,24 +114,53 @@ class ScriptedClient:
 
 def _decide(messages: Sequence[ChatMessage]) -> str | _ToolUse:
     """The text to say, or the tool to call."""
-    last_assistant = max(
-        (index for index, message in enumerate(messages) if message.role == "assistant"),
-        default=-1,
+    said_at = max(
+        (index for index, message in enumerate(messages) if _by_user(message)), default=-1
     )
-    tail = messages[last_assistant + 1 :]
-    if last_assistant >= 0 and tail:
-        result = _tool_result(tail[0])
-        if result is not None:
-            lines = result.strip().splitlines()
-            return f"Done. The tool returned: {lines[0] if lines else '(nothing)'}"
-    for message in reversed(tail):
-        if message.role != "user":
-            continue
-        tool, say = _TOOL.search(message.content), _SAY.search(message.content)
-        if tool is not None and (say is None or tool.start() < say.start()):
-            return _ToolUse(name=tool[1], arguments=tool[2].strip() or "{}")
-        return say[1] if say is not None else CANNED_ANSWER
-    return CANNED_ANSWER
+    said = messages[said_at].content if said_at >= 0 else ""
+    after = messages[said_at + 1 :]
+    tool, say = _TOOL.search(said), _SAY.search(said)
+    if tool is not None and (say is None or tool.start() < say.start()):
+        use = _ToolUse(name=tool[1], arguments=tool[2].strip() or "{}")
+        made = next(
+            (
+                index
+                for index, message in enumerate(after)
+                if message.role == "assistant" and _called(message) in (None, use.name)
+            ),
+            None,
+        )
+        return use if made is None else _report(after[made + 1 :])
+    if say is not None:
+        return say[1]
+    return _report(after[-1:]) if after and _tool_result(after[-1]) is not None else CANNED_ANSWER
+
+
+def _by_user(message: ChatMessage) -> bool:
+    """Whether a person wrote this message, as opposed to a tool result or a harness note."""
+    return (
+        message.role == "user"
+        and _tool_result(message) is None
+        and not message.content.startswith(HARNESS_PREFIX)
+    )
+
+
+def _called(message: ChatMessage) -> str | None:
+    """The tool an assistant message calls, in either protocol, when that can be told."""
+    if message.tool_calls:
+        return message.tool_calls[0].name
+    try:
+        action = json.loads(message.content)
+    except ValueError:
+        return None
+    name = action.get("tool") if isinstance(action, dict) else None
+    return name if isinstance(name, str) else None
+
+
+def _report(messages: Sequence[ChatMessage]) -> str:
+    result = next((r for m in messages if (r := _tool_result(m)) is not None), "")
+    lines = result.strip().splitlines()
+    return f"Done. The tool returned: {lines[0] if lines else '(nothing)'}"
 
 
 def _tool_result(message: ChatMessage) -> str | None:
