@@ -233,6 +233,11 @@ button.status:hover {
 .status .ring {
   margin-top: 3px;
 }
+/* Under an answer, where the result of the check it names will stand. */
+.agent > .status {
+  display: flex;
+  margin-top: 14px;
+}
 .work-line .t,
 .status .t {
   color: var(--ink-3);
@@ -325,13 +330,13 @@ button.step[aria-expanded="true"] {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* A word space stands before each of the two, so that the line reads as words when it is read
+   out. The margin makes that space the 8 px the eye expects. */
 .step .preview {
   margin-left: 4px;
   color: var(--ink-3);
 }
 .mark {
-/* A word space stands before each of the two, so that the line reads as words when it is read
-   out. The margin makes that space the 8 px the eye expects. */
   margin-left: 4px;
   font-size: 13px;
 }

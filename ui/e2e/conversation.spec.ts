@@ -50,8 +50,10 @@ test("a message streams to an answer, and the page says the run is going and whe
   await startSession(page, "!slow");
   await expect(thread(page).getByText("You: !slow")).toBeVisible();
 
-  // Text is on screen while the model is still writing.
+  // Text is on screen while the model is still writing. It stands where the status line stood:
+  // no line above it has to go away, and move the text, when the run ends.
   await expect(thread(page).getByText(/This is paragraph 2 of/)).toBeVisible();
+  await expect(thread(page).getByText(/^Writing/)).toHaveCount(0);
   await expect(thread(page).getByText(/This is paragraph 37 of/)).toHaveCount(0);
   await expect(stopButton(page)).toBeVisible();
   await expect(sessionRow(page, "!slow")).toHaveAccessibleName("!slow Running");
