@@ -203,6 +203,47 @@ kbd {
   color: var(--ink);
 }
 
+.input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--bg);
+  transition: border-color 0.12s;
+}
+.input:hover {
+  border-color: var(--ink-3);
+}
+.input:focus-visible {
+  outline-offset: -1px;
+}
+.input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.input.mono {
+  font: 400 13px / 20px var(--mono);
+  font-variant-ligatures: none;
+}
+.field {
+  display: grid;
+  gap: 6px;
+}
+.field-label {
+  font-weight: 500;
+}
+.field-hint {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.field-row {
+  display: flex;
+  gap: 8px;
+}
+
 kbd {
   min-width: 18px;
   padding: 0 4px;
@@ -211,6 +252,9 @@ kbd {
   color: var(--ink-3);
   font: 500 11px / 16px var(--mono);
   text-align: center;
+}
+.key-hint {
+  display: contents;
 }
 .btn.primary kbd {
   border-color: color-mix(in srgb, var(--bg) 32%, transparent);
