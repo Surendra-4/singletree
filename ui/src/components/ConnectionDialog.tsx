@@ -99,7 +99,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
           </span>
         </div>
         <p className="probe" data-state={probe.state} role="status">
-          {probe.state === "testing" && "Asking the server…"}
+          {probe.state === "testing" && "Asking the server"}
           {(probe.state === "ok" || probe.state === "error") && probe.text}
         </p>
         <footer className="dialog-foot">

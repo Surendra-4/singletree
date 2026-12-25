@@ -58,8 +58,11 @@ export function Composer({
   blocked: boolean;
   checks: Check[];
   onChecks: (checks: Check[]) => void;
-  /** The run that is open, if one is: it can be stopped, and a message can be timed into it. */
-  run: { stopping: boolean; onStop: () => void } | null;
+  /**
+   * The run that is open, if one is: it can be stopped, and a message can be timed into it.
+   * `working` is false while it waits for an approval.
+   */
+  run: { working: boolean; stopping: boolean; onStop: () => void } | null;
   /** Sends the text. If it returns a promise, the text stays until that resolves. */
   onSend: (text: string, delivery: Delivery) => Promise<void> | void;
   /** The controls between the completion checks and the send button. */
@@ -145,7 +148,7 @@ export function Composer({
         placeholder={
           kind === "task"
             ? "Describe the task"
-            : run
+            : run?.working
               ? "Tell the agent something while it works"
               : "Message the agent"
         }

@@ -5,11 +5,12 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import type { SessionRecord, SessionStatus } from "../api/types";
 import { type Day, dayOf } from "../format";
 import { liveStatus, useApp } from "../state/app";
+import { useFocusAfterEdit } from "./focus";
 import { Icon } from "./Icon";
 import { KeyHint } from "./KeyHint";
 import { Popup } from "./Popup";
 import { Ring, type RingState } from "./Ring";
-import { TitleInput, useFocusAfterRename } from "./TitleInput";
+import { TitleInput } from "./TitleInput";
 
 const GROUPS: { day: Day; label: string }[] = [
   { day: "today", label: "Today" },
@@ -42,7 +43,7 @@ function SessionRow({
   const [renaming, setRenaming] = useState(false);
   const row = useRef<HTMLButtonElement>(null);
   const title = titleOf(record);
-  useFocusAfterRename(renaming, row);
+  useFocusAfterEdit(renaming, row);
 
   if (renaming) {
     return (
@@ -113,23 +114,30 @@ function SessionRow({
   );
 }
 
-function Connection({ onOpen }: { onOpen: () => void }) {
+/** How the connection is doing, in a word and in full. */
+function useConnection(): { state: RingState; text: string; detail: string } {
   const meta = useApp((s) => s.meta);
   const metaLoad = useApp((s) => s.metaLoad);
   const listLoad = useApp((s) => s.sessionsLoad);
   const busy = useApp((s) => s.busy);
+  const keyRefused = useApp((s) => s.keyRefused);
   const baseUrl = useApp((s) => s.connection.baseUrl);
   const host = baseUrl ? baseUrl.replace(/^https?:\/\//, "") : globalThis.location.host;
 
+  if (busy) return { state: "live", text: "The server is busy", detail: `trying again, ${host}` };
+  if (keyRefused) return { state: "bad", text: "API key refused", detail: host };
   // A failed list refresh counts: the server may be gone although the page once reached it.
-  const link = listLoad.state === "error" ? "error" : metaLoad.state;
-  const { state, text, detail }: { state: RingState; text: string; detail: string } = busy
-    ? { state: "live", text: "Server busy, retrying", detail: host }
-    : link === "ready" && meta
-      ? { state: "ok", text: host, detail: `connected, Singletree ${meta.version}` }
-      : link === "error"
-        ? { state: "bad", text: "Not connected", detail: host }
-        : { state: "idle", text: "Connecting…", detail: host };
+  if (listLoad.state === "error" || metaLoad.state === "error") {
+    return { state: "bad", text: "Not connected", detail: host };
+  }
+  if (metaLoad.state === "ready" && meta) {
+    return { state: "ok", text: host, detail: `connected, Singletree ${meta.version}` };
+  }
+  return { state: "idle", text: "Connecting", detail: host };
+}
+
+function Connection({ onOpen }: { onOpen: () => void }) {
+  const { state, text, detail } = useConnection();
 
   return (
     <button
@@ -296,7 +304,7 @@ export function Rail({
               void loadOlder().finally(() => setLoadingOlder(false));
             }}
           >
-            {loadingOlder ? "Loading older sessions…" : "Load older sessions"}
+            {loadingOlder ? "Loading older sessions" : "Load older sessions"}
           </button>
         )}
       </div>

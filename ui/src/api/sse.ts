@@ -229,7 +229,7 @@ export function openEventStream(options: StreamOptions): StreamHandle {
         feed(decoder.decode(value, { stream: true }));
       }
       clearTimeout(idleTimer);
-      if (askedMs === null) retry("The connection closed.");
+      if (askedMs === null) retry("The server closed the connection.");
       else retry(BUSY, askedMs);
     } catch (error) {
       clearTimeout(idleTimer);

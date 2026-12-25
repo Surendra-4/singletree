@@ -119,7 +119,11 @@ export function Session({
           onChecks={setChecks}
           run={
             status === "running" || status === "waiting"
-              ? { stopping: transcript.cancelRequested, onStop: () => void stop() }
+              ? {
+                  working: status === "running",
+                  stopping: transcript.cancelRequested,
+                  onStop: () => void stop(),
+                }
               : null
           }
           onSend={send}

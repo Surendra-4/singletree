@@ -101,8 +101,32 @@ function Conversation({ sessionId }: { sessionId: string }) {
   );
 }
 
+/**
+ * The conversation once its history is here. A session is opened by replaying its log, which
+ * comes oldest first and for a long one in many pieces. Drawing each piece as it comes would
+ * draw the whole of it on the way to its end: the thread waits for the log as it stood when the
+ * session was opened and then starts from the newest blocks.
+ */
+function Replayed({ sessionId }: { sessionId: string }) {
+  const replayed = useApp((s) => s.open !== null && s.open.transcript.lastSeq >= s.open.historyEnd);
+  const failed = useApp((s) => s.open?.stream.phase === "failed");
+  const [shown, setShown] = useState(replayed);
+  if (replayed && !shown) setShown(true);
+  if (shown) return <Conversation sessionId={sessionId} />;
+  return (
+    <div className="thread-pane" aria-busy={!failed}>
+      {/* Said only when the wait is long enough to be one. A stream that failed says why in the dock. */}
+      {!failed && (
+        <p className="thread-empty late" role="status">
+          Loading the session
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The conversation of the open session. */
 export function Thread() {
   const sessionId = useApp((s) => s.open?.id);
-  return sessionId === undefined ? null : <Conversation key={sessionId} sessionId={sessionId} />;
+  return sessionId === undefined ? null : <Replayed key={sessionId} sessionId={sessionId} />;
 }

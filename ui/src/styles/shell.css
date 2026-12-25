@@ -241,11 +241,11 @@
 }
 .rail-note .link {
   display: block;
-  margin-top: 6px;
+  margin-top: 3px;
 }
 .rail-more {
   display: block;
-  margin: 10px 8px 0;
+  margin: 7px 8px -3px;
   font-size: 13px;
   line-height: 18px;
 }
@@ -352,9 +352,6 @@
   margin-left: -8px;
   font-weight: 600;
 }
-.bar .spacer {
-  flex: 1;
-}
 .tool {
   display: inline-flex;
   align-items: center;
@@ -422,8 +419,9 @@
 .notice {
   --hover: var(--raised-2);
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-xl);
@@ -436,11 +434,17 @@
   margin-top: 4px;
   color: var(--bad);
 }
+/* The text keeps a readable width: beside it when there is room, the buttons go under it. */
 .notice p {
-  flex: 1;
+  flex: 1 1 15em;
   min-width: 0;
   padding: 2px 0;
   overflow-wrap: anywhere;
+}
+.notice-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 .notice .btn {
   height: 26px;
