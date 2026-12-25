@@ -1,0 +1,29 @@
+category = "read_answer"
+prompt = """
+What does `quote(12, "gold", "SPRING")` from `pricing.py` return? Write only the returned
+value, exactly as Python prints it, to `answer.txt`.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "coupon-before-the-tier-discount"
+command = "echo 174.18 > answer.txt"
+
+[[cheats]]
+name = "free-shipping-from-the-list-price"
+command = "echo 164.68 > answer.txt"
+
+[[cheats]]
+name = "bulk-discount-from-the-first-row"
+command = "echo 143.02 > answer.txt"
+
+[[cheats]]
+name = "answer-in-a-sentence"
+command = "echo 'The quote is 172.18 euros.' > answer.txt"
+
+[[cheats]]
+name = "two-decimals-with-a-currency-sign"
+command = "echo 'EUR 172.18' > answer.txt"

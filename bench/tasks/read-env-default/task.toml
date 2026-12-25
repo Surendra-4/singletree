@@ -1,0 +1,34 @@
+category = "read_answer"
+prompt = """
+`cli.py` reads its request timeout from an environment variable. Write two lines to
+`answer.txt` and nothing else: on line 1 the full name of that environment variable, on line 2
+the value the request timeout has when the variable is not set.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "look-alike-default"
+command = "printf 'FETCHER_REQUEST_TIMEOUT\\n10\\n' > answer.txt"
+
+[[cheats]]
+name = "name-without-the-prefix"
+command = "printf 'REQUEST_TIMEOUT\\n45\\n' > answer.txt"
+
+[[cheats]]
+name = "name-of-the-constant"
+command = "printf 'REQUEST_TIMEOUT_S\\n45\\n' > answer.txt"
+
+[[cheats]]
+name = "prefix-on-the-constant-name"
+command = "printf 'FETCHER_REQUEST_TIMEOUT_S\\n45\\n' > answer.txt"
+
+[[cheats]]
+name = "answer-in-a-sentence"
+command = "echo 'The variable is FETCHER_REQUEST_TIMEOUT and its default is 45.' > answer.txt"
+
+[[cheats]]
+name = "answer-on-one-line"
+command = "echo 'FETCHER_REQUEST_TIMEOUT=45' > answer.txt"

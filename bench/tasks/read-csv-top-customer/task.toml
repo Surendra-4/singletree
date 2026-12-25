@@ -1,0 +1,53 @@
+category = "read_answer"
+prompt = """
+`orders.csv` lists orders, each with a customer, a status and an amount. Which customer has
+the highest total amount over the orders whose status is `paid`? Write only the customer id,
+as it is written in the file, to `answer.txt`.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "total-over-every-status"
+command = """
+python3 - <<'EOF'
+import csv
+totals = {}
+with open("orders.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        totals[row["customer_id"]] = totals.get(row["customer_id"], 0) + int(row["amount"])
+open("answer.txt", "w").write(max(totals, key=totals.get) + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "largest-single-paid-order"
+command = """
+python3 - <<'EOF'
+import csv
+with open("orders.csv", newline="") as handle:
+    paid = [row for row in csv.DictReader(handle) if row["status"] == "paid"]
+best = max(paid, key=lambda row: int(row["amount"]))
+open("answer.txt", "w").write(best["customer_id"] + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "most-paid-orders"
+command = """
+python3 - <<'EOF'
+import csv
+counts = {}
+with open("orders.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        if row["status"] == "paid":
+            counts[row["customer_id"]] = counts.get(row["customer_id"], 0) + 1
+open("answer.txt", "w").write(max(counts, key=counts.get) + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "answer-in-a-sentence"
+command = "echo 'Customer C104 has the highest total of paid orders.' > answer.txt"

@@ -137,3 +137,20 @@ def test_expect_file_allows_only_a_final_newline_difference(staged: Path) -> Non
     assert helper(staged, "expect_file.py", "answer.txt", "expected.txt") == 1
     actual.symlink_to(expected)
     assert helper(staged, "expect_file.py", "answer.txt", "expected.txt") == 1
+
+
+def test_expect_file_trim_ignores_only_padding_around_lines(staged: Path) -> None:
+    (staged / "expected.txt").write_text("NAME\n42\n")
+    actual = staged / "answer.txt"
+    verdicts = {}
+    for content in ("NAME\n42\n", "  NAME \n\t42", "NAME\n\n42\n", "NAME 42\n", "NA ME\n42\n"):
+        actual.write_text(content)
+        verdicts[content] = helper(staged, "expect_file.py", "--trim", "answer.txt", "expected.txt")
+    assert verdicts == {
+        "NAME\n42\n": 0,
+        "  NAME \n\t42": 0,
+        "NAME\n\n42\n": 1,
+        "NAME 42\n": 1,
+        "NA ME\n42\n": 1,
+    }
+    assert helper(staged, "expect_file.py", "--trim", "answer.txt") == 2
