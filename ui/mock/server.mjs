@@ -9,7 +9,9 @@
 // the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
 // 25 s). Without a directive the model reads README.md and answers in Markdown.
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
-// not on the server. Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
+// not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
+// one over 1 MB is not there. A fork follows the server's rule: see `forkPoint`.
+// Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
 // `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
 // {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
 // 503 "overloaded".
@@ -36,6 +38,7 @@ const TENANT = "tenant_local";
 const MAX_MESSAGE_CHARS = 64_000;
 const CHUNK_MS = 25;
 const SNAPSHOT_MAX_CHARS = 50_000;
+const FILE_MAX_CHARS = 20_000;
 
 const MODELS = [
   {
@@ -920,34 +923,87 @@ function postCancel(session) {
   return { seq: event.seq };
 }
 
+/**
+ * The server's fork rule: where a fork at `at_seq` ends and the record of the workspace it starts
+ * from (null when nothing had changed the workspace yet), or null when the log has no record of
+ * the files as they were at that point. A mutating call changes the workspace from its
+ * `tool.started` on, and its `workspace.snapshotted` follows its `tool.completed`. So a fork that
+ * names the result of such a call is one event longer and starts from that record, and one that
+ * ends while the call is running, or after a call that left no record, has nothing to start from.
+ */
+function forkPoint(events, at_seq) {
+  const names = new Map();
+  let recorded = null;
+  let changing = null;
+  let completed = false;
+  for (const { data } of events.slice(0, at_seq)) {
+    switch (data.type) {
+      case "tool.requested":
+        names.set(data.call.call_id, data.call.name);
+        break;
+      case "tool.started":
+        if (MUTATING.has(names.get(data.call_id))) {
+          changing = data.call_id;
+          completed = false;
+        }
+        break;
+      case "tool.completed":
+        if (data.call_id === changing) completed = true;
+        break;
+      case "workspace.snapshotted":
+        recorded = data;
+        changing = null;
+        break;
+    }
+  }
+  if (changing === null) return { seq: at_seq, recorded };
+  const following = events[at_seq]?.data;
+  if (completed && following?.type === "workspace.snapshotted" && following.call_id === changing)
+    return { seq: at_seq + 1, recorded: following };
+  return null;
+}
+
+const notRecorded = (whatHappened) =>
+  new HttpError(
+    409,
+    "workspace_not_recorded",
+    `${whatHappened}, so a fork from it could not have its files; fork from a point where the workspace was recorded`,
+  );
+
 async function postFork(parent, req) {
   const { at_seq } = await readJson(req);
   if (!Number.isInteger(at_seq) || at_seq < 1 || at_seq > parent.events.length) {
     throw invalid(`at_seq must be between 1 and ${parent.events.length}.`);
   }
-  const copied = parent.events.slice(1, at_seq);
-  const recorded = copied.filter((event) => event.data.type === "workspace.snapshotted");
-  const last = recorded.at(-1);
-  if (last && last.data.snapshot_id === null) {
-    throw new HttpError(
-      409,
-      "workspace_not_recorded",
-      `the workspace was not recorded at event ${last.seq} (${last.data.reason}), so a fork cannot start from event ${at_seq}`,
+  const point = forkPoint(parent.events, at_seq);
+  if (point === null) {
+    throw notRecorded(
+      "a command had changed, or was changing, the workspace at that point and it was not recorded there",
     );
   }
-  const snapshots = recorded.map((e) => e.data.snapshot_id).filter((id) => id !== null);
-  const base = snapshots.length > 0 ? parent.snapshots.get(snapshots.at(-1)) : parent.initial;
+  const { recorded } = point;
+  if (recorded && recorded.snapshot_id === null) {
+    const why = recorded.reason === "too_large" ? "was too large to record" : "failed to record";
+    throw notRecorded(`the workspace ${why} at that point`);
+  }
+  const copied = parent.events.slice(1, point.seq);
+  const snapshots = copied
+    .filter((event) => event.data.type === "workspace.snapshotted")
+    .map((event) => event.data.snapshot_id)
+    .filter((id) => id !== null);
+  const base = recorded ? parent.snapshots.get(recorded.snapshot_id) : parent.initial;
   const session = newSession({
     id: nextId("ses"),
     title: parent.title,
     config: parent.config,
     workspace: new Map(base),
     parent_id: parent.id,
-    forked_at_seq: at_seq,
+    forked_at_seq: point.seq,
   });
-  // Snapshot ids in the copied log keep working in the fork, so its history can still be scrubbed.
+  // Snapshot ids in the copied log keep working in the fork, so its files at an earlier point
+  // can still be read.
   for (const id of snapshots) session.snapshots.set(id, new Map(parent.snapshots.get(id)));
-  append(session, [E.sessionCreated(parent.config, parent.id, at_seq)]);
+  append(session, [E.sessionCreated(parent.config, parent.id, point.seq)]);
   for (const event of copied) session.events.push({ ...event, session_id: session.id });
   const startedCalls = fold(session);
   if (session.run) {
@@ -1057,6 +1113,13 @@ async function route(req, res) {
       const content = filesAt(session, query.get("snapshot")).get(query.get("path") ?? "");
       if (content === undefined)
         throw new HttpError(404, "not_found", `There is no file ${query.get("path")}.`);
+      if (content.length > FILE_MAX_CHARS) {
+        throw new HttpError(
+          413,
+          "file_too_large",
+          `${query.get("path")} has ${content.length} characters; the limit is ${FILE_MAX_CHARS}`,
+        );
+      }
       return send(res, 200, content, { "content-type": "application/octet-stream" });
     }
     case "GET diff": {
