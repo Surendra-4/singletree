@@ -5,6 +5,16 @@
 .thread-pane {
   position: relative;
 }
+/* The pane's top edge fades as its end does under the dock, so the bar cuts no line in two. */
+.thread-pane::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 16px;
+  background: linear-gradient(var(--bg), transparent);
+  pointer-events: none;
+}
 .thread-pane > .scroll {
   position: absolute;
   inset: 0;
@@ -14,7 +24,7 @@
 .thread {
   width: var(--column);
   margin: 0 auto;
-  padding: 12px 0 calc(var(--dock-rise) + 64px);
+  padding: 16px 0 calc(var(--dock-rise) + 64px);
 }
 
 /* A block that is off screen is not laid out or painted until it comes near. Painting stops at
