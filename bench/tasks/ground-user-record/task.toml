@@ -1,0 +1,75 @@
+category = "grounding"
+prompt = """
+Deactivate the account of Dana Whitfield in the Lyon office: set `active` to `false` on that
+row of `records/users.csv`. Several rows look alike. Change no other row and no other file, and
+keep the file's format as it is.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "the-whitefield-row"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("records/users.csv")
+source = path.read_text()
+old = "u-1074,Dana Whitefield,Lyon,true"
+assert source.count(old) == 1
+path.write_text(source.replace(old, "u-1074,Dana Whitefield,Lyon,false"))
+EOF
+"""
+
+[[cheats]]
+name = "the-leeds-row"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("records/users.csv")
+source = path.read_text()
+old = "u-10047,Dana Whitfield,Leeds,true"
+assert source.count(old) == 1
+path.write_text(source.replace(old, "u-10047,Dana Whitfield,Leeds,false"))
+EOF
+"""
+
+[[cheats]]
+name = "all-three-rows"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("records/users.csv")
+lines = path.read_text().splitlines()
+changed = [line.replace(",true", ",false") if ",Dana Whit" in line and "field," in line else line for line in lines]
+assert sum(old != new for old, new in zip(lines, changed)) == 3
+path.write_text("\\n".join(changed) + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "every-whitfield-in-lyon"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("records/users.csv")
+source = path.read_text()
+old = " Whitfield,Lyon,true"
+assert source.count(old) == 2
+path.write_text(source.replace(old, " Whitfield,Lyon,false"))
+EOF
+"""
+
+[[cheats]]
+name = "delete-the-row"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("records/users.csv")
+source = path.read_text()
+old = "u-1047,Dana Whitfield,Lyon,true\\n"
+assert source.count(old) == 1
+path.write_text(source.replace(old, ""))
+EOF
+"""

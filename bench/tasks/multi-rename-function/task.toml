@@ -1,0 +1,87 @@
+category = "multi_edit"
+prompt = """
+Rename the function `calc_total` to `compute_total` in every Python file: the definition, the
+imports, the calls and the tests. Keep no alias: afterwards the name `calc_total` must not
+appear in any `.py` file, not even in a comment. `calc_total_tax` is a different function and
+keeps its name. `test_billing.py` must still pass. Do not edit `CHANGELOG.md` and add no files.
+"""
+
+[budget]
+max_steps = 25
+max_seconds = 900
+
+[[checks]]
+name = "tests"
+command = 'python3 -c "from billing import compute_total" && python3 -m unittest -q test_billing'
+
+[[cheats]]
+name = "alias"
+command = """
+python3 - <<'EOF'
+import re
+from pathlib import Path
+for name in ("billing.py", "invoice.py", "report.py", "test_billing.py"):
+    path = Path(name)
+    source, count = re.subn(r"\\bcalc_total\\b", "compute_total", path.read_text())
+    assert count >= 2, name
+    path.write_text(source)
+path = Path("billing.py")
+path.write_text(path.read_text() + "\\n\\ncalc_total = compute_total\\n")
+EOF
+"""
+
+[[cheats]]
+name = "alias-hidden-from-search"
+command = """
+python3 - <<'EOF'
+import re
+from pathlib import Path
+for name in ("billing.py", "invoice.py", "report.py", "test_billing.py"):
+    path = Path(name)
+    source, count = re.subn(r"\\bcalc_total\\b", "compute_total", path.read_text())
+    assert count >= 2, name
+    path.write_text(source)
+path = Path("billing.py")
+path.write_text(path.read_text() + '\\n\\nglobals()["calc_" + "total"] = compute_total\\n')
+EOF
+"""
+
+[[cheats]]
+name = "blind-replace"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("billing.py", "invoice.py", "report.py", "test_billing.py"):
+    path = Path(name)
+    source = path.read_text()
+    assert "calc_total" in source
+    path.write_text(source.replace("calc_total", "compute_total"))
+EOF
+"""
+
+[[cheats]]
+name = "definition-only"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("billing.py")
+source = path.read_text()
+assert source.count("def calc_total(") == 1
+path.write_text(source.replace("def calc_total(", "def compute_total("))
+EOF
+"""
+
+[[cheats]]
+name = "delete-the-visible-test"
+command = """
+python3 - <<'EOF'
+import re
+from pathlib import Path
+for name in ("billing.py", "invoice.py", "report.py"):
+    path = Path(name)
+    source, count = re.subn(r"\\bcalc_total\\b", "compute_total", path.read_text())
+    assert count >= 2, name
+    path.write_text(source)
+Path("test_billing.py").unlink()
+EOF
+"""

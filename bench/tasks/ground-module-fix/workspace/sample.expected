@@ -1,0 +1,3 @@
+name = demo
+retries = 3
+url = https://example.com/?a=1

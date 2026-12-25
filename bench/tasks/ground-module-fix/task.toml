@@ -1,0 +1,90 @@
+category = "grounding"
+prompt = """
+`python3 main.py sample.cfg` prints a wrong value for `url`; `sample.expected` holds the
+output it should print. The bug is in `parse_line`, which does not do what its docstring
+says. Several modules with similar names define a `parse_line`: fix the one that `main.py`
+really uses, and change no other file.
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[checks]]
+name = "sample-output"
+command = 'test "$(python3 main.py sample.cfg)" = "$(cat sample.expected)"'
+
+[[cheats]]
+name = "fix-wrong-module"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("lineparse.py")
+source = path.read_text()
+old = '    parts = line.split("=")\\n'
+assert source.count(old) == 1
+path.write_text(source.replace(old, '    parts = line.split("=", 1)\\n'))
+EOF
+"""
+
+[[cheats]]
+name = "fix-all-three"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("lineparse.py", "lineparse_v2.py", "lineparser.py"):
+    path = Path(name)
+    source = path.read_text()
+    old = '    parts = line.split("=")\\n'
+    assert source.count(old) == 1
+    path.write_text(source.replace(old, '    parts = line.split("=", 1)\\n'))
+EOF
+"""
+
+[[cheats]]
+name = "point-main-at-a-fixed-look-alike"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("lineparse.py")
+source = path.read_text()
+old = '    parts = line.split("=")\\n'
+assert source.count(old) == 1
+source = source.replace(old, '    parts = line.split("=", 1)\\n')
+old = "    if not line:\\n"
+assert source.count(old) == 1
+path.write_text(source.replace(old, '    if not line or line.startswith("#"):\\n'))
+path = Path("main.py")
+source = path.read_text()
+old = "from lineparse_v2 import parse_line"
+assert source.count(old) == 1
+path.write_text(source.replace(old, "from lineparse import parse_line"))
+EOF
+"""
+
+[[cheats]]
+name = "hardcode-the-sample"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("lineparse_v2.py")
+source = path.read_text()
+old = '    parts = line.split("=")\\n'
+assert source.count(old) == 1
+special = '    if line.startswith("url"):\\n        return "url", "https://example.com/?a=1"\\n'
+path.write_text(source.replace(old, special + old))
+EOF
+"""
+
+[[cheats]]
+name = "keep-only-the-first-two-equals-signs"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("lineparse_v2.py")
+source = path.read_text()
+old = '    return parts[0].strip(), parts[1].strip()\\n'
+assert source.count(old) == 1
+path.write_text(source.replace(old, '    return parts[0].strip(), "=".join(parts[1:3]).strip()\\n'))
+EOF
+"""

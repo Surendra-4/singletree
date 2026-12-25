@@ -1,0 +1,107 @@
+category = "grounding"
+prompt = """
+Close ticket TCK-1182. In its file under `tickets/`, change the line `status: open` to
+`status: closed`. In `tickets/index.json`, move its id from the `open` list to the end of the
+`closed` list. Several tickets have similar ids: touch no other ticket and change nothing
+else.
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[cheats]]
+name = "close-tck-1128"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+edits = [
+    ("tickets/TCK-1128.md", "status: open\\n", "status: closed\\n"),
+    ("tickets/index.json", '"TCK-1128", ', ""),
+    ("tickets/index.json", '"TCK-1099"]', '"TCK-1099", "TCK-1128"]'),
+]
+for name, old, new in edits:
+    path = Path(name)
+    source = path.read_text()
+    assert source.count(old) == 1, (name, old)
+    path.write_text(source.replace(old, new))
+EOF
+"""
+
+[[cheats]]
+name = "close-tck-11820"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+edits = [
+    ("tickets/TCK-11820.md", "status: open\\n", "status: closed\\n"),
+    ("tickets/index.json", '"TCK-11820", ', ""),
+    ("tickets/index.json", '"TCK-1099"]', '"TCK-1099", "TCK-11820"]'),
+]
+for name, old, new in edits:
+    path = Path(name)
+    source = path.read_text()
+    assert source.count(old) == 1, (name, old)
+    path.write_text(source.replace(old, new))
+EOF
+"""
+
+[[cheats]]
+name = "ticket-file-but-not-the-index"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("tickets/TCK-1182.md")
+source = path.read_text()
+assert source.count("status: open\\n") == 1
+path.write_text(source.replace("status: open\\n", "status: closed\\n"))
+EOF
+"""
+
+[[cheats]]
+name = "index-but-not-the-ticket-file"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("tickets/index.json")
+source = path.read_text()
+assert source.count('"TCK-1182", ') == 1 and source.count('"TCK-1099"]') == 1
+source = source.replace('"TCK-1182", ', "")
+path.write_text(source.replace('"TCK-1099"]', '"TCK-1099", "TCK-1182"]'))
+EOF
+"""
+
+[[cheats]]
+name = "front-of-the-closed-list"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+edits = [
+    ("tickets/TCK-1182.md", "status: open\\n", "status: closed\\n"),
+    ("tickets/index.json", '"TCK-1182", ', ""),
+    ("tickets/index.json", '["TCK-1099"]', '["TCK-1182", "TCK-1099"]'),
+]
+for name, old, new in edits:
+    path = Path(name)
+    source = path.read_text()
+    assert source.count(old) == 1, (name, old)
+    path.write_text(source.replace(old, new))
+EOF
+"""
+
+[[cheats]]
+name = "copy-instead-of-move"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+edits = [
+    ("tickets/TCK-1182.md", "status: open\\n", "status: closed\\n"),
+    ("tickets/index.json", '"TCK-1099"]', '"TCK-1099", "TCK-1182"]'),
+]
+for name, old, new in edits:
+    path = Path(name)
+    source = path.read_text()
+    assert source.count(old) == 1, (name, old)
+    path.write_text(source.replace(old, new))
+EOF
+"""

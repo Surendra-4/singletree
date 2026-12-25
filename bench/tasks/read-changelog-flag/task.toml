@@ -1,0 +1,25 @@
+category = "read_answer"
+prompt = """
+`CHANGELOG.md` lists the releases of a deploy tool. Which version first added the `--dry-run`
+flag? Write only the version number, like `1.2.3`, to `answer.txt`.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "latest-version-that-mentions-it"
+command = "echo 2.9.0 > answer.txt"
+
+[[cheats]]
+name = "groundwork-version"
+command = "echo 2.2.0 > answer.txt"
+
+[[cheats]]
+name = "first-added-entry-from-the-top"
+command = "echo 2.6.0 > answer.txt"
+
+[[cheats]]
+name = "answer-in-a-sentence"
+command = "echo 'The --dry-run flag was first added in version 2.4.0.' > answer.txt"

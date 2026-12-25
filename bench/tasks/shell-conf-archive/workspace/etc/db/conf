@@ -1,0 +1,2 @@
+# Old settings from before the move to postgres.conf. Not read any more.
+max_connections = 60

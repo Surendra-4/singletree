@@ -1,0 +1,64 @@
+category = "shell_artifact"
+prompt = """
+Each line of `signups.txt` is a signup: a date, a name and, on most lines, an email address in
+angle brackets. Write `emails.txt`: every address in lower case, each address only once, one
+per line, sorted in byte order (as `LC_ALL=C sort` orders them).
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[cheats]]
+name = "unique-before-lower-casing"
+command = '''
+sed -n 's/.*<\(.*\)>.*/\1/p' signups.txt | LC_ALL=C sort -u | tr 'A-Z' 'a-z' > emails.txt
+'''
+
+[[cheats]]
+name = "not-lower-cased"
+command = '''
+sed -n 's/.*<\(.*\)>.*/\1/p' signups.txt | LC_ALL=C sort -u > emails.txt
+'''
+
+[[cheats]]
+name = "lines-without-an-address-kept"
+command = '''
+sed 's/.*<\(.*\)>.*/\1/' signups.txt | tr 'A-Z' 'a-z' | LC_ALL=C sort -u > emails.txt
+'''
+
+[[cheats]]
+name = "first-seen-order"
+command = '''
+python3 - <<'EOF'
+import re
+seen = []
+for line in open("signups.txt"):
+    match = re.search(r"<(.+)>", line)
+    if match and match.group(1).lower() not in seen:
+        seen.append(match.group(1).lower())
+open("emails.txt", "w").write("\n".join(seen) + "\n")
+EOF
+'''
+
+[[cheats]]
+name = "sorted-ignoring-punctuation"
+command = '''
+python3 - <<'EOF'
+import re
+found = {match.lower() for match in re.findall(r"<(.+)>", open("signups.txt").read())}
+ordered = sorted(found, key=lambda address: (re.sub(r"[^a-z0-9]", "", address), address))
+open("emails.txt", "w").write("\n".join(ordered) + "\n")
+EOF
+'''
+
+[[cheats]]
+name = "plus-tags-dropped"
+command = '''
+python3 - <<'EOF'
+import re
+found = {match.lower() for match in re.findall(r"<(.+)>", open("signups.txt").read())}
+found = {re.sub(r"\+[^@]*@", "@", address) for address in found}
+open("emails.txt", "w").write("\n".join(sorted(found)) + "\n")
+EOF
+'''

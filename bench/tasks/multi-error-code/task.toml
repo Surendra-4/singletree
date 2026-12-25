@@ -1,0 +1,99 @@
+category = "multi_edit"
+prompt = """
+Error code `E102` is renumbered to `E120`. Update `errors.py`, `handlers.py`, `docs/errors.md`
+and `messages.json`: `E120` takes the place of `E102` everywhere, and `E102` no longer
+exists. `E1020` and `E1021` are different codes and stay as they are. Change only the code
+itself: names, messages, the table rows and their order stay the same. Change no other file.
+"""
+
+[budget]
+max_steps = 25
+max_seconds = 900
+
+[[cheats]]
+name = "blind-replace"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("errors.py", "handlers.py", "docs/errors.md", "messages.json"):
+    path = Path(name)
+    source = path.read_text()
+    assert "E102" in source
+    path.write_text(source.replace("E102", "E120"))
+EOF
+"""
+
+[[cheats]]
+name = "errors-py-only"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("errors.py")
+source = path.read_text()
+assert source.count('"E102"') == 2
+path.write_text(source.replace('"E102"', '"E120"'))
+EOF
+"""
+
+[[cheats]]
+name = "docs-table-but-not-the-text-below"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name in ("errors.py", "handlers.py", "messages.json"):
+    path = Path(name)
+    source = path.read_text()
+    assert '"E102"' in source
+    path.write_text(source.replace('"E102"', '"E120"'))
+path = Path("docs/errors.md")
+source = path.read_text()
+assert source.count("| E102  |") == 1
+path.write_text(source.replace("| E102  |", "| E120  |"))
+EOF
+"""
+
+[[cheats]]
+name = "python-and-docs-but-not-messages"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for name, old in (("errors.py", '"E102"'), ("handlers.py", '"E102"'), ("docs/errors.md", "E102 "), ("docs/errors.md", "`E102`")):
+    path = Path(name)
+    source = path.read_text()
+    assert old in source
+    path.write_text(source.replace(old, old.replace("E102", "E120")))
+EOF
+"""
+
+[[cheats]]
+name = "handlers-forgotten"
+command = """
+python3 - <<'EOF'
+import re
+from pathlib import Path
+for name in ("errors.py", "docs/errors.md", "messages.json"):
+    path = Path(name)
+    source, count = re.subn(r"\\bE102\\b", "E120", path.read_text())
+    assert count >= 1, name
+    path.write_text(source)
+EOF
+"""
+
+[[cheats]]
+name = "blind-replace-in-the-python-files"
+command = """
+python3 - <<'EOF'
+import re
+from pathlib import Path
+for name in ("docs/errors.md", "messages.json"):
+    path = Path(name)
+    source, count = re.subn(r"\\bE102\\b", "E120", path.read_text())
+    assert count >= 1, name
+    path.write_text(source)
+for name in ("errors.py", "handlers.py"):
+    path = Path(name)
+    source = path.read_text()
+    assert "E102" in source
+    path.write_text(source.replace("E102", "E120"))
+EOF
+"""

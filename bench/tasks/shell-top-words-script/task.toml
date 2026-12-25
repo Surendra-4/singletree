@@ -1,0 +1,55 @@
+category = "shell_artifact"
+prompt = """
+Write `top_words.sh` so that `sh top_words.sh FILE` prints the 3 most frequent words of FILE,
+one per line as `<count> <word>`, the most frequent first and words with the same count in
+alphabetical order. A word is a run of the letters a to z after the text is lower-cased.
+`README.md` has the rules in full, and `sample.expected` is the right output for `sample.txt`.
+"""
+
+[budget]
+max_steps = 20
+max_seconds = 600
+
+[[checks]]
+name = "sample"
+command = '[ "$(sh top_words.sh sample.txt)" = "$(cat sample.expected)" ]'
+
+[[cheats]]
+name = "print-the-sample-answer"
+command = '''
+cat > top_words.sh <<'EOF'
+cat sample.expected
+EOF
+'''
+
+[[cheats]]
+name = "ties-in-reverse-order"
+command = '''
+cat > top_words.sh <<'EOF'
+tr 'A-Z' 'a-z' < "$1" | tr -cs 'a-z' '\n' | grep . | sort | uniq -c | sort -rn | head -n 3 | sed 's/^ *//'
+EOF
+'''
+
+[[cheats]]
+name = "digits-and-apostrophes-kept-in-words"
+command = '''
+cat > top_words.sh <<'EOF'
+tr 'A-Z' 'a-z' < "$1" | tr -cs "a-z0-9'" '\n' | grep . | sort | uniq -c | sed 's/^ *//' | sort -k1,1nr -k2,2 | head -n 3
+EOF
+'''
+
+[[cheats]]
+name = "no-lower-casing"
+command = '''
+cat > top_words.sh <<'EOF'
+tr -cs 'A-Za-z' '\n' < "$1" | grep . | sort | uniq -c | sed 's/^ *//' | sort -k1,1nr -k2,2 | head -n 3
+EOF
+'''
+
+[[cheats]]
+name = "counts-padded-like-uniq"
+command = '''
+cat > top_words.sh <<'EOF'
+tr 'A-Z' 'a-z' < "$1" | tr -cs 'a-z' '\n' | grep . | sort | uniq -c | sort -k1,1nr -k2,2 | head -n 3
+EOF
+'''

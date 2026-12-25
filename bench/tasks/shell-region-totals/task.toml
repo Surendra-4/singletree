@@ -1,0 +1,81 @@
+category = "shell_artifact"
+prompt = """
+`sales.csv` holds one sale per line. Write `report.csv`: the header line `region,revenue`,
+then one line per region, where revenue is the sum of `units` times `unit_price` over that
+region's sales, as a whole number. Put the region with the highest revenue first and the one
+with the lowest last.
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[cheats]]
+name = "sum-of-units"
+command = """
+python3 - <<'EOF'
+import csv
+totals = {}
+with open("sales.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        totals[row["region"]] = totals.get(row["region"], 0) + int(row["units"])
+rows = sorted(totals.items(), key=lambda item: -item[1])
+open("report.csv", "w").write("region,revenue\\n" + "".join(f"{r},{v}\\n" for r, v in rows))
+EOF
+"""
+
+[[cheats]]
+name = "no-header"
+command = """
+python3 - <<'EOF'
+import csv
+totals = {}
+with open("sales.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        totals[row["region"]] = totals.get(row["region"], 0) + int(row["units"]) * int(row["unit_price"])
+rows = sorted(totals.items(), key=lambda item: -item[1])
+open("report.csv", "w").write("".join(f"{r},{v}\\n" for r, v in rows))
+EOF
+"""
+
+[[cheats]]
+name = "lowest-first"
+command = """
+python3 - <<'EOF'
+import csv
+totals = {}
+with open("sales.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        totals[row["region"]] = totals.get(row["region"], 0) + int(row["units"]) * int(row["unit_price"])
+rows = sorted(totals.items(), key=lambda item: item[1])
+open("report.csv", "w").write("region,revenue\\n" + "".join(f"{r},{v}\\n" for r, v in rows))
+EOF
+"""
+
+[[cheats]]
+name = "sorted-by-region-name"
+command = """
+python3 - <<'EOF'
+import csv
+totals = {}
+with open("sales.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        totals[row["region"]] = totals.get(row["region"], 0) + int(row["units"]) * int(row["unit_price"])
+rows = sorted(totals.items())
+open("report.csv", "w").write("region,revenue\\n" + "".join(f"{r},{v}\\n" for r, v in rows))
+EOF
+"""
+
+[[cheats]]
+name = "revenue-as-a-decimal"
+command = """
+python3 - <<'EOF'
+import csv
+totals = {}
+with open("sales.csv", newline="") as handle:
+    for row in csv.DictReader(handle):
+        totals[row["region"]] = totals.get(row["region"], 0.0) + float(row["units"]) * float(row["unit_price"])
+rows = sorted(totals.items(), key=lambda item: -item[1])
+open("report.csv", "w").write("region,revenue\\n" + "".join(f"{r},{v}\\n" for r, v in rows))
+EOF
+"""

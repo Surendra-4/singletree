@@ -1,0 +1,84 @@
+category = "multi_edit"
+prompt = """
+Give `format_price` in `fmt.py` a `currency` parameter after the amount. Its default is
+`"USD"`, the allowed values are `"USD"`, `"EUR"` and `"GBP"`, and any other value raises
+`ValueError`. The result ends with the currency code: `format_price(1250, currency="EUR")`
+is `"12.50 EUR"`. Then make `invoice.py` and `receipt.py` print every price in the currency
+of the order, which is its `currency` field. Change only these three files.
+"""
+
+[budget]
+max_steps = 25
+max_seconds = 600
+
+[[checks]]
+name = "tests"
+command = "python3 -m unittest -q test_fmt"
+
+[[cheats]]
+name = "fmt-only"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("fmt.py")
+source = path.read_text()
+old_def = "def format_price(amount):\\n"
+old_return = '    return f"{amount / 100:.2f} USD"\\n'
+assert source.count(old_def) == 1 and source.count(old_return) == 1
+source = source.replace(old_def, 'def format_price(amount, currency="USD"):\\n')
+source = source.replace(
+    old_return,
+    '    if currency not in ("USD", "EUR", "GBP"):\\n'
+    "        raise ValueError(currency)\\n"
+    '    return f"{amount / 100:.2f} {currency}"\\n',
+)
+path.write_text(source)
+EOF
+"""
+
+[[cheats]]
+name = "one-caller-forgotten"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("fmt.py")
+source = path.read_text()
+old_def = "def format_price(amount):\\n"
+old_return = '    return f"{amount / 100:.2f} USD"\\n'
+assert source.count(old_def) == 1 and source.count(old_return) == 1
+source = source.replace(old_def, 'def format_price(amount, currency="USD"):\\n')
+source = source.replace(
+    old_return,
+    '    if currency not in ("USD", "EUR", "GBP"):\\n'
+    "        raise ValueError(currency)\\n"
+    '    return f"{amount / 100:.2f} {currency}"\\n',
+)
+path.write_text(source)
+path = Path("invoice.py")
+source = path.read_text()
+for old in ('format_price(item["price"])', 'format_price(item["qty"] * item["price"])'):
+    assert source.count(old) == 1
+    source = source.replace(old, old[:-1] + ', order["currency"])')
+path.write_text(source)
+EOF
+"""
+
+[[cheats]]
+name = "no-validation"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+edits = [
+    ("fmt.py", "def format_price(amount):\\n", 'def format_price(amount, currency="USD"):\\n'),
+    ("fmt.py", ":.2f} USD", ":.2f} {currency}"),
+    ("invoice.py", 'format_price(item["price"])', 'format_price(item["price"], order["currency"])'),
+    ("invoice.py", 'item["price"])\\n    return', 'item["price"], order["currency"])\\n    return'),
+    ("receipt.py", "order_total(order))", 'order_total(order), order["currency"])'),
+]
+for name, old, new in edits:
+    path = Path(name)
+    source = path.read_text()
+    assert source.count(old) == 1, (name, old)
+    path.write_text(source.replace(old, new))
+EOF
+"""

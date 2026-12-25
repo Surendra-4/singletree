@@ -1,0 +1,2 @@
+Files in this directory are included by nginx in name order.
+Ask the platform team before adding one.

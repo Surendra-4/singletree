@@ -1,0 +1,7 @@
+{
+  "host": "api.example.com",
+  "port": 8443,
+  "timeout": 30,
+  "connect_timeout": 5,
+  "retries": 3
+}

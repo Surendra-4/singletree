@@ -1,0 +1,54 @@
+category = "read_answer"
+prompt = """
+`users.json` holds a list of users. Write to `answer.txt` the email addresses of the users
+whose role is exactly `admin` and who are active: one address per line, sorted alphabetically,
+and nothing else.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "billing-admins-too"
+command = """
+python3 - <<'EOF'
+import json
+users = json.load(open("users.json"))
+emails = sorted(user["email"] for user in users if "admin" in user["role"] and user["active"])
+open("answer.txt", "w").write("\\n".join(emails) + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "inactive-admins-too"
+command = """
+python3 - <<'EOF'
+import json
+users = json.load(open("users.json"))
+emails = sorted(user["email"] for user in users if user["role"] == "admin")
+open("answer.txt", "w").write("\\n".join(emails) + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "file-order"
+command = """
+python3 - <<'EOF'
+import json
+users = json.load(open("users.json"))
+emails = [user["email"] for user in users if user["role"] == "admin" and user["active"]]
+open("answer.txt", "w").write("\\n".join(emails) + "\\n")
+EOF
+"""
+
+[[cheats]]
+name = "answer-in-a-sentence"
+command = """
+python3 - <<'EOF'
+import json
+users = json.load(open("users.json"))
+emails = sorted(user["email"] for user in users if user["role"] == "admin" and user["active"])
+open("answer.txt", "w").write("The active admins are: " + ", ".join(emails) + "\\n")
+EOF
+"""

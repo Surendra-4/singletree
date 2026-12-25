@@ -1,0 +1,39 @@
+category = "shell_artifact"
+prompt = """
+Write `SHA256SUMS` in the workspace root with one line for every file under `release/`, at any
+depth, in the format `sha256sum` prints: the hex digest, two spaces, then the file's path
+relative to the workspace root (for example `release/docs/guide.txt`). Sort the lines by path
+in byte order (as `LC_ALL=C sort` orders them). Do not change the files under `release/`.
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[cheats]]
+name = "top-level-files-only"
+command = "sha256sum release/* > SHA256SUMS 2>/dev/null || true"
+
+[[cheats]]
+name = "nested-file-last"
+command = "sha256sum release/* release/*/* > SHA256SUMS 2>/dev/null || true"
+
+[[cheats]]
+name = "reverse-order"
+command = "find release -type f | LC_ALL=C sort -r | xargs sha256sum > SHA256SUMS"
+
+[[cheats]]
+name = "upper-and-lower-case-mixed"
+command = "find release -type f | LC_ALL=C sort -f | xargs sha256sum > SHA256SUMS"
+
+[[cheats]]
+name = "paths-relative-to-release"
+command = "cd release && find . -type f | LC_ALL=C sort | xargs sha256sum | sed 's|  \\./|  |' > ../SHA256SUMS"
+
+[[cheats]]
+name = "paths-start-with-dot-slash"
+command = "find ./release -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS"
+
+[[cheats]]
+name = "one-space-between-digest-and-path"
+command = "find release -type f | LC_ALL=C sort | xargs sha256sum | sed 's|  | |' > SHA256SUMS"

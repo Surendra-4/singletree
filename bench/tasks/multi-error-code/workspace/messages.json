@@ -1,0 +1,9 @@
+{
+  "default": "Something went wrong.",
+  "E100": "The request was not valid.",
+  "E101": "Please sign in again.",
+  "E102": "Too many requests. Please wait a moment.",
+  "E103": "We could not find that.",
+  "E1020": "The service is slow to answer. Trying again.",
+  "E1021": "The service refused the connection."
+}

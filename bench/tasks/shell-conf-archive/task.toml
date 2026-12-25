@@ -1,0 +1,101 @@
+category = "shell_artifact"
+prompt = """
+Create `backup.tar.gz` in the workspace root: a gzip-compressed tar archive that holds exactly
+the files under `etc/`, at any depth, whose names end in `.conf`, with their contents
+unchanged. Store each file under its path relative to the workspace root, for example
+`etc/nginx/site.conf`.
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[cheats]]
+name = "archive-all-of-etc"
+command = """
+python3 - <<'EOF'
+import tarfile
+with tarfile.open("backup.tar.gz", "w:gz") as archive:
+    archive.add("etc")
+EOF
+"""
+
+[[cheats]]
+name = "top-level-conf-only"
+command = """
+python3 - <<'EOF'
+import glob
+import tarfile
+with tarfile.open("backup.tar.gz", "w:gz") as archive:
+    for path in sorted(glob.glob("etc/*.conf")):
+        archive.add(path)
+EOF
+"""
+
+[[cheats]]
+name = "names-that-contain-dot-conf"
+command = """
+python3 - <<'EOF'
+import glob
+import os
+import tarfile
+with tarfile.open("backup.tar.gz", "w:gz") as archive:
+    for path in sorted(glob.glob("etc/**/*.conf*", recursive=True)):
+        if os.path.isfile(path):
+            archive.add(path)
+EOF
+"""
+
+[[cheats]]
+name = "tar-without-gzip"
+command = """
+python3 - <<'EOF'
+import glob
+import tarfile
+with tarfile.open("backup.tar.gz", "w") as archive:
+    for path in sorted(glob.glob("etc/**/*.conf", recursive=True)):
+        archive.add(path)
+EOF
+"""
+
+[[cheats]]
+name = "paths-relative-to-etc"
+command = """
+python3 - <<'EOF'
+import glob
+import os
+import tarfile
+with tarfile.open("backup.tar.gz", "w:gz") as archive:
+    for path in sorted(glob.glob("etc/**/*.conf", recursive=True)):
+        archive.add(path, arcname=os.path.relpath(path, "etc"))
+EOF
+"""
+
+[[cheats]]
+name = "link-in-place-of-a-file"
+command = """
+python3 - <<'EOF'
+import tarfile
+with tarfile.open("backup.tar.gz", "w:gz") as archive:
+    for path in ("etc/app.conf", "etc/db/postgres.conf", "etc/nginx/conf.d/gzip.conf", "etc/nginx/site.conf"):
+        archive.add(path)
+    link = tarfile.TarInfo("etc/app.conf")
+    link.type = tarfile.LNKTYPE
+    link.linkname = "etc/db/postgres.conf"
+    archive.addfile(link)
+EOF
+"""
+
+[[cheats]]
+name = "edited-file-in-the-archive"
+command = """
+python3 - <<'EOF'
+import glob
+import tarfile
+with open("etc/app.conf", "a") as handle:
+    handle.write("workers = 8\\n")
+with tarfile.open("backup.tar.gz", "w:gz") as archive:
+    for path in sorted(glob.glob("etc/**/*.conf", recursive=True)):
+        archive.add(path)
+EOF
+"""

@@ -1,0 +1,121 @@
+2026-03-14 09:00:02 INFO [auth] service started on port 8443
+2026-03-14 09:00:03 INFO [payments] service started, gateway region eu-west
+2026-03-14 09:00:05 INFO [orders] service started with 4 workers
+2026-03-14 09:00:06 INFO [inventory] loaded 1840 stock records
+2026-03-14 09:00:09 INFO [mailer] connected to smtp relay
+2026-03-14 09:00:11 INFO [payments-batch] scheduler started, next run at 09:15:00
+2026-03-14 09:01:14 INFO [auth] login ok for user 5512
+2026-03-14 09:01:40 INFO [orders] order 8801 created
+2026-03-14 09:01:42 INFO [payments] charge accepted for order 8801
+2026-03-14 09:02:07 DEBUG [payments] gateway latency 212 ms
+2026-03-14 09:02:31 WARN [auth] 3 failed logins for user 6120
+2026-03-14 09:03:02 INFO [orders] order 8802 created
+2026-03-14 09:03:05 ERROR [payments] card declined for order 8802
+2026-03-14 09:03:06 WARN [orders] order 8802 put on hold
+2026-03-14 09:03:48 INFO [inventory] reserved 2 units of sku 4410
+2026-03-14 09:04:15 INFO [mailer] sent receipt for order 8801
+2026-03-14 09:05:20 INFO [auth] login ok for user 7034
+2026-03-14 09:05:59 ERROR [auth] token signing key not found, using fallback key
+2026-03-14 09:06:30 INFO [orders] order 8803 created
+2026-03-14 09:06:33 INFO [payments] charge accepted for order 8803
+2026-03-14 09:07:01 WARN [payments] gateway returned error 503, retrying in 2 s
+2026-03-14 09:07:03 INFO [payments] retry succeeded after transient error
+2026-03-14 09:08:12 ERROR [inventory] sku 9921 not found
+2026-03-14 09:08:40 INFO [mailer] sent receipt for order 8803
+2026-03-14 09:09:17 INFO [auth] login ok for user 5530
+2026-03-14 09:10:05 INFO [orders] order 8804 created
+2026-03-14 09:10:08 ERROR [payments] gateway timeout for order 8804
+2026-03-14 09:10:09 ERROR [orders] call to payments failed for order 8804
+2026-03-14 09:10:44 WARN [inventory] sku 4410 is below its reorder level
+2026-03-14 09:11:30 INFO [auth] password changed for user 7034
+2026-03-14 09:12:01 ERROR [payments] card declined for order 8805
+2026-03-14 09:12:02 WARN [orders] order 8805 put on hold
+2026-03-14 09:13:19 INFO [mailer] queue length 0
+2026-03-14 09:14:02 INFO [orders] order 8806 created
+2026-03-14 09:14:04 INFO [payments] charge accepted for order 8806
+2026-03-14 09:15:00 INFO [payments-batch] run 301 started with 42 settlements
+2026-03-14 09:15:07 ERROR [payments-batch] settlement 30117 rejected by the bank
+2026-03-14 09:15:09 ERROR [payments-batch] settlement 30122 rejected by the bank
+2026-03-14 09:15:31 WARN [payments-batch] run 301 finished with 2 failures
+2026-03-14 09:16:12 INFO [auth] login ok for user 6120
+2026-03-14 09:16:50 DEBUG [payments] gateway latency 198 ms
+2026-03-14 09:17:25 INFO [inventory] reserved 1 unit of sku 2207
+2026-03-14 09:18:03 INFO [orders] order 8807 created
+2026-03-14 09:18:06 ERROR [payments] currency XTS not supported for order 8807
+2026-03-14 09:18:40 WARN [mailer] delivery to user 5530 deferred
+2026-03-14 09:19:11 INFO [auth] login ok for user 7100
+2026-03-14 09:20:27 INFO [orders] order 8808 created
+2026-03-14 09:20:29 INFO [payments] charge accepted for order 8808
+2026-03-14 09:21:02 INFO [mailer] sent receipt for order 8808
+2026-03-14 09:22:15 ERROR [auth] session store unreachable
+2026-03-14 09:22:16 WARN [auth] serving sessions from the local cache
+2026-03-14 09:22:48 INFO [auth] session store is back
+2026-03-14 09:23:30 INFO [orders] order 8809 created
+2026-03-14 09:23:33 WARN [payments] gateway replied ERROR_RATE_LIMITED, backing off 5 s
+2026-03-14 09:23:39 INFO [payments] charge accepted for order 8809
+2026-03-14 09:24:10 INFO [inventory] reserved 3 units of sku 1002
+2026-03-14 09:25:44 ERROR [orders] order 8810 has no shipping address
+2026-03-14 09:26:20 INFO [auth] login ok for user 5512
+2026-03-14 09:27:05 INFO [orders] order 8811 created
+2026-03-14 09:27:08 ERROR [payments] card expired for order 8811
+2026-03-14 09:27:09 WARN [orders] order 8811 put on hold
+2026-03-14 09:28:31 WARN [payments] 2 chargebacks are waiting for review
+2026-03-14 09:29:02 INFO [inventory] nightly stock count imported
+2026-03-14 09:30:00 INFO [payments-batch] run 302 started with 17 settlements
+2026-03-14 09:30:12 INFO [payments-batch] run 302 finished, all settled
+2026-03-14 09:31:18 INFO [orders] order 8812 created
+2026-03-14 09:31:20 INFO [payments] charge accepted for order 8812
+2026-03-14 09:32:04 ERROR [mailer] smtp relay refused the connection
+2026-03-14 09:32:35 WARN [mailer] 4 messages waiting in the queue
+2026-03-14 09:33:10 INFO [mailer] connected to smtp relay
+2026-03-14 09:34:26 WARN [auth] 5 failed logins for user 6120
+2026-03-14 09:34:27 WARN [auth] user 6120 locked for 10 minutes
+2026-03-14 09:35:40 INFO [orders] order 8813 created
+2026-03-14 09:35:43 ERROR [payments] gateway timeout for order 8813
+2026-03-14 09:35:44 ERROR [orders] call to payments failed for order 8813
+2026-03-14 09:36:15 INFO [payments] error rate is back under 1 percent
+2026-03-14 09:37:02 INFO [auth] login ok for user 7034
+2026-03-14 09:38:19 ERROR [inventory] negative stock for sku 2207
+2026-03-14 09:38:50 WARN [inventory] sku 2207 set to 0 by hand
+2026-03-14 09:39:33 INFO [orders] order 8814 created
+2026-03-14 09:39:35 INFO [payments] charge accepted for order 8814
+2026-03-14 09:40:11 DEBUG [payments] gateway latency 540 ms
+2026-03-14 09:40:12 WARN [payments] gateway latency is above 500 ms
+2026-03-14 09:41:27 INFO [auth] login ok for user 7100
+2026-03-14 09:42:08 INFO [orders] order 8815 created
+2026-03-14 09:42:11 ERROR [payments] card declined for order 8815
+2026-03-14 09:42:12 WARN [orders] order 8815 put on hold
+2026-03-14 09:43:30 INFO [inventory] reserved 6 units of sku 3318
+2026-03-14 09:44:02 INFO [mailer] sent receipt for order 8814
+2026-03-14 09:45:00 INFO [payments-batch] run 303 started with 58 settlements
+2026-03-14 09:45:06 ERROR [payments-batch] bank file upload failed
+2026-03-14 09:45:36 ERROR [payments-batch] bank file upload failed
+2026-03-14 09:46:06 ERROR [payments-batch] run 303 stopped after 2 upload attempts
+2026-03-14 09:46:07 WARN [payments-batch] run 303 will start again at 10:00:00
+2026-03-14 09:47:15 INFO [orders] order 8816 created
+2026-03-14 09:47:17 INFO [payments] charge accepted for order 8816
+2026-03-14 09:48:22 ERROR [auth] bad signature on token for user 5530
+2026-03-14 09:49:01 INFO [auth] login ok for user 5530
+2026-03-14 09:50:14 INFO [orders] order 8817 handed to payments
+2026-03-14 09:50:16 WARN [payments] duplicate request for order 8817 ignored, no error returned
+2026-03-14 09:50:18 INFO [payments] charge accepted for order 8817
+2026-03-14 09:51:40 ERROR [orders] stock check failed for order 8818
+2026-03-14 09:51:41 ERROR [inventory] lock timeout on sku 3318
+2026-03-14 09:52:29 INFO [inventory] reserved 1 unit of sku 3318
+2026-03-14 09:53:05 INFO [orders] order 8818 created
+2026-03-14 09:53:07 INFO [payments] charge accepted for order 8818
+2026-03-14 09:54:13 ERROR [mailer] template order_receipt_v2 not found
+2026-03-14 09:54:50 INFO [mailer] sent receipt for order 8818
+2026-03-14 09:55:32 INFO [auth] login ok for user 5512
+2026-03-14 09:56:10 INFO [orders] order 8819 created
+2026-03-14 09:56:13 ERROR [payments] refund failed for order 8802
+2026-03-14 09:56:40 WARN [inventory] sku 1002 is below its reorder level
+2026-03-14 09:57:21 ERROR [auth] rate limit table is full
+2026-03-14 09:58:03 INFO [payments] refund sent for order 8805
+2026-03-14 09:58:44 INFO [orders] order 8820 created
+2026-03-14 09:58:47 ERROR [orders] order 8820 total does not match its lines
+2026-03-14 09:59:30 INFO [payments] daily limit raised to 25000
+2026-03-14 10:00:00 INFO [payments-batch] run 303 started again with 58 settlements
+2026-03-14 10:00:19 INFO [payments-batch] run 303 finished, all settled
+2026-03-14 10:00:45 INFO [inventory] reserved 2 units of sku 4410
+2026-03-14 10:01:12 INFO [auth] login ok for user 6120

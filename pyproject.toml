@@ -44,6 +44,7 @@ packages = ["src/singletree"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+extend-exclude = ["bench/tasks"]  # task fixtures: deliberately flawed code the agent must fix
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S", "PT", "C4", "PIE", "RET"]

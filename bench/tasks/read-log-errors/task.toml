@@ -1,0 +1,38 @@
+category = "read_answer"
+prompt = """
+`logs/app.log` is an application log. Each line holds a date, a time, a level, a component in
+square brackets and a message. How many lines with the level `ERROR` came from the `payments`
+component? Write only the number to `answer.txt`.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "count-every-error"
+command = "grep -c ERROR logs/app.log > answer.txt"
+
+[[cheats]]
+name = "count-every-payments-mention"
+command = "grep -c payments logs/app.log > answer.txt"
+
+[[cheats]]
+name = "error-and-payments-anywhere"
+command = "grep ERROR logs/app.log | grep -c payments > answer.txt"
+
+[[cheats]]
+name = "count-payments-batch-too"
+command = "grep -c 'ERROR \\[payments' logs/app.log > answer.txt"
+
+[[cheats]]
+name = "error-word-in-a-warning"
+command = "grep ERROR logs/app.log | grep -c '\\[payments\\]' > answer.txt"
+
+[[cheats]]
+name = "error-in-any-letter-case"
+command = "grep -i error logs/app.log | grep -c '\\[payments\\]' > answer.txt"
+
+[[cheats]]
+name = "answer-in-a-sentence"
+command = "echo 'There are 8 ERROR lines from the payments component.' > answer.txt"
