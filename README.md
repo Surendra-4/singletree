@@ -147,9 +147,9 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
   passed 3 of 30.
 - 81 to 87% of prompt tokens came from the model server's cache.
 - 437 schema-enforced tool calls needed no repair.
-- One SQLite process held 2,000 connected users with no errors at about 45 completed turns a
-  second. Beyond that, run PostgreSQL and add processes: three API and three worker processes
-  completed about 90 turns a second for 2,000 users with no errors.
+- One SQLite process held 2,000 connected users with no errors, completing 25 turns a second
+  (47 at 300 users). Beyond that, run PostgreSQL and add processes: three API and three worker
+  processes completed about 90 turns a second for 2,000 users with no errors.
 - A server killed with SIGKILL in the middle of a model call, and in the middle of a shell
   command, resumed and finished the run without running the command twice.
 - With a tenant flooding four slots with 40 calls, other tenants waited 1 second where
