@@ -96,11 +96,13 @@ async def run_ablation(
     concurrency: int,
     on_attempt: AttemptSink | None = None,
     on_variant: VariantSink | None = None,
+    measured: Sequence[AttemptRecord] = (),
 ) -> list[AttemptRecord]:
     """Run the baseline and then each variant on the same tasks and repeats.
 
     An ablation on a slow model runs for hours. `on_variant` lets the caller write a report
-    after each finished variant, so a run that is stopped early still leaves its comparisons.
+    after each finished variant, so a run that is stopped early still leaves its comparisons,
+    and `measured` (the records such a run left) lets the next one go on where it stopped.
     """
 
     async def run(label: str, config: SessionConfig) -> list[AttemptRecord]:
@@ -112,6 +114,7 @@ async def run_ablation(
             repeats=repeats,
             concurrency=concurrency,
             on_attempt=on_attempt,
+            measured=measured,
         )
 
     records = await run(BASELINE, baseline)

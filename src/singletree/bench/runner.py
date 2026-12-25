@@ -237,6 +237,7 @@ async def run_tasks(
     concurrency: int,
     on_attempt: AttemptSink | None = None,
     monotonic: Callable[[], float] = time.monotonic,
+    measured: Sequence[AttemptRecord] = (),
 ) -> list[AttemptRecord]:
     """Attempt every task `repeats` times under `config`, at most `concurrency` at once.
 
@@ -245,6 +246,9 @@ async def run_tasks(
     the same task and repeat share their randomness. `on_attempt` gets each record and the
     session's log as soon as the attempt is graded. Records come back ordered by repeat, then
     by task as given.
+
+    `measured` holds the records of an earlier run that was interrupted. A task and repeat it
+    already has under this `label` is not attempted again: its record is returned as it is.
 
     An attempt that cannot be measured (the sandbox fails, the lease is lost) raises and stops
     the whole run: recording it as a failed attempt would bias the pass rate.
@@ -263,8 +267,13 @@ async def run_tasks(
         monotonic=monotonic,
     )
     limit = asyncio.Semaphore(concurrency)
+    earlier = {
+        (record.task, record.repeat): record for record in measured if record.config == label
+    }
 
     async def attempt(task: Task, repeat: int) -> AttemptRecord:
+        if (task.id, repeat) in earlier:
+            return earlier[task.id, repeat]
         async with limit:
             return await attempts.run(task, repeat)
 

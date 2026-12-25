@@ -217,6 +217,32 @@ def test_bench_ablate_refuses_a_variant_that_changes_nothing(
     assert not (out / "attempts.jsonl").exists()
 
 
+def test_resume_keeps_the_attempts_already_recorded_and_runs_only_the_rest(
+    bench: list[str], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    first = parse("bench", "run", *bench, "--out", str(out), "--task", "t0", "--task", "t1")
+    assert first.func(first) == 0
+    recorded = (out / "attempts.jsonl").read_text()
+
+    named = ["--variant", "stall_guard=false", "--profiles", str(out), "--resume"]
+    rest = parse("bench", "ablate", *bench, "--out", str(out), *named)
+    assert rest.func(rest) == 0
+
+    text = (out / "attempts.jsonl").read_text()
+    assert text.startswith(recorded)
+    attempts = [json.loads(line) for line in text.splitlines()]
+    seen = sorted((a["config"], a["task"], a["repeat"]) for a in attempts)
+    assert seen == [
+        (config, f"t{task}", repeat)
+        for config in ("baseline", "stall_guard=false")
+        for task in range(4)
+        for repeat in range(2)
+    ]
+    report = json.loads((out / "report.json").read_text())
+    assert (report["tasks"], report["repeats"], len(report["switches"])) == (4, 2, 1)
+
+
 def test_bench_ablate_needs_enough_tasks_for_an_interval(
     bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -49,10 +49,19 @@ class _ResultFiles:
         self.attempts = out / "attempts.jsonl"
         self._lock = asyncio.Lock()
 
-    def prepare(self) -> None:
+    def prepare(self, *, resume: bool) -> list[AttemptRecord]:
+        """Make the folder and return the attempts an earlier run left in it. Without
+        `resume` there must be none: results of two runs are never mixed by accident."""
         self.out.mkdir(parents=True, exist_ok=True)
-        if self.attempts.exists():
-            raise ValueError(f"{self.out} already holds results; choose another --out")
+        if not self.attempts.exists():
+            return []
+        if not resume:
+            raise ValueError(
+                f"{self.out} already holds results; choose another --out, or pass --resume to "
+                "go on with the run that wrote them"
+            )
+        lines = self.attempts.read_text("utf-8").splitlines()
+        return [AttemptRecord.model_validate_json(line) for line in lines]
 
     async def __call__(self, record: AttemptRecord, events: Sequence[Event]) -> None:
         async with self._lock:
@@ -73,6 +82,7 @@ class _Job:
     model: str  # the endpoint's model id, which names the profile
     tasks: list[Task]
     files: _ResultFiles
+    measured: list[AttemptRecord]  # what an interrupted run already recorded, with --resume
 
 
 @contextlib.asynccontextmanager
@@ -81,11 +91,18 @@ async def _job(args: argparse.Namespace) -> AsyncIterator[_Job]:
     text = await asyncio.to_thread(args.config.read_text, "utf-8")
     server = ServerConfig.model_validate(tomllib.loads(text))
     files = _ResultFiles(args.out)
-    await asyncio.to_thread(files.prepare)
+    measured = await asyncio.to_thread(files.prepare, resume=args.resume)
     runtime = await build_runtime(server.model_copy(update={"database_url": "memory://"}))
     try:
         endpoint, _ = runtime.models.get(args.model)
-        yield _Job(runtime=runtime, server=server, model=endpoint.model, tasks=tasks, files=files)
+        yield _Job(
+            runtime=runtime,
+            server=server,
+            model=endpoint.model,
+            tasks=tasks,
+            files=files,
+            measured=measured,
+        )
     finally:
         await runtime.close()
 
@@ -103,6 +120,7 @@ async def _run(args: argparse.Namespace) -> int:
             repeats=args.repeats,
             concurrency=args.concurrency,
             on_attempt=job.files,
+            measured=job.measured,
         )
     passes: dict[str, list[bool]] = {}
     for record in records:
@@ -150,6 +168,7 @@ async def _ablate(args: argparse.Namespace) -> int:
             concurrency=args.concurrency,
             on_attempt=job.files,
             on_variant=report_on,
+            measured=job.measured,
         )
     report, profile = published[-1]
     sys.stdout.write(
@@ -233,6 +252,11 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     common.add_argument("--concurrency", type=_at_least_one, default=4, help="attempts at once")
     common.add_argument("--seed", type=int, default=0, help="repeat r samples with seed + r")
     common.add_argument("--out", type=Path, default=Path("bench-results"), help="results folder")
+    common.add_argument(
+        "--resume",
+        action="store_true",
+        help="go on with an interrupted run: attempts already in --out are kept, not run again",
+    )
 
     bench = subparsers.add_parser("bench", help="measure a model on the task suite")
     commands = bench.add_subparsers(dest="bench_command", required=True)

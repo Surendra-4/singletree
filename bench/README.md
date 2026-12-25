@@ -6,7 +6,8 @@ pass rate for one configuration; `singletree bench ablate` compares each harness
 the defaults on the same tasks and repeats and writes the model's profile. `--field NAME`
 tries every other value of one switch and `--variant NAME=VALUE` exactly one change; both
 repeat. The report and the profile are rewritten after every finished variant, so an ablation
-that is stopped early still leaves the comparisons it completed.
+that is stopped early still leaves the comparisons it completed. `--resume` goes on with a run
+that was interrupted: the attempts already in `--out` are kept and only the missing ones run.
 
 | category | tasks | what the agent has to do |
 |---|---|---|

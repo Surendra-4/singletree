@@ -166,6 +166,31 @@ async def test_a_workspace_that_blocks_the_grader_fails_the_attempt(
     assert [record.passed for record in records] == [False]
 
 
+async def test_attempts_an_interrupted_run_measured_are_kept_and_not_run_again(
+    tmp_path: Path, tasks: list[Task]
+) -> None:
+    runtime, driver = fake_runtime(tmp_path, tasks)
+    first = await run_tasks(
+        runtime, tasks[:1], SessionConfig(), label="x", repeats=1, concurrency=1
+    )
+    other_label = [first[0].model_copy(update={"config": "y", "task": "t1"})]
+
+    records = await run_tasks(
+        runtime,
+        tasks,
+        SessionConfig(),
+        label="x",
+        repeats=2,
+        concurrency=1,
+        measured=[*first, *other_label],
+    )
+
+    assert [(r.task, r.repeat) for r in records] == [("t0", 0), ("t1", 0), ("t0", 1), ("t1", 1)]
+    assert records[0] is first[0]
+    prompts = {task.spec.prompt: task.id for task in tasks}
+    assert [prompts[message.text] for _, _, message in driver.seen] == ["t0", "t1", "t0", "t1"]
+
+
 async def test_no_more_attempts_run_at_once_than_the_limit(tmp_path: Path) -> None:
     tasks = micro_suite(tmp_path / "suite", 3)
     runtime, driver = fake_runtime(tmp_path, tasks, work_s=0.02)
