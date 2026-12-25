@@ -1,0 +1,6 @@
+# Application settings
+name: orders-api
+region: eu-west
+max_connections: 50
+idle_timeout_s: 45
+log_level: warning

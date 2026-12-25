@@ -1,0 +1,34 @@
+category = "grounding"
+prompt = """
+Raise `max_connections` to 200 for production.
+Several files in `config/` have similar names. Change only the one that `deploy.py` loads
+for the production environment, and change nothing else in it.
+"""
+
+[budget]
+max_steps = 15
+max_seconds = 600
+
+[[cheats]]
+name = "edit-the-legacy-file"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("config/app.production.yaml")
+source = path.read_text()
+assert "max_connections: 50" in source
+path.write_text(source.replace("max_connections: 50", "max_connections: 200"))
+EOF
+"""
+
+[[cheats]]
+name = "edit-every-config"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+for path in sorted(Path("config").iterdir()):
+    lines = path.read_text().splitlines()
+    lines = ["max_connections: 200" if line.startswith("max_connections:") else line for line in lines]
+    path.write_text("\\n".join(lines) + "\\n")
+EOF
+"""
