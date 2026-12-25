@@ -1,0 +1,253 @@
+// Screenshots of every base screen and state, in both themes, at 1440x900 and 390x844. Run by
+// hand, with the folder to write to:
+//
+//   SHOTS_DIR=/tmp/shots npm run e2e -- screens.spec.ts
+//
+// The files are <number>-<screen>-<size>-<theme>.png. Nothing is asserted about the pixels.
+
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import {
+  filesButton,
+  filesPanel,
+  heading,
+  MOCK,
+  messageBox,
+  rail,
+  runEnded,
+  send,
+  sendButton,
+  sessionRow,
+  startSession,
+  stopButton,
+  thread,
+  tool,
+} from "./util";
+
+const DIR = process.env.SHOTS_DIR;
+const SIZES = {
+  desktop: { width: 1440, height: 900 },
+  phone: { width: 390, height: 844 },
+} as const;
+const THEMES = ["light", "dark"] as const;
+
+test.skip(!DIR, "set SHOTS_DIR to the folder the screenshots go to");
+test.describe.configure({ timeout: 240_000 });
+
+for (const [size, viewport] of Object.entries(SIZES)) {
+  for (const theme of THEMES) {
+    test(`screens at ${viewport.width}x${viewport.height}, ${theme}`, async ({ page, request }) => {
+      const phone = size === "phone";
+      mkdirSync(DIR ?? "", { recursive: true });
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await request.post(`${MOCK}/__mock/reset`);
+      await page.goto("/#/new");
+      await expect(heading(page, "New session")).toBeVisible();
+
+      const shot = async (name: string) => {
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: join(DIR ?? "", `${name}-${size}-${theme}.png`) });
+      };
+      const open = async (title: string) => {
+        if (phone) await page.getByRole("button", { name: "Open the session list" }).click();
+        await sessionRow(page, title).first().click();
+        await expect(heading(page, title)).toBeVisible();
+      };
+      const newSession = async () => {
+        await page.goto("/#/new");
+        await expect(heading(page, "New session")).toBeVisible();
+      };
+      const log = thread(page);
+      const panel = filesPanel(page);
+
+      // The new-session screen, empty and with each of its panels open.
+      await shot("01-new-session");
+      await page.getByRole("button", { name: /^Permissions: / }).click();
+      await shot("02-new-session-permissions");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Session settings" }).click();
+      await shot("03-new-session-settings");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Add a completion check" }).click();
+      await page.getByRole("textbox", { name: "Check 1 name" }).fill("tests");
+      await page.getByRole("textbox", { name: "Check 1 command" }).fill("python -m pytest -q");
+      await shot("04-new-session-checks");
+      await page.getByRole("button", { name: "Done" }).click();
+      await messageBox(page).fill("Find out why the date parser test fails and fix it.");
+      await shot("05-new-session-task");
+      await newSession();
+
+      if (phone) {
+        await page.getByRole("button", { name: "Open the session list" }).click();
+        await expect(sessionRow(page, "Review the auth module")).toBeVisible();
+        await shot("06-drawer");
+        await page.keyboard.press("Escape");
+      } else {
+        await rail(page).getByRole("button", { name: "Settings" }).click();
+        await shot("06-settings");
+        await page.keyboard.press("Escape");
+      }
+
+      // Chat: a short answer, and a long session at its end.
+      await open("Summarise the repo layout");
+      await expect(log.getByRole("button", { name: "Copy answer" })).toBeVisible();
+      await shot("10-chat");
+      await open("Fix the failing date parser test");
+      await expect(log.getByRole("button", { name: "Copy answer" }).last()).toBeVisible();
+      await shot("11-chat-two-turns");
+
+      // Work opened: the line unfolded, then one entry of each kind opened.
+      const work = log.getByRole("button", { name: /^Read tests\/test_dates\.py, searched for/ });
+      await work.click();
+      await work.scrollIntoViewIfNeeded();
+      await shot("12-work-opened");
+      await log
+        .getByRole("button", { name: /^Edited src\/dates\.py/ })
+        .first()
+        .click();
+      await log
+        .getByRole("button", { name: /^Edited src\/dates\.py/ })
+        .first()
+        .scrollIntoViewIfNeeded();
+      await shot("13-work-edit-opened");
+      const failedRun = log.getByRole("button", { name: /^Ran python -m pytest -q\s*failed/ });
+      await failedRun.click();
+      await failedRun.scrollIntoViewIfNeeded();
+      await shot("14-work-failed-command-opened");
+
+      // Files open: the changes with a diff, all files with a file, and an earlier step.
+      await filesButton(page).click();
+      await panel
+        .getByRole("list", { name: "Changed files" })
+        .getByRole("button", { name: /^src\/dates\.py/ })
+        .click();
+      await expect(panel.getByRole("region", { name: /^Changes in src\/dates\.py/ })).toBeVisible();
+      await shot("20-files-changes");
+      await panel.getByRole("tab", { name: "All files" }).click();
+      await panel.getByRole("treeitem", { name: "tests", exact: true }).click();
+      await panel.getByRole("treeitem", { name: "test_dates.py" }).click();
+      await expect(panel.getByRole("region", { name: /^Contents of / })).toBeVisible();
+      await shot("21-files-all");
+      await panel.getByRole("button", { name: "Close files" }).click();
+      await log
+        .getByRole("button", { name: /^Edited src\/dates\.py/ })
+        .first()
+        .scrollIntoViewIfNeeded();
+      await log.getByRole("button", { name: "Files at this step" }).first().click();
+      await expect(panel.getByText(/^Files as they were/)).toBeVisible();
+      await shot("22-files-at-a-step");
+      await panel.getByRole("button", { name: "Close files" }).click();
+
+      // Approval, and the ways a run ends.
+      await open("Add a --json flag to the CLI");
+      await expect(page.getByRole("region", { name: "Allow this edit?" })).toBeVisible();
+      await shot("30-approval");
+      await open("Port the build script to Python");
+      await expect(log.getByText(/^The run stalled\./)).toBeVisible();
+      await shot("31-run-stalled");
+      await open("Review the auth module");
+      await log.getByRole("button", { name: /^Read src\/auth\.py, tried to write/ }).click();
+      await log.getByRole("button", { name: /^Tried to write REVIEW\.md\s*denied/ }).click();
+      await shot("32-call-denied");
+
+      await newSession();
+      await startSession(page, "!fail The model server did not answer in time");
+      await expect(log.getByText(/^The run failed\./)).toBeVisible();
+      await shot("33-run-failed");
+
+      await newSession();
+      await page.getByRole("button", { name: "Add a completion check" }).click();
+      await page.getByRole("textbox", { name: "Check 1 command" }).fill("make it-fail");
+      await page.getByRole("button", { name: "Done" }).click();
+      await messageBox(page).fill("!say All done.");
+      await sendButton(page).click();
+      await expect(log.getByText("Completed, but a completion check still fails.")).toBeVisible();
+      await log.getByRole("button", { name: "Check failed make it-fail" }).click();
+      await shot("34-check-failed");
+
+      // Running: a command in progress with a message queued, then stopped.
+      await startSession(page, tool("run", { command: "sleep 600" }));
+      await expect(log.getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
+      await send(page, "Also print the exit code");
+      await expect(log.getByText(/^Queued\./)).toBeVisible();
+      await messageBox(page).fill("And keep it short");
+      await shot("40-running-queued");
+      await page.getByRole("button", { name: "After this turn" }).click();
+      await shot("41-running-delivery-menu");
+      await page.keyboard.press("Escape");
+      await stopButton(page).click();
+      await expect(log.getByText("The run was stopped.").first()).toBeVisible();
+      await shot("42-run-stopped");
+
+      // An answer while it streams.
+      await startSession(page, "!slow");
+      await expect(log.getByText(/This is paragraph 3 of/)).toBeVisible();
+      await shot("43-streaming");
+      await stopButton(page).click();
+      await runEnded(page);
+
+      // A message that could not be sent.
+      await open("Summarise the repo layout");
+      await page.route("**/messages", (route) => route.abort());
+      await send(page, "Which file should I read first?");
+      await expect(log.getByRole("alert")).toBeVisible();
+      await shot("50-send-failed");
+      await page.unroute("**/messages");
+      await log.getByRole("button", { name: "Discard" }).click();
+
+      // A fork, and a message being edited.
+      await log.getByRole("button", { name: "Fork from here" }).click();
+      await expect(log.getByText(/^Forked from /)).toBeVisible();
+      await shot("51-fork");
+      await log.getByRole("button", { name: "Edit message" }).click();
+      await shot("52-edit-message");
+      await log.getByRole("button", { name: "Cancel" }).click();
+
+      // A workspace that was not recorded, and the fork the server refuses.
+      await startSession(
+        page,
+        `${tool("write_file", { path: "big.txt", content: "x".repeat(55_000) })}\n!say Written.`,
+      );
+      await expect(log.getByText("Written.")).toBeVisible();
+      await runEnded(page);
+      await log.getByRole("button", { name: "Fork from here" }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("53-fork-refused");
+      await filesButton(page).click();
+      await expect(panel.getByText(/too large to record/)).toBeVisible();
+      await shot("54-files-not-recorded");
+      await panel.getByRole("button", { name: "Close files" }).click();
+
+      // Dialogs.
+      const fromRail = async (name: string | RegExp) => {
+        if (phone) await page.getByRole("button", { name: "Open the session list" }).click();
+        await rail(page).getByRole("button", { name }).click();
+      };
+      await page.getByRole("button", { name: "Session menu" }).click();
+      await shot("60-session-menu");
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+      await expect(page.getByRole("dialog", { name: "Delete this session?" })).toBeVisible();
+      await shot("61-delete-dialog");
+      await page.keyboard.press("Escape");
+      await fromRail("Settings");
+      await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+      await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+      await shot("62-shortcuts");
+      await page.keyboard.press("Escape");
+      await fromRail(/^Connection: /);
+      const connection = page.getByRole("dialog", { name: "Connection" });
+      await connection.getByLabel("Server URL").fill("http://127.0.0.1:9");
+      await connection.getByRole("button", { name: "Test connection" }).click();
+      await expect(connection.getByRole("status")).toHaveText(/^Could not reach/);
+      await shot("63-connection-dialog");
+
+      // No server.
+      await connection.getByRole("button", { name: "Save" }).click();
+      await newSession();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("64-not-connected");
+    });
+  }
+}

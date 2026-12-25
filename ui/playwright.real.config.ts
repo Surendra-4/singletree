@@ -1,15 +1,22 @@
 import { defineConfig } from "@playwright/test";
+import { SERVERS } from "./e2e/real/servers";
 
-// The flows in e2e/real run against a real Singletree server that is already up (see
-// README.md, "Against a real server"). UI_URL is where the interface is served: the server
-// itself when it bundles the build, or a Vite dev server that proxies /v1 to it.
+// The flows in e2e/real run against real Singletree servers with the scripted model, the Docker
+// sandbox and SQLite. The suite starts the servers itself and stops them: see
+// e2e/real/servers.ts for what it needs and the two variables that move it elsewhere.
 export default defineConfig({
   testDir: "e2e/real",
+  globalSetup: "./e2e/real/servers.ts",
   timeout: 90_000,
+  expect: { timeout: 15_000 },
   workers: 1,
+  fullyParallel: false,
+  forbidOnly: !!process.env.CI,
   reporter: "line",
   use: {
-    baseURL: process.env.UI_URL ?? "http://127.0.0.1:8642",
+    // The page is loaded from the server itself, so it is the server's own origin.
+    baseURL: SERVERS.open,
     trace: "retain-on-failure",
+    contextOptions: { reducedMotion: "reduce" },
   },
 });

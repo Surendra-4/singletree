@@ -1,322 +1,487 @@
-// The main flows against a real Singletree server driven by its scripted model backend.
-// The server needs two endpoints: "default" (fast) and "slow" (scripted:5tps).
+// The core path against real Singletree servers: the scripted model, a Docker sandbox per
+// session and SQLite. Nothing here is a fixture: every file, diff and output comes from a
+// sandbox. `servers.ts` starts the three servers these flows use.
 
-import { expect, test } from "@playwright/test";
-import { runEnded, send, startSession, transcript, words } from "../util";
+import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
+import {
+  filesButton,
+  filesPanel,
+  heading,
+  messageBox,
+  rail,
+  runEnded,
+  send,
+  sendButton,
+  sessionId,
+  sessionRow,
+  startSession,
+  stopButton,
+  thread,
+  tool,
+  words,
+} from "../util";
+import { containers, createKey, revokeKey, SERVERS } from "./servers";
 
-const DONE = "Completed, no checks set";
+const REFUSED = "The server refused the API key. Check it in Connection.";
 
-test("a session is created, the answer streams, and a write shows as a row with a diff", async ({
-  page,
-}) => {
-  await startSession(page, `!say ${words(30)}`, { model: "slow" });
+const answer = (page: Page, text: string | RegExp) =>
+  thread(page).getByText(text, typeof text === "string" ? { exact: true } : undefined);
 
-  // The run opens with the harness's own workspace listing.
-  await expect(transcript(page).getByRole("button", { name: /^List.*harness/ })).toBeVisible();
+const changedFile = (page: Page, name: RegExp | string) =>
+  filesPanel(page).getByRole("list", { name: "Changed files" }).getByRole("button", { name });
 
-  // Text arrives in pieces before the model call ends.
-  const streaming = page.locator(".step.is-streaming .md");
-  await expect(streaming).toContainText("w3");
-  expect(await streaming.innerText()).not.toContain("w30");
-  await expect(runEnded(page, 1, DONE)).toBeVisible({ timeout: 30_000 });
-  await expect(transcript(page).getByText(words(30), { exact: true })).toBeVisible();
-  await expect(page.locator(".step.is-streaming")).toHaveCount(0);
+/** Delete every session of a server, so that each test starts from none and leaves none. */
+async function deleteSessions(request: APIRequestContext, server: string, key?: string) {
+  const headers = key ? { Authorization: `Bearer ${key}` } : undefined;
+  const listed = await request.get(`${server}/v1/sessions?limit=200`, { headers });
+  if (!listed.ok()) return;
+  const { sessions } = (await listed.json()) as { sessions: { id: string }[] };
+  for (const { id } of sessions) await request.delete(`${server}/v1/sessions/${id}`, { headers });
+}
 
-  await send(page, '!tool write_file {"path":"notes.txt","content":"v1"}');
-  await expect(runEnded(page, 2, DONE)).toBeVisible({ timeout: 30_000 });
-  const write = transcript(page).getByRole("button", { name: /^Write notes\.txt/ });
-  await write.click();
-  await expect(transcript(page).getByRole("heading", { name: "Content written" })).toBeVisible();
-  await expect(
-    transcript(page).getByRole("figure", { name: /Diff: 1 added, 0 removed/ }),
-  ).toContainText("v1");
-  await expect(
-    transcript(page).getByText("Done. The tool returned: Wrote notes.txt (1 line)."),
-  ).toBeVisible();
-
-  // The footer carries what the run cost.
-  const footer = page.locator(".runfoot").last();
-  await expect(footer).toContainText("Steps");
-  await expect(footer).toContainText("First token");
-});
-
-test("in ask mode a call can be allowed once, allowed for the session, or denied", async ({
-  page,
-}) => {
-  await startSession(page, '!tool write_file {"path":"a.txt","content":"one"}', {
-    permission: "Ask",
+test.describe("a server without keys", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/#/new");
+    await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
   });
-  const waiting = page.getByText("Waiting for your approval.");
-
-  await expect(waiting).toBeVisible();
-  await expect(page.getByText("Waiting for your approval", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Allow once" }).click();
-  await expect(runEnded(page, 1, DONE)).toBeVisible();
-  await expect(transcript(page).getByRole("button", { name: /^Write a\.txt/ })).not.toContainText(
-    "denied",
-  );
-
-  // Once was once: the next write asks again.
-  await send(page, '!tool write_file {"path":"b.txt","content":"two"}');
-  await expect(waiting).toBeVisible();
-  await page.getByRole("button", { name: "Allow for this session" }).click();
-  await expect(runEnded(page, 2, DONE)).toBeVisible();
-
-  // The grant covers later calls of that tool.
-  await send(page, '!tool write_file {"path":"c.txt","content":"three"}');
-  await expect(runEnded(page, 3, DONE)).toBeVisible();
-  await expect(waiting).toHaveCount(0);
-  await expect(
-    transcript(page).getByText("Done. The tool returned: Wrote c.txt (1 line)."),
-  ).toBeVisible();
-
-  // Another tool still asks, and a denial is shown on its row.
-  await send(page, '!tool run {"command":"echo hi"}');
-  await expect(waiting).toBeVisible();
-  await page.getByRole("button", { name: "Deny" }).click();
-  await expect(
-    transcript(page).getByRole("button", { name: /^Run echo hi.*denied/ }),
-  ).toBeVisible();
-  await expect(page.locator(".runfoot").nth(3)).toContainText("Run 4:");
-  await expect(waiting).toHaveCount(0);
-});
-
-test("stop ends a run while the answer is still arriving", async ({ page }) => {
-  await startSession(page, `!say ${words(200)}`, { model: "slow" });
-  await expect(page.locator(".step.is-streaming .md")).toContainText("w4");
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(runEnded(page, 1, "Stopped")).toBeVisible();
-  await expect(transcript(page).getByText("Stopped before it finished.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
-  await expect(page.locator(".step.is-streaming")).toHaveCount(0);
-  // What had streamed stays on screen.
-  await expect(transcript(page).getByText(/^w1 w2 w3/)).toBeVisible();
-});
-
-test("a queued message is delivered after the turn, at the next step, or by interrupting", async ({
-  page,
-}) => {
-  // After this turn: it waits for the run to end and opens the next one.
-  await startSession(page, `!say ${words(25)}`, { model: "slow" });
-  await expect(page.locator(".step.is-streaming .md")).toContainText("w2");
-  await send(page, "!say second answer");
-  await expect(transcript(page).getByText("Goes to the model after this turn")).toBeVisible();
-  await expect(runEnded(page, 1, DONE)).toBeVisible({ timeout: 30_000 });
-  await expect(runEnded(page, 2, DONE)).toBeVisible({ timeout: 30_000 });
-  await expect(transcript(page).getByText("Goes to the model after this turn")).toHaveCount(0);
-  await expect(transcript(page).getByRole("button", { name: "Run 2", exact: true })).toBeVisible();
-  await expect(transcript(page).getByText("second answer", { exact: true })).toBeVisible();
-
-  // At the next step: handed over between two model calls of the same run.
-  // (The call's own JSON takes the slow model several seconds to write, which is the window.)
-  await send(page, `!tool write_file {"path":"long.txt","content":"${words(40)}"}`);
-  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-  await send(page, "Use tabs in that file", "At the next step");
-  await expect(transcript(page).getByText("Delivered at the next step")).toBeVisible({
-    timeout: 30_000,
+  test.afterEach(async ({ request }) => {
+    await deleteSessions(request, SERVERS.open);
   });
-  await expect(runEnded(page, 3, DONE)).toBeVisible({ timeout: 30_000 });
-  // It went in between the run's two model calls, not as a run of its own. (The scripted model
-  // does not act on it: in the JSON protocol it arrives merged with the tool result.)
-  const third = page.locator(".runfoot", { hasText: "Run 3:" });
-  await expect(third).toContainText(/Steps\s*2/);
-  await expect(transcript(page).getByRole("button", { name: "Run 4", exact: true })).toHaveCount(0);
 
-  // Interrupt: the model call in flight is cut off and the message goes in at once.
-  await send(page, `!say ${words(200)}`);
-  await expect(page.locator(".step.is-streaming .md")).toContainText("w3");
-  await send(page, "Stop, a summary is enough", "Interrupt now");
-  await expect(transcript(page).getByText("Interrupted by your message.")).toBeVisible();
-  await expect(transcript(page).getByText("Interrupted the model")).toBeVisible();
-  // The model is called again within the same run. End the run through the API rather than
-  // wait for the script: the server ignores a cancel when nothing is in progress.
-  const sessionId = decodeURIComponent(new URL(page.url()).hash.replace("#/s/", ""));
-  expect((await page.request.post(`/v1/sessions/${sessionId}/cancel`)).status()).toBe(202);
-  await expect(transcript(page).getByText(/^Run 4: /)).toBeVisible({ timeout: 30_000 });
-});
+  test("a session is created and its answer arrives in pieces before the run ends", async ({
+    page,
+  }) => {
+    await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
+    await startSession(page, `!say ${words(40)}`, { model: "slow" });
+    await expect(heading(page, `!say ${words(40)}`.slice(0, 20))).toBeVisible();
 
-test("the timeline shows the workspace as of a snapshot, and a fork continues from there", async ({
-  page,
-}) => {
-  await startSession(page, '!tool write_file {"path":"notes.txt","content":"v1\\n"}');
-  await expect(runEnded(page, 1, DONE)).toBeVisible();
-  await send(page, '!tool write_file {"path":"notes.txt","content":"v2 with more\\n"}');
-  await expect(runEnded(page, 2, DONE)).toBeVisible();
+    await expect(answer(page, /^w1 w2 w3/)).toBeVisible();
+    await expect(stopButton(page)).toBeVisible();
+    await expect(answer(page, words(40))).toHaveCount(0);
+    await expect(rail(page).getByRole("img", { name: "Running" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Timeline" }).click();
-  const writes = transcript(page).getByRole("button", { name: /^Write notes\.txt/ });
-  const workspace = page.getByRole("complementary", { name: "Workspace" });
-
-  // At the head the panel shows the latest snapshot and what it changed.
-  await workspace.getByRole("tab", { name: /Changes/ }).click();
-  await workspace.getByRole("button", { name: /Modified notes\.txt/ }).click();
-  await expect(workspace.getByRole("figure", { name: /Diff: 1 added, 1 removed/ })).toContainText(
-    "v2 with more",
-  );
-  await workspace.getByRole("tab", { name: "Files" }).click();
-
-  // Back at the first write, the file is as it was then.
-  await writes.first().click();
-  await transcript(page)
-    .getByRole("button", { name: "Show the workspace after this call" })
-    .click();
-  await expect(page.getByText(/Viewing step 1\.1, event \d+ of \d+/)).toBeVisible();
-  await expect(runEnded(page, 2, DONE)).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
-  // The file chosen above stays selected, now read from the earlier snapshot.
-  await expect(workspace.locator(".code")).toHaveText(/^v1\s*$/);
-
-  // The slider moves by events and folds the transcript at each.
-  const slider = page.getByRole("slider", { name: "Session timeline" });
-  await slider.fill("4");
-  await expect(page.getByText(/Viewing run 1, event 4 of/)).toBeVisible();
-  await expect(writes).toHaveCount(0);
-
-  // Fork from step 1.2, the end of run 1: the new session has that run only and can go on.
-  await page.getByRole("button", { name: "Back to latest" }).click();
-  await transcript(page).getByRole("button", { name: "Step 1.2", exact: true }).click();
-  await expect(page.getByText(/Viewing step 1\.2, event 16 of 28/)).toBeVisible();
-  const parentUrl = page.url();
-  await page.getByRole("button", { name: /^Fork from here/ }).click();
-  await expect(page).not.toHaveURL(parentUrl);
-  await expect(page.getByTitle(/Forked from another session at its event/)).toBeVisible();
-  await expect(transcript(page).getByText(/Forked here from another session/)).toBeVisible();
-  await expect(transcript(page).getByText("v2 with more")).toHaveCount(0);
-
-  await send(page, '!tool read_file {"path":"notes.txt"}');
-  await expect(transcript(page).getByText(/Done\. The tool returned:.*v1/)).toBeVisible({
-    timeout: 30_000,
+    await expect(answer(page, words(40))).toBeVisible({ timeout: 30_000 });
+    await runEnded(page);
+    await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
+    await expect(rail(page).getByRole("img", { name: "Running" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Model: slow" })).toBeVisible();
   });
-  await send(page, "!say said in the fork");
-  await expect(transcript(page).getByText("said in the fork", { exact: true })).toBeVisible();
-});
 
-test("a page reloaded in the middle of a run picks the answer up without a gap", async ({
-  page,
-}) => {
-  await startSession(page, `!say ${words(60)}`, { model: "slow" });
-  const streaming = page.locator(".step.is-streaming .md");
-  await expect(streaming).toContainText("w8");
-  await page.reload();
+  test("a file the agent writes is in the answer, in the work and in the files panel with its real diff", async ({
+    page,
+  }) => {
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\nkept\n" }));
+    const log = thread(page);
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
 
-  // What the model had already said is there again, in order, and more keeps arriving.
-  await expect(streaming).toContainText("w10");
-  const seen = (await streaming.innerText()).trim().split(/\s+/);
-  expect(seen.length).toBeGreaterThan(9);
-  expect(seen).toEqual(words(seen.length).split(" "));
-  expect(seen.length).toBeLessThan(60);
+    // The work line opens to the call and the lines it wrote.
+    await log.getByRole("button", { name: /^Wrote notes\.txt · / }).click();
+    await log.getByRole("button", { name: /^Wrote notes\.txt \d/ }).click();
+    await expect(log.getByText(/^\+\s*v1$/)).toBeVisible();
 
-  await expect(runEnded(page, 1, DONE)).toBeVisible({ timeout: 30_000 });
-  await expect(transcript(page).getByText(words(60), { exact: true })).toHaveCount(1);
-});
+    await expect(filesButton(page)).toHaveAccessibleName("Files 1 changed");
+    await filesButton(page).click();
+    const panel = filesPanel(page);
+    await expect(changedFile(page, "notes.txt new +2")).toHaveAttribute("aria-current", "true");
+    const diff = panel.getByRole("region", { name: "Changes in notes.txt: 2 added, 0 removed" });
+    await expect(diff).toContainText("v1");
 
-test("with API keys: a missing key and a wrong key are refused plainly, the right key works", async ({
-  page,
-}) => {
-  const keyUrl = process.env.KEY_UI_URL;
-  const key = process.env.SINGLETREE_KEY;
-  test.skip(
-    !keyUrl || !key,
-    "set KEY_UI_URL and SINGLETREE_KEY to run against a server with auth = api_key",
-  );
+    // A second turn changes the file: the panel follows, and the first step still has its own.
+    await send(page, tool("edit_file", { path: "notes.txt", old_text: "v1", new_text: "v2" }));
+    await expect(answer(page, /^Done\. The tool returned: Edited notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    await expect(diff).toContainText("v2");
+    await expect(diff).not.toContainText("v1");
 
-  await page.goto(`${keyUrl}/#/new`);
-  const refused = page.getByRole("alert").filter({ hasText: "The server refused the API key" });
-  await expect(refused.first()).toBeVisible();
-  await expect(
-    page.getByRole("navigation", { name: "Sessions" }).getByText("Not connected"),
-  ).toBeVisible();
-
-  await page.getByRole("button", { name: "Connection", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection" });
-  await dialog.getByLabel("API key").fill("st_this_is_not_a_key");
-  await dialog.getByRole("button", { name: "Test connection" }).click();
-  await expect(
-    dialog.getByText("The server refused the API key. Check it in Connection."),
-  ).toBeVisible();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(refused.first()).toBeVisible();
-
-  await page.getByRole("button", { name: "Connection", exact: true }).click();
-  await dialog.getByLabel("API key").fill(key ?? "");
-  await dialog.getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog.getByText(/Connected to Singletree .*key accepted/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(refused).toHaveCount(0);
-  await expect(
-    page.getByRole("navigation", { name: "Sessions" }).getByText(/^Singletree \d/),
-  ).toBeVisible();
-
-  // The key rides on every call, the stream included.
-  await page.getByRole("textbox", { name: "Task for the agent" }).fill("!say hello with a key");
-  await page.getByRole("button", { name: "Start session" }).click();
-  await expect(transcript(page).getByText("hello with a key", { exact: true })).toBeVisible();
-  await expect(runEnded(page, 1, DONE)).toBeVisible();
-});
-
-test("a workspace too large to snapshot is marked as not recorded and cannot be forked", async ({
-  page,
-}) => {
-  const tinyUrl = process.env.TINY_UI_URL;
-  test.skip(!tinyUrl, "set TINY_UI_URL to a server whose sandbox.snapshot_max_mb is 0");
-  const why = "it is over the snapshot size limit";
-
-  await page.goto(`${tinyUrl}/#/new`);
-  await page
-    .getByRole("textbox", { name: "Task for the agent" })
-    .fill('!tool write_file {"path":"notes.txt","content":"v1"}');
-  await page.getByRole("button", { name: "Start session" }).click();
-  await expect(runEnded(page, 1, DONE)).toBeVisible();
-  await page.getByRole("button", { name: "Timeline" }).click();
-
-  const workspace = page.getByRole("complementary", { name: "Workspace" });
-  const timeline = page.getByRole("region", { name: "Timeline" });
-  const fork = timeline.getByRole("button", { name: /^Fork from here/ });
-
-  // At the head: the files as they are now, and a plain statement of what is missing.
-  await expect(workspace.getByText("Current files. Not recorded at event 13")).toBeVisible();
-  await expect(
-    workspace.getByText(`The workspace was not recorded at event 13: ${why}.`, { exact: false }),
-  ).toBeVisible();
-  await expect(workspace.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
-  await expect(fork).toBeDisabled();
-  await expect(timeline.getByText(/so a fork cannot start here/)).toBeVisible();
-
-  await transcript(page)
-    .getByRole("button", { name: /^Write notes\.txt/ })
-    .click();
-  await expect(
-    transcript(page).getByText(`The workspace was not recorded after this call: ${why}.`),
-  ).toBeVisible();
-
-  // At that point in the past: the marker says why, and no older state stands in for it.
-  await transcript(page).getByRole("button", { name: "Step 1.1", exact: true }).click();
-  await expect(page.getByText("Viewing step 1.1, event 13 of 16")).toBeVisible();
-  await expect(timeline.getByText(`Workspace not recorded: ${why}`)).toBeVisible();
-  await expect(workspace.getByText("Not recorded at event 13", { exact: true })).toBeVisible();
-  await expect(workspace.getByText("Nothing was recorded before it either.")).toBeVisible();
-  await expect(workspace.getByRole("button", { name: /notes\.txt/ })).toHaveCount(0);
-  await expect(fork).toBeDisabled();
-
-  // The server agrees with the disabled control.
-  const sessionId = decodeURIComponent(new URL(page.url()).hash.replace("#/s/", ""));
-  const refused = await page.request.post(`${tinyUrl}/v1/sessions/${sessionId}/fork`, {
-    data: { at_seq: 13 },
+    await log.getByRole("button", { name: "Files at this step" }).click();
+    await expect(panel.getByText(/^Files as they were after step 1 of the first run\./)).toBeVisible();
+    await expect(diff).toContainText("v1");
+    await panel.getByRole("tab", { name: "All files" }).click();
+    await panel.getByRole("treeitem", { name: "notes.txt" }).click();
+    const contents = panel.getByRole("region", { name: "Contents of notes.txt" });
+    await expect(contents).toContainText("v1");
+    await panel.getByRole("button", { name: "Back to latest" }).click();
+    await expect(contents).toContainText("v2");
+    await expect(contents).toContainText("kept");
   });
-  expect(refused.status()).toBe(409);
-  expect(((await refused.json()) as { error: { kind: string } }).error.kind).toBe(
-    "workspace_not_recorded",
-  );
+
+  test("a command runs in the sandbox: its real output is shown, and a file it made is a change", async ({
+    page,
+  }) => {
+    await startSession(
+      page,
+      tool("run", { command: "echo $((6 * 7)) > answer.txt && cat answer.txt && uname -s" }),
+    );
+    const log = thread(page);
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+
+    await log.getByRole("button", { name: /^Ran echo \$\(\(6 \* 7\)\)/ }).first().click();
+    await log.getByRole("button", { name: /^Ran echo \$\(\(6 \* 7\)\).* \d+(\.\d+)? m?s$/ }).click();
+    await expect(log.getByText(/42\s+Linux/)).toBeVisible();
+
+    // The log does not name the file the command wrote; the diff of the snapshots does.
+    await filesButton(page).click();
+    await changedFile(page, /^answer\.txt new/).click();
+    await expect(
+      filesPanel(page).getByRole("region", { name: "Changes in answer.txt: 1 added, 0 removed" }),
+    ).toContainText("42");
+
+    // A command that fails is marked failed, with what it printed and how it exited.
+    await send(page, tool("run", { command: "ls /no/such/place" }));
+    await expect(answer(page, /^Done\. The tool returned: /).last()).toBeVisible();
+    await runEnded(page);
+    await log.getByRole("button", { name: /^Ran ls \/no\/such\/place · / }).click();
+    await log.getByRole("button", { name: /^Ran ls \/no\/such\/place\s*failed/ }).click();
+    await expect(log.getByText(/^The command exited with code [12]\.$/)).toBeVisible();
+    await expect(log.getByText(/No such file or directory/)).toBeVisible();
+  });
+
+  test("in ask mode a write waits for approval: allowed once, allowed for the session, and a command denied", async ({
+    page,
+  }) => {
+    await startSession(page, tool("write_file", { path: "a.txt", content: "one\n" }), {
+      permission: "Ask first",
+    });
+    const write = page.getByRole("region", { name: "Allow writing this file?" });
+    await expect(write).toContainText("a.txt");
+    await expect(write).toContainText("+ one");
+    await expect(rail(page).getByRole("img", { name: "Waiting for you" })).toBeVisible();
+    await write.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(answer(page, /^Done\. The tool returned: Wrote a\.txt/)).toBeVisible();
+    await runEnded(page);
+
+    // Once was once: the next write asks again, and this time the grant is for the session.
+    await send(page, tool("write_file", { path: "b.txt", content: "two\n" }));
+    await expect(write).toContainText("b.txt");
+    await write.getByRole("button", { name: "Always allow writing files in this session" }).click();
+    await expect(answer(page, /^Done\. The tool returned: Wrote b\.txt/)).toBeVisible();
+    await runEnded(page);
+
+    await send(page, tool("write_file", { path: "c.txt", content: "three\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote c\.txt/)).toBeVisible();
+    await runEnded(page);
+    await expect(write).toHaveCount(0);
+
+    // Another tool still asks. Denied, it never runs.
+    await send(page, tool("run", { command: "touch denied.txt" }));
+    const command = page.getByRole("region", { name: "Allow this command?" });
+    await expect(command).toContainText("touch denied.txt");
+    await command.getByRole("button", { name: "Deny" }).click();
+    await expect(command).toHaveCount(0);
+    await runEnded(page);
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Tried to run touch denied\.txt · / }).click();
+    await log.getByRole("button", { name: /^Tried to run touch denied\.txt\s*denied/ }).click();
+    await expect(log.getByText("You denied this call.")).toBeVisible();
+
+    await filesButton(page).click();
+    const panel = filesPanel(page);
+    await panel.getByRole("tab", { name: "All files" }).click();
+    const tree = panel.getByRole("tree", { name: "All files" });
+    await expect(tree.getByRole("treeitem")).toHaveText(["a.txt", "b.txt", "c.txt"]);
+  });
+
+  test("Fork from here starts a session whose files really are as they were at that answer", async ({
+    page,
+  }) => {
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    await send(page, tool("write_file", { path: "notes.txt", content: "v2 with more\n" }));
+    await send(page, tool("write_file", { path: "later.txt", content: "later\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote later\.txt/)).toBeVisible();
+    await runEnded(page);
+
+    const parent = page.url();
+    const log = thread(page);
+    await log.getByRole("button", { name: "Fork from here" }).first().click();
+    await expect(page).not.toHaveURL(parent);
+    await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
+    await expect(log.getByText("v2 with more")).toHaveCount(0);
+
+    // The panel reads the fork's own workspace.
+    await filesButton(page).click();
+    const panel = filesPanel(page);
+    await panel.getByRole("tab", { name: "All files" }).click();
+    await expect(panel.getByRole("treeitem")).toHaveText(["notes.txt"]);
+    await panel.getByRole("treeitem", { name: "notes.txt" }).click();
+    await expect(panel.getByRole("region", { name: "Contents of notes.txt" })).toHaveText(/v1/);
+
+    // And so does the agent: it reads the first version in the fork's sandbox.
+    await send(page, tool("run", { command: "cat notes.txt; ls" }));
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    await log.getByRole("button", { name: /^Ran cat notes\.txt; ls · / }).click();
+    await log.getByRole("button", { name: /^Ran cat notes\.txt; ls \d/ }).click();
+    await expect(log.getByText(/v1\s+notes\.txt$/)).toBeVisible();
+
+    // The parent is as it was.
+    await log.getByRole("link").first().click();
+    await expect(page).toHaveURL(parent);
+    await expect(answer(page, /^Done\. The tool returned: Wrote later\.txt/)).toBeVisible();
+  });
+
+  test("Edit message sends the new words in a new session, with the files as they were before it", async ({
+    page,
+  }) => {
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    await send(page, tool("write_file", { path: "notes.txt", content: "v2\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toHaveCount(2);
+    await runEnded(page);
+
+    const parent = page.url();
+    const log = thread(page);
+    await log.getByRole("button", { name: "Edit message" }).nth(1).click();
+    const editor = log.getByRole("textbox", { name: "Edit message" });
+    await editor.fill(tool("run", { command: "cat notes.txt" }));
+    await log.getByRole("button", { name: "Send", exact: true }).click();
+
+    await expect(page).not.toHaveURL(parent);
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    await log.getByRole("button", { name: /^Ran cat notes\.txt · / }).click();
+    await log.getByRole("button", { name: /^Ran cat notes\.txt \d/ }).click();
+    await expect(log.getByText(/^exit code 0\s+v1$/)).toBeVisible();
+
+    await page.goto(parent);
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toHaveCount(2);
+    await expect(log.getByText("You: !tool run")).toHaveCount(0);
+  });
+
+  test("a deleted session is gone from the list, from the server, and so is its sandbox", async ({
+    page,
+    request,
+  }) => {
+    await startSession(page, tool("run", { command: "echo here" }));
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    const id = sessionId(page);
+    expect(containers("open")).toContain(`st-${id}`);
+
+    await page.getByRole("button", { name: "Session menu" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page
+      .getByRole("dialog", { name: "Delete this session?" })
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+
+    await expect(heading(page, "New session")).toBeVisible();
+    await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
+    expect((await request.get(`/v1/sessions/${id}`)).status()).toBe(404);
+    await expect.poll(() => containers("open")).not.toContain(`st-${id}`);
+  });
+
+  test("Stop ends a run while the answer is still arriving, and what had arrived stays", async ({
+    page,
+  }) => {
+    await startSession(page, `!say ${words(300)}`, { model: "slow" });
+    await expect(answer(page, /^w1 w2 w3 w4/)).toBeVisible();
+    await stopButton(page).click();
+    await expect(thread(page).getByText("The run was stopped.")).toBeVisible();
+    await runEnded(page);
+    await expect(answer(page, /^w1 w2 w3 w4/)).toBeVisible();
+    await expect(answer(page, words(300))).toHaveCount(0);
+  });
+
+  test("a message sent during a run is delivered after the turn, or cuts in when it interrupts", async ({
+    page,
+  }) => {
+    await startSession(page, `!say ${words(30)}`, { model: "slow" });
+    await expect(answer(page, /^w1 w2/)).toBeVisible();
+    await send(page, "!say second answer");
+    const log = thread(page);
+    await expect(log.getByText("Queued. Goes to the agent after this turn.")).toBeVisible();
+    await expect(answer(page, words(30))).toBeVisible({ timeout: 30_000 });
+    await expect(answer(page, "second answer")).toBeVisible({ timeout: 30_000 });
+    await runEnded(page);
+    await expect(log.getByText(/^Queued\./)).toHaveCount(0);
+    await expect(log.getByRole("button", { name: "Fork from here" })).toHaveCount(2);
+
+    await send(page, `!say ${words(300)}`);
+    await expect(answer(page, /^w1 w2 w3$|^w1 w2 w3 /).last()).toBeVisible();
+    await send(page, "!say that is enough", "Interrupt now");
+    await expect(answer(page, "that is enough")).toBeVisible({ timeout: 30_000 });
+    await runEnded(page);
+    await expect(answer(page, words(300))).toHaveCount(0);
+    // The interruption did not end the run: the third run holds both messages.
+    await expect(log.getByRole("button", { name: "Fork from here" })).toHaveCount(3);
+  });
+
+  test("a page reloaded in the middle of a run picks the answer up without a gap", async ({
+    page,
+  }) => {
+    await startSession(page, `!say ${words(60)}`, { model: "slow" });
+    await expect(answer(page, /^w1 w2 w3 w4 w5 w6 w7 w8/)).toBeVisible();
+    await page.reload();
+
+    const partial = answer(page, /^w1 w2 w3 w4 w5 w6 w7 w8 w9 w10/);
+    await expect(partial).toBeVisible();
+    const seen = ((await partial.textContent()) ?? "").trim().split(/\s+/);
+    expect(seen).toEqual(words(seen.length).split(" "));
+    await expect(answer(page, words(60))).toHaveCount(1, { timeout: 30_000 });
+    await runEnded(page);
+  });
+
+  test("the bundled page runs under the server's content security policy, with its own fonts", async ({
+    page,
+  }) => {
+    const violations: string[] = [];
+    page.on("console", (message) => {
+      if (/Content Security Policy|Refused to/i.test(message.text())) violations.push(message.text());
+    });
+    const response = await page.reload();
+    expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
+    await expect(heading(page, "New session")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.fonts.check('14px "Host Grotesk"'))).toBe(true);
+    await startSession(page, "!say `code` in **Markdown**");
+    await expect(thread(page).getByText("code", { exact: true })).toBeVisible();
+    await runEnded(page);
+    expect(await page.evaluate(() => document.fonts.check('13px "JetBrains Mono"'))).toBe(true);
+    expect(violations).toEqual([]);
+  });
 });
 
-test("the bundled page runs under the server's content security policy", async ({ page }) => {
-  const violations: string[] = [];
-  page.on("console", (message) => {
-    if (/Content Security Policy|Refused to/i.test(message.text())) violations.push(message.text());
+test.describe("a server with API keys", () => {
+  test.use({ baseURL: SERVERS.keyed });
+  let key: { id: string; secret: string };
+
+  test.beforeEach(() => {
+    key = createKey();
   });
-  await page.goto("/#/new");
-  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.fonts.check('14px "Go"'))).toBe(true);
-  expect(violations).toEqual([]);
+  test.afterEach(async ({ request }) => {
+    await deleteSessions(request, SERVERS.keyed, key.secret);
+    try {
+      revokeKey(key.id);
+    } catch {
+      // The test revoked it itself.
+    }
+  });
+
+  test("without a key and with a wrong key the server's refusal is said plainly; the right key works", async ({
+    page,
+  }) => {
+    await page.goto("/#/new");
+    const refused = page.getByRole("alert").filter({ hasText: REFUSED });
+    await expect(refused).toBeVisible();
+    await expect(rail(page).getByRole("button", { name: /^Connection: Not connected/ })).toBeVisible();
+    await messageBox(page).fill("!say never sent");
+    await expect(sendButton(page)).toBeDisabled();
+
+    await refused.getByRole("button", { name: "Connection" }).click();
+    const dialog = page.getByRole("dialog", { name: "Connection" });
+    await dialog.getByLabel("API key").fill("st_this_is_not_a_key");
+    await dialog.getByRole("button", { name: "Test connection" }).click();
+    await expect(dialog.getByRole("status")).toHaveText(REFUSED);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(refused).toBeVisible();
+
+    await refused.getByRole("button", { name: "Connection" }).click();
+    await dialog.getByLabel("API key").fill(key.secret);
+    await dialog.getByRole("button", { name: "Test connection" }).click();
+    await expect(dialog.getByRole("status")).toHaveText(/^Connected to Singletree .+ key accepted\.$/);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(refused).toHaveCount(0);
+    await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
+
+    // The key rides on every call, the stream and the files included.
+    await messageBox(page).fill(tool("write_file", { path: "keyed.txt", content: "with a key\n" }));
+    await sendButton(page).click();
+    await expect(answer(page, /^Done\. The tool returned: Wrote keyed\.txt/)).toBeVisible();
+    await runEnded(page);
+    await filesButton(page).click();
+    await expect(
+      filesPanel(page).getByRole("region", { name: "Changes in keyed.txt: 1 added, 0 removed" }),
+    ).toContainText("with a key");
+  });
+
+  test("a key revoked while a session is open stops its stream, and the notice leads to the connection dialog", async ({
+    page,
+  }) => {
+    await page.addInitScript((apiKey) => {
+      localStorage.setItem("singletree.connection", JSON.stringify({ baseUrl: "", apiKey }));
+    }, key.secret);
+    await page.goto("/#/new");
+    await startSession(page, "!say before the key was revoked");
+    await expect(answer(page, "before the key was revoked")).toBeVisible();
+    await runEnded(page);
+
+    revokeKey(key.id);
+    // The server ends the stream at its next keepalive, 15 s apart at most.
+    const stopped = page
+      .getByRole("alert")
+      .filter({ hasText: "The session stream stopped. The server refused the API key." });
+    await expect(stopped).toBeVisible({ timeout: 45_000 });
+    await expect(answer(page, "before the key was revoked")).toBeVisible();
+    await expect(rail(page).getByRole("button", { name: /^Connection: Not connected/ })).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await stopped.getByRole("button", { name: "Connection" }).click();
+    const dialog = page.getByRole("dialog", { name: "Connection" });
+    await expect(dialog.getByLabel("API key")).toHaveValue(key.secret);
+    await dialog.getByRole("button", { name: "Test connection" }).click();
+    await expect(dialog.getByRole("status")).toHaveText(REFUSED);
+  });
+});
+
+test.describe("a server that records no workspace (snapshot_max_mb = 0)", () => {
+  test.use({ baseURL: SERVERS.unrecorded });
+  test.afterEach(async ({ request }) => {
+    await deleteSessions(request, SERVERS.unrecorded);
+  });
+
+  test("the panel and the step say that nothing was recorded, All files still lists, and a fork is refused", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/#/new");
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+
+    // Nothing is counted as changed, because nothing can be compared.
+    await expect(filesButton(page)).toHaveAccessibleName("Files");
+    await expect(thread(page).getByRole("button", { name: /^\d+ files? changed/ })).toBeVisible();
+    await filesButton(page).click();
+    const panel = filesPanel(page);
+    await expect(
+      panel.getByText(
+        "The workspace is too large to record, so its changes cannot be listed. All files shows the files as they are now.",
+      ),
+    ).toBeVisible();
+    await panel.getByRole("tabpanel").getByRole("button", { name: "All files" }).click();
+    await panel.getByRole("treeitem", { name: "notes.txt" }).click();
+    await expect(panel.getByRole("region", { name: "Contents of notes.txt" })).toContainText("v1");
+
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Wrote notes\.txt · / }).click();
+    await log.getByRole("button", { name: /^Wrote notes\.txt \d/ }).click();
+    await expect(
+      log.getByText(
+        "The files were not recorded after this step: it is over the snapshot size limit. So they cannot be shown as they were here, and a fork cannot start here.",
+      ),
+    ).toBeVisible();
+    await expect(log.getByRole("button", { name: "Files at this step" })).toHaveCount(0);
+    await expect(log.getByRole("button", { name: "Fork from this step" })).toHaveCount(0);
+
+    // The server refuses the fork, and the page says why in its own words.
+    const here = page.url();
+    await log.getByRole("button", { name: "Fork from here" }).click();
+    await expect(
+      page.getByRole("alert").filter({
+        hasText:
+          "The workspace was not recorded at that point, so a fork cannot start there. Fork from another step.",
+      }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(here);
+    const { sessions } = (await (await request.get("/v1/sessions")).json()) as {
+      sessions: unknown[];
+    };
+    expect(sessions).toHaveLength(1);
+  });
 });
