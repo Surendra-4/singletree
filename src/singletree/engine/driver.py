@@ -416,10 +416,24 @@ class _Drive:
                     slot_id=lease.slot_id,
                     new_call_id=lambda: self._deps.new_id("call"),
                     on_delta=publish,
+                    exists=self._exists,
                 )
         except Exception as exc:
             return self._fault(exc)
         return step, lease
+
+    async def _exists(self, kind: str, value: str) -> bool:
+        """Whether the workspace holds this file or directory right now. Grounding asks this
+        about a path no tool result has shown; a path the sandbox will not inspect does not
+        exist as far as the model is concerned."""
+        if kind not in ("file", "dir"):
+            return False
+        try:
+            sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
+            entry = await sandbox.stat(value)
+        except (SandboxError, SandboxUnavailable):
+            return False
+        return entry is not None and entry.is_dir == (kind == "dir")
 
     async def _model_unavailable(self, error: ErrorInfo) -> None:
         """Record a model call that could not even be requested. `decide` then retries or ends

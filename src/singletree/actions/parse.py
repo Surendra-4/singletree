@@ -18,7 +18,7 @@ from singletree.actions.jsonfix import read_object
 from singletree.actions.repair import fit_arguments, resolve_tool, unknown_tool
 from singletree.actions.textcalls import has_call_markup, recover_calls
 from singletree.events import ErrorInfo, Features, ProposedCall, ToolCall
-from singletree.protocols import ModelResult, RefTable, Step, ToolSpec
+from singletree.protocols import ExistenceCheck, ModelResult, RefTable, Step, ToolSpec
 
 _ARGUMENT_KEYS = ("args", "arguments", "parameters")
 _ACTION_KEYS = ("thought", "tool", "name", "final", *_ARGUMENT_KEYS)
@@ -52,20 +52,25 @@ class ReplyReader:
     refs: RefTable
     features: Features
     new_call_id: Callable[[], str]
+    exists: ExistenceCheck | None = None  # asks the environment; None checks the table alone
 
-    def read_native(self, result: ModelResult) -> Step:
+    async def read_native(self, result: ModelResult) -> Step:
         """Read a reply to a request that offered `tools`."""
         allow_cutoff = result.finish_reason != "length"
         if result.tool_calls:
             calls = tuple(
-                self._from_text(call.name, call.arguments, allow_cutoff)
-                for call in result.tool_calls
+                [
+                    await self._from_text(call.name, call.arguments, allow_cutoff)
+                    for call in result.tool_calls
+                ]
             )
             return _step(result, text=result.text, reasoning=result.reasoning, calls=calls)
         if self.features.repair:
             found, rest = recover_calls(result.text, allow_cutoff=allow_cutoff)
             if found:
-                calls = tuple(self._propose(call.name, call.args, call.notes) for call in found)
+                calls = tuple(
+                    [await self._propose(call.name, call.args, call.notes) for call in found]
+                )
                 return _step(
                     result, text=rest, reasoning=result.reasoning, calls=calls, raw=result.text
                 )
@@ -74,7 +79,7 @@ class ReplyReader:
             problem = ErrorInfo(kind="parse_error", message=_UNREADABLE_CALL)
         return _step(result, text=result.text, reasoning=result.reasoning, parse_error=problem)
 
-    def read_json(self, result: ModelResult) -> Step:
+    async def read_json(self, result: ModelResult) -> Step:
         """Read a reply that should be one JSON action."""
         allow_cutoff = result.finish_reason != "length"
         raw = result.text
@@ -93,12 +98,12 @@ class ReplyReader:
         if isinstance(action, _Final):
             return _step(result, text=action.text, reasoning=reasoning, raw=raw)
         if isinstance(action.args, dict):
-            call = self._propose(action.name, action.args, action.notes)
+            call = await self._propose(action.name, action.args, action.notes)
         else:
             not_an_object = ErrorInfo(
                 kind="invalid_arguments", message='"args" must be a JSON object.'
             )
-            call = self._propose(action.name, {}, action.notes, not_an_object)
+            call = await self._propose(action.name, {}, action.notes, not_an_object)
         return _step(result, reasoning=reasoning, calls=(call,), raw=raw)
 
     def _read_action(self, raw: str, allow_cutoff: bool) -> _Final | _ToolUse:
@@ -146,11 +151,11 @@ class ReplyReader:
                 notes = (*notes, f'read "{argument_key}" as "args"')
         return _ToolUse(thought, tool, args, notes)
 
-    def _from_text(self, name: str, arguments: str, allow_cutoff: bool) -> ProposedCall:
+    async def _from_text(self, name: str, arguments: str, allow_cutoff: bool) -> ProposedCall:
         """A call whose arguments are still the text the model wrote."""
         repair = self.features.repair
         if repair and not arguments.strip():
-            return self._propose(name, {}, ("read empty arguments as {}",))
+            return await self._propose(name, {}, ("read empty arguments as {}",))
         try:
             args, notes = read_object(arguments, repair=repair, allow_cutoff=allow_cutoff)
         except ValueError as exc:
@@ -158,10 +163,10 @@ class ReplyReader:
             not_json = ErrorInfo(
                 kind="invalid_arguments", message=f"The arguments are not a JSON object: {reason}."
             )
-            return self._propose(name, {}, (), not_json)
-        return self._propose(name, args, notes)
+            return await self._propose(name, {}, (), not_json)
+        return await self._propose(name, args, notes)
 
-    def _propose(
+    async def _propose(
         self,
         name: str,
         args: dict[str, JsonValue],
@@ -182,7 +187,9 @@ class ReplyReader:
             args, fixes, invalid = fit_arguments(args, spec.parameters, repair=repair)
             notes = (*notes, *fixes)
         if invalid is None and self.features.grounding != "off":
-            args, fixes, invalid = ground_arguments(args, spec, self.refs, repair=repair)
+            args, fixes, invalid = await ground_arguments(
+                args, spec, self.refs, repair=repair, exists=self.exists
+            )
             notes = (*notes, *fixes)
         return ProposedCall(
             call=ToolCall(call_id=self.new_call_id(), name=spec.name, args=args),

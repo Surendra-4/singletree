@@ -345,6 +345,8 @@ class Summary(Frozen):
 
 TranscriptItem = UserTurn | AssistantStep | ToolOutcome | HarnessNote | Summary
 RefTable = Mapping[str, tuple[str, ...]]  # reference kind -> values, oldest first
+# Asks the environment whether a reference exists now: (kind, value) -> bool.
+ExistenceCheck = Callable[[str, str], Awaitable[bool]]
 
 
 class PreparedStep(Frozen):
@@ -406,9 +408,13 @@ class StepRunner(Protocol):
         slot_id: int | None,
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
+        exists: ExistenceCheck | None = None,
     ) -> Step:
         """Call the model. Model-side faults raise; unusable output comes back as a Step with
-        `parse_error` or with calls marked `invalid`, never as an exception."""
+        `parse_error` or with calls marked `invalid`, never as an exception.
+
+        `exists` lets grounding accept a reference the table does not hold but the environment
+        does. Without it, only the table counts."""
         ...
 
 
