@@ -1,25 +1,31 @@
 import { Dialog } from "./Dialog";
 
-const APPLE = /Mac|iPhone|iPad/.test(navigator.platform);
-const MOD = APPLE ? "⌘" : "Ctrl";
-const ALT = APPLE ? "⌥" : "Alt";
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 
-const SHORTCUTS: { keys: string[]; does: string }[] = [
-  { keys: [ALT, "N"], does: "New session" },
-  { keys: ["/"], does: "Focus the message box" },
+const SHORTCUTS: { keys: string[]; does: string; single?: true }[] = [
+  { keys: ["N"], does: "New session", single: true },
+  { keys: ["/"], does: "Search the sessions", single: true },
+  { keys: ["?"], does: "Show this list", single: true },
+  { keys: ["Shift", "Esc"], does: "Go to the message box" },
   { keys: ["Enter"], does: "Send the message" },
   { keys: ["Shift", "Enter"], does: "New line in the message" },
   { keys: [MOD, "."], does: "Stop the run" },
-  { keys: [ALT, "H"], does: "Open or close the timeline" },
-  { keys: ["←", "→"], does: "Move the timeline one event (when it has focus)" },
-  { keys: ["?"], does: "Show this list" },
+  { keys: ["Enter"], does: "Allow the call that waits for you, unless you are typing" },
+  { keys: ["Esc"], does: "Deny the call that waits for you, unless you are typing" },
 ];
 
-export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+export function ShortcutsDialog({
+  singleKeys,
+  onClose,
+}: {
+  /** The one-character shortcuts are on. They are left out of the list when they are off. */
+  singleKeys: boolean;
+  onClose: () => void;
+}) {
   return (
     <Dialog title="Keyboard shortcuts" onClose={onClose}>
       <dl className="dialog-body shortcuts">
-        {SHORTCUTS.map((shortcut) => (
+        {SHORTCUTS.filter((shortcut) => singleKeys || !shortcut.single).map((shortcut) => (
           <div key={shortcut.does}>
             <dt>{shortcut.does}</dt>
             <dd>

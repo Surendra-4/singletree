@@ -1,0 +1,88 @@
+.dialog {
+  --hover: var(--raised-2);
+  width: min(440px, 100vw - 24px);
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  animation: dialog-in 0.26s var(--ease);
+}
+.dialog::backdrop {
+  background: var(--scrim);
+  animation: fade-in 0.2s;
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+.dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 4px 20px;
+}
+.dialog-head h2 {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.dialog-body {
+  display: grid;
+  gap: 16px;
+  padding: 8px 20px 20px;
+}
+.dialog-body > p {
+  color: var(--ink-2);
+}
+.dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dialog-foot .spacer {
+  flex: 1;
+}
+
+.probe {
+  min-height: 20px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.probe[data-state="ok"] {
+  color: var(--ok);
+}
+.probe[data-state="error"] {
+  color: var(--bad);
+}
+
+.shortcuts {
+  gap: 0;
+}
+.shortcuts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+.shortcuts > div + div {
+  border-top: 1px solid var(--line);
+}
+.shortcuts dt {
+  color: var(--ink-2);
+}
+.shortcuts dd {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}

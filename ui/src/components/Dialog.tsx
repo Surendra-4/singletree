@@ -1,7 +1,11 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { Icon } from "./Icon";
+import "./dialog.css";
 
-/** A modal built on the platform's <dialog>: focus is kept inside and Escape closes it. */
+/**
+ * A modal built on the platform's <dialog>: focus is kept inside and Escape closes it. Focus
+ * starts on the element marked `data-autofocus`, or else on the first control.
+ */
 export function Dialog({
   title,
   onClose,
@@ -15,7 +19,10 @@ export function Dialog({
 
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
+    if (element && !element.open) {
+      element.showModal();
+      element.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
     return () => element?.close();
   }, []);
 
