@@ -18,7 +18,7 @@ from typing import NamedTuple
 from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
-from singletree.protocols import Capabilities, InferenceScheduler, SlotLease
+from singletree.protocols import Capabilities, InferenceScheduler, QueueNotice, SlotLease
 from singletree.scheduler import SlotScheduler
 from singletree.testing import NullModelClient, StaticModels
 
@@ -43,7 +43,12 @@ class NaiveScheduler:
 
     @contextlib.asynccontextmanager
     async def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AsyncIterator[SlotLease]:
         clock = asyncio.get_running_loop().time
         queued_at = clock()

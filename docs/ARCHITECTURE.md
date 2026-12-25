@@ -46,6 +46,14 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   before a tool runs. Resume never repeats an effect whose result is in the log.
 - Live output (`Delta`) goes only to the bus. A reader that missed deltas still gets the final
   event. When a model call ends the engine publishes `Delta(kind="status", text="done")`.
+- A model call that has to wait for an inference slot publishes
+  `Delta(kind="status", text="queued", ahead=N)` when it joins the queue and
+  `Delta(kind="status", text="started")` when it gets its slot. `ahead` is the number of calls
+  that were already waiting for the endpoint; the queue is fair across tenants, so it is not a
+  place in a line, and it is not updated. A call that finds a slot free publishes neither. The
+  bus keeps the `queued` status of a call for as long as it waits, so a reader that opens the
+  stream later is sent it with the in-flight output; a reader that is sent no status for an
+  open model call can take it that the call has its slot.
 
 ## The engine (`state.py`, `engine/`)
 
@@ -307,7 +315,9 @@ snapshot into a new session's workspace, which is how fork restores files.
 - the waiter gets the free slot that last served its session if there is one (prefix-cache
   affinity), else the free slot whose last session was used longest ago;
 - more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
-  records it as a retryable model fault and calls the model again after its backoff.
+  records it as a retryable model fault and calls the model again after its backoff;
+- a call that has to queue tells its caller once, through `on_queued`, how many calls were
+  waiting before it. That is where the engine's `queued` status comes from.
 
 `stats()` is what `/metrics` serves as `singletree_scheduler_stat`. Per endpoint it gives the
 slots, the running and waiting calls, the totals since start, and four numbers about tenants:
@@ -377,6 +387,11 @@ SSE frames: durable events are `id: <seq>` / `event: event` / `data: <Event JSON
 `event: delta` / `data: <Delta JSON>` with no id; a `: ping` comment every 15 seconds. On connect
 the server replays the log after the cursor, then sends the in-flight deltas, then follows the
 bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
+
+A delta is `{"type": "delta", "kind": "text" | "reasoning" | "status", "call_id", "text"}`. A
+status delta's `text` is `queued`, `started` or `done`, and a `queued` one also has `ahead`, a
+number. The in-flight deltas are, per open model call, its `queued` status if it is still
+waiting for a slot, and the text and reasoning it has streamed so far, each as one delta.
 
 A stream outlives the request that opened it, so its key is looked up again at every ping, and
 every 15 seconds while output leaves no pause for a ping. When the key has been revoked the

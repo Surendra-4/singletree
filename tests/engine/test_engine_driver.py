@@ -72,6 +72,7 @@ from singletree.protocols import (
     NotFound,
     PreparedStep,
     QueueFull,
+    QueueNotice,
     RefTable,
     SandboxError,
     SandboxUnavailable,
@@ -84,7 +85,13 @@ from singletree.protocols import (
     TranscriptItem,
     UserTurn,
 )
-from singletree.testing import ImmediateScheduler, NullModelClient, ScriptedStepRunner
+from singletree.scheduler import SlotScheduler
+from singletree.testing import (
+    ImmediateScheduler,
+    NullModelClient,
+    ScriptedStepRunner,
+    StaticModels,
+)
 
 OPENING = ["session.created", "user.message", "run.started", "message.delivered"]
 MODEL_STEP = ["model.requested", "model.completed"]
@@ -153,7 +160,12 @@ class FakeScheduler(ImmediateScheduler):
 
     @contextlib.asynccontextmanager
     async def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AsyncIterator[SlotLease]:
         self.leases.append((endpoint, session_id, tenant_id))
         if self._queue_full > 0:
@@ -1209,6 +1221,87 @@ async def test_live_output_goes_to_the_bus_and_every_append_is_announced() -> No
         Appended(seq=7),
     ]
     assert list(await kit.bus.inflight(kit.session_id)) == []
+
+
+def one_slot() -> tuple[SlotScheduler, StaticModels]:
+    """The real scheduler over a model endpoint that serves one call at a time."""
+    endpoint = EndpointConfig(name="default", base_url="http://unused", model="test", slots=1)
+    registry = StaticModels({"default": (endpoint, NullModelClient())})
+    return SlotScheduler([endpoint], registry, max_queue=8), registry
+
+
+async def take(items: AsyncIterator[BusItem], count: int) -> list[BusItem]:
+    async with asyncio.timeout(1):
+        return [await anext(items) for _ in range(count)]
+
+
+async def test_a_model_call_that_waits_for_a_slot_says_so_and_says_when_it_has_one() -> None:
+    scheduler, registry = one_slot()
+    kit = await Kit([step(text="Hello.")], models=registry, scheduler=scheduler).open()
+    await kit.say("hi")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        async with scheduler.lease(endpoint="default", session_id="other", tenant_id="other"):
+            driving = asyncio.create_task(kit.drive())
+            *_, waiting = await take(items, 3)
+            call_id = (await kit.of(ModelRequested))[0].call_id
+            assert waiting == Delta(kind="status", call_id=call_id, text="queued", ahead=0)
+            # What a reader is told who opens the stream only now.
+            assert list(await kit.bus.inflight(kit.session_id)) == [waiting]
+            assert await kit.of(ModelCompleted) == []
+        await asyncio.wait_for(driving, 1)
+        after = await take(items, 5)
+
+    assert after == [
+        Delta(kind="status", call_id=call_id, text="started"),
+        Delta(kind="text", call_id=call_id, text="Hello."),
+        Delta(kind="status", call_id=call_id, text="done"),
+        Appended(seq=6),
+        Appended(seq=7),
+    ]
+    assert list(await kit.bus.inflight(kit.session_id)) == []
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_model_call_that_finds_a_slot_free_says_nothing_about_waiting() -> None:
+    scheduler, registry = one_slot()
+    kit = await Kit([step(text="Hello.")], models=registry, scheduler=scheduler).open()
+    await kit.say("hi")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        await kit.drive()
+        seen = await take(items, 6)
+
+    call_id = (await kit.of(ModelRequested))[0].call_id
+    assert [item for item in seen if isinstance(item, Delta)] == [
+        Delta(kind="text", call_id=call_id, text="Hello."),
+        Delta(kind="status", call_id=call_id, text="done"),
+    ]
+
+
+async def test_a_cancel_while_the_call_waits_for_a_slot_takes_it_out_of_the_queue() -> None:
+    scheduler, registry = one_slot()
+    kit = await Kit([step(text="never said")], models=registry, scheduler=scheduler).open()
+    await kit.say("hi")
+
+    async with (
+        kit.bus.subscribe(kit.session_id) as items,
+        scheduler.lease(endpoint="default", session_id="other", tenant_id="other"),
+    ):
+        driving = asyncio.create_task(kit.drive())
+        *_, waiting = await take(items, 3)
+        assert isinstance(waiting, Delta)
+        assert (waiting.text, waiting.ahead) == ("queued", 0)
+
+        await kit.send(CancelRequested())
+        await asyncio.wait_for(driving, 1)
+
+        stats = scheduler.stats()["default"]
+        assert isinstance(stats, dict)
+        assert (stats["running"], stats["waiting"]) == (1, 0)
+        assert list(await kit.bus.inflight(kit.session_id)) == []
+    assert kit.steps.offered == []  # the model was never called
+    assert (await finished(kit)).status == "cancelled"
 
 
 @pytest.mark.parametrize(

@@ -260,7 +260,9 @@ class Bus(Protocol):
     async def publish(self, session_id: str, item: BusItem) -> None: ...
     def subscribe(self, session_id: str) -> AbstractAsyncContextManager[AsyncIterator[BusItem]]: ...
     async def inflight(self, session_id: str) -> Sequence[Delta]:
-        """Deltas of the model call in progress, merged per kind, for a reader that joins late."""
+        """Where the model call in progress stands, for a reader that joins late: its `queued`
+        status while it waits for a slot, and its output so far, merged per kind. Any later
+        status of the call ends the wait, and `done` ends the call."""
         ...
 
     async def notify_work(self) -> None: ...
@@ -591,12 +593,24 @@ class SlotLease(Frozen):
     queue_ms: float
 
 
+# Told that a call has to wait for a slot: how many calls were already waiting for the endpoint.
+QueueNotice = Callable[[int], Awaitable[None]]
+
+
 class InferenceScheduler(Protocol):
     def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AbstractAsyncContextManager[SlotLease]:
         """Wait for a slot on the endpoint, fairly across tenants, preferring the slot this
-        session used last. Raises QueueFull when too many calls are already waiting."""
+        session used last. Raises QueueFull when too many calls are already waiting.
+
+        `on_queued` is called once, and only for a call that finds no slot free and joins the
+        queue. The slot can be granted while it runs."""
         ...
 
     def stats(self) -> dict[str, JsonValue]: ...

@@ -126,6 +126,31 @@ async def test_output_of_a_call_that_never_ended_stops_being_served(postgres: Po
     assert list(await bus.inflight(session_id)) == []
 
 
+async def test_a_call_that_waits_for_a_slot_is_reported_for_as_long_as_it_waits(
+    postgres: Postgres, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Output that has been silent for long belongs to a worker that died, and is dropped. A
+    call can wait for a slot for longer than that, and it is no less alive for it."""
+    monkeypatch.setattr(postgres_bus, "_INFLIGHT_TTL_S", 0.6)
+    monkeypatch.setattr(postgres_bus, "_PURGE_EVERY_S", 0.05)
+    publisher, reader = await postgres.open_bus(), await postgres.open_bus()
+    session_id = new_id("ses")
+    waiting = Delta(kind="status", call_id="c2", text="queued", ahead=2)
+
+    await publisher.publish(session_id, text("c1", "silent from here on"))
+    await publisher.publish(session_id, waiting)
+    await inflight_becomes(reader, session_id, [text("c1", "silent from here on"), waiting])
+
+    await inflight_becomes(reader, session_id, [waiting])  # the silent output has aged out
+    for _ in range(40):  # and as long again, at the least
+        await asyncio.sleep(0.02)
+        assert list(await reader.inflight(session_id)) == [waiting]
+
+    await publisher.publish(session_id, Delta(kind="status", call_id="c2", text="started"))
+    assert list(await reader.inflight(session_id)) == []
+    assert await postgres.admin.fetchval("SELECT count(*) FROM bus_inflight") == 0
+
+
 async def test_readers_get_the_head_after_the_listener_reconnects(postgres: Postgres) -> None:
     bus = await postgres.open_bus()
     session = await postgres.store.create_session("ten_local", SessionConfig())
@@ -157,7 +182,9 @@ async def test_notifications_the_bus_cannot_read_are_dropped(postgres: Postgres)
             ("singletree_delta", "5"),
             ("singletree_delta", '["only", "two"]'),
             ("singletree_delta", f'["{session_id}", "text", "c1", "no number"]'),
-            ("singletree_delta", f'["{session_id}", "shouting", "c1", "text", 0]'),
+            ("singletree_delta", f'["{session_id}", "text", "c1", "no count of calls ahead", 0]'),
+            ("singletree_delta", f'["{session_id}", "shouting", "c1", "text", 0, null]'),
+            ("singletree_delta", f'["{session_id}", "status", "c1", "queued", 0, "many"]'),
             ("singletree_appended", f"{session_id} many"),
             ("singletree_appended", "no-seq"),
         ]:

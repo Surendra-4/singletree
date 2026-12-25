@@ -21,7 +21,14 @@ from typing import NamedTuple
 from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
-from singletree.protocols import ModelClient, ModelRegistry, NotFound, QueueFull, SlotLease
+from singletree.protocols import (
+    ModelClient,
+    ModelRegistry,
+    NotFound,
+    QueueFull,
+    QueueNotice,
+    SlotLease,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -110,8 +117,14 @@ class _Pool:
             self.pins_slots = capabilities.slot_pinning
             self._slots = [_Slot() for _ in range(count)]
 
-    async def acquire(self, session_id: str, tenant_id: str) -> tuple[int, float]:
-        """Return a slot index and the milliseconds spent queued for it."""
+    async def acquire(
+        self, session_id: str, tenant_id: str, on_queued: QueueNotice | None = None
+    ) -> tuple[int, float]:
+        """Return a slot index and the milliseconds spent queued for it.
+
+        A call that has to queue says so through `on_queued`, with the number of calls that
+        were waiting before it: the queue has that number at hand. Where the call stands
+        after that changes with every grant, and nobody is told."""
         if self._has_free_slot():
             # Dispatch runs whenever a slot frees, so a free slot means nobody is waiting.
             grant, wait_ms = self._grant(session_id, tenant_id), 0.0
@@ -127,10 +140,13 @@ class _Pool:
             )
             self._queues.setdefault(tenant_id, deque()).append(waiter)
             try:
+                if on_queued is not None:
+                    await on_queued(waiting)
                 grant = await waiter.granted
-            except asyncio.CancelledError:
+            except BaseException:  # cancelled, or the notice failed: this call will not run
                 if waiter.granted.done() and not waiter.granted.cancelled():
-                    # Granted and cancelled in the same turn of the loop: pass the slot on.
+                    # Granted before the call could take it, at the latest in the turn of
+                    # the loop that cancelled it: pass the slot on.
                     self._vacate(waiter.granted.result().slot)
                 else:
                     self._forget(waiter)
@@ -251,7 +267,12 @@ class SlotScheduler:
 
     @contextlib.asynccontextmanager
     async def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AsyncIterator[SlotLease]:
         pool = self._pools.get(endpoint)
         if pool is None:
@@ -259,7 +280,7 @@ class SlotScheduler:
         if not pool.opened:
             _, client = self._models.get(endpoint)
             await pool.open(client)
-        slot, queue_ms = await pool.acquire(session_id, tenant_id)
+        slot, queue_ms = await pool.acquire(session_id, tenant_id, on_queued)
         try:
             yield SlotLease(slot_id=slot if pool.pins_slots else None, queue_ms=queue_ms)
         finally:

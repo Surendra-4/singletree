@@ -20,6 +20,7 @@ from singletree.protocols import (
     ModelRequest,
     ModelResult,
     PreparedStep,
+    QueueNotice,
     RefTable,
     SlotLease,
     Step,
@@ -127,7 +128,12 @@ class ImmediateScheduler:
 
     @contextlib.asynccontextmanager
     async def lease(
-        self, *, endpoint: str, session_id: str, tenant_id: str
+        self,
+        *,
+        endpoint: str,
+        session_id: str,
+        tenant_id: str,
+        on_queued: QueueNotice | None = None,
     ) -> AsyncIterator[SlotLease]:
         yield SlotLease(slot_id=0, queue_ms=0.0)
 

@@ -63,6 +63,7 @@ from singletree.protocols import (
     NotFound,
     PreparedStep,
     QueueFull,
+    QueueNotice,
     SandboxError,
     SandboxUnavailable,
     SeqConflict,
@@ -465,8 +466,22 @@ class _Drive:
             delta = Delta(kind=kind, call_id=call_id, text=text)
             await self._deps.bus.publish(self._session_id, delta)
 
+        # A call that waits for a slot looks like one that thinks: open, with no output. So a
+        # call that has to wait says so, and says when the wait is over. A call that finds a
+        # slot free says nothing.
+        waited = False
+
+        async def queued(ahead: int) -> None:
+            nonlocal waited
+            waited = True
+            status = Delta(kind="status", call_id=call_id, text="queued", ahead=ahead)
+            await self._deps.bus.publish(self._session_id, status)
+
         try:
-            async with self._lease(endpoint) as lease:
+            async with self._lease(endpoint, queued) as lease:
+                if waited:
+                    started = Delta(kind="status", call_id=call_id, text="started")
+                    await self._deps.bus.publish(self._session_id, started)
                 step = await self._deps.steps.execute(
                     prepared,
                     client,
@@ -508,9 +523,14 @@ class _Drive:
             return ErrorInfo(kind="queue_full", message=str(exc), retryable=True)
         return ErrorInfo(kind=exc.kind, message=str(exc), retryable=exc.retryable)
 
-    def _lease(self, endpoint: EndpointConfig) -> AbstractAsyncContextManager[SlotLease]:
+    def _lease(
+        self, endpoint: EndpointConfig, on_queued: QueueNotice | None = None
+    ) -> AbstractAsyncContextManager[SlotLease]:
         return self._deps.scheduler.lease(
-            endpoint=endpoint.name, session_id=self._session_id, tenant_id=self._tenant_id
+            endpoint=endpoint.name,
+            session_id=self._session_id,
+            tenant_id=self._tenant_id,
+            on_queued=on_queued,
         )
 
     # ---- the context budget
