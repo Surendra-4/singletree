@@ -38,7 +38,7 @@ class SandboxConfig(Frozen):
 
 class Limits(Frozen):
     max_active_sessions_per_tenant: int = 8
-    max_queue_per_endpoint: int = 256  # model calls waiting for a slot before new ones get 429
+    max_queue_per_endpoint: int = 256  # model calls waiting for a slot before new ones are refused
     requests_per_minute: int = 300
     max_message_chars: int = 64_000
 

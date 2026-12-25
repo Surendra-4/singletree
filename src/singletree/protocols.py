@@ -55,7 +55,8 @@ class NotFound(SingletreeError):
 
 
 class QueueFull(SingletreeError):
-    """Too many model calls are already waiting. Callers should answer 429 with Retry-After."""
+    """Too many model calls are already waiting. The engine records it as a retryable model
+    fault and calls again after its backoff; `retry_after_s` is the scheduler's estimate."""
 
     def __init__(self, retry_after_s: float) -> None:
         super().__init__("inference queue is full")
