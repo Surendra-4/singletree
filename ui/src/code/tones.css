@@ -1,0 +1,13 @@
+/* The tones of code: the greys of the page and one heavier weight. No hue, so a tone reads the
+   same on plain ground and under the tint of an added or a removed line. */
+
+.tone-comment {
+  color: var(--ink-3);
+}
+.tone-value {
+  color: var(--ink-2);
+}
+.tone-keyword {
+  color: var(--ink);
+  font-weight: 600;
+}

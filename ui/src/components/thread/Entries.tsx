@@ -2,6 +2,9 @@
 // each of which opens to what a person needs to read about it.
 
 import { memo, type ReactElement, type ReactNode, useState } from "react";
+import { Toned } from "../../code/Toned";
+import { languageOf } from "../../code/tones";
+import { diffTones } from "../../diff/lines";
 import { formatDuration, notRecordedWhy } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
@@ -61,6 +64,8 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
   const detail = callDetail(item);
   const problem = callProblem(entry);
   const path = detail.lines !== null && item.state === "ok" ? detail.head : undefined;
+  // A call that shows a change is one on a file, and `head` is that file's path.
+  const tones = detail.lines && diffTones(detail.lines, languageOf(detail.head));
 
   return (
     <>
@@ -77,10 +82,12 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
             <b>{detail.head}</b>
             {detail.aside && <span className="aside"> {detail.aside}</span>}
           </div>
-          {detail.lines?.map((line) => (
+          {detail.lines?.map((line, at) => (
             <div key={`${line.kind}:${line.before}:${line.after}`} className={`ln ${line.kind}`}>
               <span className="sign">{SIGN[line.kind]}</span>
-              <span>{line.text}</span>
+              <span>
+                <Toned spans={tones?.[at] ?? []} />
+              </span>
             </div>
           ))}
           {detail.cut > 0 && (

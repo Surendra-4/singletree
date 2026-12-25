@@ -346,6 +346,7 @@ button.step[aria-expanded="true"] {
   grid-template-columns: 18px minmax(0, 1fr);
   margin: 0 -12px;
   padding: 0 12px;
+  color: var(--ink);
 }
 .detail .sign {
   user-select: none;

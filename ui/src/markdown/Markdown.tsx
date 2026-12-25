@@ -4,8 +4,11 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
+  useMemo,
   useRef,
 } from "react";
+import { Toned } from "../code/Toned";
+import { languageOf, toneText } from "../code/tones";
 import { CopyButton } from "../components/thread/CopyButton";
 import { type Block, type ListBlock, type ParsedMarkdown, parseMarkdown } from "./blocks";
 import { type InlineNode, parseInline } from "./inline";
@@ -60,6 +63,7 @@ function list(block: ListBlock): ReactElement {
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const spans = useMemo(() => toneText(code, languageOf(lang)), [code, lang]);
   return (
     <figure className="code">
       <figcaption className="code-head">
@@ -68,7 +72,9 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       </figcaption>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a block that scrolls takes focus so the keyboard can scroll it */}
       <pre tabIndex={0}>
-        <code>{code}</code>
+        <code>
+          <Toned spans={spans} />
+        </code>
       </pre>
     </figure>
   );

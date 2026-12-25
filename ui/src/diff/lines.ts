@@ -1,5 +1,7 @@
 // Line diff for the tool rows (edit_file) and the workspace panel (a file at two snapshots).
 
+import { type Language, type Span, toneLines } from "../code/tones";
+
 export interface DiffLine {
   kind: "same" | "add" | "del";
   text: string;
@@ -142,4 +144,27 @@ export function toHunks(lines: DiffLine[], context = 3): DiffLine[][] {
   });
 
   return hunks;
+}
+
+/**
+ * The tones of each line of a diff. A removed line is toned as it read in the old text and any
+ * other line as it reads in the new one, so a string or a comment that runs over several lines
+ * keeps its tone on each side.
+ */
+export function diffTones(lines: readonly DiffLine[], language: Language | null): Span[][] {
+  const side = (left: DiffLine["kind"]): Span[][] =>
+    toneLines(
+      lines.filter((line) => line.kind !== left).map((line) => line.text),
+      language,
+    );
+  const before = side("add");
+  const after = side("del");
+  let old = 0;
+  let now = 0;
+  return lines.map((line) => {
+    const spans = line.kind === "del" ? before[old] : after[now];
+    if (line.kind !== "add") old += 1;
+    if (line.kind !== "del") now += 1;
+    return spans ?? [];
+  });
 }

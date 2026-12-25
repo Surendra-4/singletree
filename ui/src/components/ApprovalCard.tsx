@@ -2,7 +2,9 @@
 // or change. It sits in the dock above the composer until the call is allowed or denied.
 
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { diffLines, diffStats } from "../diff/lines";
+import { Toned } from "../code/Toned";
+import { languageOf } from "../code/tones";
+import { diffLines, diffStats, diffTones } from "../diff/lines";
 import { useApp } from "../state/app";
 import type { ToolItem } from "../state/transcript";
 import { KeyHint } from "./KeyHint";
@@ -55,11 +57,14 @@ const text = (item: ToolItem, key: string): string => {
 };
 
 function Change({ path, before, after }: { path: string; before: string; after: string }) {
-  const lines = useMemo(
-    () => diffLines(before, after).filter((line) => line.kind !== "same"),
-    [before, after],
-  );
-  const { added, removed } = diffStats(lines);
+  const changed = useMemo(() => {
+    const lines = diffLines(before, after);
+    const tones = diffTones(lines, languageOf(path));
+    return lines
+      .map((line, at) => ({ line, spans: tones[at] ?? [] }))
+      .filter(({ line }) => line.kind !== "same");
+  }, [path, before, after]);
+  const { added, removed } = diffStats(changed.map(({ line }) => line));
   return (
     <>
       <p className="approval-file">
@@ -69,9 +74,9 @@ function Change({ path, before, after }: { path: string; before: string; after: 
       </p>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a block that scrolls takes focus so the keyboard can scroll it */}
       <pre className="approval-change" tabIndex={0}>
-        {lines.map((line) => (
+        {changed.map(({ line, spans }) => (
           <span key={`${line.kind}:${line.before}:${line.after}`} data-kind={line.kind}>
-            {SIGN[line.kind]} {line.text}
+            {SIGN[line.kind]} <Toned spans={spans} />
           </span>
         ))}
       </pre>

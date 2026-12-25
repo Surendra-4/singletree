@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type DiffLine, diffLines, diffStats, toHunks } from "./lines";
+import { languageOf } from "../code/tones";
+import { type DiffLine, diffLines, diffStats, diffTones, toHunks } from "./lines";
 
 /** One character per line: space for unchanged, + for added, - for deleted. */
 function shape(lines: DiffLine[]): string {
@@ -177,6 +178,42 @@ describe("toHunks", () => {
         { kind: "add", text: "x", before: null, after: 1 },
         { kind: "same", text: "b", before: 2, after: 2 },
       ],
+    ]);
+  });
+});
+
+describe("diffTones", () => {
+  const toned = (before: string, after: string): string[] => {
+    const lines = diffLines(before, after);
+    return diffTones(lines, languageOf("py")).map(
+      (spans, at) =>
+        `${shape(lines.slice(at, at + 1))}${spans.map((span) => span.tone ?? "plain").join(",")}`,
+    );
+  };
+
+  it("has the spans of every line, and they join back to its text", () => {
+    const lines = diffLines("a = 1\nb = 2\n", "a = 1\nb = 3  # more\nc\n");
+    const tones = diffTones(lines, languageOf("py"));
+    expect(tones.map((spans) => spans.map((span) => span.text).join(""))).toEqual(
+      lines.map((line) => line.text),
+    );
+  });
+
+  it("tones a removed line as it read in the old text and the others as in the new", () => {
+    // The old text opens a string on its first line: only there is the second line part of one.
+    expect(toned('x = """\nwas = 1\n"""\n', "x = 0\nwas = 1\n")).toEqual([
+      "-plain,value",
+      "+plain,value",
+      " plain,value",
+      "-value",
+    ]);
+  });
+
+  it("leaves every line plain without a language", () => {
+    const lines = diffLines("a = 1\n", "a = 2\n");
+    expect(diffTones(lines, null)).toEqual([
+      [{ text: "a = 1", tone: null }],
+      [{ text: "a = 2", tone: null }],
     ]);
   });
 });

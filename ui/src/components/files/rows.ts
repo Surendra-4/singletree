@@ -1,8 +1,10 @@
 // A file's diff as the flat list of rows the panel draws: hunk headers and numbered lines.
 
-import { type DiffLine, diffLines, diffStats, toHunks } from "../../diff/lines";
+import type { Language, Span } from "../../code/tones";
+import { type DiffLine, diffLines, diffStats, diffTones, toHunks } from "../../diff/lines";
 
-export type DiffRow = { kind: "hunk"; text: string } | { kind: "line"; line: DiffLine };
+export type DiffRow =
+  { kind: "hunk"; text: string } | { kind: "line"; line: DiffLine; spans: Span[] };
 
 interface FileDiff {
   rows: DiffRow[];
@@ -44,10 +46,17 @@ export function hunkHeader(lines: readonly DiffLine[]): string {
 
 /**
  * The diff of two texts. `whole` is the one line said above a file that is all new or all
- * gone, where a hunk header would say nothing.
+ * gone, where a hunk header would say nothing. `language` is what the lines are toned as.
  */
-export function fileDiff(before: string, after: string, whole: string | null): FileDiff {
+export function fileDiff(
+  before: string,
+  after: string,
+  whole: string | null,
+  language: Language | null,
+): FileDiff {
   const lines = diffLines(before, after);
+  const tones = diffTones(lines, language);
+  const spans = new Map(lines.map((line, at) => [line, tones[at] ?? []]));
   const hunks =
     whole === null
       ? toHunks(lines).map((hunk) => ({ text: hunkHeader(hunk), lines: hunk }))
@@ -57,7 +66,7 @@ export function fileDiff(before: string, after: string, whole: string | null): F
   for (const hunk of hunks) {
     rows.push({ kind: "hunk", text: hunk.text });
     for (const line of hunk.lines) {
-      rows.push({ kind: "line", line });
+      rows.push({ kind: "line", line, spans: spans.get(line) ?? [] });
       lastLine = Math.max(lastLine, line.before ?? 0, line.after ?? 0);
     }
   }
