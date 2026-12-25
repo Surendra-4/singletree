@@ -259,6 +259,54 @@ describe("event stream", () => {
     client.handle.close();
   });
 
+  const refusal = (status: number, kind: string, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify({ error: { kind, message: "the server's own words" } }), {
+      status,
+      headers,
+    });
+
+  it("says why the server will not open the stream, for the refusals it names", async () => {
+    const refusals = [
+      { status: 403, kind: "cross_origin", reason: /only from its own pages/ },
+      { status: 421, kind: "host_not_allowed", reason: /does not answer to this host name/ },
+      { status: 403, kind: "forbidden", reason: /^The server refused the API key\.$/ },
+    ];
+    for (const { status, kind, reason } of refusals) {
+      const server = fakeServer();
+      server.queue.push(() => refusal(status, kind));
+      const client = open(server);
+      await settle();
+      expect(client.states.at(-1)).toMatchObject({ phase: "failed" });
+      expect(client.states.at(-1)?.reason).toMatch(reason);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(server.requests).toHaveLength(1);
+    }
+  });
+
+  it("names the limit on open streams and comes back once there is room", async () => {
+    const server = fakeServer();
+    server.queue.push(() => refusal(429, "too_many_streams", { "Retry-After": "2" }));
+    const client = open(server);
+    await settle();
+    expect(client.states.at(-1)).toMatchObject({
+      phase: "reconnecting",
+      busy: false,
+      reason: "Too many sessions are open at once with this key. Close a tab that shows one.",
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(client.states.at(-1)).toMatchObject({ phase: "open" });
+    client.handle.close();
+  });
+
+  it("calls a busy sandbox busy, like a busy server", async () => {
+    const server = fakeServer();
+    server.queue.push(() => refusal(503, "sandbox_busy", { "Retry-After": "1" }));
+    const client = open(server);
+    await settle();
+    expect(client.states.at(-1)).toMatchObject({ phase: "reconnecting", busy: true });
+    client.handle.close();
+  });
+
   it("makes no further requests after close", async () => {
     const server = fakeServer();
     const client = open(server);
