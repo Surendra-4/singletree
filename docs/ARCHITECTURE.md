@@ -212,7 +212,7 @@ new session's workspace, which is how fork and rewind restore files.
 
 `SlotScheduler.lease(endpoint, session_id, tenant_id)`:
 
-- each endpoint has `slots` (asked from the server, else configured, else 4);
+- each endpoint has `slots` (configured, else asked from the server, else 4);
 - waiters queue per tenant; when a slot frees, the tenant with the fewest running calls goes
   next (ties: the one served longest ago), then its oldest waiter;
 - the waiter gets the free slot that last served its session if there is one (prefix-cache
