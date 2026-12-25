@@ -113,6 +113,37 @@ def test_bench_refuses_to_mix_results_or_run_on_bad_input(
     assert not (tmp_path / "other" / "attempts.jsonl").exists()
 
 
+def test_an_environment_override_reaches_the_bench_except_for_its_private_store(
+    bench: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profiles = tmp_path / "set-in-the-environment"
+    monkeypatch.setenv("SINGLETREE_PROFILES_DIR", str(profiles))
+    monkeypatch.setenv("SINGLETREE_DATABASE_URL", "postgresql://elsewhere/db")
+    out = str(tmp_path / "out")
+    args = parse("bench", "ablate", *bench, "--out", out, "--field", "stall_guard")
+
+    assert args.func(args) == 0  # the fixture's runtime checks that the store is memory://
+
+    profile = load_profile(profiles, "test")
+    assert profile is not None
+    assert profile.switches == {"stall_guard": False}
+
+
+def test_bench_run_reports_a_bad_environment_override_like_the_server_does(
+    bench: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("SINGLETREE_PROT", "9000")
+    args = parse("bench", "run", *bench, "--out", str(tmp_path / "out"))
+
+    assert args.func(args) == 2
+
+    assert "singletree bench: SINGLETREE_PROT: there is no option prot" in capsys.readouterr().err
+    assert not (tmp_path / "out" / "attempts.jsonl").exists()
+
+
 def test_sigterm_stops_a_bench_and_leaves_no_sandbox_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from singletree.events import RunCompleted, WorkspaceSnapshotted
+from singletree.events import CancelRequested, RunCompleted, ToolCompleted, WorkspaceSnapshotted
 
 from .stack import Client, of, seq_of, tool
 
@@ -68,6 +68,32 @@ async def test_a_fork_in_the_middle_of_a_run_ends_that_run_and_takes_new_message
     assert (cut_short.status, cut_short.final_text) == ("cancelled", "")
     assert (answered.status, answered.final_text) == ("completed", "on we go")
     assert (await client.file(fork, "f.txt")).content == b"version 1\n"
+    await client.replays(fork)
+
+
+async def test_a_fork_at_the_result_of_a_write_has_the_written_file_and_the_record_of_it(
+    client: Client,
+) -> None:
+    parent = await client.create_session()
+    before = await client.ask(parent, tool("write_file", path="f.txt", content="version 1\n"))
+    (recorded,) = of(before, WorkspaceSnapshotted)
+    written = next(r for r in of(before, ToolCompleted) if r.call_id == recorded.call_id)
+    result_seq, record_seq = seq_of(before, written), seq_of(before, recorded)
+    assert record_seq == result_seq + 1
+
+    created = await client.http.post(f"/v1/sessions/{parent}/fork", json={"at_seq": result_seq})
+
+    assert created.status_code == 201
+    record = created.json()
+    fork = record["id"]
+    assert record["forked_at_seq"] == record_seq
+    copied = await client.finished(fork)
+    assert [event.data for event in copied[1:record_seq]] == [
+        event.data for event in before[1:record_seq]
+    ]
+    assert copied[record_seq].data == CancelRequested(reason="fork")
+    assert (await client.file(fork, "f.txt")).content == b"version 1\n"
+    assert (await client.file(fork, "f.txt", snapshot=recorded.snapshot_id)).status_code == 200
     await client.replays(fork)
 
 

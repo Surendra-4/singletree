@@ -21,6 +21,7 @@ from singletree.protocols import SingletreeError
 
 ENV_PREFIX = "SINGLETREE_"
 CONFIG_PATH_ENV = "SINGLETREE_CONFIG"  # read by the CLI as the default for --config
+_SINGLE_PROCESS_STORES = ("sqlite:", "memory:")  # database_url schemes one process must own
 
 
 class ConfigError(SingletreeError):
@@ -37,14 +38,29 @@ def load_config(path: Path | None) -> ServerConfig:
         config = ServerConfig.model_validate(data)
     except ValidationError as error:
         raise ConfigError(_describe(error)) from error
-    # The one rule the models cannot state field by field: a session names its endpoint.
+    problems = _between_options(config)
+    if problems:
+        raise ConfigError("invalid configuration:\n" + "\n".join(f"  {p}" for p in problems))
+    return config
+
+
+def _between_options(config: ServerConfig) -> list[str]:
+    """What is wrong with options that are each valid alone: the rules the models cannot
+    state field by field."""
+    problems = []
+    # A session names its endpoint.
     names = [endpoint.name for endpoint in config.endpoints]
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
-        raise ConfigError(
-            f"invalid configuration:\n  endpoints: more than one is named {', '.join(repeated)}"
+        problems.append(f"endpoints: more than one is named {', '.join(repeated)}")
+    # Half a server needs its other half in another process, on a store both can open.
+    if config.role != "all" and config.database_url.startswith(_SINGLE_PROCESS_STORES):
+        problems.append(
+            f'role: "{config.role}" runs half of the server, and the other half would be '
+            "another process, which a SQLite or memory database_url cannot serve; use role "
+            '"all", or a postgresql:// database_url'
         )
-    return config
+    return problems
 
 
 def _read_file(path: Path) -> dict[str, object]:

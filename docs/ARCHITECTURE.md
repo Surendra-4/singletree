@@ -30,8 +30,9 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   log with `wake=True` and serves streams by reading the log and following the bus.
 - `worker` claims sessions that have unprocessed input, drives them with the engine, heartbeats
   the lease and releases it. A crashed worker's lease expires and another worker resumes.
-- `role = "all"` runs both in one process. SQLite and memory stores are single-process;
-  PostgreSQL allows any number of api and worker processes.
+- `role = "all"` runs both in one process. SQLite and memory stores are single-process, so a
+  configuration with one of them and another role is refused when it is loaded; PostgreSQL
+  allows any number of api and worker processes.
 
 ## The session log
 
@@ -303,10 +304,14 @@ field and the client resumes from its last event id). A full inference queue is 
 the call.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
-that leaves a run open, and clones the workspace from the last snapshot at or before `at_seq`.
-Where that snapshot could not be recorded (the workspace was over the size limit, or recording
-failed) the fork is refused with 409 and kind `workspace_not_recorded`, so a fork never starts
-from files older than the point it claims.
+that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
+those events, provided no mutating tool call has `tool.started` after it. If one has, the fork
+goes on only when the last such call has completed and the event right after `at_seq` is its
+`workspace.snapshotted`: it then copies that event too, clones from it, and reports its seq as
+`forked_at_seq`. Otherwise (the call was still running, `features.snapshots` is off, or the
+engine stopped before recording), and wherever the record it would use holds no snapshot (the
+workspace was over the size limit, or recording failed), the fork is refused with 409 and kind
+`workspace_not_recorded`, so a fork never starts from files older than the point it claims.
 
 ## Replay and bench (`replay/`, `bench/`)
 

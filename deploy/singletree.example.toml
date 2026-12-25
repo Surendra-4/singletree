@@ -11,7 +11,6 @@
 #   SINGLETREE_CORS_ORIGINS=https://a.example,https://b.example
 #   SINGLETREE_ENDPOINTS='[{"name": "default", "base_url": "http://llama:8080/v1", "model": "qwen"}]'
 # An empty variable is ignored. A variable that names no option stops the server at startup.
-# `singletree bench run` and `bench ablate` read only the file, not the environment.
 
 # Where sessions are stored.
 #   sqlite:///path/to/file.db           one process on one machine

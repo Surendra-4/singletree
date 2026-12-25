@@ -14,7 +14,7 @@ from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
 from singletree.server.errors import ApiError, describe_validation, invalid
-from singletree.server.history import last_snapshot, read_after
+from singletree.server.history import fork_point, read_after
 from singletree.server.schemas import Fork
 from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
 from singletree.state import fold
@@ -29,29 +29,33 @@ MAX_IMPORT_BYTES = 32 * 1024 * 1024
 async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecord:
     """Start a new session from the first `at_seq` events, with the workspace as it was then.
 
-    The workspace comes from the newest snapshot in those events, and is empty when there is
-    none. Where the log says the workspace could not be recorded, the fork is refused: its
-    files would be older than its log says, and nothing would show it.
+    `fork_point` states which record of the workspace that is. The workspace is empty when
+    nothing had changed it yet, and the fork is one event longer than asked when `at_seq`
+    names the result of a command whose record is the next event. Where the log holds no
+    record of the files at that point, the fork is refused: its files would be older than
+    its log says, and nothing would show it.
     """
     runtime = state.runtime
     if body.at_seq > session.head_seq:
         raise invalid(f"at_seq: the log ends at {session.head_seq}")
-    prefix = await runtime.store.read(session.id, limit=body.at_seq)
-    recorded = last_snapshot(prefix)
+    log = await runtime.store.read(session.id, limit=body.at_seq + 1)
+    point = fork_point(log, body.at_seq, runtime.tools)
+    if point is None:
+        raise _not_recorded(
+            "a command had changed, or was changing, the workspace at that point and it was "
+            "not recorded there"
+        )
+    recorded = point.recorded
     if recorded is not None and recorded.snapshot_id is None:
         why = "was too large to record" if recorded.reason == "too_large" else "failed to record"
-        raise ApiError(
-            409,
-            "workspace_not_recorded",
-            f"the workspace {why} at that point, so a fork from it could not have its files; "
-            "fork from a point where the workspace was recorded",
-        )
+        raise _not_recorded(f"the workspace {why} at that point")
+    prefix = log[: point.seq]
     child = await runtime.store.create_session(
         session.tenant_id,
         session.config,
         title=session.title,
         parent_id=session.id,
-        forked_at_seq=body.at_seq,
+        forked_at_seq=point.seq,
         events=[event.data for event in prefix[1:]],
     )
     try:
@@ -116,6 +120,15 @@ def parse_export(body: bytes) -> tuple[SessionConfig, list[Event]]:
     if config is None:
         raise invalid("the body holds no events")
     return config, events
+
+
+def _not_recorded(what_happened: str) -> ApiError:
+    return ApiError(
+        409,
+        "workspace_not_recorded",
+        f"{what_happened}, so a fork from it could not have its files; fork from a point "
+        "where the workspace was recorded",
+    )
 
 
 async def _settled(

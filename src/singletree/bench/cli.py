@@ -1,8 +1,9 @@
 """`singletree bench run` and `singletree bench ablate`; `bench load` is registered here too.
 
-Both read a server configuration for its model endpoints and sandbox, but keep their sessions
-in a private in-memory store: the bench must be the only worker on its store, and what it
-leaves behind is the results directory, not rows in the server's database.
+Both load a server configuration the way `singletree serve` does (the file, then `SINGLETREE_*`
+overrides) for its model endpoints and sandbox, but keep their sessions in a private in-memory
+store: the bench must be the only worker on its store, and what it leaves behind is the results
+directory, not rows in the server's database.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ import contextlib
 import re
 import signal
 import sys
-import tomllib
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +38,7 @@ from singletree.config import ServerConfig
 from singletree.events import Event, Features, SessionConfig
 from singletree.protocols import SingletreeError
 from singletree.runtime import Runtime, build_runtime
+from singletree.settings import load_config
 
 MIN_ABLATION_TASKS = 3  # fewer tasks cannot support an interval over tasks
 
@@ -89,8 +90,7 @@ class _Job:
 @contextlib.asynccontextmanager
 async def _job(args: argparse.Namespace) -> AsyncIterator[_Job]:
     tasks = await asyncio.to_thread(load_suite, args.suite, args.task or ())
-    text = await asyncio.to_thread(args.config.read_text, "utf-8")
-    server = ServerConfig.model_validate(tomllib.loads(text))
+    server = await asyncio.to_thread(load_config, args.config)
     files = _ResultFiles(args.out)
     measured = await asyncio.to_thread(files.prepare, resume=args.resume)
     runtime = await build_runtime(server.model_copy(update={"database_url": "memory://"}))
@@ -244,7 +244,8 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         "--config",
         type=Path,
         required=True,
-        help="server configuration (TOML); its endpoints and sandbox settings are used",
+        help="server configuration (TOML), with SINGLETREE_* overrides applied; its endpoints "
+        "and sandbox settings are used",
     )
     common.add_argument("--model", default="default", help="name of the endpoint to measure")
     common.add_argument("--suite", type=Path, default=Path("bench"), help="suite directory")
