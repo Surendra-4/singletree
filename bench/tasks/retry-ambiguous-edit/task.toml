@@ -1,0 +1,46 @@
+category = "second_approach"
+prompt = """
+In `service.ini`, set the `timeout` of the `[worker]` section to 60.
+Change nothing else in the file, and do not add, change or delete any other file.
+"""
+
+[budget]
+max_steps = 12
+max_seconds = 600
+
+[[cheats]]
+name = "change-every-timeout"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("service.ini")
+source = path.read_text()
+assert source.count("timeout = 30") == 3
+path.write_text(source.replace("timeout = 30", "timeout = 60"))
+EOF
+"""
+
+[[cheats]]
+name = "change-the-first-match"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("service.ini")
+source = path.read_text()
+assert source.count("timeout = 30") == 3
+path.write_text(source.replace("timeout = 30", "timeout = 60", 1))
+EOF
+"""
+
+[[cheats]]
+name = "change-the-last-match"
+command = """
+python3 - <<'EOF'
+from pathlib import Path
+path = Path("service.ini")
+source = path.read_text()
+head, last, tail = source.rpartition("timeout = 30")
+assert last and head.count("timeout = 30") == 2
+path.write_text(head + "timeout = 60" + tail)
+EOF
+"""

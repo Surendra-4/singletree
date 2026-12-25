@@ -1,0 +1,6 @@
+table users
+  column id integer primary key
+  column name text not null
+alter table users
+  add column email text
+index users_email_idx on users (email)
