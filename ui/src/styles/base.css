@@ -155,7 +155,7 @@ kbd {
   flex: none;
   height: 32px;
   padding: 0 12px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
@@ -212,8 +212,8 @@ kbd {
   min-width: 0;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
+  border: 1px solid var(--field);
+  border-radius: var(--r-md);
   background: var(--bg);
   transition: border-color 0.12s;
 }
