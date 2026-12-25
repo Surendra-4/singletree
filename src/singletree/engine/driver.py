@@ -51,6 +51,7 @@ from singletree.events import (
 )
 from singletree.protocols import (
     Capabilities,
+    DriveOutcome,
     DriveResult,
     EngineDeps,
     LeaseLost,
@@ -126,7 +127,7 @@ class _Drive:
         self._stale = False  # external events were folded in since the last decision
 
     async def run(self) -> DriveResult:
-        outcome: Literal["idle", "waiting", "lost_lease"]
+        outcome: DriveOutcome
         # Subscribe before loading, so nothing appended after the load goes unannounced.
         async with self._deps.bus.subscribe(self._session_id) as items:
             listener = asyncio.create_task(self._listen(items))

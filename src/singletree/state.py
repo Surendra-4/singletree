@@ -23,6 +23,7 @@ from singletree.events import (
     Check,
     CheckCompleted,
     ContextCompacted,
+    Decision,
     ErrorInfo,
     Event,
     GuardIntervened,
@@ -30,6 +31,7 @@ from singletree.events import (
     ModelCompleted,
     ModelFailed,
     ModelRequested,
+    Origin,
     Ref,
     RunCompleted,
     RunStarted,
@@ -73,11 +75,11 @@ class PendingCall:
     """A tool call that has been asked for and has no `tool.completed` yet."""
 
     call: ToolCall
-    origin: Literal["model", "harness"] = "model"
+    origin: Origin = "model"
     model_call_id: str | None = None
     repairs: tuple[str, ...] = ()
     invalid: ErrorInfo | None = None
-    decision: Literal["allow", "ask", "deny"] | None = None  # None until `tool.requested`
+    decision: Decision | None = None  # None until `tool.requested`
     rule: str = ""
     approval_requested: bool = False
     resolution: ApprovalResolved | None = None

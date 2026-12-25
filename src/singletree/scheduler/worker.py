@@ -4,12 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
 
-from singletree.protocols import DriveResult
-
-if TYPE_CHECKING:
-    from singletree.runtime import Runtime
+from singletree.protocols import Bus, DriveResult, EventStore, SessionDriver
 
 _log = logging.getLogger(__name__)
 
@@ -18,20 +14,33 @@ _MAX_FAILURES = 5  # drives of one session that may raise in a row before it is 
 
 
 class Worker:
-    """Drives up to `worker_concurrency` leased sessions at a time until told to stop.
+    """Drives up to `concurrency` leased sessions at a time until told to stop.
 
     The store's lease is the only coordination between workers. This one keeps a lease only
     while it heartbeats it, and stops driving a session the moment a heartbeat says the lease
     is gone, because another worker may already be writing to that session.
     """
 
-    def __init__(self, runtime: Runtime, *, worker_id: str, grace_s: float = 20.0) -> None:
+    def __init__(
+        self,
+        store: EventStore,
+        bus: Bus,
+        engine: SessionDriver,
+        *,
+        worker_id: str,
+        concurrency: int,
+        lease_s: float,
+        grace_s: float = 20.0,
+    ) -> None:
         """`grace_s` is how long `run` lets drives finish after `stop` before cancelling them.
         The default fits inside the 30 s most process managers wait before they kill."""
-        self._runtime = runtime
+        self._store = store
+        self._bus = bus
+        self._engine = engine
         self._worker_id = worker_id
+        self._concurrency = concurrency
+        self._lease_s = lease_s
         self._grace_s = grace_s
-        self._lease_s = runtime.config.lease_s
         self._tasks: set[asyncio.Task[None]] = set()  # one per claimed session, until settled
         self._driving: set[str] = set()  # sessions the engine is working on right now
         self._failures: dict[str, int] = {}  # session -> drives that raised in a row
@@ -63,12 +72,10 @@ class Worker:
             stopped.cancel()
 
     async def _claim(self) -> None:
-        free = self._runtime.config.worker_concurrency - len(self._tasks)
+        free = self._concurrency - len(self._tasks)
         if free <= 0:
             return
-        claimed = await self._runtime.store.claim(
-            self._worker_id, lease_s=self._lease_s, limit=free
-        )
+        claimed = await self._store.claim(self._worker_id, lease_s=self._lease_s, limit=free)
         for session_id in claimed:
             if session_id in self._driving:
                 # Our lease expired (heartbeats failed) and we claimed the session again.
@@ -83,7 +90,7 @@ class Worker:
         """Return when there may be something to claim: work was announced, a session task
         ended (capacity is free, and its session may have been re-queued), or the poll
         interval passed. Also returns on stop."""
-        work = asyncio.create_task(self._runtime.bus.wait_work(_POLL_S))
+        work = asyncio.create_task(self._bus.wait_work(_POLL_S))
         waits: set[asyncio.Task[object]] = {stopped, work, *self._tasks}
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
@@ -123,7 +130,7 @@ class Worker:
         heartbeat = asyncio.create_task(self._heartbeat(session_id, this_task))
         self._driving.add(session_id)
         try:
-            return await self._runtime.engine.drive(session_id, worker_id=self._worker_id)
+            return await self._engine.drive(session_id, worker_id=self._worker_id)
         except asyncio.CancelledError:
             if heartbeat.done():  # it ends only by cancelling this drive
                 return None
@@ -138,7 +145,7 @@ class Worker:
         while True:
             await asyncio.sleep(self._lease_s / 3)
             try:
-                held = await self._runtime.store.heartbeat(
+                held = await self._store.heartbeat(
                     session_id, self._worker_id, lease_s=self._lease_s
                 )
             except Exception:
@@ -159,7 +166,7 @@ class Worker:
             await self._release(session_id, seen_seq=0)
             return
         del self._failures[session_id]
-        record = await self._runtime.store.get_session(session_id)
+        record = await self._store.get_session(session_id)
         if record is None:
             return
         _log.error(
@@ -170,9 +177,7 @@ class Worker:
         await self._release(session_id, seen_seq=record.head_seq, waiting=True)
 
     async def _release(self, session_id: str, *, seen_seq: int, waiting: bool = False) -> None:
-        await self._runtime.store.release(
-            session_id, self._worker_id, seen_seq=seen_seq, waiting=waiting
-        )
+        await self._store.release(session_id, self._worker_id, seen_seq=seen_seq, waiting=waiting)
 
     def _task_ended(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)

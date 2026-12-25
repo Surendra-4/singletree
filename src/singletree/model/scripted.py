@@ -24,10 +24,11 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from singletree.actions.render import HARNESS_PREFIX, TOOL_RESULT_PREFIX
 from singletree.config import EndpointConfig
 from singletree.events import Usage
 from singletree.protocols import (
+    HARNESS_PREFIX,
+    TOOL_RESULT_PREFIX,
     Capabilities,
     ChatMessage,
     DeltaSink,
