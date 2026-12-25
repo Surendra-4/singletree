@@ -30,8 +30,9 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   log with `wake=True` and serves streams by reading the log and following the bus.
 - `worker` claims sessions that have unprocessed input, drives them with the engine, heartbeats
   the lease and releases it. A crashed worker's lease expires and another worker resumes.
-- `role = "all"` runs both in one process. SQLite and memory stores are single-process;
-  PostgreSQL allows any number of api and worker processes.
+- `role = "all"` runs both in one process. SQLite and memory stores are single-process, so a
+  configuration with one of them and another role is refused when it is loaded; PostgreSQL
+  allows any number of api and worker processes.
 
 ## The session log
 

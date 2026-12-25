@@ -258,6 +258,55 @@ def test_two_endpoints_cannot_share_a_name(tmp_path: Path) -> None:
         load_config(path)
 
 
+@pytest.mark.parametrize("role", ["api", "worker"])
+@pytest.mark.parametrize("database_url", ["sqlite:///data/singletree.db", "memory://", None])
+def test_half_a_server_is_refused_on_a_store_that_serves_one_process(
+    tmp_path: Path, role: str, database_url: str | None
+) -> None:
+    store = f'database_url = "{database_url}"\n' if database_url else ""  # SQLite is the default
+
+    with pytest.raises(ConfigError) as raised:
+        load_config(write(tmp_path, f'role = "{role}"\n{store}'))
+
+    message = str(raised.value)
+    assert f'role: "{role}" runs half of the server' in message
+    assert 'use role "all", or a postgresql:// database_url' in message
+
+
+def test_a_role_set_from_the_environment_is_checked_against_the_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SINGLETREE_ROLE", "worker")
+
+    with pytest.raises(ConfigError, match='role: "worker" runs half of the server'):
+        load_config(None)
+
+
+@pytest.mark.parametrize("role", ["all", "api", "worker"])
+@pytest.mark.parametrize("scheme", ["postgresql", "postgres"])
+def test_postgresql_serves_every_role(tmp_path: Path, role: str, scheme: str) -> None:
+    path = write(tmp_path, f'role = "{role}"\ndatabase_url = "{scheme}://st:pw@db/st"\n')
+
+    assert load_config(path).role == role
+
+
+@pytest.mark.parametrize("database_url", ["sqlite:///data/singletree.db", "memory://"])
+def test_a_whole_server_runs_on_any_store(tmp_path: Path, database_url: str) -> None:
+    path = write(tmp_path, f'role = "all"\ndatabase_url = "{database_url}"\n')
+
+    assert load_config(path).database_url == database_url
+
+
+def test_problems_between_options_are_reported_together(tmp_path: Path) -> None:
+    endpoint = '[[endpoints]]\nname = "a"\nbase_url = "http://one"\nmodel = "m"\n'
+
+    with pytest.raises(ConfigError) as raised:
+        load_config(write(tmp_path, f'role = "api"\n{endpoint}{endpoint}'))
+
+    assert "endpoints: more than one is named a" in str(raised.value)
+    assert 'role: "api" runs half of the server' in str(raised.value)
+
+
 def test_a_database_password_is_never_echoed(tmp_path: Path) -> None:
     path = write(tmp_path, 'database_url = ["postgresql://st:hunter2@db/st"]\n')
 
