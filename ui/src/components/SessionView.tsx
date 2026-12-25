@@ -2,7 +2,7 @@
 
 import { type RefObject, useCallback, useMemo } from "react";
 import type { SessionStatus } from "../api/types";
-import { formatClock } from "../format";
+import { formatClock, sectionWords, ticksOf } from "../format";
 import { type OpenSession, useApp } from "../state/app";
 import { foldEvents, snapshotAt, statusOf } from "../state/transcript";
 import { Composer } from "./Composer";
@@ -74,7 +74,8 @@ export function SessionView({
     ? (transcript.snapshots[transcript.snapshots.indexOf(snapshot) - 1] ?? null)
     : null;
   const showPanel = timelineOpen && (!sheet || workspaceOpen);
-  const scrubbedTs = scrubSeq === null ? null : events[scrubSeq - 1]?.ts;
+  const ticks = useMemo(() => ticksOf(events), [events]);
+  const scrubbed = scrubSeq === null ? null : (ticks[scrubSeq - 1] ?? null);
 
   // Stable, so a streamed chunk does not re-render every tool row.
   const locate = useCallback(
@@ -189,13 +190,14 @@ export function SessionView({
             rows={rows}
             live={live}
             resetKey={`${open.id}:${scrubSeq ?? "live"}`}
+            currentSection={scrubbed?.section || null}
             onLocate={locate}
           />
         )}
 
         {timelineOpen && (
           <Timeline
-            events={events}
+            ticks={ticks}
             scrubSeq={scrubSeq}
             showWorkspaceButton={sheet}
             onWorkspace={() => onWorkspace(true)}
@@ -213,10 +215,13 @@ export function SessionView({
             <div className="pastbar-inner">
               <p>
                 <strong>
-                  You are looking at event {scrubSeq} of {head}
+                  You are looking at{" "}
+                  {scrubbed?.section ? `${sectionWords(scrubbed.section).toLowerCase()}, ` : ""}
+                  event {scrubSeq} of {head}
                 </strong>
-                {scrubbedTs ? `, ${formatClock(scrubbedTs)}` : ""}. The session itself has not
-                changed. Fork from here to continue from this point in a new session.
+                {scrubbed ? `, ${formatClock(scrubbed.ts)}` : ""}. The session itself has not
+                changed. Fork from {scrubbed?.section || "here"} to continue from this point in a
+                new session.
               </p>
               <button type="button" className="btn btn-primary" onClick={() => scrubTo(null)}>
                 Back to latest

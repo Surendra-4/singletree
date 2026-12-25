@@ -28,16 +28,18 @@
   stroke-width: 1;
   shape-rendering: crispEdges;
 }
-.tl-base,
-.tl-minor {
+.tl-base {
   stroke: var(--rule-strong);
 }
-.tl-tool {
+.tl-minor {
   stroke: var(--ink-3);
+}
+.tl-tool {
+  stroke: var(--ink-2);
 }
 .tl-step,
 .tl-user {
-  stroke: var(--ink-2);
+  stroke: var(--ink);
 }
 .tl-run {
   stroke: var(--ink);
@@ -66,10 +68,10 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.tl-future {
-  fill: var(--paper-2);
+/* What has happened up to the handle sits on a tint; ticks keep their full strength on both sides. */
+.tl-past {
+  fill: var(--spot-tint);
   stroke: none;
-  opacity: 0.72;
 }
 .timeline-handle {
   position: absolute;
@@ -111,6 +113,7 @@
 }
 .timeline-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 4px;
@@ -123,26 +126,59 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
   padding-inline: 6px;
   font-size: var(--text-sm);
   white-space: nowrap;
 }
-.timeline-count {
+.timeline-section {
   flex: none;
-  font-weight: 500;
+  font-weight: 700;
 }
-.timeline-section,
+.timeline-count,
 .timeline-clock {
   flex: none;
-  color: var(--ink-3);
+  color: var(--ink-2);
+}
+.timeline-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  order: 9;
+  margin-inline-start: auto;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  word-spacing: 0.08em;
+}
+.timeline-key li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.key-tick {
+  width: 2px;
+  height: 11px;
+}
+.key-harness,
+.key-square {
+  background: var(--spot);
+}
+.key-wait {
+  background: var(--amber-mark);
+}
+.key-fail {
+  background: var(--red);
+}
+.key-square {
+  width: 5px;
+  height: 5px;
 }
 .timeline-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--ink-2);
 }
 
 /* Workspace */
@@ -275,7 +311,7 @@
   color: var(--green);
 }
 .change-modified {
-  color: var(--amber);
+  color: var(--ink-2);
 }
 .change-deleted {
   color: var(--red);
@@ -373,4 +409,12 @@
   padding: 4px 8px 8px;
   font-size: var(--text-xs);
   color: var(--ink-3);
+}
+
+.workspace-as-of,
+.files-note,
+.files-size,
+.panel-message,
+.timeline-readout {
+  word-spacing: 0.08em;
 }

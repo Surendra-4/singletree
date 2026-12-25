@@ -64,6 +64,8 @@ interface AppState {
   metaLoad: Load;
   sessions: SessionRecord[];
   sessionsLoad: Load;
+  /** Where the next page of older sessions starts; null when everything is listed. */
+  olderCursor: string | null;
   route: Route;
   open: OpenSession | null;
   timelineOpen: boolean;
@@ -81,6 +83,7 @@ interface AppState {
   /** Open the current session's stream again after it failed for good. */
   reopen: () => void;
   refreshSessions: () => Promise<void>;
+  loadOlderSessions: () => Promise<void>;
   startSession: (input: {
     title: string;
     config: PartialSessionConfig;
@@ -149,6 +152,8 @@ export const useApp = create<AppState>()((set, get) => {
   let flushHandle: number | null = null;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let backfilling = false;
+  /** Sessions from pages after the first. The poll refreshes only the first page. */
+  let older: SessionRecord[] = [];
 
   const patchOpen = (id: string, patch: (open: OpenSession) => Partial<OpenSession>) => {
     const open = get().open;
@@ -303,6 +308,7 @@ export const useApp = create<AppState>()((set, get) => {
     metaLoad: { state: "loading" },
     sessions: [],
     sessionsLoad: { state: "loading" },
+    olderCursor: null,
     route: { view: "new" },
     open: null,
     timelineOpen: loadTimelineOpen(),
@@ -332,11 +338,13 @@ export const useApp = create<AppState>()((set, get) => {
       connection = next;
       saveConnection(next);
       closeStream();
+      older = [];
       set({
         connection: next,
         meta: null,
         sessions: [],
         sessionsLoad: { state: "loading" },
+        olderCursor: null,
         open: null,
       });
       applyRoute(get().route);
@@ -358,8 +366,15 @@ export const useApp = create<AppState>()((set, get) => {
 
     refreshSessions: async () => {
       try {
-        const { sessions } = await api.listSessions();
-        set({ sessions, sessionsLoad: { state: "ready" } });
+        const page = await api.listSessions();
+        const listed = new Set(page.sessions.map((s) => s.id));
+        older = older.filter((s) => !listed.has(s.id));
+        const sessions = [...page.sessions, ...older];
+        set({
+          sessions,
+          sessionsLoad: { state: "ready" },
+          olderCursor: older.length > 0 ? get().olderCursor : page.next_before,
+        });
         const open = get().open;
         const record = open && sessions.find((s) => s.id === open.id);
         if (open && record) set({ open: { ...open, record } });
@@ -367,6 +382,20 @@ export const useApp = create<AppState>()((set, get) => {
         if (get().sessions.length === 0) {
           set({ sessionsLoad: { state: "error", message: describeError(error) } });
         }
+      }
+    },
+
+    loadOlderSessions: async () => {
+      const cursor = get().olderCursor;
+      if (cursor === null) return;
+      try {
+        const page = await api.listSessions(100, cursor);
+        const listed = new Set(get().sessions.map((s) => s.id));
+        const fresh = page.sessions.filter((s) => !listed.has(s.id));
+        older = [...older, ...fresh];
+        set({ sessions: [...get().sessions, ...fresh], olderCursor: page.next_before });
+      } catch (error) {
+        fail(error);
       }
     },
 
@@ -386,6 +415,7 @@ export const useApp = create<AppState>()((set, get) => {
     renameSession: async (id, title) => {
       try {
         const record = await api.renameSession(id, title);
+        older = older.map((s) => (s.id === id ? record : s));
         set({ sessions: get().sessions.map((s) => (s.id === id ? record : s)) });
         patchOpen(id, () => ({ record }));
       } catch (error) {
@@ -397,6 +427,7 @@ export const useApp = create<AppState>()((set, get) => {
       try {
         await api.deleteSession(id);
         saveChecks(id, []);
+        older = older.filter((s) => s.id !== id);
         set({ sessions: get().sessions.filter((s) => s.id !== id) });
         if (get().open?.id === id) get().navigate({ view: "new" });
       } catch (error) {

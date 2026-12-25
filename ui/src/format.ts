@@ -210,7 +210,7 @@ export function ticksOf(events: readonly SessionEvent[]): Tick[] {
         label = `Check ${data.name} ${data.ok ? "passed" : "failed"}`;
         break;
       case "cancel.requested":
-        kind = "wait";
+        kind = "harness";
         label = "Stop requested";
         break;
       case "run.completed":
@@ -221,4 +221,10 @@ export function ticksOf(events: readonly SessionEvent[]): Tick[] {
     ticks.push({ seq, ts, kind, label, section, runNo: opens });
   }
   return ticks;
+}
+
+/** A section number in words: "1" is a run, "1.7" a step of it. */
+export function sectionWords(section: string): string {
+  if (section === "") return "";
+  return section.includes(".") ? `Step ${section}` : `Run ${section}`;
 }

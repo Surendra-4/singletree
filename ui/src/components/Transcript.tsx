@@ -14,9 +14,9 @@ import type { Row } from "./rows";
 import { ToolRow } from "./ToolRow";
 
 const DELIVERY_WORDS = {
-  after_turn: "after this turn",
-  next_step: "at the next step",
-  interrupt: "interrupting now",
+  after_turn: "Goes to the model after this turn",
+  next_step: "Goes to the model at its next step",
+  interrupt: "Interrupting the model now",
 } as const;
 
 const UserRow = memo(function UserRow({ item }: { item: UserItem }) {
@@ -33,10 +33,14 @@ const UserRow = memo(function UserRow({ item }: { item: UserItem }) {
       )}
       <p className="msg-meta">
         <time dateTime={item.ts}>{formatClock(item.ts)}</time>
-        {item.delivery === "next_step" && " · delivered at the next step"}
-        {item.delivery === "interrupt" && " · interrupted the model"}
-        {item.checks.length > 0 &&
-          ` · ${item.checks.length} completion check${item.checks.length === 1 ? "" : "s"}: ${item.checks.map((c) => c.name).join(", ")}`}
+        {item.delivery === "next_step" && <span>Delivered at the next step</span>}
+        {item.delivery === "interrupt" && <span>Interrupted the model</span>}
+        {item.checks.length > 0 && (
+          <span>
+            {item.checks.length === 1 ? "Completion check" : "Completion checks"}:{" "}
+            {item.checks.map((c) => c.name).join(", ")}
+          </span>
+        )}
       </p>
     </div>
   );
@@ -45,11 +49,13 @@ const UserRow = memo(function UserRow({ item }: { item: UserItem }) {
 function PendingRow({
   text,
   tag,
+  aside,
   tone,
   children,
 }: {
   text: string;
   tag: string;
+  aside?: string;
   tone: "idle" | "fail";
   children?: React.ReactNode;
 }) {
@@ -58,6 +64,7 @@ function PendingRow({
       <p className="msg-text">{text}</p>
       <p className="msg-meta">
         <span className={`tag tag-${tone === "fail" ? "fail" : "plain"}`}>{tag}</span>
+        {aside && <span>{aside}</span>}
         {children}
       </p>
     </div>
@@ -134,8 +141,8 @@ const StepRow = memo(function StepRow({ item }: { item: StepItem }) {
         </p>
       )}
       {item.finishReason === "length" && (
-        <p className="flag flag-wait">
-          <Icon name="alert" size={14} />
+        <p className="flag flag-spot">
+          <Icon name="harness" size={14} />
           Cut off at the output limit.
         </p>
       )}
@@ -183,7 +190,7 @@ function noteView(item: NoteItem): {
         icon: note.ok ? "check" : "close",
         tone: note.ok ? "ok" : "fail",
         text: `Check “${note.name}” ${note.ok ? "passed" : "failed"}`,
-        aside: `${note.ok || note.exitCode === null ? "" : `exit ${note.exitCode} · `}${formatDuration(note.durationMs)}`,
+        aside: `${note.ok || note.exitCode === null ? "" : `exit ${note.exitCode}, `}${formatDuration(note.durationMs)}`,
         detail: note.output,
       };
     case "cancel":
@@ -234,7 +241,7 @@ const NoteRow = memo(function NoteRow({
 
 function runView(item: RunItem): {
   icon: IconName;
-  tone: "ok" | "fail" | "wait" | "plain";
+  tone: "ok" | "fail" | "plain";
   text: string;
 } {
   switch (item.status) {
@@ -249,9 +256,9 @@ function runView(item: RunItem): {
     case "cancelled":
       return { icon: "stop", tone: "plain", text: "Stopped" };
     case "stalled":
-      return { icon: "alert", tone: "wait", text: "Stalled" };
+      return { icon: "alert", tone: "fail", text: "Stalled" };
     case "budget_exhausted":
-      return { icon: "alert", tone: "wait", text: "Budget used up" };
+      return { icon: "alert", tone: "fail", text: "Budget used up" };
   }
 }
 
@@ -283,9 +290,8 @@ const RunFooter = memo(function RunFooter({ item }: { item: RunItem }) {
         ))}
       </dl>
       {item.error && (
-        <p className="flag flag-fail">
-          <Icon name="alert" size={14} />
-          {item.error.kind.replaceAll("_", " ")}: {item.error.message}
+        <p className="runfoot-error">
+          {item.error.message || item.error.kind.replaceAll("_", " ")}
         </p>
       )}
     </div>
@@ -293,7 +299,7 @@ const RunFooter = memo(function RunFooter({ item }: { item: RunItem }) {
 });
 
 function stepTitle(step: StepItem): string {
-  const parts = [`${step.model} · ${step.protocol}${step.enforced ? ", schema enforced" : ""}`];
+  const parts = [`${step.model}, ${step.protocol}${step.enforced ? ", schema enforced" : ""}`];
   if (step.groundedParams > 0)
     parts.push(`${step.groundedParams} grounded argument${step.groundedParams === 1 ? "" : "s"}`);
   if (step.usage) {
@@ -306,12 +312,23 @@ function stepTitle(step: StepItem): string {
   return parts.join("\n");
 }
 
-function Gutter({ row, onLocate }: { row: Row; onLocate: (seq: number) => void }) {
+function Gutter({
+  row,
+  current,
+  onLocate,
+}: {
+  row: Row;
+  /** This row carries the section the timeline is parked on. */
+  current: boolean;
+  onLocate: (seq: number) => void;
+}) {
+  const here = current ? " is-current" : "";
   if (row.type === "user" && row.section) {
     return (
       <button
         type="button"
-        className="section section-run"
+        className={`section section-run${here}`}
+        aria-current={current ? "location" : undefined}
         title="Show this run on the timeline"
         onClick={() => onLocate(row.item.seq)}
       >
@@ -325,7 +342,8 @@ function Gutter({ row, onLocate }: { row: Row; onLocate: (seq: number) => void }
     return (
       <button
         type="button"
-        className="section"
+        className={`section${here}`}
+        aria-current={current ? "location" : undefined}
         title={`${step ? `${stepTitle(step)}\n` : ""}Show this step on the timeline`}
         onClick={() => onLocate(row.item.seq)}
       >
@@ -341,8 +359,11 @@ export function Transcript({
   rows,
   live,
   resetKey,
+  currentSection,
   onLocate,
 }: {
+  /** The section the timeline is parked on, marked in the margin; null when following the head. */
+  currentSection: string | null;
   rows: Row[];
   /** False when a past point of the session is shown. */
   live: boolean;
@@ -431,7 +452,13 @@ export function Transcript({
                 className={`row row-${row.type}${opens ? " row-opens" : ""}`}
               >
                 <div className="gutter">
-                  <Gutter row={row} onLocate={onLocate} />
+                  <Gutter
+                    row={row}
+                    current={
+                      currentSection !== null && "section" in row && row.section === currentSection
+                    }
+                    onLocate={onLocate}
+                  />
                 </div>
                 <div className="body">
                   {row.type === "user" && <UserRow item={row.item} />}
@@ -464,7 +491,8 @@ export function Transcript({
                   {row.type === "queued" && (
                     <PendingRow
                       text={row.item.text}
-                      tag={`Queued · ${DELIVERY_WORDS[row.item.delivery]}`}
+                      tag="Queued"
+                      aside={DELIVERY_WORDS[row.item.delivery]}
                       tone="idle"
                     />
                   )}

@@ -112,7 +112,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       const box = page.getByRole("textbox", { name: "Message" });
       await box.fill("Keep it shorter next time");
       await box.press("Enter");
-      await log(page).getByText("Queued · after this turn").waitFor();
+      await log(page).getByText("Goes to the model after this turn").waitFor();
       await shot("12-streaming-queued");
       await page.getByRole("button", { name: "Stop", exact: true }).click();
 

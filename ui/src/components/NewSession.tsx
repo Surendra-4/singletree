@@ -183,10 +183,15 @@ export function NewSession({
               ))}
             </select>
             {modelInfo && (
-              <p className="setting-explain num">
-                {modelInfo.backend} · {modelInfo.context_window.toLocaleString()} token context
-                {modelInfo.slots !== null &&
-                  ` · ${modelInfo.slots} slot${modelInfo.slots === 1 ? "" : "s"} shared by everyone on this server`}
+              <p className="setting-explain facts num">
+                <span>{modelInfo.backend}</span>
+                <span>{modelInfo.context_window.toLocaleString()} token context</span>
+                {modelInfo.slots !== null && (
+                  <span>
+                    {modelInfo.slots} slot{modelInfo.slots === 1 ? "" : "s"} shared by everyone on
+                    this server
+                  </span>
+                )}
               </p>
             )}
           </div>

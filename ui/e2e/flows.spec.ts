@@ -72,7 +72,7 @@ test("create, send, stream, expand a tool row, approve, stop, scrub and fork", a
   await transcript(page)
     .getByRole("button", { name: "Show the workspace after this call" })
     .click();
-  await expect(page.getByText(/You are looking at event \d+ of \d+/)).toBeVisible();
+  await expect(page.getByText(/You are looking at .*event \d+ of \d+/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
   await expect(transcript(page).getByText("Run 3: Stopped")).toHaveCount(0);
 
@@ -84,7 +84,7 @@ test("create, send, stream, expand a tool row, approve, stop, scrub and fork", a
 
   // Moving the slider folds the transcript at that event.
   await page.getByRole("slider", { name: "Session timeline" }).fill("4");
-  await expect(page.getByText(/You are looking at event 4 of/)).toBeVisible();
+  await expect(page.getByText(/You are looking at .*event 4 of/)).toBeVisible();
   await expect(transcript(page).getByRole("heading", { name: "What I found" })).toHaveCount(0);
 
   // Fork from an event in run 2 and land in the new session.
@@ -111,12 +111,12 @@ test("a queued message stays queued until it is delivered", async ({ page }) => 
 
   await expect(page.getByRole("radio", { name: "After this turn" })).toBeChecked();
   await send(page, "!say Second answer.");
-  await expect(transcript(page).getByText("Queued · after this turn")).toBeVisible();
+  await expect(transcript(page).getByText("Goes to the model after this turn")).toBeVisible();
 
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(transcript(page).getByText("Run 1: Stopped")).toBeVisible();
   await expect(transcript(page).getByText("Second answer.", { exact: true })).toBeVisible();
-  await expect(transcript(page).getByText("Queued · after this turn")).toHaveCount(0);
+  await expect(transcript(page).getByText("Goes to the model after this turn")).toHaveCount(0);
   await expect(transcript(page).getByText("Run 2: Completed, no checks set")).toBeVisible();
 });
 
@@ -278,4 +278,20 @@ test("at 390 px the session list is a drawer", async ({ page }) => {
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("older sessions load on request when there are more than one page", async ({
+  page,
+  request,
+}) => {
+  for (let n = 0; n < 104; n += 1) {
+    await request.post(`${MOCK}/v1/sessions`, { data: { title: `Batch session ${n}` } });
+  }
+  await page.reload();
+  const rail = page.getByRole("navigation", { name: "Sessions" });
+  await expect(rail.getByRole("button", { name: /Batch session 103/ }).first()).toBeVisible();
+  await expect(rail.getByRole("button", { name: /Review the auth module/ })).toHaveCount(0);
+  await rail.getByRole("button", { name: "Load older sessions" }).click();
+  await expect(rail.getByRole("button", { name: /Review the auth module/ }).first()).toBeAttached();
+  await expect(rail.getByRole("button", { name: "Load older sessions" })).toHaveCount(0);
 });

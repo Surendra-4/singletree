@@ -171,6 +171,8 @@ export function Rail({
   const connection = useApp((s) => s.connection);
   const navigate = useApp((s) => s.navigate);
   const refresh = useApp((s) => s.refreshSessions);
+  const olderCursor = useApp((s) => s.olderCursor);
+  const loadOlder = useApp((s) => s.loadOlderSessions);
   const [filter, setFilter] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
@@ -269,6 +271,11 @@ export function Rail({
               />
             ))}
           </ul>
+        )}
+        {olderCursor !== null && needle === "" && (
+          <button type="button" className="rail-btn rail-more" onClick={() => void loadOlder()}>
+            Load older sessions
+          </button>
         )}
       </div>
 

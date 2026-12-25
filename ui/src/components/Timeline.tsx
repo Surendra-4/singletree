@@ -2,8 +2,7 @@
 // the workspace as they were at that event; "Fork from here" starts a new session from it.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { SessionEvent } from "../api/types";
-import { formatClock, type Tick, type TickKind, ticksOf } from "../format";
+import { formatClock, sectionWords, type Tick, type TickKind } from "../format";
 import { useApp } from "../state/app";
 import { Icon } from "./Icon";
 
@@ -24,12 +23,13 @@ const HEIGHT: Record<TickKind, number> = {
 const DRAWN: TickKind[] = ["minor", "tool", "step", "user", "run", "harness", "wait", "fail"];
 
 export function Timeline({
-  events,
+  ticks,
   scrubSeq,
   showWorkspaceButton,
   onWorkspace,
 }: {
-  events: SessionEvent[];
+  /** One per event of the session, in order. */
+  ticks: Tick[];
   scrubSeq: number | null;
   /** The workspace panel is a sheet at this width and needs a button to open it. */
   showWorkspaceButton: boolean;
@@ -40,8 +40,7 @@ export function Timeline({
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [forking, setForking] = useState(false);
-  const ticks = useMemo(() => ticksOf(events), [events]);
-  const head = events.length;
+  const head = ticks.length;
   const at = scrubSeq ?? head;
   const current: Tick | undefined = ticks[at - 1];
 
@@ -98,6 +97,9 @@ export function Timeline({
       <div className="timeline-track" ref={track}>
         {width > 0 && (
           <svg className="timeline-ticks" width={width} height="44" aria-hidden="true">
+            {scrubSeq !== null && (
+              <rect className="tl-past" x="0" y="0" width={x(at)} height="44" />
+            )}
             <path className="tl-base" d={`M${PAD} ${BASE + 0.5}H${width - PAD}`} />
             {DRAWN.map((kind) => {
               const d = drawing.paths.get(kind);
@@ -118,15 +120,6 @@ export function Timeline({
                 {run.label}
               </text>
             ))}
-            {scrubSeq !== null && (
-              <rect
-                className="tl-future"
-                x={x(at) + 1}
-                y="0"
-                width={Math.max(0, width - x(at) - 1)}
-                height="44"
-              />
-            )}
           </svg>
         )}
         <span
@@ -169,12 +162,14 @@ export function Timeline({
           <Icon name="chevron" size={14} />
         </button>
         <p className="timeline-readout">
+          {current?.section && (
+            <span className="num timeline-section">{sectionWords(current.section)}</span>
+          )}
           <span className="num timeline-count">
-            Event {at} of {head}
+            event {at} of {head}
           </span>
           {current && (
             <>
-              {current.section && <span className="num timeline-section">{current.section}</span>}
               <span className="timeline-label">{current.label}</span>
               <time className="num timeline-clock" dateTime={current.ts}>
                 {formatClock(current.ts)}
@@ -193,11 +188,34 @@ export function Timeline({
           className="btn"
           disabled={forking}
           onClick={fork}
-          title="Start a new session from this event"
+          aria-label={`Fork from here${current?.section ? `, ${sectionWords(current.section)}` : ""}`}
+          title="Start a new session from this point"
         >
           <Icon name="fork" size={14} />
-          {forking ? "Forking…" : "Fork from here"}
+          {forking
+            ? "Forking…"
+            : current?.section
+              ? `Fork from ${current.section}`
+              : "Fork from here"}
         </button>
+        <ul className="timeline-key" aria-label="Key to the marks">
+          <li>
+            <span className="key-tick key-harness" />
+            Harness note
+          </li>
+          <li>
+            <span className="key-tick key-wait" />
+            Needs you
+          </li>
+          <li>
+            <span className="key-tick key-fail" />
+            Failed
+          </li>
+          <li>
+            <span className="key-square" />
+            Snapshot
+          </li>
+        </ul>
       </div>
     </section>
   );

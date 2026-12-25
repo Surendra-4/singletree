@@ -33,8 +33,11 @@ grey sidebar, and its opposite, the terminal costume.
 OWN-WORLD: Two-ink printing. Ink (near-black on paper white) is the user and the model. Petrol,
 the spot colour, is Singletree itself: the solid session rail, selection, focus, harness notes,
 repair marks, the running mark. Amber appears only where a person must act, red only for
-failure, green only for a verified pass. Go and Go Mono (the Bell Labs to Plan 9 type line),
-fixed rem scale, hairline rules, 4 px corners, shadows on overlays only, tabular numerals in the
+failure, green only for a verified pass. Three stated exceptions follow convention: added and
+removed lines in a diff sit on green and red tints, the A and D marks in the change list use the
+same pair, and the dot beside the server name in the rail is green while connected. Go and Go Mono (the Bell Labs to Plan 9 type line),
+fixed rem scale, hairline rules, 4 px corners on every box (status marks and the switch are
+round), shadows on overlays only, tabular numerals in the
 margin.
 
 STORY: The reader sees what was asked, what the agent did step by step and what the harness
@@ -42,7 +45,7 @@ corrected, trusts the run footer, and can return to any numbered point and fork 
 
 FIRST VIEWPORT: At 1440 x 900: a 264 px petrol rail on the left (name, New session, filter,
 session rows with status marks). The work surface on the right: a 48 px header (title, status,
-model, permission mode, timeline toggle, settings), a transcript column up to 760 px wide with
+model, permission mode, timeline toggle), a transcript column up to 760 px wide with
 a numbered margin on its left, and the composer pinned to the bottom with Send, the primary
 action, at its right end. With the timeline open, a strip of event ticks sits between
 transcript and composer and a workspace panel opens on the right.

@@ -75,6 +75,12 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // A dialog opened from the drawer replaces it instead of stacking on top of it.
+  const openDialog = (which: "connection" | "shortcuts") => {
+    setDrawer(false);
+    setDialog(which);
+  };
+
   const toggleTheme = () => {
     const next: Theme = dark ? "light" : "dark";
     saveTheme(next);
@@ -90,8 +96,8 @@ export function App() {
         <Rail
           dark={dark}
           onNavigate={() => setDrawer(false)}
-          onConnection={() => setDialog("connection")}
-          onShortcuts={() => setDialog("shortcuts")}
+          onConnection={() => openDialog("connection")}
+          onShortcuts={() => openDialog("shortcuts")}
           onTheme={toggleTheme}
         />
       </aside>

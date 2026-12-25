@@ -3,7 +3,7 @@ import { Dialog } from "./Dialog";
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const ALT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt";
 
-export const SHORTCUTS: { keys: string[]; does: string }[] = [
+const SHORTCUTS: { keys: string[]; does: string }[] = [
   { keys: [ALT, "N"], does: "New session" },
   { keys: ["/"], does: "Focus the message box" },
   { keys: ["Enter"], does: "Send the message" },

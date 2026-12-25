@@ -131,7 +131,10 @@ function ToolDetail({
           <h4>
             Output
             {item.truncated && item.fullOutputPath && (
-              <span className="detail-aside"> · cut short, full text in {item.fullOutputPath}</span>
+              <span className="detail-aside">
+                {" "}
+                (cut short, the full text is in {item.fullOutputPath})
+              </span>
             )}
           </h4>
           <pre className="output">{item.output || (live ? "Waiting for output…" : "")}</pre>
@@ -144,24 +147,23 @@ function ToolDetail({
         </section>
       )}
       <p className="detail-foot">
-        {item.origin === "harness" ? "Called by the harness. " : ""}
-        {item.decision === "allow"
-          ? "Allowed"
-          : item.decision === "ask"
-            ? "Needed approval"
-            : "Denied"}
-        {item.rule ? ` by rule “${item.rule}”` : ""}
-        {item.approval?.status === "allowed" &&
-          ` · you allowed it ${item.approval.scope === "session" ? "for this session" : "once"}`}
-        {item.approval?.status === "denied" && " · you denied it"}
-        {item.approval?.note ? ` (“${item.approval.note}”)` : ""}
+        <span>
+          {item.origin === "harness" ? "Called by the harness. " : ""}
+          {item.decision === "allow"
+            ? "Allowed"
+            : item.decision === "ask"
+              ? "Needed approval"
+              : "Denied"}
+          {item.rule ? ` by rule “${item.rule}”` : ""}.
+          {item.approval?.status === "allowed" &&
+            ` You allowed it ${item.approval.scope === "session" ? "for this session" : "once"}.`}
+          {item.approval?.status === "denied" && " You denied it."}
+          {item.approval?.note ? ` Note: “${item.approval.note}”.` : ""}
+        </span>
         {snapshot && (
-          <>
-            {" · "}
-            <button type="button" className="link-btn" onClick={() => onLocate(snapshot.seq)}>
-              Show the workspace after this call
-            </button>
-          </>
+          <button type="button" className="link-btn" onClick={() => onLocate(snapshot.seq)}>
+            Show the workspace after this call
+          </button>
         )}
       </p>
     </div>
@@ -250,6 +252,9 @@ export const ToolRow = memo(function ToolRow({
         <span className={`tool-status tone-${tone}`}>
           {tone === "run" && <span className="mark mark-running" aria-hidden="true" />}
           {icon && <Icon name={icon} size={14} />}
+          {item.state === "failed" && item.durationMs !== null && item.durationMs > 0 && (
+            <span className="tool-took num">{formatDuration(item.durationMs)}</span>
+          )}
           {item.state === "running" && live ? (
             <Elapsed since={item.ts} />
           ) : (

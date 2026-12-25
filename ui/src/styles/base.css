@@ -446,7 +446,7 @@ input[type="checkbox"]:not(.switch) {
   max-height: calc(100dvh - 48px);
   padding: 0;
   border: 1px solid var(--rule-strong);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow-overlay);
@@ -539,4 +539,9 @@ kbd {
   .segmented span {
     line-height: 36px;
   }
+}
+
+.field-hint,
+.probe {
+  word-spacing: 0.08em;
 }
