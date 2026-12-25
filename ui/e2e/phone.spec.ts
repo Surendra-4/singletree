@@ -1,0 +1,192 @@
+// The phone layout, at 390 px: the session list as a drawer, the composer, an approval, and the
+// files as a sheet over the conversation.
+
+import type { Locator, Page } from "@playwright/test";
+import {
+  expect,
+  expectNoSidewaysScroll,
+  expectOutOfReach,
+  expectRailAway,
+  filesButton,
+  filesPanel,
+  heading,
+  messageBox,
+  rail,
+  runEnded,
+  send,
+  sendButton,
+  sessionRow,
+  test,
+  thread,
+} from "./util";
+
+const LAYOUT = "Summarise the repo layout";
+const DATES = "Fix the failing date parser test";
+
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+test.beforeEach(async ({ page, request, mock }) => {
+  await request.post(`${mock}/__mock/reset`);
+  await page.goto("/#/new");
+  await expect(heading(page, "New session")).toBeVisible();
+});
+
+const openDrawer = (page: Page) => page.getByRole("button", { name: "Open the sidebar" });
+
+async function openFromDrawer(page: Page, title: string) {
+  await openDrawer(page).click();
+  await sessionRow(page, title).click();
+  await expect(heading(page, title)).toBeVisible();
+}
+
+/** Every part of `target` is inside the window. */
+async function expectWithinWindow(name: string, target: Locator) {
+  const box = await target.boundingBox();
+  expect(box, `${name} is on the page`).not.toBeNull();
+  if (!box) return;
+  expect(box.x, `${name} starts inside the window`).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, `${name} ends inside the window`).toBeLessThanOrEqual(390);
+  expect(box.y + box.height, `${name} is above the bottom edge`).toBeLessThanOrEqual(844);
+}
+
+test("the session list is a drawer that opens over the page and closes on a choice", async ({
+  page,
+}) => {
+  // The list is out of the way until it is asked for.
+  await expectRailAway(page);
+  await expectNoSidewaysScroll(page);
+  await expect(openDrawer(page)).toBeVisible();
+
+  await openDrawer(page).click();
+  await expect(sessionRow(page, DATES)).toBeInViewport();
+  await expect(rail(page).getByRole("button", { name: /^Connection: / })).toBeInViewport();
+  // The page behind it cannot be used meanwhile.
+  await expectOutOfReach(messageBox(page));
+
+  await sessionRow(page, LAYOUT).click();
+  await expectRailAway(page);
+  await expect(heading(page, LAYOUT)).toBeInViewport();
+  await expect(thread(page).getByText("The repository is a small Python package:")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});
+
+test("the drawer closes from its own button, from the page behind it and with Escape", async ({
+  page,
+}) => {
+  await openDrawer(page).click();
+  await rail(page).getByRole("button", { name: "Close the sidebar" }).click();
+  await expectRailAway(page);
+  await expect(openDrawer(page)).toBeFocused();
+
+  await openDrawer(page).click();
+  await expect(sessionRow(page, DATES)).toBeInViewport();
+  // What is left of the page beside the drawer closes it.
+  await page.mouse.click(380, 400);
+  await expectRailAway(page);
+
+  await openDrawer(page).click();
+  await expect(sessionRow(page, DATES)).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expectRailAway(page);
+  await expect(messageBox(page)).toBeVisible();
+});
+
+test("the new-session screen fits, and a task sent from it opens the conversation", async ({
+  page,
+}) => {
+  await expectWithinWindow("the message box", messageBox(page));
+  await expectWithinWindow("the send button", sendButton(page));
+  await expectWithinWindow(
+    "the permissions chip",
+    page.getByRole("button", { name: /^Permissions: / }),
+  );
+  // A touch screen is not given the focus: its keyboard would cover half of the screen.
+  await expect(messageBox(page)).not.toBeFocused();
+
+  await messageBox(page).fill("Tell me about this project");
+  await sendButton(page).tap();
+  await expect(thread(page).getByRole("heading", { name: "What I found" })).toBeVisible();
+  await runEnded(page);
+  await expectNoSidewaysScroll(page);
+  await expectWithinWindow("the message box", messageBox(page));
+  await expectWithinWindow("the send button", sendButton(page));
+  // The table of the answer scrolls inside itself instead of widening the page.
+  await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeInViewport();
+});
+
+test("the composer stays at the bottom of a long conversation and sends", async ({ page }) => {
+  await openFromDrawer(page, DATES);
+  await expect(thread(page).getByRole("button", { name: "Copy answer" }).last()).toBeInViewport();
+  await expectWithinWindow("the message box", messageBox(page));
+  await expectNoSidewaysScroll(page);
+
+  await send(page, "!say short answer");
+  await expect(thread(page).getByText("short answer", { exact: true })).toBeInViewport();
+  await runEnded(page);
+  await expectWithinWindow("the message box", messageBox(page));
+  await expectNoSidewaysScroll(page);
+});
+
+test.fixme("a call that waits for approval fits the screen with its buttons in reach", {
+  annotation: {
+    type: "bug",
+    description:
+      "At 390 px the approval card is wider than the screen: it ends at x = 752, so the diff and the buttons are cut off.",
+  },
+}, async ({ page }) => {
+  await openFromDrawer(page, "Add a --json flag to the CLI");
+  const card = page.getByRole("region", { name: "Allow this edit?" });
+  await expect(card).toBeVisible();
+  await expectWithinWindow("the approval", card);
+  await expectWithinWindow("Allow", card.getByRole("button", { name: "Allow", exact: true }));
+  await expectWithinWindow("Deny", card.getByRole("button", { name: "Deny" }));
+  await expectWithinWindow("the message box", messageBox(page));
+  await expectNoSidewaysScroll(page);
+
+  await card.getByRole("button", { name: "Allow", exact: true }).tap();
+  await expect(card).toHaveCount(0);
+  await expect(thread(page).getByText(/^Added --json to src\/cli\.py\./)).toBeVisible();
+});
+
+test("the files open as a sheet over the conversation, and close back to it", async ({ page }) => {
+  await openFromDrawer(page, DATES);
+  await filesButton(page).tap();
+  const panel = filesPanel(page);
+  await expect(panel).toBeInViewport();
+  const box = await panel.boundingBox();
+  expect(box?.width).toBe(390);
+  // The conversation under the sheet is out of reach while it is open.
+  await expectOutOfReach(messageBox(page));
+
+  await panel
+    .getByRole("list", { name: "Changed files" })
+    .getByRole("button", { name: /^CHANGELOG\.md/ })
+    .tap();
+  const diff = panel.getByRole("region", { name: /^Changes in CHANGELOG\.md: / });
+  await expect(diff).toBeInViewport();
+  await expectWithinWindow("the diff", diff);
+  await panel.getByRole("tab", { name: "All files" }).tap();
+  await expect(panel.getByRole("tree", { name: "All files" })).toBeInViewport();
+  await expectNoSidewaysScroll(page);
+
+  await panel.getByRole("button", { name: "Close files" }).tap();
+  await expect(panel).toHaveCount(0);
+  await expect(messageBox(page)).toBeVisible();
+  await expect(thread(page).getByRole("button", { name: "Copy answer" }).last()).toBeInViewport();
+});
+
+test("a dialog opened from the drawer takes its place and fits the screen", async ({ page }) => {
+  await openDrawer(page).click();
+  await rail(page)
+    .getByRole("button", { name: /^Connection: / })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Connection" });
+  await expect(dialog).toBeVisible();
+  await expectWithinWindow("the dialog", dialog);
+  await expectWithinWindow("Save", dialog.getByRole("button", { name: "Save" }));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  // The drawer does not come back under it.
+  await expectRailAway(page);
+  await expect(messageBox(page)).toBeVisible();
+});
