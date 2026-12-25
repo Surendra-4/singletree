@@ -58,8 +58,7 @@ def test_the_same_call_with_the_same_result_three_times_is_a_stall() -> None:
     assert verdict.kind == "stall"
     assert verdict.note == (
         'You ran read_file({"path":"a.py"}) 3 times in a row with the same result. '
-        "That is not making progress. Do not repeat it: take a different step, or give your "
-        "final answer if the task is done."
+        "That is not making progress. Take a different approach."
     )
 
 

@@ -30,10 +30,7 @@ def stall(run: OpenRun) -> GuardIntervened | ErrorInfo | None:
         return ErrorInfo(kind="stalled", message=finding)
     return GuardIntervened(
         kind="stall",
-        note=(
-            f"{finding} That is not making progress. Do not repeat it: take a different "
-            "step, or give your final answer if the task is done."
-        ),
+        note=f"{finding} That is not making progress. Take a different approach.",
         detail={"trigger": run.stall_triggers + 1},
     )
 
