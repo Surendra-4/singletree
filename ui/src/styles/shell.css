@@ -386,6 +386,8 @@
 }
 
 /* The dock lies in the flow under the stage and reaches --dock-rise up over its end, where it
+  /* One column no wider than the pane, whatever a card in it holds. */
+  grid-template-columns: minmax(0, 1fr);
    fades out. What scrolls in the stage keeps its last line clear of that. */
 .dock {
   position: relative;
