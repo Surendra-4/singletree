@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import anyio.to_thread
 import pytest
 
 from singletree.protocols import Capabilities, ModelRequest, ModelResult, Tenant
@@ -345,7 +346,8 @@ async def test_a_crashed_worker_fails_the_health_check_and_the_shutdown(
 
     running = launch(config=api_config(role="all"))
     harness = await running.__aenter__()
-    await asyncio.sleep(0)
+    for _ in range(2):  # one turn of the loop for the worker to crash, one for that to be logged
+        await asyncio.sleep(0)
     response = await harness.client.get("/healthz")
     with pytest.raises(RuntimeError, match="the store went away"):
         await running.__aexit__(None, None, None)
@@ -354,3 +356,18 @@ async def test_a_crashed_worker_fails_the_health_check_and_the_shutdown(
     assert response.json() == {"status": "worker_stopped"}
     assert harness.sandboxes.closed
     assert "the worker loop crashed" in caplog.text
+
+
+async def test_a_request_is_answered_without_a_worker_thread(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every request asks for the app state. Handing that to a thread costs each request a
+    wait for the interpreter lock, which a busy event loop gives up slowly."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the request was handed to a worker thread")
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", refuse)
+
+    assert (await harness.client.get("/v1/sessions")).status_code == 200
+    assert (await harness.client.get("/healthz")).status_code == 200

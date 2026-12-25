@@ -35,7 +35,9 @@ def state_of(app: Starlette) -> AppState:
     return state
 
 
-def _app_state(request: Request) -> AppState:
+async def _app_state(request: Request) -> AppState:
+    """A coroutine on purpose: FastAPI runs a plain function it depends on in a worker thread,
+    and every request depends on this one."""
     return state_of(request.app)
 
 
