@@ -87,6 +87,7 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
         "grounding=validate",
         "repair=false",
         "stall_guard=false",
+        "final_on_stall=false",
         "env_brief=false",
         "compaction=off",
         "compaction=elide",

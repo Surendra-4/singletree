@@ -39,6 +39,7 @@ class ScriptedStepRunner:
         self._steps = list(steps)
         self._transcript: tuple[TranscriptItem, ...] = ()
         self.transcripts: list[tuple[TranscriptItem, ...]] = []  # what each call was shown
+        self.offered: list[tuple[str, ...]] = []  # the tools each call could use, by name
         self.exists: ExistenceCheck | None = None  # the check the last call was given
 
     def prepare(
@@ -79,6 +80,7 @@ class ScriptedStepRunner:
         exists: ExistenceCheck | None = None,
     ) -> Step:
         self.transcripts.append(self._transcript)
+        self.offered.append(tuple(spec.name for spec in tools))
         self.exists = exists
         if not self._steps:
             raise AssertionError("the script ran out of steps")

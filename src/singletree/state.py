@@ -128,6 +128,9 @@ class OpenRun:
     last_fault: ErrorInfo | None = None
     actions: tuple[Action, ...] = ()  # the last ACTION_WINDOW finished calls since a stall note
     stall_triggers: int = 0
+    # The stall guard asked for the final answer: "due" while the next model step must give it
+    # and is offered no tools, "missed" once that step came back as anything else.
+    forced_answer: Literal["due", "missed"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +343,9 @@ def _model_completed(
     answer = None if data.calls else Answer(text=data.text, error=data.parse_error)
     empty = answer is not None and not answer.usable
     all_invalid = bool(data.calls) and all(c.invalid is not None for c in data.calls)
+    forced_answer = run.forced_answer
+    if forced_answer == "due":
+        forced_answer = None if answer is not None and answer.usable else "missed"
     proposed = tuple(
         PendingCall(call=c.call, model_call_id=data.call_id, repairs=c.repairs, invalid=c.invalid)
         for c in data.calls
@@ -360,6 +366,7 @@ def _model_completed(
         repair_noted=run.repair_noted and all_invalid,
         fault_streak=0,
         last_fault=None,
+        forced_answer=forced_answer,
     )
     entries = state.entries
     if data.calls or data.text.strip():
@@ -453,7 +460,12 @@ def _intervened(run: OpenRun, data: GuardIntervened) -> OpenRun:
     match data.kind:
         case "stall":
             # Start counting afresh, so the next trigger needs new evidence after the note.
-            return replace(run, stall_triggers=run.stall_triggers + 1, actions=())
+            # The event itself says whether it took the tools away, so a log recorded with that
+            # switched off, or before it existed, folds to the requests it was recorded with.
+            forced = "due" if data.detail.get("final_only") is True else run.forced_answer
+            return replace(
+                run, stall_triggers=run.stall_triggers + 1, actions=(), forced_answer=forced
+            )
         case "repair_limit":
             return replace(run, repair_noted=True)
         case "check_failed":
