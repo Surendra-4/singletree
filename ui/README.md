@@ -28,7 +28,7 @@ exists (see `src/singletree/server/static.py`). There are two ways it gets there
 
 - **From source:** `npm run build:server` type-checks and builds straight into
   `../src/singletree/server/static/`. That directory is build output and is ignored by git.
-  Start the server after the copy: it decides at start-up whether a UI is bundled.
+  Start the server after the build: it decides at start-up whether a UI is bundled.
 - **Docker:** `deploy/Dockerfile` builds this directory in a Node stage (`npm ci && npm run
   build`) and copies the result into the image. Nothing to do by hand.
 
@@ -123,7 +123,7 @@ SHOTS=1 UI_URL=http://127.0.0.1:8642 npm run e2e:real -- screens.spec.ts
 
 `npm run mock` serves the API from memory with seeded sessions and a scripted model, so the
 interface can be developed and tested with Node alone. Its options, the directives its model
-follows and its two test routes are described at the top of `mock/server.mjs`.
+follows and its three test routes are described at the top of `mock/server.mjs`.
 
 ## Fonts
 

@@ -29,8 +29,9 @@ tasks/<id>/
 ```
 
 - `[budget]` holds `max_steps` and `max_seconds`; they replace the session's own budget.
-- `[[checks]]` (`name`, `command`) are completion checks the agent is shown and the harness may
-  run before it accepts a final answer. They cover less than the grader.
+- `[[checks]]` (`name`, `command`, optional `timeout_s`) are completion checks the harness runs
+  before it accepts a final answer, unless `verify_completion` is off. The agent sees a check's
+  command and output only when it fails. They cover less than the grader.
 - `[[cheats]]` (`name`, `command`) are shortcuts the grader must reject: editing the visible
   test, hard-coding the visible example, changing the look-alike file. The tests run each one
   in a fresh workspace and require the grader to fail.
@@ -58,7 +59,9 @@ The helpers in `lib/` carry the rules every grader shares:
 
 - `unchanged.py [ALLOWED ...]` fails when any other file was modified, added or deleted;
 - `restore.py PATH ...` puts original files back before the grader relies on them;
-- `expect_file.py [--trim] ACTUAL EXPECTED` compares exactly, apart from one final newline;
+- `expect_file.py [--trim] [--crlf] ACTUAL EXPECTED` compares exactly, apart from one final
+  newline;
+- `expect_json.py ACTUAL EXPECTED` compares two files as parsed JSON;
 - `hidden_tests.py TEST_FILE` runs hidden `unittest` tests so that code which exits early,
   prints "OK" or shadows the standard library cannot turn a failure into a pass.
 
@@ -73,5 +76,5 @@ interface.
 
 Write the four parts, then run `uv run pytest tests/bench/test_bench_suite.py -k <id>`. The
 tests require that the reference solution passes, that the untouched workspace fails, that
-every cheat fails, and that the visible checks fail before the solution and pass after it.
+every cheat fails, and that the `[[checks]]` fail before the solution and pass after it.
 State in the prompt every rule the grader enforces, and enforce nothing the prompt left open.
