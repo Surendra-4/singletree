@@ -224,9 +224,10 @@ class ToolCompleted(Frozen):
 
 class WorkspaceSnapshotted(Frozen):
     type: Literal["workspace.snapshotted"] = "workspace.snapshotted"
-    snapshot_id: str
+    snapshot_id: str | None  # None: the workspace could not be recorded at this point
     call_id: str | None = None
     files_changed: int = 0
+    reason: str = ""  # why it was not recorded: "too_large" or "failed"
 
 
 class ContextCompacted(Frozen):

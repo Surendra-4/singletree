@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -50,16 +51,23 @@ async def build_runtime(config: ServerConfig) -> Runtime:
     """Open the store, bus, model clients, scheduler, sandboxes and tools, and build the engine.
 
     The sandbox self-test runs here, so a host that cannot isolate commands fails at startup.
+    When a step fails, what the steps before it opened is closed again.
     """
-    store = await open_store(config.database_url)
-    await store.migrate()
-    bus = await open_bus(config.database_url)
-    models = open_models(config.endpoints)
-    scheduler = SlotScheduler(
-        config.endpoints, models, max_queue=config.limits.max_queue_per_endpoint
-    )
-    sandboxes = open_sandbox_provider(config.sandbox)
-    await sandboxes.selftest()
+    async with contextlib.AsyncExitStack() as opened:
+        store = await open_store(config.database_url)
+        opened.push_async_callback(store.close)
+        await store.migrate()
+        bus = await open_bus(config.database_url)
+        opened.push_async_callback(bus.close)
+        models = open_models(config.endpoints)
+        opened.push_async_callback(models.close)
+        scheduler = SlotScheduler(
+            config.endpoints, models, max_queue=config.limits.max_queue_per_endpoint
+        )
+        sandboxes = open_sandbox_provider(config.sandbox)
+        opened.push_async_callback(sandboxes.close)
+        await sandboxes.selftest()
+        opened.pop_all()  # all open: from here on closing them is the Runtime's job
     tools = builtin_registry()
     deps = EngineDeps(
         store=store,

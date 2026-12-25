@@ -815,17 +815,17 @@ async def test_a_fault_that_cannot_be_retried_fails_the_run_at_once() -> None:
     assert done.status == "failed"
 
 
-async def test_an_unclassified_error_from_the_model_layer_is_retried() -> None:
-    def dropped(transcript: Sequence[TranscriptItem]) -> Step:
-        raise ConnectionResetError("peer closed the connection")
+async def test_an_error_the_model_layer_did_not_classify_is_a_bug_and_ends_the_drive() -> None:
+    def broken(transcript: Sequence[TranscriptItem]) -> Step:
+        raise KeyError("usage")
 
-    kit = await driven([dropped, step(text="Back.")])
-    assert (await kit.of(ModelFailed))[0].error == ErrorInfo(
-        kind="model_error",
-        message="ConnectionResetError: peer closed the connection",
-        retryable=True,
-    )
-    assert (await finished(kit)).status == "completed"
+    kit = await Kit([broken]).open()
+    await kit.say("go")
+
+    with pytest.raises(KeyError):
+        await kit.drive()
+
+    assert await kit.of(ModelFailed) == []
 
 
 async def test_a_full_inference_queue_is_a_retryable_fault() -> None:

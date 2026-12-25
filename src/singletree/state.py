@@ -271,7 +271,7 @@ def _apply(state: SessionState, event: Event) -> SessionState:
             # A cancel with no run open has nothing to stop, and must not stop the next run.
             return replace(state, cancel_requested=state.run is not None)
         case WorkspaceSnapshotted():
-            return replace(state, last_snapshot_id=data.snapshot_id)
+            return replace(state, last_snapshot_id=data.snapshot_id or state.last_snapshot_id)
         case ContextCompacted():
             return _compact(state, data)
         case _:
