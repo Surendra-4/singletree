@@ -272,7 +272,3 @@ class SlotScheduler:
     def stats(self) -> dict[str, JsonValue]:
         """Per endpoint: slots, running and waiting calls (also per tenant), and totals."""
         return {name: pool.stats() for name, pool in self._pools.items()}
-
-    async def close(self) -> None:
-        """Nothing to free: the model clients belong to the registry, and a waiter leaves
-        the queue when its caller is cancelled."""

@@ -197,7 +197,6 @@ async def test_llamacpp_is_detected_and_its_extras_are_used() -> None:
     assert (capabilities.context_window, capabilities.slots) == (8192, 2)
     assert capabilities.json_schema
     assert capabilities.slot_pinning
-    assert capabilities.tokenizer
     assert result.usage == Usage(prompt_tokens=416, completion_tokens=45, cached_tokens=396)
     body = server.bodies[0]
     assert body["cache_prompt"] is True

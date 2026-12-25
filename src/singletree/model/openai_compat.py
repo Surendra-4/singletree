@@ -296,7 +296,6 @@ class OpenAICompatClient:
             json_schema=True,
             slots=endpoint.slots or probed.total_slots,
             slot_pinning=True,
-            tokenizer=True,
         )
         return _Probe(llamacpp, thinking_switch="enable_thinking" in probed.chat_template)
 

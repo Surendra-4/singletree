@@ -128,7 +128,6 @@ class FakeTool:
         *,
         mutating: bool = False,
         idempotent: bool = True,
-        timeout_s: float | None = None,
     ) -> None:
         self.spec = ToolSpec(
             name=name,
@@ -136,7 +135,6 @@ class FakeTool:
             parameters={"type": "object"},
             mutating=mutating,
             idempotent=idempotent,
-            timeout_s=timeout_s,
         )
         self._handler = handler
         self.ran: list[str] = []

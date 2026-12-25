@@ -257,19 +257,12 @@ class _Drive:
         """Run one tool call. Whatever goes wrong comes back as a failed result the model can
         read: a tool that hangs or raises must not take the run down with it."""
         tool = self._deps.tools.get(call.name)
-        if tool is None:
-            return _tool_failure("unknown_tool", f"There is no tool named {call.name}.")
+        assert tool is not None  # `decide` runs only tools whose spec this registry listed
         budgets = self._state.config.budgets
-        limit = budgets.tool_timeout_s if tool.spec.timeout_s is None else tool.spec.timeout_s
+        limit = budgets.tool_timeout_s
         try:
             sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
-            tool_context = ToolContext(
-                session_id=self._session_id,
-                tenant_id=self._tenant_id,
-                call_id=call.call_id,
-                sandbox=sandbox,
-                budgets=budgets,
-            )
+            tool_context = ToolContext(call_id=call.call_id, sandbox=sandbox, budgets=budgets)
             async with asyncio.timeout(limit + self._tool_grace_s):
                 return await tool.run(call.args, tool_context)
         except TimeoutError:

@@ -59,9 +59,6 @@ class NaiveScheduler:
     def stats(self) -> dict[str, JsonValue]:
         return {}
 
-    async def close(self) -> None:
-        return None
-
 
 def naive(rng: random.Random) -> InferenceScheduler:
     return NaiveScheduler(rng)

@@ -315,21 +315,14 @@ async def test_a_tool_that_raises_is_a_failed_call_and_the_run_goes_on() -> None
     assert (await finished(kit)).status == "completed"
 
 
-@pytest.mark.parametrize(
-    ("tool_timeout_s", "budget_timeout_s"), [(0.01, 120), (None, 0.01)], ids=["spec", "budget"]
-)
-async def test_a_tool_that_hangs_is_stopped_at_its_timeout(
-    tool_timeout_s: float | None, budget_timeout_s: float
-) -> None:
+async def test_a_tool_that_hangs_is_stopped_at_its_timeout() -> None:
     async def hang(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
 
-    tools = FakeTools(FakeTool("read_file", hang, timeout_s=tool_timeout_s))
+    tools = FakeTools(FakeTool("read_file", hang))
     script = [step(call("c1", "read_file", path="a.py")), step(text="It hung.")]
-    kit = await Kit(script, tools=tools).open(
-        quiet(budgets=Budgets(tool_timeout_s=budget_timeout_s))
-    )
+    kit = await Kit(script, tools=tools).open(quiet(budgets=Budgets(tool_timeout_s=0.01)))
     await kit.say("go")
     await kit.drive()
 

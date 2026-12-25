@@ -21,7 +21,7 @@ class Frozen(BaseModel):
 Protocol_ = Literal["auto", "native", "json"]
 Delivery = Literal["after_turn", "next_step", "interrupt"]
 RunStatus = Literal["completed", "failed", "cancelled", "stalled", "budget_exhausted"]
-CacheOutcome = Literal["hit", "restored", "miss", "n/a"]
+CacheOutcome = Literal["hit", "miss", "n/a"]
 
 
 class Budgets(Frozen):
@@ -304,7 +304,7 @@ class Delta(Frozen):
     """A piece of in-flight output. Never stored; a client that missed it gets the final event."""
 
     type: Literal["delta"] = "delta"
-    kind: Literal["text", "reasoning", "tool_output", "status"]
+    kind: Literal["text", "reasoning", "status"]
     call_id: str
     text: str
 

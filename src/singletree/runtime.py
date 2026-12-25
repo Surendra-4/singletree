@@ -32,7 +32,6 @@ class Runtime:
     engine: SessionDriver
 
     async def close(self) -> None:
-        await self.scheduler.close()
         await self.models.close()
         await self.sandboxes.close()
         await self.bus.close()

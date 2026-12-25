@@ -232,7 +232,6 @@ class Capabilities(Frozen):
     json_schema: bool = False  # enforces `response_format` of type json_schema while decoding
     slots: int | None = None
     slot_pinning: bool = False  # honours a slot id per request
-    tokenizer: bool = False  # can count tokens exactly
 
 
 class ToolSpec(Frozen):
@@ -243,7 +242,6 @@ class ToolSpec(Frozen):
     idempotent: bool = True  # safe to run again if the harness crashed mid-call
     # parameter name -> reference kind it must name, e.g. {"path": "file"}
     ref_params: dict[str, str] = Field(default_factory=dict)
-    timeout_s: float | None = None
 
 
 class ChatMessage(Frozen):
@@ -484,8 +482,6 @@ class SandboxProvider(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ToolContext:
-    session_id: str
-    tenant_id: str
     call_id: str
     sandbox: Sandbox
     budgets: Budgets
@@ -533,7 +529,6 @@ class InferenceScheduler(Protocol):
         ...
 
     def stats(self) -> dict[str, JsonValue]: ...
-    async def close(self) -> None: ...
 
 
 class DriveResult(Frozen):
