@@ -1,0 +1,109 @@
+# Singletree configuration. Copy this file, edit it, and start the server with
+#   singletree serve --config singletree.toml
+# (or set SINGLETREE_CONFIG to its path). Every option is shown with its default value, except
+# that no model endpoint is configured by default: the [[endpoints]] table below is an example.
+#
+# Any option can also be set from the environment, which wins over this file:
+#   SINGLETREE_<OPTION>              e.g. SINGLETREE_PORT=9000
+#   SINGLETREE_<SECTION>__<OPTION>   e.g. SINGLETREE_LIMITS__REQUESTS_PER_MINUTE=600
+# A list option takes comma-separated values or a JSON array:
+#   SINGLETREE_CORS_ORIGINS=https://a.example,https://b.example
+#   SINGLETREE_ENDPOINTS='[{"name": "default", "base_url": "http://llama:8080/v1", "model": "qwen"}]'
+# An empty variable is ignored. A variable that names no option stops the server at startup.
+
+# Where sessions are stored.
+#   sqlite:///path/to/file.db           one process on one machine
+#   postgresql://user:password@host/db  any number of api and worker processes
+#   memory://                           nothing is kept; for trying things out
+database_url = "sqlite:///data/singletree.db"
+
+# Directory for the server's own files.
+data_dir = "data"
+
+# Address and port to listen on. Use 0.0.0.0 only behind a reverse proxy or inside a container.
+host = "127.0.0.1"
+port = 8642
+
+# Which parts run in this process.
+#   all     the HTTP API and a worker (the only choice with SQLite or memory)
+#   api     the HTTP API only
+#   worker  a worker only; it still serves /healthz, /readyz and /metrics
+role = "all"
+
+# How clients authenticate.
+#   api_key  every request carries "Authorization: Bearer <key>". Create keys with
+#            `singletree tenants create NAME` and `singletree keys create --tenant ID`.
+#   none     no keys; every request acts as one built-in tenant called "local". Only for a
+#            server that nobody else can reach: it runs commands for whoever calls it.
+auth = "api_key"
+
+# Browser origins that may call the API from another site. Not needed for the bundled UI.
+cors_origins = []
+
+# How many sessions one worker process drives at the same time.
+worker_concurrency = 64
+
+# Seconds a worker's claim on a session lasts without a heartbeat. After a worker crash,
+# another worker resumes its sessions once this has passed.
+lease_s = 30.0
+
+# Directory of per-model feature profiles written by `singletree bench`. Leave it out to run
+# every model with the built-in defaults.
+# profiles_dir = "profiles"
+
+# One [[endpoints]] table per model server. A session's `model` setting is an endpoint name;
+# sessions that do not name one use the endpoint called "default", or the first one listed.
+[[endpoints]]
+# The name sessions refer to.
+name = "default"
+# Base URL of an OpenAI-compatible API. Ignored by the scripted backend.
+base_url = "http://127.0.0.1:8080/v1"
+# The model id sent in each request.
+model = "default"
+# Name of an environment variable that holds the server's API key. The key itself is never
+# written in a file. Leave it out for a server that needs no key.
+# api_key_env = "LLM_API_KEY"
+# What kind of server this is: auto (detect it), llamacpp, ollama, vllm, openai, or scripted
+# (a deterministic fake model for demos and tests).
+backend = "auto"
+# Requests the server handles at once. Leave it out to ask the server (4 if it cannot say).
+# slots = 4
+# Tokens one request may use, prompt plus output. Leave it out to ask the server; set it when
+# the server cannot say.
+# context_window = 8192
+# The most tokens the model may produce in one step.
+max_output_tokens = 1024
+# Seconds before a model request is given up.
+request_timeout_s = 600.0
+
+[sandbox]
+# How tool commands are isolated.
+#   docker          one locked-down container per session
+#   unsafe-process  commands run as the server's own user. Development and tests only.
+driver = "docker"
+# Directory that holds one workspace per session, and their snapshots.
+root = "data/workspaces"
+# Image the session containers are started from.
+image = "singletree-sandbox:latest"
+# Network access inside a sandbox: none, or bridge for outbound access.
+network = "none"
+# Limits for each sandbox.
+memory_mb = 1024
+cpus = 1.0
+pids = 256
+# Seconds without use after which a session's container is stopped. Its files are kept.
+idle_stop_s = 900
+# Workspaces larger than this many megabytes are not snapshotted, so they cannot be diffed,
+# rewound or forked with their files.
+snapshot_max_mb = 64
+
+[limits]
+# Sessions one tenant may have queued or running at once. Posting a message beyond that gets
+# 429 with Retry-After.
+max_active_sessions_per_tenant = 8
+# Model calls that may wait for a free slot on one endpoint before new ones are refused.
+max_queue_per_endpoint = 256
+# Requests per minute for one API key, counted in each server process.
+requests_per_minute = 300
+# Longest user message, in characters. Longer ones get 413.
+max_message_chars = 64000

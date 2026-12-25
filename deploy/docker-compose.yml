@@ -1,0 +1,97 @@
+# Singletree with PostgreSQL and a llama.cpp model server.
+#
+# Before the first start, on the host:
+#   export POSTGRES_PASSWORD=...                           # letters and digits; it goes in a URL
+#   export DOCKER_GID=$(getent group docker | cut -d: -f3) # lets Singletree use the Docker socket
+#   sudo install -d -o 10001 -g 10001 /var/lib/singletree/data/workspaces
+#   docker build -t singletree-sandbox:latest <the sandbox image's build directory>
+#
+# Start it, then create a tenant and an API key (the key is printed once):
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#   docker compose -f deploy/docker-compose.yml exec singletree singletree tenants create me
+#   docker compose -f deploy/docker-compose.yml exec singletree singletree keys create --tenant <id>
+#
+# The UI and the API are then at http://127.0.0.1:8642. Put a TLS-terminating reverse proxy in
+# front before exposing them to a network, and keep /metrics private: it needs no key.
+
+name: singletree
+
+services:
+  singletree:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: singletree:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      llama:
+        condition: service_healthy
+    environment:
+      SINGLETREE_DATABASE_URL: postgresql://singletree:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/singletree
+      SINGLETREE_ENDPOINTS: '[{"name": "default", "base_url": "http://llama:8080/v1", "model": "default", "backend": "llamacpp"}]'
+      SINGLETREE_SANDBOX__ROOT: /var/lib/singletree/data/workspaces
+    ports:
+      - "127.0.0.1:8642:8642"
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID to the id of the host's docker group}"
+    volumes:
+      - singletree-data:/var/lib/singletree/data
+      # Session workspaces. Sandbox containers are started by the host's Docker daemon, which
+      # looks up bind-mount paths on the host, so this directory must have the same path on
+      # the host and in this container.
+      - /var/lib/singletree/data/workspaces:/var/lib/singletree/data/workspaces
+      # The docker sandbox driver starts one container per session through this socket.
+      # Whoever can write to the Docker socket can start a container that mounts any host
+      # path, which is root on the host. So this service is as trusted as root on this
+      # machine: code that takes over the Singletree process takes over the host. Commands the
+      # model asks for do not run here; they run inside the session containers, which get no
+      # socket, no capabilities and, by default, no network. On a shared machine, run this
+      # stack in its own VM or point DOCKER_HOST at a rootless Docker daemon instead.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: singletree
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: singletree
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U singletree -d singletree"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  llama:
+    # CPU build. For an NVIDIA GPU use the :server-cuda tag, add LLAMA_ARG_N_GPU_LAYERS: 99
+    # and reserve the device under deploy.resources.reservations.devices.
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    environment:
+      # Downloaded from Hugging Face on the first start and kept in the llama-models volume.
+      LLAMA_ARG_HF_REPO: ${LLAMA_HF_REPO:-unsloth/Qwen3.5-4B-GGUF:Q4_K_M}
+      LLAMA_ARG_ALIAS: default
+      LLAMA_ARG_HOST: 0.0.0.0
+      LLAMA_ARG_PORT: 8080
+      # Requests served at once. Singletree asks the server for this number.
+      LLAMA_ARG_N_PARALLEL: ${LLAMA_SLOTS:-4}
+      # Total context, split evenly between the slots: 32768 / 4 is 8192 tokens a request.
+      LLAMA_ARG_CTX_SIZE: ${LLAMA_CTX_SIZE:-32768}
+    volumes:
+      - llama-models:/root/.cache
+    healthcheck:
+      # /health answers 200 only once the model is loaded; the first start includes the download.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30m
+
+volumes:
+  singletree-data:
+  postgres-data:
+  llama-models:

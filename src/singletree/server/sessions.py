@@ -1,0 +1,144 @@
+"""Session routes: create, list, read, rename, delete, and the input a user sends to a run."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Query
+
+from singletree.events import ApprovalResolved, CancelRequested, Event, UserMessage
+from singletree.ids import new_id
+from singletree.protocols import SessionRecord
+from singletree.server.appends import announce, append_decided
+from singletree.server.errors import ApiError, retry_after
+from singletree.server.history import has_open_run, has_undelivered_message, pending_approvals
+from singletree.server.schemas import (
+    Accepted,
+    CreateSession,
+    EventPage,
+    MessageAccepted,
+    PostMessage,
+    RenameSession,
+    ResolveApproval,
+    SessionList,
+)
+from singletree.server.sessionconfig import complete_config
+from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+
+router = APIRouter(prefix=API_PREFIX)
+
+# A tenant at its cap gets a slot back when one of its runs ends, which no clock predicts; this
+# is how long a client should wait before it looks again.
+_ACTIVE_CAP_RETRY_S = 5.0
+
+
+@router.post("/sessions", status_code=201)
+async def create_session(
+    state: State, who: Auth, body: Annotated[CreateSession | None, Body()] = None
+) -> SessionRecord:
+    request = body or CreateSession()
+    config = complete_config(state.runtime, request.config)
+    record = await state.runtime.store.create_session(who.tenant_id, config, title=request.title)
+    state.metrics.sessions_created.inc()
+    return record
+
+
+@router.get("/sessions")
+async def list_sessions(
+    state: State,
+    who: Auth,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    before: str | None = None,
+) -> SessionList:
+    page = await state.runtime.store.list_sessions(who.tenant_id, limit=limit + 1, before=before)
+    sessions = page[:limit]
+    return SessionList(
+        sessions=tuple(sessions), next_before=sessions[-1].id if len(page) > limit else None
+    )
+
+
+@router.get("/sessions/{session_id}")
+async def get_session(session: Owned) -> SessionRecord:
+    return session
+
+
+@router.patch("/sessions/{session_id}")
+async def rename_session(body: RenameSession, session: Owned, state: State) -> SessionRecord:
+    await state.runtime.store.set_title(session.id, body.title)
+    return await require_session(state.runtime.store, session.id, session.tenant_id)
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def delete_session(session: Owned, state: State) -> None:
+    """The sandbox goes first: if destroying it fails the session is still there to retry on,
+    where the other order could leave a workspace nothing refers to."""
+    await state.runtime.sandboxes.destroy(session.id)
+    await state.runtime.store.delete_session(session.id)
+
+
+@router.post("/sessions/{session_id}/messages", status_code=202)
+async def post_message(body: PostMessage, session: Owned, state: State) -> MessageAccepted:
+    store, limits = state.runtime.store, state.runtime.config.limits
+    if len(body.text) > limits.max_message_chars:
+        raise ApiError(
+            413,
+            "message_too_large",
+            f"the message has {len(body.text)} characters; the limit is {limits.max_message_chars}",
+        )
+    starts_work = session.status not in ("queued", "running")
+    if starts_work and (
+        await store.count_active(session.tenant_id) >= limits.max_active_sessions_per_tenant
+    ):
+        raise ApiError(
+            429,
+            "too_many_active_sessions",
+            f"{limits.max_active_sessions_per_tenant} sessions are already working; "
+            "wait for one to finish",
+            headers=retry_after(_ACTIVE_CAP_RETRY_S),
+        )
+    message_id = body.message_id or new_id("msg")
+    message = UserMessage(
+        message_id=message_id, text=body.text, delivery=body.delivery, checks=body.checks
+    )
+    stored = await store.append(session.id, [message], wake=True, dedupe_key=message_id)
+    seq = stored[-1].seq
+    await announce(state.runtime, session.id, seq)
+    state.metrics.messages_posted.inc()
+    return MessageAccepted(message_id=message_id, seq=seq)
+
+
+@router.get("/sessions/{session_id}/events")
+async def read_events(
+    session: Owned,
+    state: State,
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+) -> EventPage:
+    events = await state.runtime.store.read(session.id, after_seq=after, limit=limit)
+    head_seq = max(session.head_seq, events[-1].seq) if events else session.head_seq
+    return EventPage(events=tuple(events), head_seq=head_seq)
+
+
+@router.post("/sessions/{session_id}/approvals", status_code=202)
+async def resolve_approval(body: ResolveApproval, session: Owned, state: State) -> Accepted:
+    def decide(events: Sequence[Event]) -> ApprovalResolved:
+        if body.call_id not in pending_approvals(events):
+            raise ApiError(409, "not_pending", f"call {body.call_id} is not waiting for approval")
+        return ApprovalResolved(
+            call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
+        )
+
+    return Accepted(seq=await append_decided(state.runtime, session.id, decide))
+
+
+@router.post("/sessions/{session_id}/cancel", status_code=202)
+async def cancel(session: Owned, state: State) -> Accepted:
+    """Cancelling a session that has nothing in progress appends nothing: a stray
+    `cancel.requested` must not be left in the log to meet the next run."""
+
+    def decide(events: Sequence[Event]) -> CancelRequested | None:
+        in_progress = has_open_run(events) or has_undelivered_message(events)
+        return CancelRequested() if in_progress else None
+
+    return Accepted(seq=await append_decided(state.runtime, session.id, decide))
