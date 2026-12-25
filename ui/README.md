@@ -1,25 +1,43 @@
 # Singletree web interface
 
-The chat workspace for a Singletree server: sessions, the transcript folded from the event log,
-approvals, the timeline scrubber with the workspace at each snapshot, and forks.
+The chat interface of a Singletree server: the sessions in a sidebar, one conversation folded
+from the session's event log, the approval that waits above the message box, and beside the
+conversation the files as they are now or as they were after any step. A message can be edited
+and any answer forked, which continues in a new session.
 
-Vite, React 19 and TypeScript in strict mode. State is one zustand store; the transcript is
-virtualised with `@tanstack/react-virtual`; Markdown and line diffs are small modules in this
-repository. There is no component kit.
+Vite, React 19 and TypeScript in strict mode. State is one zustand store. The thread draws
+every block and leaves the ones off screen to the browser (`content-visibility`); long files
+and diffs are virtualised with `@tanstack/react-virtual`. Markdown and line diffs are small
+modules in this repository. There is no component kit: the styles are plain CSS on the tokens
+in `src/styles/tokens.css`.
 
 ## Run it
 
+Against the mock, which needs nothing but Node:
+
 ```sh
 npm install
-npm run mock      # the mock server on 127.0.0.1:8787 (no dependencies)
-npm run dev       # the interface, with /v1 proxied to the mock
+npm run mock      # the mock server on 127.0.0.1:8787
+npm run dev       # the interface on 127.0.0.1:5173, with /v1 proxied to the mock
 ```
 
-To develop against a real server, point the proxy at it:
+Against a real server, point the proxy at it:
 
 ```sh
 SINGLETREE_API=http://127.0.0.1:8642 npm run dev
 ```
+
+The page then comes from the dev server and the API from the Singletree server, through the
+proxy in `vite.config.ts` (`npm run preview` has the same one). Two things follow from that:
+
+- A server with `auth = "none"` takes a request that names an `Origin` only when the origin is
+  its own, and the browser names the dev server's. The proxy therefore forwards the origin of
+  its own page as the server's origin. A request that names any other origin is forwarded as
+  it came, so the server still refuses a page of another site that reaches for it through the
+  dev server. Nothing has to be added to the server's `cors_origins`.
+- A server with `auth = "api_key"` asks for a key on every request. The interface opens
+  **Connection** by itself when the key is missing or refused; the key is kept in the
+  browser's localStorage.
 
 ## How the interface gets into the server
 
@@ -47,61 +65,50 @@ npm run lint        # Biome: lint and format
 npm run typecheck   # tsc --noEmit
 npm test            # vitest: reducer, stream client, Markdown, diff
 npm run build       # typecheck, then dist/
-npx playwright install chromium   # once, for the two commands below
-npm run e2e         # Playwright: builds the app, starts the mock, runs e2e/flows.spec.ts
-npm run e2e:real    # Playwright against a real server that is already running (see below)
+npx playwright install chromium   # once, for the commands below
+npm run e2e         # Playwright: the flows in e2e/ against the mock
+npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 ```
 
-### Against a real server
+### Against the mock
 
-`e2e/real/` drives a running Singletree server through its scripted model backend, so it needs
-no model. Give the server two endpoints, a fast one and a slow one, and the `unsafe-process`
-sandbox (or Docker):
+`npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, the
+new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
+sidebar, the phone layout at 390 px and the keyboard. Each test resets the mock and runs alone
+and in any order.
 
-```toml
-auth = "none"
+Four tests run at once. A test resets the mock it uses, so every worker has a mock of its own
+and a `vite preview` server in front of it: worker n listens on 4173 + n, and its mock on
+8787 + n. `E2E_WORKERS` sets how many there are; `UI_PORT` and `MOCK_PORT` move the two ranges
+where those ports are taken. A test marked `fixme` waits for a fix in the interface, which its
+annotation names.
 
-[[endpoints]]
-name = "default"
-base_url = "http://unused"
-model = "scripted:40tps"
-backend = "scripted"
+### Against real servers
 
-[[endpoints]]
-name = "slow"
-base_url = "http://unused"
-model = "scripted:5tps"
-backend = "scripted"
+`npm run e2e:real` needs what the server needs: `uv sync` done in the repository root, Docker
+running and the sandbox image built (see the repository's README). It builds the interface into
+the server package, then starts three servers on 127.0.0.1 with the scripted model, the Docker
+sandbox and SQLite, runs `e2e/real/flows.spec.ts` against them, stops them and removes their
+containers and files:
 
-[sandbox]
-driver = "unsafe-process"
+- one with `auth = "none"`, for the core path: a session, a file written and its diff, a
+  command and its output, approvals, a fork, an edited message, a delete, and a wait for the one
+  slot of a model server;
+- one with `auth = "api_key"`: a missing, a wrong and the right key, and a key revoked while a
+  session is open;
+- one with `snapshot_max_mb = 0`, where no workspace is recorded and a fork is refused.
 
-[limits]
-requests_per_minute = 100000
-max_active_sessions_per_tenant = 64
-```
+The servers take three consecutive ports from `E2E_REAL_PORT` (default 18740) and keep their
+files in `E2E_REAL_DIR` (default: a folder in the system's temporary directory). With
+`E2E_REAL_KEEP=1` that folder, with the servers' logs, is left behind.
+
+### Screenshots
+
+One PNG for every base screen and state, in both themes, at 1440x900 and 390x844, from the mock.
+They are for looking at: nothing is asserted about them.
 
 ```sh
-# in ui/: build the interface into the server package
-npm run build:server
-# in the repository root: start the server (it bundles the interface it finds at start-up)
-uv run singletree serve --config that-file.toml
-# in ui/, in another terminal
-UI_URL=http://127.0.0.1:8642 npm run e2e:real
-```
-
-`UI_URL` is where the interface is served: the server itself, or a `npm run dev` server that
-proxies to it. To cover API keys as well, run a second server with `auth = "api_key"`, create a
-key (`singletree tenants create NAME`, then `singletree keys create --tenant ID`) and pass
-`KEY_UI_URL` and `SINGLETREE_KEY`. To cover a workspace that is too large to snapshot, run
-one more server with `snapshot_max_mb = 0` under `[sandbox]` and pass its address as
-`TINY_UI_URL`.
-
-Screenshots of the main states, at 1440 and 390 px in both themes, come from a server with an
-empty database and land in `test-results/shots/`:
-
-```sh
-SHOTS=1 UI_URL=http://127.0.0.1:8642 npm run e2e:real -- screens.spec.ts
+SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 ```
 
 ## Where things are
@@ -112,20 +119,32 @@ SHOTS=1 UI_URL=http://127.0.0.1:8642 npm run e2e:real -- screens.spec.ts
 | `src/api/client.ts` | every HTTP call, in one module |
 | `src/api/sse.ts` | the session stream over fetch, with reconnect from the last seq |
 | `src/state/transcript.ts` | the pure reducer: event log and live deltas to transcript |
+| `src/state/thread.ts` | the thread's view model: bubbles and agent blocks from the transcript |
+| `src/state/points.ts`, `workspace.ts`, `loader.ts` | the files at a point of the log, what is loaded for them, and the cache that loads each thing once |
 | `src/state/app.ts` | the store: connection, session list, the open session and its stream |
-| `src/components/` | the interface |
+| `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks |
+| `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
+| `src/components/` | the sidebar, the bar, the composer, the approval card, dialogs and popups |
+| `src/components/thread/` | the conversation and how it words what the log says |
+| `src/components/files/` | the files panel: changes, all files, a file or a diff |
+| `src/styles/` | the tokens, the base and the shell's layout; a component's own styles are beside it |
 | `src/markdown/`, `src/diff/` | the Markdown renderer for model output and the line diff |
 | `mock/` | the mock server, its fixtures and scripted model |
-| `e2e/` | Playwright flows against the mock; `e2e/real/` holds the flows and the screenshot run against a real server |
+| `e2e/` | Playwright flows against the mock, one file per part of the interface, and `screens.spec.ts` for screenshots; `e2e/real/` holds the flows against real servers and what starts them |
 | `PRODUCT.md`, `DESIGN.md` | product context and the design system |
 
 ## The mock
 
 `npm run mock` serves the API from memory with seeded sessions and a scripted model, so the
 interface can be developed and tested with Node alone. Its options, the directives its model
-follows and its three test routes are described at the top of `mock/server.mjs`.
+follows and its test routes are described at the top of `mock/server.mjs`.
+
+A session in the mock starts with three files, which its log records as a first snapshot. A
+session on a real server starts with an empty workspace.
 
 ## Fonts
 
-Go and Go Mono by Bigelow & Holmes, subset and served from `public/fonts/` under the licence in
-`public/fonts/LICENSE-go-fonts.txt`. Nothing is loaded from another host at run time.
+Host Grotesk (Element Type) and JetBrains Mono (JetBrains), the variable Latin files of the
+`@fontsource-variable` packages, served from `public/fonts/` under the SIL Open Font License in
+`LICENSE-host-grotesk.txt` and `LICENSE-jetbrains-mono.txt` beside them. Nothing is loaded from
+another host at run time.

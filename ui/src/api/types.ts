@@ -24,6 +24,8 @@ export interface Features {
   grounding: "off" | "validate" | "constrain";
   repair: boolean;
   stall_guard: boolean;
+  /** The second stall takes the tools away and asks for the answer. */
+  final_on_stall: boolean;
   env_brief: boolean;
   compaction: "off" | "elide" | "elide_then_summarize";
   verify_completion: boolean;
@@ -217,6 +219,7 @@ export interface GuardIntervened {
   type: "guard.intervened";
   kind: "stall" | "repair_limit" | "check_failed" | "empty_output";
   note: string;
+  /** A stall note with `final_only: true` took the tools away from the next step. */
   detail: Record<string, JsonValue>;
 }
 
@@ -273,12 +276,18 @@ export interface SessionEvent {
   data: EventData;
 }
 
-/** A piece of in-flight output. Never stored: a reader that missed it still gets the final event. */
+/**
+ * A piece of in-flight output. Never stored: a reader that missed it still gets the final event.
+ * A `status` says where a model call stands: `queued` when it has to wait for a slot of the model
+ * server, `started` when it then gets one, `done` when it has ended.
+ */
 export interface Delta {
   type: "delta";
   kind: "text" | "reasoning" | "status";
   call_id: string;
   text: string;
+  /** With `queued`: how many calls were waiting already. It is not sent again as they go. */
+  ahead?: number;
 }
 
 export interface SessionRecord {
@@ -317,11 +326,23 @@ export interface ModelInfo {
   slots: number | null;
 }
 
+/** The deployment's limits, as `src/singletree/config.py` defines them. */
 export interface Limits {
+  max_sessions_per_tenant: number;
+  max_streams_per_tenant: number;
   max_active_sessions_per_tenant: number;
   max_queue_per_endpoint: number;
   requests_per_minute: number;
   max_message_chars: number;
+  max_session_events: number;
+  /** The most a session's budgets and a check's timeout may ask for. */
+  max_steps: number;
+  max_run_seconds: number;
+  max_tool_timeout_s: number;
+  max_tool_output_chars: number;
+  max_check_timeout_s: number;
+  /** The most completion checks one message may bring. Older servers have no such limit. */
+  max_checks_per_message?: number;
 }
 
 export interface Meta {

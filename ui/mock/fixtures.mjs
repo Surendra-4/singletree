@@ -32,6 +32,9 @@ class Recorder {
     this.undelivered = [];
     this.run = null;
     this.push(E.sessionCreated(this.config));
+    // The mock gives a session files to start with, which no call made. The log says so, like
+    // every other change of the workspace.
+    if (this.workspace.size > 0 && this.config.features.snapshots) this.snapshot(null);
   }
 
   uid(prefix) {
@@ -738,29 +741,43 @@ function stalledSession(boot) {
     });
     r.exec(call, { ms: 240, ok: false, output: BUILD_FAILURE, error: failed });
   };
-  const stall = (repeats) =>
-    r.push(
-      E.guardIntervened(
-        "stall",
-        `You have run \`python build.py\` ${repeats} times in a row and it failed the same way each time (ModuleNotFoundError: No module named 'yaml'). Running it again will not change the result. Try a different approach, for example reading site.yaml without the yaml module.`,
-        { tool: "run", args: { command: "python build.py" }, repeats },
-      ),
-      3,
-    );
+  // The stall guard, as `engine/guards.py` words it: a first note, then one that takes the
+  // tools away, then the end of the run when the model still gives no answer.
+  const finding =
+    'You ran run({"command":"python build.py"}) 3 times in a row with the same result.';
   runOnce("Run it to check.");
   runOnce("It failed. Run it again to confirm.");
   runOnce("Try once more.");
-  stall(3);
-  runOnce("The script should work. Running it again.");
-  stall(4);
-  runOnce("Run the build.");
-  r.finish({
-    status: "stalled",
-    error: errorInfo(
-      "stalled",
-      "The run repeated the same failing action after two warnings and was stopped.",
+  r.push(
+    E.guardIntervened(
+      "stall",
+      `${finding} That is not making progress. Take a different approach.`,
+      { trigger: 1 },
     ),
+    3,
+  );
+  runOnce("The script should work. Running it again.");
+  runOnce("Still the same error. Once more.");
+  runOnce("Run the build.");
+  r.push(
+    E.guardIntervened(
+      "stall",
+      `${finding} You are repeating yourself. No tools are available in your next step. Give your final answer now: say what is done and what is not done.`,
+      { trigger: 2, final_only: true },
+    ),
+    3,
+  );
+  const noAnswer = errorInfo(
+    "stalled",
+    "The model kept repeating itself, was asked for its final answer with no tools available, and did not give one.",
+  );
+  const [again] = r.step({
+    reasoning: "Run the build.",
+    calls: [{ name: "run", args: { command: "python build.py" } }],
+    ms: 1100,
   });
+  r.reject(again, noAnswer);
+  r.finish({ status: "stalled", error: noAnswer });
   return r.build();
 }
 
@@ -846,6 +863,136 @@ An empty project for trying the agent out.
   "tests/test_app.py":
     'from src.app import greet\n\n\ndef test_greet():\n    assert greet("Ada") == "Hello, Ada!"\n',
 };
+
+const WORDCOUNT_PY = `"""Count the words in a text file."""
+
+import sys
+
+
+def count_words(text: str) -> int:
+    # A word is any run of characters between white space.
+    return len(text.split())
+
+
+def main(path: str) -> None:
+    with open(path, encoding="utf-8") as file:
+        print(f"{count_words(file.read())} words in {path}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
+`;
+
+const TEST_WORDCOUNT_PY = `from wordcount import count_words
+
+
+def test_counts_words():
+    assert count_words("one two three") == 3
+
+
+def test_empty_text_has_no_words():
+    assert count_words("") == 0
+
+
+def test_white_space_of_any_kind_separates_words():
+    assert count_words("one\\ttwo\\nthree  four") == 4
+
+
+def test_punctuation_stays_with_its_word():
+    assert count_words("Hello, world!") == 2
+
+
+def test_counts_a_sample_file(tmp_path):
+    sample = tmp_path / "sample.txt"
+    sample.write_text("four words\\nin sample\\n")
+    assert count_words(sample.read_text()) == 4
+`;
+
+const WORDCOUNT_ANSWER = `\`wordcount.py\` counts the words in a file, and its five tests pass.
+
+\`\`\`python
+def count_words(text: str) -> int:
+    # A word is any run of characters between white space.
+    return len(text.split())
+\`\`\`
+
+Run it on any text file:
+
+\`\`\`sh
+python wordcount.py README.md
+\`\`\`
+
+Punctuation stays with its word, so \`Hello, world!\` counts as two.`;
+
+/**
+ * Plain messages the scripted model has its steps ready for, by their exact text. They stage a
+ * screen the way a person would get to it, where a directive would show in the conversation.
+ */
+export const SCRIPTS = new Map([
+  [
+    "Change the greeting to Hi.",
+    [
+      {
+        reasoning: "The greeting is the string in src/app.py. One edit changes it.",
+        calls: [
+          { name: "edit_file", args: { path: "src/app.py", old_text: "Hello", new_text: "Hi" } },
+        ],
+      },
+      {
+        text: "Changed the greeting in `src/app.py` from Hello to Hi. The test still expects Hello, so it fails until it is changed too.",
+      },
+    ],
+  ],
+  [
+    "Run the whole test suite, the slow tests too.",
+    [
+      {
+        reasoning: "I will look at the tests first, then run all of them.",
+        calls: [{ name: "read_file", args: { path: "tests/test_app.py" } }],
+      },
+      { calls: [{ name: "run", args: { command: "pytest --runslow" } }] },
+      { text: "All five tests pass, the slow ones among them." },
+    ],
+  ],
+  [
+    "What does greet return for an empty name?",
+    [
+      {
+        text: 'It returns `Hello, !`. `greet` puts whatever it is given between "Hello, " and "!" and does not check it.',
+      },
+    ],
+  ],
+  [
+    "Clean out the old build output.",
+    [
+      {
+        reasoning: "Build output goes to build/ and dist/. Removing both folders clears it.",
+        calls: [{ name: "run", args: { command: "rm -rf build/ dist/" } }],
+      },
+      { text: "Removed `build/` and `dist/`." },
+    ],
+  ],
+  [
+    "Write a script that counts the words in a text file, and test it on a sample.",
+    [
+      {
+        reasoning:
+          "A small module with one function is enough, and it can be tested without a file.",
+        calls: [{ name: "write_file", args: { path: "wordcount.py", content: WORDCOUNT_PY } }],
+      },
+      {
+        calls: [
+          {
+            name: "write_file",
+            args: { path: "tests/test_wordcount.py", content: TEST_WORDCOUNT_PY },
+          },
+        ],
+      },
+      { calls: [{ name: "run", args: { command: "python -m pytest -q" } }] },
+      { text: WORDCOUNT_ANSWER },
+    ],
+  ],
+]);
 
 /** Seeded sessions, newest first. `boot` is the server's start time in epoch milliseconds. */
 export function seedSessions(boot) {

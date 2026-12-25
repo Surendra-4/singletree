@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Delta, SessionEvent } from "../api/types";
-import { call, ev, log } from "./fixtures.test-util";
+import { call, ev, foldEvents, log } from "./fixtures.test-util";
 import {
   applyDeltas,
   applyEvents,
   emptyTranscript,
-  foldEvents,
   type Item,
   isRecorded,
   markLiveStale,
-  recordedBefore,
   type StepItem,
+  slotWait,
   snapshotAt,
   statusOf,
   type ToolItem,
@@ -22,6 +21,11 @@ const delta = (kind: Delta["kind"], callId: string, text: string): Delta => ({
   kind,
   call_id: callId,
   text,
+});
+
+const queued = (callId: string, ahead?: number): Delta => ({
+  ...delta("status", callId, "queued"),
+  ahead,
 });
 
 const step = (state: Transcript, callId: string): StepItem => {
@@ -89,6 +93,20 @@ describe("replay", () => {
     let incremental = emptyTranscript;
     for (const event of events) incremental = applyEvents(incremental, [event]);
     expect(incremental).toEqual(foldEvents(events));
+  });
+
+  it("knows when the session last moved on, which a message being queued does not do", () => {
+    const events = log(
+      ev.created(),
+      ev.user("m1", "go"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.modelRequested("c1", "r1", 1),
+      ev.user("m2", "wait"),
+    );
+    expect(foldEvents(events.slice(0, 2)).movedAt).toBe(events[0]?.ts);
+    expect(foldEvents(events.slice(0, 5)).movedAt).toBe(events[4]?.ts);
+    expect(foldEvents(events).movedAt).toBe(events[4]?.ts);
   });
 
   it("folds a prefix of the log to the session as of that event", () => {
@@ -202,6 +220,86 @@ describe("live output", () => {
   });
 });
 
+describe("a model call that waits for a slot", () => {
+  const requested = log(
+    ev.created(),
+    ev.user("m1", "hi"),
+    ev.runStarted("r1"),
+    ev.delivered("m1"),
+    ev.modelRequested("c1", "r1", 1),
+  );
+  const open = foldEvents(requested);
+  /** The log goes on: `bodies` are the events after the request. */
+  const after = (state: Transcript, ...bodies: Parameters<typeof log>) =>
+    applyEvents(state, log(...requested.map((event) => event.data), ...bodies));
+
+  it("waits behind the calls that were ahead, until it has started, and then writes", () => {
+    const waiting = applyDeltas(open, [queued("c1", 2)]);
+    expect(step(waiting, "c1")).toMatchObject({ queuedBehind: 2, streaming: true, text: "" });
+    expect(slotWait(waiting)).toBe(2);
+    expect(slotWait(open)).toBeNull();
+
+    const started = applyDeltas(waiting, [delta("status", "c1", "started")]);
+    expect(slotWait(started)).toBeNull();
+    const writing = applyDeltas(started, [delta("text", "c1", "Hel"), delta("text", "c1", "lo")]);
+    expect(step(writing, "c1")).toMatchObject({ text: "Hello", queuedBehind: null });
+  });
+
+  it("waits with none ahead when the server says so, or does not say how many", () => {
+    expect(slotWait(applyDeltas(open, [queued("c1", 0)]))).toBe(0);
+    expect(slotWait(applyDeltas(open, [queued("c1")]))).toBe(0);
+  });
+
+  it("is the same for a reader who joins late and gets the wait right after the log", () => {
+    const joined = applyDeltas(foldEvents(requested), [queued("c1", 2)]);
+    expect(joined).toEqual(applyDeltas(open, [queued("c1", 2)]));
+    expect(slotWait(applyDeltas(joined, [delta("status", "c1", "started")]))).toBeNull();
+  });
+
+  it("has its slot once it writes, also when the word that it started was lost", () => {
+    const waiting = applyDeltas(open, [queued("c1", 1)]);
+    expect(slotWait(applyDeltas(waiting, [delta("reasoning", "c1", "Hm")]))).toBeNull();
+    expect(slotWait(applyDeltas(waiting, [delta("text", "c1", "Hi")]))).toBeNull();
+  });
+
+  it("no longer waits after a reconnect unless the server says it again", () => {
+    const waiting = applyDeltas(open, [queued("c1", 2)]);
+    const reconnected = markLiveStale(waiting);
+    expect(slotWait(reconnected)).toBeNull();
+    expect(slotWait(applyDeltas(reconnected, [queued("c1", 2)]))).toBe(2);
+    // It got its slot meanwhile: the text so far comes merged, and nothing is said of the wait.
+    const caughtUp = applyDeltas(reconnected, [
+      delta("text", "c1", "Hello"),
+      delta("text", "c1", "!"),
+    ]);
+    expect(step(caughtUp, "c1")).toMatchObject({ text: "Hello!", queuedBehind: null });
+    expect(slotWait(waiting)).toBe(2);
+  });
+
+  it("no longer waits when it has ended", () => {
+    const waiting = applyDeltas(open, [queued("c1", 2)]);
+    expect(slotWait(applyDeltas(waiting, [delta("status", "c1", "done")]))).toBeNull();
+    for (const end of [ev.modelCompleted("c1", "Hello."), ev.modelFailed("c1", "interrupted")]) {
+      expect(step(after(waiting, end), "c1").queuedBehind).toBeNull();
+      expect(slotWait(after(waiting, end))).toBeNull();
+    }
+    expect(slotWait(after(waiting, ev.cancel()))).toBeNull();
+  });
+
+  it("waits too when the full queue turned it away, until the harness calls again or gives up", () => {
+    const refused = [ev.modelFailed("c1", "queue_full")];
+    expect(slotWait(after(open, ...refused))).toBe(0);
+    expect(slotWait(after(open, ...refused, ev.modelRequested("c2", "r1", 1)))).toBeNull();
+    expect(slotWait(after(open, ...refused, ev.runCompleted("r1", "failed")))).toBeNull();
+  });
+
+  it("changes nothing for a call that did not wait, as with a server that never says so", () => {
+    expect(applyDeltas(open, [delta("status", "c1", "started")])).toBe(open);
+    expect(applyDeltas(open, [delta("status", "c1", "done")])).toBe(open);
+    expect(markLiveStale(open)).toBe(open);
+  });
+});
+
 describe("queued messages", () => {
   it("keeps a message queued until its delivery event and then places it at that point in the log", () => {
     const events = log(
@@ -229,6 +327,26 @@ describe("queued messages", () => {
       runNo: null,
     });
     expect(delivered.messageIds.has("m2")).toBe(true);
+  });
+
+  it("keeps where and when a message was sent after its delivery moved it", () => {
+    const events = log(
+      ev.created(),
+      ev.user("m1", "first"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.user("m2", "and also this", "next_step"),
+      ev.delivered("m2"),
+    );
+    const [first, second] = foldEvents(events).items;
+    expect(first).toMatchObject({ sentSeq: 2, seq: 4, sentDuringRun: false });
+    expect(first).toMatchObject({ ts: events[1]?.ts, deliveredTs: events[3]?.ts });
+    expect(second).toMatchObject({ sentSeq: 5, seq: 6, sentDuringRun: true });
+    expect(foldEvents(events.slice(0, 5)).queued[0]).toMatchObject({
+      sentSeq: 5,
+      sentDuringRun: true,
+      deliveredTs: null,
+    });
   });
 
   it("reports queued when a message waits and no run is open", () => {
@@ -365,6 +483,16 @@ describe("snapshots", () => {
     expect(tool(state, "t1")).toMatchObject({ snapshotId: "snap_1", notRecorded: null });
   });
 
+  it("keeps the last event of a tool call: its result, then the workspace record after it", () => {
+    const events = [
+      ...finishedRun().slice(0, 9),
+      ...log(ev.snapshot("snap_1", "t1")).map((e) => ({ ...e, seq: 10 })),
+    ];
+    expect(tool(foldEvents(events.slice(0, 8)), "t1").endSeq).toBeNull();
+    expect(tool(foldEvents(events.slice(0, 9)), "t1").endSeq).toBe(9);
+    expect(tool(foldEvents(events), "t1").endSeq).toBe(10);
+  });
+
   it("keeps a point where the workspace could not be recorded, with the reason", () => {
     const events = [
       ...finishedRun().slice(0, 9),
@@ -397,10 +525,6 @@ describe("snapshots", () => {
     expect(at25).toEqual({ seq: 20, id: null, reason: "too_large" });
     expect(isRecorded(at25)).toBe(false);
     expect(isRecorded(snapshotAt(snapshots, 45))).toBe(true);
-    // The diff of the snapshot at 40 is measured against the last one that was recorded.
-    expect(recordedBefore(snapshots, 40)?.id).toBe("a");
-    expect(recordedBefore(snapshots, 30)?.id).toBe("a");
-    expect(recordedBefore(snapshots, 10)).toBeNull();
   });
 });
 

@@ -1,465 +1,541 @@
 ---
 name: Singletree
-description: The web interface of a self-hosted agent harness, set like a numbered technical handbook in two inks.
+description: The web interface of a self-hosted agent harness. A plain chat in ink and greys, with one neon blue for send, live state, focus and selection.
 colors:
-  spot: "oklch(0.43 0.085 208)"
-  spot-fill: "oklch(0.38 0.075 210)"
-  spot-fill-hover: "oklch(0.33 0.07 211)"
-  on-spot: "oklch(0.985 0.01 200)"
-  spot-tint: "oklch(0.95 0.022 203)"
-  spot-rule: "oklch(0.84 0.045 205)"
-  select: "oklch(0.86 0.06 205)"
-  rail: "oklch(0.33 0.062 212)"
-  rail-2: "oklch(0.385 0.066 211)"
-  rail-3: "oklch(0.44 0.07 210)"
-  rail-rule: "oklch(0.43 0.06 211)"
-  rail-ink: "oklch(0.97 0.012 200)"
-  rail-ink-2: "oklch(0.84 0.04 202)"
-  rail-ok: "oklch(0.84 0.13 155)"
-  amber: "oklch(0.46 0.105 65)"
-  amber-mark: "oklch(0.72 0.15 72)"
-  amber-tint: "oklch(0.965 0.035 88)"
-  amber-rule: "oklch(0.83 0.095 82)"
-  red: "oklch(0.5 0.18 28)"
-  red-tint: "oklch(0.96 0.022 25)"
-  red-rule: "oklch(0.84 0.07 25)"
-  green: "oklch(0.45 0.11 152)"
-  green-tint: "oklch(0.955 0.035 152)"
-  paper: "oklch(0.985 0.003 205)"
-  paper-2: "oklch(0.962 0.006 205)"
-  paper-3: "oklch(0.932 0.009 205)"
-  rule: "oklch(0.89 0.01 205)"
-  rule-strong: "oklch(0.76 0.014 205)"
-  ink: "oklch(0.23 0.02 225)"
-  ink-2: "oklch(0.4 0.02 220)"
-  ink-3: "oklch(0.5 0.018 220)"
+  accent: "#1fcbff"
+  accent-hover: "#5cdaff"
+  on-accent: "#0f1013"
+  accent-mark: "#0090d0"
+  accent-mark-dark: "#1fcbff"
+  accent-soft: "#e2f7ff"
+  accent-soft-dark: "#0a2532"
+  warn: "#a85900"
+  warn-dark: "#f0b24a"
+  bad: "#c62828"
+  bad-dark: "#ff6b62"
+  ok: "#1a7f37"
+  ok-dark: "#4cc26b"
+  add-bg: "#e8f6ec"
+  add-bg-dark: "#0f2718"
+  del-bg: "#fdeceb"
+  del-bg-dark: "#2c1314"
+  bg: "#ffffff"
+  bg-dark: "#0b0b0d"
+  surface: "#f4f4f2"
+  surface-dark: "#141417"
+  surface-2: "#ebebe7"
+  surface-2-dark: "#1b1b1f"
+  line: "#e6e6e2"
+  line-dark: "#24242a"
+  line-2: "#d4d4ce"
+  line-2-dark: "#34343c"
+  field: "#8a8b91"
+  field-dark: "#66666e"
+  ink: "#0f1013"
+  ink-dark: "#f3f3f0"
+  ink-2: "#464850"
+  ink-2-dark: "#bcbcc2"
+  ink-3: "#6a6c74"
+  ink-3-dark: "#91919a"
 typography:
   display:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "1.25rem"
-    fontWeight: 500
-    lineHeight: 1.45
-    letterSpacing: "-0.01em"
-  headline:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "1.0625rem"
-    fontWeight: 500
-    lineHeight: 1.35
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "28px"
+    fontWeight: 600
+    lineHeight: "34px"
+    letterSpacing: "-0.02em"
   title:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "0.9375rem"
-    fontWeight: 500
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: "20px"
+    letterSpacing: "-0.01em"
+  title-sm:
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 600
+    lineHeight: "20px"
+  reading:
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
+    lineHeight: "26px"
+  message:
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
     lineHeight: "24px"
   body:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "0.9375rem"
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "14px"
     fontWeight: 400
-    lineHeight: 1.6
-  ui:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "0.875rem"
-    fontWeight: 400
-    lineHeight: 1.45
-  label:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "0.8125rem"
-    fontWeight: 500
-    lineHeight: 1.45
-  caption:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "0.75rem"
-    fontWeight: 400
-    lineHeight: 1.45
-  section-number:
-    fontFamily: "Go, Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif"
-    fontSize: "0.8125rem"
-    fontWeight: 400
-    lineHeight: "24px"
-    fontFeature: "tnum"
-  code:
-    fontFamily: "Go Mono, ui-monospace, SF Mono, Menlo, Consolas, monospace"
-    fontSize: "0.78125rem"
-    fontWeight: 400
-    lineHeight: 1.55
-rounded:
-  box: "4px"
-  inner: "3px"
-  pill: "9px"
-  round: "50%"
-spacing:
-  pad: "24px"
-  pad-narrow: "12px"
-  gutter: "56px"
-  gutter-narrow: "44px"
-  hang: "22px"
-  gap: "8px"
-components:
+    lineHeight: "20px"
   button:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.box}"
-    padding: "0 11px"
-    height: "30px"
-  button-hover:
-    backgroundColor: "{colors.paper-2}"
-  button-pressed:
-    backgroundColor: "{colors.spot-tint}"
-    textColor: "{colors.spot}"
-  button-primary:
-    backgroundColor: "{colors.spot-fill}"
-    textColor: "{colors.on-spot}"
-    typography: "{typography.label}"
-    rounded: "{rounded.box}"
-    padding: "0 11px"
-    height: "30px"
-  button-primary-hover:
-    backgroundColor: "{colors.spot-fill-hover}"
-  button-primary-disabled:
-    backgroundColor: "{colors.paper-3}"
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 500
+    lineHeight: "20px"
+  label:
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "13.5px"
+    fontWeight: 400
+    lineHeight: "20px"
+  meta:
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: "18px"
+  caption:
+    fontFamily: "Host Grotesk, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: "16px"
+  code:
+    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: "20px"
+  code-sm:
+    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
+    fontSize: "12.5px"
+    fontWeight: 400
+    lineHeight: "20px"
+  kbd:
+    fontFamily: "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: "16px"
+rounded:
+  xs: "5px"
+  sm: "6px"
+  md: "8px"
+  control: "8px"
+  lg: "10px"
+  xl: "12px"
+  card: "16px"
+  bubble: "20px"
+  composer: "22px"
+  full: "50%"
+spacing:
+  rail: "264px"
+  files: "460px"
+  bar: "52px"
+  gutter: "44px"
+  column: "736px"
+  dock-rise: "28px"
+components:
+  send:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    rounded: "{rounded.full}"
+    size: "34px"
+  send-hover:
+    backgroundColor: "{colors.accent-hover}"
+  send-disabled:
+    backgroundColor: "{colors.surface-2}"
     textColor: "{colors.ink-3}"
-  button-quiet:
+  send-stop:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.bg}"
+  send-stop-hover:
+    backgroundColor: "{colors.ink-2}"
+  button-primary:
+    backgroundColor: "{colors.ink}"
+    textColor: "{colors.bg}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    height: "32px"
+    padding: "0 12px"
+  button-primary-hover:
+    backgroundColor: "{colors.ink-2}"
+  button-ghost:
+    textColor: "{colors.ink}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    height: "32px"
+    padding: "0 12px"
+  button-ghost-hover:
+    backgroundColor: "{colors.surface}"
+  button-text:
     textColor: "{colors.ink-2}"
-    rounded: "{rounded.box}"
-    padding: "0 11px"
-    height: "30px"
-  button-danger:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.red}"
-    rounded: "{rounded.box}"
-    height: "30px"
-  button-danger-hover:
-    backgroundColor: "{colors.red-tint}"
+    typography: "{typography.body}"
+    rounded: "{rounded.control}"
+    height: "32px"
+    padding: "0 6px"
+  button-text-hover:
+    textColor: "{colors.ink}"
   icon-button:
-    textColor: "{colors.ink-2}"
-    rounded: "{rounded.box}"
-    size: "30px"
+    textColor: "{colors.ink-3}"
+    rounded: "{rounded.md}"
+    size: "32px"
   icon-button-hover:
-    backgroundColor: "{colors.paper-3}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+  chip:
+    textColor: "{colors.ink-2}"
+    typography: "{typography.label}"
+    rounded: "{rounded.md}"
+    height: "30px"
+    padding: "0 8px"
+  chip-hover:
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.ink}"
   input:
-    backgroundColor: "{colors.paper}"
-    textColor: "{colors.ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.box}"
-    padding: "0 8px"
-    height: "30px"
-  tag:
-    textColor: "{colors.ink-2}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.inner}"
-    padding: "0 6px"
-    height: "18px"
-  tag-spot:
-    backgroundColor: "{colors.spot-tint}"
-    textColor: "{colors.spot}"
-  tag-fail:
-    backgroundColor: "{colors.red-tint}"
-    textColor: "{colors.red}"
-  segmented-selected:
-    backgroundColor: "{colors.spot-tint}"
-    textColor: "{colors.spot}"
-    height: "28px"
-    padding: "0 10px"
-  switch:
-    backgroundColor: "{colors.rule-strong}"
-    width: "32px"
-    height: "18px"
-  switch-checked:
-    backgroundColor: "{colors.spot-fill}"
-  rail:
-    backgroundColor: "{colors.rail}"
-    textColor: "{colors.rail-ink}"
-    width: "264px"
-  rail-new:
-    backgroundColor: "{colors.rail-ink}"
-    textColor: "{colors.rail}"
-    rounded: "{rounded.box}"
-    height: "32px"
-  session-row:
-    textColor: "{colors.rail-ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.box}"
-    padding: "0 8px 0 10px"
-    height: "34px"
-  session-row-hover:
-    backgroundColor: "{colors.rail-2}"
-  session-row-current:
-    backgroundColor: "{colors.rail-3}"
-  work-header:
-    backgroundColor: "{colors.paper}"
-    height: "48px"
-    padding: "0 12px 0 20px"
-  tool-row:
-    textColor: "{colors.ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.box}"
-    height: "30px"
-  tool-detail:
-    backgroundColor: "{colors.paper}"
-    rounded: "{rounded.box}"
-    padding: "12px 14px"
-  approval:
-    backgroundColor: "{colors.amber-tint}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.box}"
-    padding: "12px 14px"
-  harness-note:
-    textColor: "{colors.spot}"
-    typography: "{typography.label}"
-  composer:
-    backgroundColor: "{colors.paper}"
+    backgroundColor: "{colors.bg}"
     textColor: "{colors.ink}"
     typography: "{typography.body}"
-    rounded: "{rounded.box}"
-  timeline:
-    backgroundColor: "{colors.paper-2}"
-    height: "44px"
-  workspace-panel:
-    backgroundColor: "{colors.paper}"
-    width: "440px"
+    rounded: "{rounded.control}"
+    height: "34px"
+    padding: "0 10px"
+  composer:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.ink}"
+    typography: "{typography.message}"
+    rounded: "{rounded.composer}"
+    padding: "12px 10px 10px 16px"
+  bubble:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.message}"
+    rounded: "{rounded.bubble}"
+    padding: "10px 16px"
+  work-line:
+    textColor: "{colors.ink-3}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    padding: "2px 8px 2px 4px"
+  step:
+    textColor: "{colors.ink-2}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    padding: "2px 8px"
+  step-hover:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+  detail:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink-2}"
+    typography: "{typography.code-sm}"
+    rounded: "{rounded.lg}"
+    padding: "10px 12px"
+  code-block:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.code}"
+    rounded: "{rounded.xl}"
+    padding: "4px 14px 14px"
+  changes:
+    textColor: "{colors.ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.lg}"
+    height: "34px"
+    padding: "0 8px 0 12px"
+  changes-hover:
+    backgroundColor: "{colors.surface}"
+  approval:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.card}"
+    padding: "14px 14px 12px 16px"
+  nav-row:
+    textColor: "{colors.ink-2}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 8px"
+  nav-row-current:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+  tab:
+    textColor: "{colors.ink-3}"
+    typography: "{typography.label}"
+    rounded: "{rounded.md}"
+    height: "30px"
+    padding: "0 10px"
+  tab-selected:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+  popup-panel:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.xl}"
+    padding: "6px"
+  menu-item:
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    padding: "7px 10px"
+  menu-item-hover:
+    backgroundColor: "{colors.surface}"
   dialog:
-    backgroundColor: "{colors.paper}"
+    backgroundColor: "{colors.bg}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.box}"
-    width: "480px"
-  banner-fail:
-    backgroundColor: "{colors.red-tint}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.box}"
-    padding: "8px 12px"
+    typography: "{typography.body}"
+    rounded: "{rounded.card}"
+    width: "440px"
+  kbd:
+    textColor: "{colors.ink-3}"
+    typography: "{typography.kbd}"
+    rounded: "{rounded.xs}"
+    padding: "0 4px"
+  ring:
+    textColor: "{colors.ink-3}"
+    rounded: "{rounded.full}"
+    size: "8px"
+  ring-large:
+    size: "14px"
+  ring-live:
+    textColor: "{colors.accent-mark}"
+  ring-waiting:
+    backgroundColor: "{colors.warn}"
+    textColor: "{colors.warn}"
+  ring-ok:
+    textColor: "{colors.ok}"
+  ring-bad:
+    textColor: "{colors.bad}"
 ---
 
 # Design System: Singletree
 
 ## Overview
 
-**Creative North Star: "The Numbered Handbook"**
+**Creative North Star: "The One Blue Light"**
 
-A session is a document of record, set like a technical handbook from the minicomputer years. Every run and every step carries a section number (1, 1.1, 1.2, 2) in a fixed margin on the left. That number is an address: the timeline reads it out, and "Fork from here" uses it. The page is printed in two inks. Near-black ink on paper white is the user and the model. Petrol, the spot colour, is Singletree itself: the solid session rail, selection, focus, harness notes, repair tags, the running mark.
+Singletree's interface is a chat on a plain ground: white, or near-black in the dark theme, with ink for words and a short run of greys for everything quieter. One colour is not a state colour, a neon blue, and it behaves like the light on a machine. It fills the send button when there is something to send. It draws the ring that turns while the agent works, the caret at the end of a streaming answer, and the focus ring. When nothing is live and nothing is focused, the send button is the only blue on the screen.
 
-The interface is dense and quiet. A tool call is one 30 px line until the reader opens it. Boxes are drawn with one hairline and 4 px corners; nothing floats unless it really sits above the page. State changes take 130 to 200 ms and nothing animates on entry. The system was built against two things: the centred column of rounded chat bubbles over a grey sidebar, and its opposite, the terminal costume.
+Everything else is hierarchy by ink. Three inks and two hairlines do the work that colour and boxes do elsewhere. The user's message is a grey bubble on the right, the answer is plain text with no container, and the agent's work is one grey line that opens in place into steps, and a step into its command and output. Controls have no border and no fill until the pointer is on them. Depth is kept for the few things that float above the page: the composer, the approval card, popovers and dialogs.
 
-The colour values in the frontmatter are the light theme. Every colour token is a `light-dark()` pair in `src/styles/tokens.css`; the dark values are carried in the sidecar. Dark is the same printing reversed: paper goes to a deep blue-black, the spot colour lightens, and the rail stays petrol but drops in lightness.
+The system is dense and calm: a 14 px interface around 16 px reading text, controls 30 to 34 px high, and corners that get rounder as the thing gets bigger. Motion is short, 120 to 260 ms on one exponential ease-out, and marks a change of state. Only the live ring and the stream caret move continuously. The owner rejected an earlier build of this interface as cluttered and badly coloured, so no region of the layout is coloured and nothing is boxed that can stand as a line of text.
 
 **Key Characteristics:**
-- A numbered margin beside every run and step; the numbers never move.
-- Two inks: ink for people and the model, petrol for the harness.
-- Amber, red and green appear only with a meaning attached.
-- Go for everything read as language, Go Mono for everything that is literally a string on the machine.
-- One hairline, 4 px corners, no shadow on the page.
-- Light and dark from one set of tokens; works from 390 px up.
+
+- A plain ground in both themes, with no coloured regions.
+- One neon blue, for send, live state, focus and selection.
+- Amber where a person must act, red for failure, green for a verified check and added lines, each with a word or a shape beside it.
+- Host Grotesk for what is read, JetBrains Mono for code, paths and commands.
+- Borderless controls that fill on hover, and one shadow for what floats.
+- Code in three greys and one heavier weight, with no hue.
+- Detail on request: one line that unfolds in place.
 
 ## Colors
 
-A cool, slightly blue paper with near-black ink, one petrol spot colour, and three signal colours that are kept out of decoration.
+Ink on a plain ground, a five-step run of greys, one neon blue, and three state colours that are darkened or lightened per theme to stay readable. Every themed colour is written once in the stylesheet as a light and dark pair; the keys ending in `-dark` in the frontmatter are the dark side of the same token. The system preference picks the theme and a saved choice overrides it.
 
 ### Primary
-- **Petrol** (`spot`): text and marks that belong to Singletree. Harness notes, repair and "harness" tags, links, the focus ring, the caret, the current section number, the selected tab underline, the timeline handle and snapshot squares, the running mark.
-- **Petrol Fill** (`spot-fill`, hover `spot-fill-hover`, text `on-spot`): the one filled button on a view (Send, Allow once, Start session, Back to latest) and the checked switch.
-- **Petrol Tint** (`spot-tint`, border `spot-rule`): selected state on paper. The pressed toggle button, the chosen segment, the current file, harness tags, the past part of the timeline, the fork mark's rules.
-- **Selection** (`select`): the text selection background.
-- **Rail Petrol** (`rail`, `rail-2`, `rail-3`, `rail-rule`): the solid session rail. `rail-2` is hover and the filter field, `rail-3` is the current session, `rail-rule` is the one line above the rail foot.
-- **Rail Ink** (`rail-ink`, `rail-ink-2`): text on the rail and the dimmer text beside it (times, placeholder, icons). `rail-ink` reversed with `rail` makes the New session button.
 
-### Secondary
-- **Amber** (`amber` for text and icons, `amber-mark` for the diamond and timeline ticks, `amber-tint` and `amber-rule` for the approval block): a person must act.
+- **Neon Blue** (`accent`, #1fcbff): the fill of the send button, in both themes. Nothing else is filled with it. It is too light to draw a thin mark on white, so it never draws one there.
+- **Neon Blue, lit** (`accent-hover`, #5cdaff): the send button under the pointer.
+- **Ink on Blue** (`on-accent`, #0f1013): the arrow on the send button, in both themes.
+- **Deep Sky** (`accent-mark`, #0090d0; dark #1fcbff): what the blue draws with: the live ring, the stream caret, the text caret, the focus ring. On white it is the darker blue so a 2 px mark holds 3:1; on near-black it is the neon itself.
+- **Blue Wash** (`accent-soft`, #e2f7ff; dark #0a2532): the background of selected text.
 
-### Tertiary
-- **Red** (`red`, `red-tint`, `red-rule`): something failed. Failed tool status, failed run footer, error flags, the failure banner, the fail tag, the Deny and delete buttons.
-- **Green** (`green`, `green-tint`): a check passed. The verified run footer, a passed completion check, a successful connection test.
-- **Rail Green** (`rail-ok`): the dot beside the server name while connected. One fixed value in both themes because the rail is dark in both.
+### State
+
+- **Asking Amber** (`warn`, #a85900; dark #f0b24a): a run that waits for the person: the filled ring, the words "needs your approval" on a step, the browser tab's icon.
+- **Failure Red** (`bad`, #c62828; dark #ff6b62): a failed or denied step, a failed check, an error notice's icon, the sign and count of removed lines, an invalid field's border.
+- **Check Green** (`ok`, #1a7f37; dark #4cc26b): a verified check, a connected server's ring, the sign and count of added lines.
+- **Added Tint** (`add-bg`, #e8f6ec; dark #0f2718) and **Removed Tint** (`del-bg`, #fdeceb; dark #2c1314): the full-width fill behind a changed line in a diff. The code on it stays in ink.
 
 ### Neutral
-- **Paper** (`paper`): the page, buttons, inputs, the composer, dialogs.
-- **Paper 2** (`paper-2`): hover on rows and buttons, the timeline strip, code captions, output blocks, the viewer header, the checks editor.
-- **Paper 3** (`paper-3`): pressed buttons, icon button hover, inline code, skeleton bars, the disabled primary button.
-- **Rule** (`rule`): hairlines between regions and around quiet boxes.
-- **Rule Strong** (`rule-strong`): borders of things that can be operated (buttons, inputs, the composer, dialogs) and the off switch.
-- **Ink** (`ink`): text of the user and the model.
-- **Ink 2** (`ink-2`): secondary text: labels, values in the header, tool targets, explanations.
-- **Ink 3** (`ink-3`): the quietest text: margin numbers, timings, hints, placeholders, line numbers.
+
+- **Ground** (`bg`, #ffffff; dark #0b0b0d): the page, the rail, the files panel. One ground for all three.
+- **Surface** (`surface`, #f4f4f2; dark #141417): the user's bubble, code blocks, inline code, the fill of a hovered control and of the current row in the rail.
+- **Surface 2** (`surface-2`, #ebebe7; dark #1b1b1f): a hovered control that already sits on Surface, the disabled send button, loading bars.
+- **Hairline** (`line`, #e6e6e2; dark #24242a): lines that divide: the rail's edge, the files panel's edge, the line beside an open step list, table rows, the changes chip's border.
+- **Hairline 2** (`line-2`, #d4d4ce; dark #34343c): lines that outline something raised or editable: the composer, the approval card, popovers, dialogs, the ghost button, key caps. Also the scrollbar thumb.
+- **Field** (`field`, #8a8b91; dark #66666e): the outline of a text field, 3.4:1 on white and 3.2:1 on the dark raised fill. The composer and the approval card keep Hairline 2 because their content says what they are, and the ghost button because its label does.
+- **Ink** (`ink`, #0f1013; dark #f3f3f0): text that is read, headings, and the fill of the primary button and the stop button.
+- **Ink 2** (`ink-2`, #464850; dark #bcbcc2): labels of controls at rest, secondary sentences, text in command output.
+- **Ink 3** (`ink-3`, #6a6c74; dark #91919a): the quietest text that still has to be read: times, counts, hints, placeholders, group labels, icons at rest.
+
+Three more names in the stylesheet are roles, not new colours. Raised is the fill of what floats: Ground in the light theme, Surface in the dark theme, where a lighter step carries the lift that the shadow cannot. Raised 2 is the fill of what sits on a raised thing: Surface in light, Surface 2 in dark. Hover is Surface on the page, and every container that is not on Ground sets its own: Raised 2 inside a floating thing, Surface 2 on a Surface block. The light greys lean a touch warm; the inks and the whole dark theme lean a touch cool.
 
 ### Named Rules
-**The Two-Ink Rule.** Ink is the user and the model. Petrol is Singletree. If the harness did it, wrote it or owns it, it is petrol; if a person or the model said it, it is ink. Never use petrol to decorate what the model said.
 
-**The Signal Rule.** Amber means a person must act, red means something failed, green means a check passed. A plain successful tool call is not green: its tick and timing stay in Ink 3. Three exceptions follow convention and no others exist: added and removed lines in a diff sit on the green and red tints, the A and D letters in the change list use the same pair, and the dot beside the server name is green while connected.
+**The One Blue Rule.** Neon Blue fills the send button and nothing else. Deep Sky draws the live ring, the two carets and the focus ring. Blue Wash is selected text. Links, the current row, tabs, switches, badges and confirm buttons are all ink and grey.
 
-**The Shape-With-Colour Rule.** A status never rests on colour alone. Queued is a hollow ring, running is a filled pulsing dot, waiting is a diamond, idle is an empty slot of the same width. Signal text always carries an icon or a word beside it.
+**The Word Beside It Rule.** A state colour never stands alone. Amber comes with a filled ring or the words that ask; red and green come with a sign, an icon or a word ("failed", "Verified by").
+
+**The Grey Code Rule.** Code is toned with the page's own greys: comments in Ink 3, strings and numbers in Ink 2, keywords in Ink at weight 600. The only hue in code is the tint and the sign of an added or removed line.
+
+**The Surface 2 Limit.** In the light theme Ink 3 on Surface 2 is 4.4:1. Ink 3 text goes on Ground or Surface; on Surface 2 use Ink 2 or Ink.
 
 ## Typography
 
-**Display Font:** Go (with Lucida Grande, Lucida Sans Unicode, system-ui, sans-serif)
-**Body Font:** Go (same stack)
-**Label/Mono Font:** Go Mono (with ui-monospace, SF Mono, Menlo, Consolas, monospace)
+**Display Font:** Host Grotesk (with ui-sans-serif, system-ui, sans-serif)
+**Body Font:** Host Grotesk (with ui-sans-serif, system-ui, sans-serif)
+**Label/Mono Font:** JetBrains Mono (with ui-monospace, SFMono-Regular, Menlo, monospace)
 
-**Character:** One humanist sans and its typewriter companion, both from the Bell Labs to Plan 9 line, self-hosted from `public/fonts` in regular, italic, medium and bold (mono in regular and bold). The scale is small and fixed in rem, about 1.13 between steps; hierarchy comes from weight and position, not from size.
+**Character:** One grotesque does everything that is read, from the heading of a new session to a 12 px group label, and one monospace sets everything that is typed or run. Both are variable fonts served from the app's own origin. Hierarchy comes from size, three weights and three inks.
 
 ### Hierarchy
-- **Display** (500, 1.25rem, -0.01em): the heading of the new-session view. Used once per view at most.
-- **Headline** (500, 1.0625rem, 1.35): empty-state headings and the top heading level inside model output.
-- **Title** (500, 0.9375rem, 24px line): the user's message, which opens a run and is set as its heading; dialog titles; the wordmark. Run numbers in the margin use this size at 700.
-- **Body** (400, 0.9375rem, 1.6): the model's prose and the composer. Prose, the user's message and reasoning text hold a 72ch measure; tables, code, diffs and tool rows use the whole column.
-- **UI** (400, 0.875rem, 1.45): the base size. Work header title (at 500), setting headings, tables in model output, the approval question.
-- **Label** (500 for controls, 400 for rows, 0.8125rem): buttons, inputs, session rows, tool rows, harness notes, header facts, the timeline readout.
-- **Caption** (400, 0.75rem): timings, tags, run footer facts, hints, sizes, the timeline key. At this size and at Label size in running explanations, word spacing is opened by 0.08em because the face sets tight.
-- **Section number** (400, 0.8125rem, tabular numerals, 24px line): step numbers in the margin, Ink 3. The current one is petrol at 700.
-- **Code** (Go Mono 400, 0.78125rem, 1.55): see the rule below. Inline code inside prose is 0.86em on Paper 3.
 
-Weights in use are 400, 500 and 700. 500 is the working emphasis. 700 is kept for run numbers, the current section, the timeline's step readout, bold inside model output and the change letters.
+- **Display** (600, 28px/34px, -0.02em; 24px/30px at 760 px and under): the one heading of the new-session screen. Nothing else is this large.
+- **Title** (600, 15px/20px, -0.01em): the product name in the rail and the heading of a dialog.
+- **Title, small** (600, 14px/20px): the session title in the top bar and the heading of the approval card.
+- **Reading** (400, 16px/26px): the agent's answer. Headings inside an answer are 600 at 20 px and 18 px; strong text is 600. The column caps the line at 736 px.
+- **Message** (400, 16px/24px): the user's bubble and every place a message is typed: the composer and the edit box.
+- **Body** (400, 14px/20px): the interface: rail rows, menus, dialogs, the work line and its steps (steps at 22 px line height).
+- **Button** (500, 14px/20px): primary and ghost buttons, the current row in the rail, field labels.
+- **Label** (400, 13.5px/20px): chips, the Files button, tabs (500), the changes chip, the check line, notices, harness notes.
+- **Meta** (400, 13px/18px): times, counts, hints, the run's facts, the line under a message.
+- **Caption** (400, 12px/16px): group labels in the rail ("Today"), panel titles, the language of a code block.
+- **Code** (JetBrains Mono 400, 13px/20px): code blocks, a command in the approval card, paths in the files list, inline code at 0.875 em.
+- **Code, small** (JetBrains Mono 400, 12.5px/20px): diff and file lines, command output, the path on the changes chip.
+- **Key** (JetBrains Mono 500, 11px/16px): key caps.
 
 ### Named Rules
-**The Literal String Rule.** Go Mono is for text that is literally a string on the machine: paths, commands, argument values, tool output, code, diffs, file names in the workspace, the server host, repair lists, key caps, and the A, M and D change letters. Labels, numbers, timings and status words are Go. Margin numbers are Go with tabular numerals, never mono.
 
-**The No-Capitals Rule.** No uppercase labels and no tracked-out small type. Sentence case everywhere; the only letter-spacing in the system is -0.01em on the display heading.
+**The Two Faces Rule.** Host Grotesk sets what a person reads. JetBrains Mono sets what a machine reads: code, paths, commands, output, key caps. A sentence about a file is sans with the path in mono inside it.
+
+**The Three Weights Rule.** 400, 500 and 600 only. 500 marks a control or the current item, 600 marks a heading or a keyword. No uppercase and no positive letter-spacing anywhere; negative tracking only on 600-weight headings of 15 px and up.
+
+**The Steady Figures Rule.** Anything that counts or ticks is set in tabular figures: times, durations, token counts, line counts, step numbers. Ligatures are off in the monospace.
 
 ## Layout
 
-The shell is a two-column grid: the rail (264 px) and the work surface. The work surface is a column: a 48 px header, the transcript (the only part that scrolls), an optional timeline strip, and the composer pinned to the bottom. When the timeline is open, a 440 px workspace panel becomes a third column on the right.
+A three-part shell on one ground: the rail (264 px), the main pane, and the files panel (460 px) when it is open. The rail and the files panel sit behind a single hairline, with no fill of their own. The shell is a grid whose columns animate over 260 ms when either side opens or closes.
 
-The transcript column is 800 px wide at most and centred. Inside it, 24 px of padding on each side and a 56 px margin for section numbers leave a text column of 696 px. Every transcript row is the same two-column grid (margin, then text). The composer and the "looking at the past" bar are indented by the same margin so their left edge meets the text edge. The new-session view uses its own 720 px column with settings laid out as a 168 px heading column beside the controls, each setting separated by a hairline.
+The main pane is a 52 px bar, the conversation, and a dock under it. The bar has no bottom line; the conversation fades out under it over 16 px. The conversation is one centred column, as wide as the pane less 44 px on each side and never wider than 736 px. The dock (approval card over composer, 10 px apart) has the same width and reaches 28 px up over the end of the conversation, where the ground fades in. The column keeps at least 44 px free on each side; the gutter on its left is reserved and nothing is placed in it.
 
-Spacing is tight and uneven on purpose: 1 to 2 px between tool and note rows, 6 px around a step, and 36 px with a hairline across the column where a new run opens. Gaps between controls are 6 or 8 px; padding inside a detail box is 12 px by 14 px. There is no global spacing scale beyond these observed values and the layout tokens.
+Rhythm inside the column: 36 px before a user message, 16 px before the agent's block, 4 px between two user messages in a row, 12 to 14 px between the parts of one answer. The user's bubble is at most 78% of the column and sits on the right; the agent's block starts at the column's left edge. Controls in a row sit 2 px apart, buttons 8 px apart, an icon and its label 6 to 10 px apart.
 
-Controls are 30 px tall. With a coarse pointer, buttons and inputs become 38 px, icon buttons 38 px square, and segments 36 px.
+On a new session the heading and the composer sit together in the middle of the pane, with example tasks as plain text buttons under them.
 
-Two breakpoints:
-- **1180 px and below:** the workspace panel leaves the grid and becomes a fixed overlay on the right edge (440 px or the full width, whichever is smaller) with the overlay shadow.
-- **860 px and below:** the rail becomes a drawer (300 px or 86vw) that slides in from the left over a scrim, opened by a menu button in the header. The margin narrows to 44 px and the padding to 12 px. The header wraps its model and permission facts onto a second line at Caption size. Button labels in the header hide and leave their icons. The delivery control drops to its own full-width line in the composer. Settings stack into one column. Tool arguments stack label over value.
+Responsive behaviour is two widths and one input test:
 
-### Named Rules
-**The Hanging Margin Rule.** Every line of text in the transcript starts on the same edge. Section numbers sit in the margin. Chevrons, note icons, the run-footer mark and the fork mark hang 22 px to the left of the text edge, inside the margin, so they never push text sideways.
+- **760 px and under:** the rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column and the dock are the pane less 16 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Files button shows its icon and count only.
+- **1099 px and under, with the files panel open:** the rail becomes a drawer so the conversation keeps its width.
+- **No hover:** the actions under a message and the menu button of a rail row are always visible. With hover they appear on hover and on keyboard focus.
 
-**The Fixed Address Rule.** A section number is an address and does not change. Scrubbing the timeline folds the transcript at an event; the numbers above the fold stay exactly where they were.
+The interface holds down to a 390 px viewport.
 
 ## Elevation & Depth
 
-The page is flat. Regions are separated by a hairline or by a step of paper tone (Paper, Paper 2, Paper 3), and the rail is separated by being a different ink. One shadow exists and it is used only for things that sit above the page.
+The page is flat. Regions are divided by a hairline or by nothing, and blocks inside the conversation (the bubble, code, command output) are a step of grey with no border and no shadow. One shadow exists, and it belongs to what floats above the page: the composer, the approval card, a notice, a popover, a dialog, the jump-to-latest button, and the rail when it is open as a drawer. Each of these also has a 1 px Hairline 2 outline and the raised fill. In the dark theme the shadow is nearly invisible, so the raised fill is one step lighter than the ground and that step is the lift.
+
+Dialogs and the drawer dim the page with a scrim. Stacking from the top: skip link, drawer, scrim, files sheet, popover.
 
 ### Shadow Vocabulary
-- **Overlay** (`box-shadow: 0 12px 32px -8px oklch(0.2 0.04 220 / 0.28), 0 2px 8px -2px oklch(0.2 0.04 220 / 0.18)`): dialogs, the rail when it is open as a drawer, the workspace panel when it is an overlay, and the "Jump to latest" button that floats over the transcript.
-- **Scrim** (`oklch(0.2 0.03 220 / 0.45)`): behind dialogs and the open drawer.
+
+- **Float** (`box-shadow: 0 1px 2px rgb(15 16 19 / 0.04), 0 12px 32px -12px rgb(15 16 19 / 0.14)`; dark `0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -12px rgb(0 0 0 / 0.7)`): everything listed above. A contact line plus one soft, tight drop.
+- **Thumb** (`box-shadow: 0 1px 2px rgb(15 16 19 / 0.12)`; dark `rgb(0 0 0 / 0.5)`): the chosen segment of a segmented control. The switch's knob has a contact shadow of its own (`0 1px 2px rgb(0 0 0 / 0.2)`).
 
 ### Named Rules
-**The Overlay-Only Rule.** A shadow means "this is above the page and will go away". Nothing that lives in the layout has one: no shadow on boxes, rows, buttons, the composer or the rail in its docked position.
+
+**The Floats Only Rule.** A shadow means the thing is above the page and will go away or move. Nothing that scrolls with the conversation has one.
 
 ## Shapes
 
-Boxes have gently eased corners (4 px) and a single 1 px border. A box nested inside another box drops to 3 px: tags, the output block, a diff, inline code, the copy button, the rename field in the rail. Skeleton bars and the margin number's focus shape use 2 px. Only three things are round: status marks, the server dot and the switch. The waiting mark is the one deliberate exception to the circle: a small square turned 45 degrees.
+Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs, menu items, buttons and text fields at 8 px; command output, the changes chip and the segmented track at 10 px; code blocks, notices and popovers at 12 px; the approval card and dialogs at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
 
-Borders carry meaning by strength, not by thickness. Rule Strong outlines what can be operated, Rule outlines what is only shown. No box has a thicker border on one side. The only 2 px lines are the selected tab underline, the key cap's bottom edge, the focus ring and the heavy ticks on the timeline.
+Borders are 1 px. Controls at rest have none: an icon button, a chip, a rail row and a tab are text or an icon until hovered, then a grey fill. An outline in Hairline 2 marks what is raised, and one in Field a text field. Two left-hand lines belong to the system: a 1 px Hairline beside an open step list, and a 2 px Hairline 2 beside a quotation in an answer. Gradients appear only as the ground fading in, above and below the conversation.
 
-Icons are inline SVG on a 16 px grid with a 1.5 px round stroke and no fill (the Stop square is the one filled icon). They take the colour of the text beside them.
-
-Focus is a 2 px petrol outline offset by 2 px on paper, and the same outline in Rail Ink on the rail. Inputs pull it in to -1 px; the composer shows it as a petrol border plus a 1 px outline.
+Icons are the interface's own set, drawn on a 16 px grid with one round 1.2 px stroke in the current colour, used at 14, 16, 18 and 20 px. The send arrow, the check and the product mark are a step heavier (1.45 px). Only the stop square and the three dots are filled. The product mark is a ring on a line; the status ring repeats it. The browser tab's icon is the mark in ink on a Neon Blue square, and on an amber square with the ring filled while a session waits.
 
 ## Components
 
-Controls are plain and exact: one height, one border, the label says what happens.
+Quiet at rest and exact when touched: a control is text or an icon until the pointer or the keyboard reaches it.
 
 ### Buttons
-- **Shape:** 30 px tall, 11 px side padding, 4 px corners, Label type at 500, 6 px between icon and label.
-- **Default:** Paper with a Rule Strong border. Hover goes to Paper 2 with an Ink 3 border, active to Paper 3. As a toggle (the Timeline button), the pressed state is Petrol Tint with petrol text.
-- **Primary:** Petrol Fill with On Spot text; hover darkens the fill. One per view. Disabled is Paper 3 with Ink 3 text.
-- **Quiet:** no border and no fill, Ink 2 text; used for low-weight actions such as Checks.
-- **Danger:** a default button with red text; hover fills with Red Tint. Used for Deny.
-- **Icon button:** 30 px square, no border, Ink 2; hover fills with Paper 3.
-- **Link button:** underlined petrol text at Label size for an action inside running text ("Show the workspace after this call").
-- **Transitions:** background and border colour only, 130 ms, ease-out. Nothing moves or scales.
+
+- **Shape:** softly squared (8px), 32px high, 12px side padding, weight 500.
+- **Primary:** Ink fill with Ground text; Ink 2 on hover. It is the confirm of a card, a panel or a dialog (Allow, Send, and Delete too: a destructive confirm is still ink). It is never blue.
+- **Ghost:** no fill, a Hairline 2 outline; the hover fill on hover. The second choice beside a primary (Deny, Cancel, Retry).
+- **Text:** Ink 2 at weight 400 with no outline; Ink on hover. For the lesser third choice in a row.
+- **Key hints:** a button may carry its key cap after the label; inside a primary button the cap is drawn in translucent Ground.
+- **Disabled:** 50% opacity.
+- **Focus:** a 2px Deep Sky ring, 2px off the edge, on every focusable thing. Inside scrolling regions, rows and fields it is drawn inset so it is not clipped.
+
+### Send and stop
+
+- **Send:** a 34px Neon Blue circle with an ink arrow, at the right end of the composer. Lighter blue on hover, scales to 0.94 while pressed. With nothing to send it is Surface 2 with an Ink 3 arrow.
+- **Stop:** while a run is active the same circle is Ink with a filled square. The blue returns only when there is a message to send.
+
+### Icon buttons and chips
+
+- **Icon button:** 32px square (30px in the composer, 28px inside a message, a code block or a rail row), 8px corners, Ink 3 icon. Hover, pressed and expanded states share one look: the hover fill and Ink.
+- **Chip:** 30px high, 13.5px, Ink 2, no outline. It names a setting of the session (permission mode, model) and opens a popover. A 6px ink dot on the settings button marks a value that differs from the server's default.
+
+### Composer
+
+- **Style:** raised fill, Hairline 2 outline, 22px corners, the Float shadow. The outline darkens to Ink 3 while the caret is inside; the composer shows no focus ring of its own.
+- **Inside:** a borderless 16px/24px text area over one row: a plus that opens the completion checks, chips for the session's settings, a character count that turns red past the limit, then send.
+- **Panels:** every popover it opens hangs on the composer's box, not on the chip.
+
+### Conversation
+
+- **User message:** a Surface bubble, 20px corners, 10px by 16px padding, 16px/24px, right-aligned. A message that is still sending, queued or failed is set in Ink 2 with a 13px line under it. Editing swaps the bubble for a raised, outlined box of the same radius.
+- **Work line (signature):** one 14px Ink 3 line with a chevron, saying what the agent did or is doing and for how long. It opens in place: the chevron turns, the list unfolds over 260 ms, and its rows settle in 30 ms apart. Each step is one row in Ink 2 with its time on the right; a step opens to the model's thought in Ink 3 and its command, output or diff in a Surface block of 12.5px mono. Failed and waiting steps carry a red or amber word. The run's facts close the list in 13px Ink 3.
+- **Status line:** while a run is active, a large ring and one Ink 2 line take the work line's place.
+- **Answer:** plain 16px/26px text on the ground. Links are ink with a 1px grey underline. Inline code is a Surface chip; a code block is a Surface block with 12px corners, its language in 12px Ink 3 and a copy button. While streaming, a Deep Sky caret blinks at the end.
+- **After the answer:** for an answer that the output limit cut off, one 13px Ink 3 line that says so; then a 34px outlined chip that counts changed files, with the path in mono and the added and removed counts in green and red; then a check line with a green check or a red sign and the command in mono.
+- **Actions:** copy, edit and fork are 28px icon buttons that appear on hover or focus.
+
+### Ring
+
+The presence mark. Small (8px, 2px stroke) in the rail and beside the server address; large (14px) on a line of the conversation. Idle is an Ink 3 ring. Live is Deep Sky: the small ring breathes, the large one is an arc that turns. Waiting is amber and filled, a ring around a dot when large, so it differs by shape as well as colour. Green and red rings close a run. With reduced motion the arc stays an arc and stands still. While a model call waits for a slot the large ring is idle, because nothing is working yet, and the words beside it say what is waited for.
+
+### Approval card
+
+- **Corner Style:** 16px.
+- **Background:** raised fill, Hairline 2 outline, the Float shadow; it rises 6px into place over 260 ms.
+- **Internal Padding:** 14px 14px 12px 16px.
+- **Content:** a 14px/600 question, one 13.5px Ink 2 sentence, the command or the change in a mono block on Raised 2, then a row with a text button on the left and Deny (ghost, Esc) and Allow (primary, Enter) on the right.
+- It has no amber of its own. The amber is on the ring of the line above it and in the rail.
 
 ### Inputs / Fields
-- **Text input and select:** 30 px tall, Paper, Rule Strong border, 4 px corners, Label size. Hover darkens the border; focus is the outline pulled in to -1 px. A mono variant is used when the value is a command or a URL.
-- **Field:** a 500-weight label above the input, an optional Caption hint in Ink 3 below, and a one-line result that is green for a passed test and red for a failed one.
-- **Switch:** 32 by 18 px, fully round. Off is Rule Strong with a Paper knob; on is Petrol Fill with the knob moved 14 px. Used for on/off features in new-session settings.
-- **Segmented control:** a row of segments in one Rule Strong border with dividers between. The chosen segment is Petrol Tint with petrol text at 500. Used for the delivery mode in the composer.
-- **Radio choices:** a native radio in petrol, a 500-weight name and an explanation in Ink 2, laid out as three columns (16 px, 84 px, rest); the whole row is the target and takes Paper 2 on hover.
 
-### Tags and status
-- **Tag:** 18 px tall, 3 px corners, Caption type, hairline border. Plain for neutral facts, Petrol Tint for "harness" and repair counts, Red Tint for a model error.
-- **Status marks:** 8 px. Hollow ring for queued, pulsing petrol dot for running, amber diamond for waiting. On the rail the ring and dot are drawn in Rail Ink.
-- **Status chip:** a mark plus a word in the work header, Label size. Amber when waiting for approval, red when disconnected.
-- **Banner:** a full-width line with an icon, a sentence and an action, 4 px corners. The failure form is Red Tint with a Red Rule border.
+- **Style:** 34px high, Ground fill, Field outline, 8px corners, 10px side padding. Mono at 13px for commands and keys.
+- **Hover / Focus:** the outline darkens to Ink 3 on hover; focus draws the Deep Sky ring tight on the edge.
+- **Error:** a Failure Red outline once the person has entered an invalid value.
+- **Limit reached:** a control that would go past a limit of the server is at 50% opacity but keeps the focus, with a 13px Ink 3 line under it that names the limit.
+- **Label and hint:** a 14px/500 label above, a 13px Ink 3 hint below, 6px apart.
+- **Switch:** an 18px track in Ink 3 that turns Ink when on, with a raised knob. **Segmented choice:** a Raised 2 track with the chosen segment raised, weight 500.
 
-### Navigation: the rail
-- **Surface:** solid Rail Petrol, 264 px, full height. Head: the wordmark, the New session button (Rail Ink fill with Rail text, 32 px), a filter field on Rail 2.
-- **Session row:** 34 px, Label size. A status mark slot, the title cut with an ellipsis, a relative time in tabular Caption. Hover is Rail 2, the current session is Rail 3 at 500. On hover or focus the time gives way to rename and delete icon buttons. Renaming and confirming a delete happen in the row itself, on Rail 2.
-- **Foot:** above a Rail Rule line, the server host in Go Mono with its state under it, a round dot (green when connected, a pulsing dim dot while loading, an amber diamond on error), and icon buttons for shortcuts and theme.
-- **Narrow:** a drawer from the left with the overlay shadow and a scrim; it slides in 200 ms.
+### Navigation
 
-### Work header
-48 px with a hairline below. The session title at 500, then the status chip, then model and permission mode as label and value pairs (label in Ink 3, value in Ink 2), then the Timeline toggle on the right.
+- **Rail:** 264px, the page's ground, a hairline on its right, 10px padding. The mark and name at the top, then New session and Search as rows, then sessions grouped by day under 12px Ink 3 labels, then the server's address with its ring and the settings button.
+- **Rows:** 34px high, 8px corners, Ink 2. Hover and the current session take a Surface fill and Ink; the current one is also weight 500. A session that is live or waiting shows a small ring at the right, and the row's menu button comes in beside it on hover. Search is a row that is a text field.
+- **Top bar:** the session title (click to rename), the Files button with its count of changes, and a menu. No line under it.
+- **Mobile:** the rail is a drawer up to 300px wide, opened by a menu button at the left of the bar.
 
-### Transcript rows
-- **User message:** opens a run. The run number sits in the margin at Title size and 700; the message is set at Title size and 500 as the run's heading, with its time below in Caption. A hairline across the column and 36 px of space separate it from the run before.
-- **Step:** the step number in the margin, then the model's prose at Body size. Reasoning is a one-line row (chevron in the margin, the word "Reasoning", a preview cut with an ellipsis) that opens to the full text in Ink 2.
-- **Model output:** headings, lists, italic block quotes indented 18 px, tables with hairline rows, and code blocks in a hairline box with a Paper 2 caption line and a copy button. Code is set in ink; there is no syntax colouring.
-- **Stream caret:** a 7 px petrol block after the last line while a step streams, blinking in two steps once a second.
+### Popovers, menus and dialogs
 
-### Tool row and its detail
-One 30 px line: a chevron hanging in the margin, the verb at 500 ("Read", "Edit", "Run"), the target in Go Mono in Ink 2, optional tags, and on the right a status with its timing in Caption. A passed call shows a tick and its duration in Ink 3; a failed one is red; one that needs approval is amber. When the harness made the call itself, the verb is petrol and a "harness" tag follows. The row takes Paper 2 on hover and the chevron turns 90 degrees when open.
+- **Popover:** raised fill, Hairline 2 outline, 12px corners, 6px padding, the Float shadow, 8px from the control that opens it. It scales in from 0.97 at the corner nearest that control over 180 ms.
+- **Menu item:** at least 34px high, 8px corners, an Ink 3 icon and Ink text, with an optional 13px Ink 3 line of explanation. The chosen item of a set carries an ink check.
+- **Dialog:** 440px wide, 16px corners, the Float shadow over a scrim; a 15px/600 heading with a close button, a 20px-padded body, buttons right-aligned.
+- **Notice:** a raised, outlined 12px-cornered strip in the dock with a red alert icon, one sentence and small buttons.
 
-Open, the detail is a hairline box (12 by 14 px padding) with small headed blocks stacked 14 px apart: Arguments as a list with a 96 px label column and mono values, Change as a diff, Output as a mono block on Paper 2 with a 320 px height limit, repairs in petrol, errors in red, and a Caption foot naming the permission rule that applied.
+### Files panel
 
-### Diff
-A mono table with two line-number columns (38 px each), a sign column and the text. Added lines sit on Green Tint with a green plus, removed lines on Red Tint with a red minus. Runs of unchanged lines collapse to one Paper 2 line in Go ("9 unchanged lines").
-
-### Approval block
-Sits directly under the tool row it is about. Amber Tint with an Amber Rule border, a warning icon in amber, the question in UI size with the lead phrase at 500, and three buttons: Allow once (primary), Allow for this session (default), Deny (danger). When the timeline shows a past moment at which a call was waiting, the block is replaced by one amber sentence.
-
-### Harness note
-A single petrol line at Label size with a small icon hanging in the margin, for what the harness did: compacted context, repaired a call, ran a completion check. A passed check has a green icon, a failed one a red icon; the text stays petrol. Notes with more to show open like a tool row.
-
-### Run footer
-Closes a run. A status line at Label size and 500, hanging in the margin with its icon, coloured by outcome (green when the checks passed; red when it failed, stalled, ran out of budget or the checks still fail; Ink 3 when it was stopped or no checks were set), then a wrapping list of facts in Caption: label in Ink 3, value in Ink (steps, tokens, time, cache, queue wait). A failure adds its message in red below.
-
-### Fork mark
-A petrol line between two Spot Rule hairlines saying where this session was forked from.
-
-### Composer and delivery control
-A Rule Strong box with 4 px corners holding a borderless textarea at Body size (44 px minimum) over a bar of controls: Checks (quiet) on the left, then, while a run is active, the delivery segments ("After this turn", "At the next step", "Interrupt now"), and on the right Stop and the primary button, whose label follows the mode (Send, Queue). Focus turns the box border petrol. The checks editor opens above the box as a Paper 2 panel with rows of name, command (mono) and remove.
-
-When the timeline is at a past point, the composer is replaced by a bar that says where the reader is and offers Back to latest.
-
-### Timeline strip
-A Paper 2 strip between transcript and composer. A 44 px track holds one tick per event, drawn as crisp 1 px lines of different heights and strengths: minor events in Ink 3, tool calls in Ink 2, steps and user messages in Ink, run starts as 2 px ink ticks with the run number above. Harness events are 2 px petrol ticks, approvals amber, failures red; snapshots are small petrol squares under the baseline. Everything up to the handle sits on Petrol Tint. The handle is a 2 px petrol line with a small cap. Below the track: previous and next buttons, a readout (step number at 700, "event 45 of 71", what the event was, its time) and Fork from here.
-
-**The key:** a Caption line at the right of the bar that explains the four coloured marks with a sample of each: Harness note, Needs you, Failed, Snapshot.
-
-### Workspace panel
-440 px, Paper, a hairline on its left. A head with the title and a Caption line saying which snapshot is shown; two tabs (Files, Changes) with a 2 px petrol underline on the selected one; a list of 28 px rows with file names in Go Mono, sizes in Caption, folders in Ink 2, and A, M, D letters in mono 700 (green, Ink 2, red). The current file is Petrol Tint. Below a Rule Strong line, a viewer with a 34 px Paper 2 header (path in mono, close button) shows the file with line numbers or its diff, edge to edge.
-
-### New-session settings
-A Display heading, a lead paragraph in Ink 2, the task composer, then settings as hairline-separated rows: a 168 px heading column and a body of radio choices, switches with explanations, inputs or the checks editor.
-
-### Dialogs
-Up to 480 px wide, Paper, Rule Strong border, 4 px corners, the overlay shadow and the scrim. A head with the title at Title size and a close icon button over a hairline; a body with 20 px padding and 16 px between fields. Key caps in the shortcuts dialog are mono Caption on Paper 2 with a 2 px bottom edge.
-
-### Loading
-Skeleton bars (8 to 10 px tall, 3 px corners) in Paper 3, or Rail 2 on the rail, fading between 35% and 100% opacity.
-
-### Motion
-State changes only: 130 ms for colour, 200 ms for the drawer, on one ease-out curve (`cubic-bezier(0.16, 1, 0.3, 1)`). Nothing animates on entry. Continuous motion is limited to the running mark's pulse, the stream caret and the fade of loading placeholders. With reduced motion, both durations go to zero and every keyframe animation is switched off from the tokens.
+- **Head:** 52px, two tabs (Changes with its count, All files) and a close button. Tabs are 30px high text; the selected one has a Surface fill.
+- **File rows:** 32px, mono 13px, Ink 2, with added and removed counts in green and red at the right. Folders have a chevron that turns.
+- **Lines:** mono 12.5px on a 20px line, line numbers in 12px Ink 3 that stay put while a long line scrolls, a sign column, and the Added or Removed tint across the full width.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** give every run and step its section number in the margin, in Go with tabular numerals, and keep it fixed.
-- **Do** colour by author: ink for the user and the model, petrol for anything the harness did or owns.
-- **Do** hang chevrons, note icons and status marks 22 px into the margin so text keeps one left edge.
-- **Do** show a tool call as one 30 px line and put arguments, diff and output behind the chevron.
-- **Do** pair every status colour with a shape, an icon or a word.
-- **Do** use Rule Strong for borders of things that can be operated and Rule for things that are only shown.
-- **Do** use 4 px corners on boxes and 3 px on boxes nested inside them. The switch is the one pill (9 px); status marks are a circle or a square-cornered diamond.
-- **Do** keep one filled petrol button per view.
-- **Do** define every new colour as a `light-dark()` pair and check both themes.
+
+- **Do** keep Neon Blue (#1fcbff) to the send button, and draw live state, carets and focus with Deep Sky (#0090d0 on white, #1fcbff on near-black).
+- **Do** make a confirm button Ink on Ground, 32px high with 8px corners, and put the ghost button beside it.
+- **Do** leave a control bare at rest and give it the hover fill of its container: Surface on the page, Raised 2 inside anything that floats, Surface 2 on a Surface block.
+- **Do** set code, paths, commands and key caps in JetBrains Mono and everything else in Host Grotesk, in weights 400, 500 and 600.
+- **Do** put a word, a sign or a shape beside every state colour.
+- **Do** give the Float shadow, a Hairline 2 outline and the raised fill to anything that sits above the page, and to nothing else.
+- **Do** pick a radius from the ladder by the size of the thing: 8px for a row or a chip, 10 to 12px for a block in the column, 16px for a card, 20px for a bubble.
+- **Do** use tabular figures for anything that counts or ticks.
+- **Do** keep state changes between 120 and 260 ms on `cubic-bezier(0.16, 1, 0.3, 1)`, and turn every animation and transition off under reduced motion.
 
 ### Don't:
-- **Don't** set messages as rounded chat bubbles in a centred column over a grey sidebar.
-- **Don't** dress the interface as a terminal: no all-mono pages, no green-on-black, no prompt characters as decoration.
-- **Don't** use amber, red or green for emphasis or decoration; a passed tool call is not green.
-- **Don't** put a shadow on anything that lives in the layout.
-- **Don't** set labels, numbers or timings in Go Mono.
-- **Don't** use uppercase labels or letter-spaced small type.
-- **Don't** let a marker or icon indent the text it belongs to.
-- **Don't** animate things in on entry, and don't add continuous motion beyond the running mark, the caret and loading placeholders.
-- **Don't** renumber or move section numbers when the timeline is scrubbed.
+
+- **Don't** use blue for a link, the current row, a selected tab, a switch, a badge or a confirm button.
+- **Don't** colour a region of the layout. The rail, the bar and the files panel are the page's own ground behind a hairline.
+- **Don't** put a border and a shadow on something that scrolls with the conversation, and don't box a tool call that can be a line.
+- **Don't** give code a hue. Tones are three greys and weight 600; only added and removed lines are tinted.
+- **Don't** set Ink 3 text on Surface 2 in the light theme.
+- **Don't** write a label in uppercase or with positive letter-spacing, and don't add a third typeface.
+- **Don't** animate anything continuously except the live ring and the stream caret.
+- **Don't** signal a state with colour alone.

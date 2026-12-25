@@ -1,0 +1,763 @@
+/* The conversation: one centered column of bubbles and agent blocks. Its pane fills the shell's
+   stage and scrolls inside. The dock reaches --dock-rise up over the pane's end: the last block
+   and the jump button stay clear of that. */
+
+.thread-pane {
+  position: relative;
+}
+/* The pane's top edge fades as its end does under the dock, so the bar cuts no line in two. */
+.thread-pane::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 16px;
+  background: linear-gradient(var(--bg), transparent);
+  pointer-events: none;
+}
+/* What is brought into view stops short of the fade at the top and of the dock at the end. */
+.thread-pane > .scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline-offset: -2px;
+  scroll-padding: 24px 0 calc(var(--dock-rise) + 12px);
+}
+.thread {
+  width: var(--column);
+  margin: 0 auto;
+  padding: 16px 0 calc(var(--dock-rise) + 64px);
+}
+
+/* A block that is off screen is not laid out or painted until it comes near. Painting stops at
+   a block's padding box, so each block is padded by what its controls reach past the column
+   (a hover fill, a focus ring) and pulled back by the same. */
+.thread > .user,
+.thread > .agent {
+  padding: 4px 12px;
+  content-visibility: auto;
+}
+/* An older block of a long session that is not drawn yet. */
+.thread > .held {
+  height: 120px;
+}
+.thread > .user {
+  margin: 36px -12px -4px;
+  contain-intrinsic-size: auto 52px;
+}
+.thread > .user:first-child {
+  margin-top: -4px;
+}
+.thread > .user + .user {
+  margin-top: 4px;
+}
+.thread > .agent {
+  margin: 16px -12px -4px;
+  contain-intrinsic-size: auto 180px;
+}
+.thread > .agent > :first-child {
+  margin-top: 0;
+}
+.thread-empty {
+  margin-top: 30vh;
+  color: var(--ink-3);
+  text-align: center;
+}
+.thread-empty.late {
+  animation: fade-in 0.2s 0.6s backwards;
+}
+
+/* ---------- The user's message ---------- */
+
+.user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.user-line {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.bubble {
+  max-width: 78%;
+  padding: 10px 16px;
+  border-radius: var(--r-bubble);
+  background: var(--surface);
+  font-size: 16px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bubble.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 14;
+  overflow: hidden;
+}
+.user[data-state="sending"] .bubble,
+.user[data-state="queued"] .bubble,
+.user[data-state="failed"] .bubble {
+  color: var(--ink-2);
+}
+.user-more {
+  margin: 3px 16px -3px 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.user-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 12px;
+  margin: 6px 4px 0 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.user-meta.failed > span {
+  color: var(--bad);
+}
+
+.acts {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.acts .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+.user:hover .acts,
+.user:focus-within .acts,
+.agent:hover .acts,
+.agent:focus-within .acts,
+.acts.show {
+  opacity: 1;
+}
+.agent > .acts {
+  margin: 8px 0 0 -6px;
+}
+/* The actions stay in view for as long as what one of them opened does. */
+.acts:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+/* Where a pointer hovers, the actions of an answer that a message follows take no room. They
+   show in the gap before that message, which is as wide as between any two turns, and the block
+   is padded by the gap so that it still paints them. */
+@media (hover: hover) {
+  .thread > .agent:has(+ .user) {
+    margin-bottom: -36px;
+    padding-bottom: 36px;
+  }
+  .thread > .agent:has(+ .user) > .acts {
+    margin: 4px 0 -32px -6px;
+  }
+  .thread > .agent:has(+ .user) > .acts:has([aria-expanded="true"]) {
+    margin-bottom: 0;
+  }
+}
+
+.edit {
+  width: 100%;
+  padding: 12px 12px 10px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-bubble);
+  background: var(--raised);
+  transition: border-color 0.12s;
+}
+.edit:focus-within {
+  border-color: var(--ink-3);
+}
+.edit textarea {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  font: 400 16px / 24px var(--sans);
+}
+.edit-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.edit-foot p {
+  flex: 1 1 260px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* ---------- The agent's work ---------- */
+
+.work-line,
+.status {
+  display: inline-flex;
+  align-items: flex-start;
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+.work-line {
+  gap: 6px;
+  margin-left: -4px;
+  padding: 2px 8px 2px 4px;
+  border-radius: var(--r-sm);
+}
+.status {
+  gap: 8px;
+  color: var(--ink-2);
+}
+button.work-line:hover,
+button.status:hover {
+  color: var(--ink);
+}
+.work-line .icon {
+  margin-top: 3px;
+  transition: transform 0.2s var(--ease);
+}
+.work[data-open="true"] .work-line .icon {
+  transform: rotate(90deg);
+}
+.status .ring {
+  margin-top: 3px;
+}
+/* Under an answer, where the result of the check it names will stand. */
+.agent > .status {
+  display: flex;
+  margin-top: 14px;
+}
+.work-line .t,
+.status .t {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.work code,
+.status code {
+  font: 400 13px / 20px var(--mono);
+}
+
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.26s var(--ease);
+}
+.work[data-open="true"] .fold {
+  grid-template-rows: 1fr;
+}
+/* Hidden overflow is what folds the list away. The room around it is for the focus ring of a
+   row, which reaches past the column. */
+.fold > div {
+  margin: 0 -8px;
+  padding: 0 8px 4px;
+  overflow: hidden;
+}
+/* When the reader opens the list, its lines settle in one after the other and the run's facts
+   after them. A long list takes no longer than a short one: every line past the fifth comes
+   with the facts. A line that arrives later, while the list is open, is simply there. */
+.work[data-settling="true"] :is(.steps > *, .facts) {
+  animation: rise-in 0.26s var(--ease) 150ms backwards;
+}
+.work[data-settling="true"] .steps > :nth-child(1) {
+  animation-delay: 0ms;
+}
+.work[data-settling="true"] .steps > :nth-child(2) {
+  animation-delay: 30ms;
+}
+.work[data-settling="true"] .steps > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.work[data-settling="true"] .steps > :nth-child(4) {
+  animation-delay: 90ms;
+}
+.work[data-settling="true"] .steps > :nth-child(5) {
+  animation-delay: 120ms;
+}
+/* The last line of a list brings the facts under it along when it is brought into view. */
+.steps:not(:last-child) > :last-child {
+  scroll-margin-bottom: 34px;
+}
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin: 8px 0 0 4px;
+  padding: 2px 0 2px 15px;
+  border-left: 1px solid var(--line);
+}
+.step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: calc(100% + 8px);
+  margin-left: -8px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+}
+.step > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.step:hover {
+  background: var(--hover);
+}
+button.step:hover,
+button.step[aria-expanded="true"] {
+  color: var(--ink);
+}
+.step .meta {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* A word space stands before each of the two, so that the line reads as words when it is read
+   out. The margin makes that space the 8 px the eye expects. */
+.step .preview {
+  margin-left: 4px;
+  color: var(--ink-3);
+}
+.mark {
+  margin-left: 4px;
+  font-size: 13px;
+}
+.mark.bad {
+  color: var(--bad);
+}
+.mark.warn {
+  color: var(--warn);
+}
+.note {
+  padding: 2px 0;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  line-height: 22px;
+}
+.step.note {
+  padding: 2px 8px;
+}
+.step.note > span:first-child {
+  white-space: normal;
+}
+
+/* What a step opens to unfolds from under its line. The room around it is for the focus ring
+   of what it holds, as around the list. */
+.opened {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.22s var(--ease),
+    opacity 0.22s var(--ease);
+}
+@starting-style {
+  .opened {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+.opened > div {
+  margin: 0 -8px;
+  padding: 0 8px 6px;
+  overflow: hidden;
+}
+.thought,
+.problem {
+  margin: 4px 0;
+  font-size: 13.5px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.thought {
+  color: var(--ink-3);
+}
+.problem {
+  color: var(--bad);
+}
+.detail {
+  max-height: 320px;
+  margin: 4px 0 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 400 12.5px / var(--code-line) var(--mono);
+  font-variant-ligatures: none;
+  white-space: pre;
+  overflow: auto;
+}
+.detail.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* As wide as its longest line, so the fill of a changed line reaches the end of the scroll. */
+.detail-body {
+  width: max-content;
+  min-width: 100%;
+}
+.detail b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.detail .aside {
+  color: var(--ink-3);
+}
+.detail .ln {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  margin: 0 -12px;
+  padding: 0 12px;
+  color: var(--ink);
+}
+.detail .sign {
+  user-select: none;
+}
+.detail .ln.add {
+  background: var(--add-bg);
+}
+.detail .ln.add .sign {
+  color: var(--ok);
+}
+.detail .ln.del {
+  background: var(--del-bg);
+}
+.detail .ln.del .sign {
+  color: var(--bad);
+}
+.detail-links {
+  display: flex;
+  gap: 16px;
+  margin: 3px 0 11px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.facts {
+  margin: 8px 0 0 4px;
+  padding-left: 16px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+/* Under an answer's actions the fold keeps no room for itself, and facts with no list above
+   them start where the answer does. */
+.work.details .fold > div {
+  padding-bottom: 0;
+}
+.work.details .facts:first-child {
+  margin: 6px 0 0;
+  padding-left: 0;
+}
+
+/* ---------- The answer, and whatever else the model wrote ---------- */
+
+.answer {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 26px;
+}
+.said {
+  margin: 4px 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 22px;
+}
+.md {
+  overflow-wrap: break-word;
+}
+.md > * {
+  margin: 0 0 0.75em;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md :is(h2, h3, h4, h5, h6) {
+  margin-top: 1.5em;
+  font-weight: 600;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md h2 {
+  font-size: 1.25em;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+.md h3 {
+  font-size: 1.125em;
+}
+.md strong {
+  font-weight: 600;
+}
+/* A link in running text is ink like the words around it: its underline is what marks it. */
+.md a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.md a:hover {
+  text-decoration-color: currentColor;
+}
+.md ul {
+  padding-left: 22px;
+  list-style: disc;
+}
+.md ol {
+  padding-left: 28px;
+  list-style: decimal;
+}
+.md li {
+  margin: 4px 0;
+}
+.md li::marker {
+  color: var(--ink-3);
+}
+.md blockquote {
+  padding-left: 14px;
+  border-left: 2px solid var(--line-2);
+  color: var(--ink-2);
+}
+.md blockquote p + p {
+  margin-top: 0.75em;
+}
+.md hr {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.md :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  font-size: 0.875em;
+}
+.code {
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  overflow: hidden;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  padding: 6px 6px 0 14px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.code-head .icon-btn {
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  --hover: var(--surface-2);
+}
+.code pre {
+  padding: 4px 14px 14px;
+  font: 400 13px / 20px var(--mono);
+  overflow: auto;
+}
+.md-table {
+  overflow: auto;
+}
+.code pre:focus-visible,
+.md-table:focus-visible,
+.detail:focus-visible {
+  outline-offset: -2px;
+}
+.md-table table {
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.md-table :is(th, td) {
+  padding: 6px 16px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.md-table th {
+  border-bottom-color: var(--line-2);
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+/* The caret sits at the end of whatever is being written. */
+[data-streaming] > .md > :is(p, h2, h3, h4, h5, h6):last-child::after,
+[data-streaming] > .md > :is(ul, ol):last-child > li:last-child::after,
+[data-streaming] > .md > blockquote:last-child > p:last-child::after,
+[data-streaming] > .md > .code:last-child code::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 17px;
+  margin-left: 2px;
+  border-radius: 2px;
+  background: var(--accent-mark);
+  vertical-align: -3px;
+  animation: blink 1.1s steps(2, jump-none) infinite;
+}
+@keyframes blink {
+  to {
+    opacity: 0.15;
+  }
+}
+
+/* ---------- After the answer ---------- */
+
+.cut {
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.after {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 14px;
+}
+.changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.changes:hover {
+  border-color: var(--line-2);
+  background: var(--hover);
+}
+.changes b {
+  font-weight: 500;
+}
+.changes .f {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  font: 400 12.5px / 18px var(--mono);
+}
+.changes .icon {
+  color: var(--ink-3);
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.check .icon {
+  color: var(--ink-3);
+}
+.check.verified .icon {
+  color: var(--ok);
+}
+.check.failed .icon {
+  color: var(--bad);
+}
+button.check {
+  min-height: 24px;
+}
+button.check:hover {
+  color: var(--ink);
+}
+.check code {
+  font: 400 12.5px / 18px var(--mono);
+}
+.after > .detail {
+  flex-basis: 100%;
+  margin: 0;
+}
+.end {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--ink-2);
+}
+.end .ring {
+  margin-top: 3px;
+}
+
+/* ---------- Around the blocks ---------- */
+
+.fork-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 32px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.fork-mark::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.jump {
+  position: absolute;
+  left: calc(50% - 16px);
+  bottom: calc(var(--dock-rise) + 12px);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+}
+.jump:hover {
+  color: var(--ink);
+}
+
+/* Where nothing hovers, the actions of a message and of an answer are always there. */
+@media (hover: none) {
+  .acts {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .user-line {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .bubble {
+    max-width: 88%;
+  }
+  .changes .f {
+    display: none;
+  }
+}

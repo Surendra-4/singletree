@@ -1,7 +1,6 @@
 // The one place that turns a session's event log into what the transcript shows.
 //
-// `applyEvents` and `applyDeltas` are pure: the same log always folds to the same transcript,
-// which is what lets the scrubber show the session "as of event N" by folding a prefix.
+// `applyEvents` and `applyDeltas` are pure: the same log always folds to the same transcript.
 // Durable events are applied strictly in seq order: a seq at or below the last one seen is
 // ignored (a reconnect repeats events), and applying stops at a seq that skips ahead, which the
 // server's stream never does.
@@ -26,12 +25,18 @@ export interface UserItem {
   key: string;
   /** Where the message sits in the log: its delivery point once delivered, else where it was sent. */
   seq: number;
+  /** Where the message was sent. */
+  sentSeq: number;
+  /** A run was open when it was sent, so the agent went on working before it was delivered. */
+  sentDuringRun: boolean;
   ts: string;
   messageId: string;
   text: string;
   delivery: Delivery;
   checks: Check[];
   delivered: boolean;
+  /** When it reached the model; `ts` stays the time it was sent. */
+  deliveredTs: string | null;
   /** Set on the message that opens a run, so the margin can number the run. */
   runNo: number | null;
 }
@@ -52,6 +57,11 @@ export interface StepItem {
   reasoning: string;
   /** The model call is still in flight; `text` and `reasoning` hold the deltas so far. */
   streaming: boolean;
+  /**
+   * How many calls were ahead when this one began to wait for a slot of the model server. Null
+   * when it does not wait: it has its slot, it has ended, or the server never said.
+   */
+  queuedBehind: number | null;
   finishReason: "stop" | "tool_calls" | "length" | null;
   usage: Usage | null;
   timing: Timing | null;
@@ -94,12 +104,16 @@ export interface ToolItem {
   snapshotId: string | null;
   /** Why the workspace was not recorded after this call, when it was not. */
   notRecorded: string | null;
+  /** The last event the log holds about the call: its result, or the workspace record after it. */
+  endSeq: number | null;
 }
 
 type Note =
   | {
       type: "guard";
       guard: "stall" | "repair_limit" | "check_failed" | "empty_output";
+      /** The note took the tools away from the next step and asked for the final answer. */
+      finalOnly: boolean;
       text: string;
     }
   | {
@@ -179,6 +193,11 @@ export interface Transcript {
   run: OpenRun | null;
   runCount: number;
   cancelRequested: boolean;
+  /**
+   * When the session last moved on: the time of the newest event other than a message being
+   * queued. Whatever an open run is doing now, it has been doing since then.
+   */
+  movedAt: string | null;
   /** Tool call ids waiting for the user's decision, oldest first. */
   pendingApprovals: string[];
   snapshots: Snapshot[];
@@ -200,6 +219,7 @@ export const emptyTranscript: Transcript = {
   run: null,
   runCount: 0,
   cancelRequested: false,
+  movedAt: null,
   pendingApprovals: [],
   snapshots: [],
   messageIds: new Set(),
@@ -217,6 +237,7 @@ interface Draft {
   run: OpenRun | null;
   runCount: number;
   cancelRequested: boolean;
+  movedAt: string | null;
   pendingApprovals: string[];
   snapshots: Snapshot[];
   messageIds: Set<string>;
@@ -265,6 +286,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
   const { seq, ts, data } = event;
   const key = `e${seq}`;
   draft.lastSeq = seq;
+  if (data.type !== "user.message") draft.movedAt = ts;
 
   switch (data.type) {
     case "session.created":
@@ -279,12 +301,15 @@ function ingest(draft: Draft, event: SessionEvent): void {
         kind: "user",
         key: `m:${data.message_id}`,
         seq,
+        sentSeq: seq,
+        sentDuringRun: draft.run !== null,
         ts,
         messageId: data.message_id,
         text: data.text,
         delivery: data.delivery,
         checks: data.checks,
         delivered: false,
+        deliveredTs: null,
         runNo: null,
       });
       break;
@@ -303,6 +328,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         ...message,
         seq,
         delivered: true,
+        deliveredTs: ts,
         runNo: opensRun && draft.run ? draft.run.runNo : null,
       });
       break;
@@ -339,6 +365,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           text: "",
           reasoning: "",
           streaming: true,
+          queuedBehind: null,
           finishReason: null,
           usage: null,
           timing: null,
@@ -366,6 +393,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         text: data.text,
         reasoning: data.reasoning,
         streaming: false,
+        queuedBehind: null,
         finishReason: data.finish_reason,
         usage: data.usage,
         timing: data.timing,
@@ -378,7 +406,12 @@ function ingest(draft: Draft, event: SessionEvent): void {
     case "model.failed":
       draft.stale.delete(`${data.call_id}:text`);
       draft.stale.delete(`${data.call_id}:reasoning`);
-      patchStep(draft, data.call_id, (step) => ({ ...step, streaming: false, error: data.error }));
+      patchStep(draft, data.call_id, (step) => ({
+        ...step,
+        streaming: false,
+        queuedBehind: null,
+        error: data.error,
+      }));
       break;
 
     case "tool.requested":
@@ -407,6 +440,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           fullOutputPath: null,
           snapshotId: null,
           notRecorded: null,
+          endSeq: null,
         },
         `tool:${data.call.call_id}`,
       );
@@ -454,6 +488,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         durationMs: data.duration_ms,
         truncated: data.truncated,
         fullOutputPath: data.full_output_path,
+        endSeq: seq,
       }));
       break;
 
@@ -464,6 +499,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           ...tool,
           snapshotId: data.snapshot_id,
           notRecorded: data.snapshot_id === null ? data.reason : null,
+          endSeq: seq,
         }));
       }
       break;
@@ -491,7 +527,12 @@ function ingest(draft: Draft, event: SessionEvent): void {
         key,
         seq,
         ts,
-        note: { type: "guard", guard: data.kind, text: data.note },
+        note: {
+          type: "guard",
+          guard: data.kind,
+          finalOnly: data.detail.final_only === true,
+          text: data.note,
+        },
       });
       break;
 
@@ -562,18 +603,27 @@ export function applyEvents(state: Transcript, events: readonly SessionEvent[]):
 export function applyDeltas(state: Transcript, deltas: readonly Delta[]): Transcript {
   let draft: Draft | null = null;
   for (const delta of deltas) {
-    if (delta.kind === "status" || delta.text === "") continue;
+    if (delta.text === "") continue;
     const at = (draft?.index ?? state.index).get(`step:${delta.call_id}`);
     const item = at === undefined ? undefined : (draft?.items ?? state.items)[at];
     if (at === undefined || item?.kind !== "step" || !item.streaming) continue;
+    if (delta.kind === "status") {
+      const queuedBehind = delta.text === "queued" ? (delta.ahead ?? 0) : null;
+      if (queuedBehind === item.queuedBehind) continue;
+      draft ??= draftOf(state);
+      draft.items[at] = { ...item, queuedBehind };
+      continue;
+    }
     const staleKey = `${delta.call_id}:${delta.kind}`;
     const replace = (draft?.stale ?? state.stale).has(staleKey);
     const grow = (before: string) => (replace ? delta.text : before + delta.text);
     draft ??= draftOf(state);
+    // A call that writes has its slot, also when the word that it got one was lost.
+    const writing = { ...item, queuedBehind: null };
     draft.items[at] =
       delta.kind === "text"
-        ? { ...item, text: grow(item.text) }
-        : { ...item, reasoning: grow(item.reasoning) };
+        ? { ...writing, text: grow(item.text) }
+        : { ...writing, reasoning: grow(item.reasoning) };
     if (replace) draft.stale.delete(staleKey);
   }
   return draft ?? state;
@@ -581,22 +631,25 @@ export function applyDeltas(state: Transcript, deltas: readonly Delta[]): Transc
 
 /**
  * Call when the stream (re)connects. The server then sends the in-flight output merged per call,
- * so what is on screen is kept until that arrives and is replaced by it, not appended to.
+ * so what is on screen is kept until that arrives and is replaced by it, not appended to. That a
+ * call waits for a slot is not kept: the server says it again if it is still so, and says nothing
+ * if the call has got its slot in the meantime.
  */
 export function markLiveStale(state: Transcript): Transcript {
   const stale = new Set<string>();
-  for (const item of state.items) {
+  let items: Item[] | null = null;
+  for (const [at, item] of state.items.entries()) {
     if (item.kind === "step" && item.streaming) {
       if (item.text) stale.add(`${item.callId}:text`);
       if (item.reasoning) stale.add(`${item.callId}:reasoning`);
+      if (item.queuedBehind !== null) {
+        items ??= state.items.slice();
+        items[at] = { ...item, queuedBehind: null };
+      }
     }
   }
-  if (stale.size === 0 && state.stale.size === 0) return state;
-  return { ...state, stale };
-}
-
-export function foldEvents(events: readonly SessionEvent[]): Transcript {
-  return applyEvents(emptyTranscript, events);
+  if (items === null && stale.size === 0 && state.stale.size === 0) return state;
+  return { ...state, items: items ?? state.items, stale };
 }
 
 /** The session's status as the log implies it, for the open session (the list uses the record). */
@@ -605,6 +658,18 @@ export function statusOf(state: Transcript): SessionStatus {
   if (state.run) return "running";
   if (state.queued.length > 0) return "queued";
   return "idle";
+}
+
+/**
+ * How many calls were ahead when the open run's model call began to wait for a slot of the model
+ * server. Null when it does not wait for one. A call that the full queue turned away waits too,
+ * until the harness makes it again: nothing says how many are ahead of it, so that is 0.
+ */
+export function slotWait({ run, items }: Transcript): number | null {
+  const last = items.at(-1);
+  if (run === null || last?.kind !== "step") return null;
+  if (last.streaming) return last.queuedBehind;
+  return last.error?.kind === "queue_full" ? 0 : null;
 }
 
 /**
@@ -622,16 +687,3 @@ export function snapshotAt(snapshots: readonly Snapshot[], seq: number): Snapsho
 
 export const isRecorded = (snapshot: Snapshot | null): snapshot is RecordedSnapshot =>
   snapshot !== null && snapshot.id !== null;
-
-/** The nearest recorded snapshot before `seq`, skipping the points that were not recorded. */
-export function recordedBefore(
-  snapshots: readonly Snapshot[],
-  seq: number,
-): RecordedSnapshot | null {
-  let found: RecordedSnapshot | null = null;
-  for (const snapshot of snapshots) {
-    if (snapshot.seq >= seq) break;
-    if (isRecorded(snapshot)) found = snapshot;
-  }
-  return found;
-}

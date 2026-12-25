@@ -1,13 +1,28 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { SessionRecord } from "./api/types";
 import { ConnectionDialog } from "./components/ConnectionDialog";
-import { Icon } from "./components/Icon";
+import { DeleteDialog } from "./components/DeleteDialog";
+import { FilesPanel } from "./components/files/FilesPanel";
 import { NewSession } from "./components/NewSession";
-import { Rail } from "./components/Rail";
-import { SessionView } from "./components/SessionView";
+import { Rail, titleOf } from "./components/Rail";
+import { Session } from "./components/Session";
+import { Settings } from "./components/Settings";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { TopBar } from "./components/TopBar";
 import { useApp } from "./state/app";
-import { loadTheme, saveTheme, type Theme } from "./state/settings";
+import {
+  loadRailOpen,
+  loadSingleKeys,
+  loadTheme,
+  saveRailOpen,
+  saveSingleKeys,
+  saveTheme,
+  type Theme,
+} from "./state/settings";
 import { statusOf } from "./state/transcript";
+
+type DialogState =
+  { kind: "connection" } | { kind: "shortcuts" } | { kind: "delete"; record: SessionRecord } | null;
 
 function useMedia(query: string): boolean {
   return useSyncExternalStore(
@@ -26,126 +41,212 @@ const isTyping = (target: EventTarget | null) =>
 
 export function App() {
   const boot = useApp((s) => s.boot);
-  const route = useApp((s) => s.route);
-  const open = useApp((s) => s.open);
+  // The open session is read through what the layout needs of it, so the shell does not
+  // render again for every event of a run.
+  const sessionId = useApp((s) => (s.route.view === "session" ? (s.open?.id ?? null) : null));
+  const title = useApp((s) => (s.open?.record ? titleOf(s.open.record) : null));
+  const status = useApp((s) =>
+    s.route.view === "session" && s.open ? statusOf(s.open.transcript) : "idle",
+  );
+  const filesOpen = useApp((s) => s.files.open);
+  const keyRefused = useApp((s) => s.keyRefused);
   const announcement = useApp((s) => s.announcement);
 
-  const [dialog, setDialog] = useState<"connection" | "shortcuts" | null>(null);
-  const [drawer, setDrawer] = useState(false);
-  const [workspace, setWorkspace] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>(null);
+  const [railOpen, setRailOpen] = useState(loadRailOpen);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
+  const [singleKeys, setSingleKeys] = useState(loadSingleKeys);
+  const rail = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
-  const narrow = useMedia("(max-width: 860px)");
-  const sheet = useMedia("(max-width: 1180px)");
-  const systemDark = useMedia("(prefers-color-scheme: dark)");
-  const dark = theme === "dark" || (theme === "system" && systemDark);
+  const narrow = useMedia("(max-width: 760px)");
+  const tight = useMedia("(max-width: 1099px)");
+  const files = sessionId !== null && filesOpen ? (narrow ? "sheet" : "column") : "closed";
+  // The rail is a column while there is room for it beside the conversation and the files.
+  const drawer = narrow || (tight && files === "column");
+  const railShown = drawer ? drawerOpen : railOpen;
 
   useEffect(() => boot(), [boot]);
 
+  // Nothing works until the server has a key it accepts, so the place to enter one opens.
+  useEffect(() => {
+    if (!keyRefused) return;
+    setDrawerOpen(false);
+    setDialog({ kind: "connection" });
+  }, [keyRefused]);
+
+  // The tab says how the session is doing, for whoever has gone to another one meanwhile. The
+  // mark turns amber, and is filled like the ring, while the session waits for the user.
+  useEffect(() => {
+    const name = sessionId === null ? "New session" : (title ?? "Session");
+    const state = status === "waiting" ? "Needs you" : status === "idle" ? null : "Working";
+    document.title = state ? `${state} · ${name}` : `${name} · Singletree`;
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) icon.href = status === "waiting" ? "/favicon-waiting.svg" : "/favicon.svg";
+  }, [sessionId, title, status]);
+
+  // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
+  const drawerWasOpen = useRef(false);
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (!drawer) setDrawerOpen(false);
+    else if (drawerOpen) rail.current?.querySelector("button")?.focus();
+    else if (
+      drawerWasOpen.current &&
+      (focused === document.body || rail.current?.contains(focused))
+    ) {
+      menuButton.current?.focus();
+    }
+    drawerWasOpen.current = drawer && drawerOpen;
+  }, [drawer, drawerOpen]);
+
+  const showRail = useCallback(
+    (shown: boolean) => {
+      if (drawer) setDrawerOpen(shown);
+      else {
+        saveRailOpen(shown);
+        setRailOpen(shown);
+      }
+    },
+    [drawer],
+  );
+
+  // Escape goes to the innermost thing that has the focus and a use for it, which then keeps
+  // the key to itself: a dialog or a popup, a field edited in place (a title, the search, a
+  // message), the files panel. What is left arrives here and closes what lies on top: the
+  // drawer, then the files sheet under it. With neither open it is the approval card's key.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open], .popup-panel")) return;
       const app = useApp.getState();
       const mod = event.metaKey || event.ctrlKey;
-      if (event.altKey && !mod && event.code === "KeyN") {
-        event.preventDefault();
-        app.navigate({ view: "new" });
-        requestAnimationFrame(() => input.current?.focus());
-      } else if (event.altKey && !mod && event.code === "KeyH") {
-        event.preventDefault();
-        if (app.open) app.setTimelineOpen(!app.timelineOpen);
-      } else if (mod && event.key === ".") {
+      if (mod && event.key === ".") {
         event.preventDefault();
         if (app.open && statusOf(app.open.transcript) !== "idle") void app.stop();
+      } else if (event.key === "Escape" && event.shiftKey) {
+        event.preventDefault();
+        input.current?.focus();
       } else if (event.key === "Escape") {
-        setDrawer(false);
-        setWorkspace(false);
-      } else if (!isTyping(event.target) && !mod && !event.altKey) {
-        if (event.key === "/") {
+        if (drawer && drawerOpen) setDrawerOpen(false);
+        else if (files === "sheet") app.closeFiles();
+      } else if (singleKeys && !isTyping(event.target) && !mod && !event.altKey) {
+        if (event.key === "n" || event.key === "N") {
           event.preventDefault();
-          input.current?.focus();
+          setDrawerOpen(false);
+          app.navigate({ view: "new" });
+          requestAnimationFrame(() => input.current?.focus());
+        } else if (event.key === "/") {
+          event.preventDefault();
+          showRail(true);
+          requestAnimationFrame(() => search.current?.focus());
         } else if (event.key === "?") {
           event.preventDefault();
-          setDialog("shortcuts");
+          setDialog({ kind: "shortcuts" });
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [drawer, drawerOpen, files, singleKeys, showRail]);
 
   // A dialog opened from the drawer replaces it instead of stacking on top of it.
-  const openDialog = (which: "connection" | "shortcuts") => {
-    setDrawer(false);
-    setDialog(which);
+  const openDialog = (next: DialogState) => {
+    setDrawerOpen(false);
+    setDialog(next);
   };
-
-  const toggleTheme = () => {
-    const next: Theme = dark ? "light" : "dark";
-    saveTheme(next);
-    setTheme(next);
-  };
+  const closeDialog = () => setDialog(null);
 
   return (
-    <div className="app">
-      <a className="skip" href="#main">
+    <div
+      className="app"
+      data-rail={drawer ? "drawer" : "column"}
+      data-rail-open={railShown}
+      data-files={files}
+    >
+      {/* A button, not a link to #main: the address after the # is the route. */}
+      <button type="button" className="skip" onClick={() => main.current?.focus()}>
         Skip to the session
-      </a>
-      <aside className={`rail${drawer ? " is-open" : ""}`} inert={narrow && !drawer}>
+      </button>
+      <aside ref={rail} className="rail" inert={!railShown}>
         <Rail
-          dark={dark}
-          onNavigate={() => setDrawer(false)}
-          onConnection={() => openDialog("connection")}
-          onShortcuts={() => openDialog("shortcuts")}
-          onTheme={toggleTheme}
+          searchRef={search}
+          singleKeys={singleKeys}
+          hideLabel={drawer ? "Close the sidebar" : "Hide the sidebar"}
+          onHide={() => showRail(false)}
+          onNavigate={() => setDrawerOpen(false)}
+          onConnection={() => openDialog({ kind: "connection" })}
+          onDelete={(record) => openDialog({ kind: "delete", record })}
+          settings={
+            <Settings
+              theme={theme}
+              onTheme={(next) => {
+                saveTheme(next);
+                setTheme(next);
+              }}
+              singleKeys={singleKeys}
+              onSingleKeys={(on) => {
+                saveSingleKeys(on);
+                setSingleKeys(on);
+              }}
+              onShortcuts={() => openDialog({ kind: "shortcuts" })}
+            />
+          }
         />
       </aside>
-      {narrow && drawer && (
+      {drawer && drawerOpen && (
+        // For the pointer. The keyboard has the button beside the brand, and Escape.
         <button
           type="button"
           className="scrim"
-          aria-label="Close the session list"
-          onClick={() => setDrawer(false)}
+          aria-label="Close the sidebar"
+          tabIndex={-1}
+          onClick={() => setDrawerOpen(false)}
         />
       )}
 
-      <main id="main" className="main" tabIndex={-1}>
-        {route.view === "session" && open ? (
-          <SessionView
-            key={open.id}
-            open={open}
+      <main
+        ref={main}
+        className="main"
+        tabIndex={-1}
+        inert={(drawer && drawerOpen) || files === "sheet"}
+      >
+        <TopBar
+          menuRef={menuButton}
+          menu={railShown ? null : drawer ? "drawer" : "column"}
+          onMenu={() => showRail(true)}
+          onDelete={(record) => setDialog({ kind: "delete", record })}
+        />
+        {sessionId !== null ? (
+          <Session
+            key={sessionId}
             inputRef={input}
-            sheet={sheet}
-            workspaceOpen={workspace}
-            onWorkspace={setWorkspace}
-            onMenu={() => setDrawer(true)}
-            onConnection={() => setDialog("connection")}
+            onConnection={() => setDialog({ kind: "connection" })}
           />
         ) : (
-          <div className="new-wrap">
-            <header className="work-head new-head">
-              <button
-                type="button"
-                className="icon-btn menu-btn"
-                aria-label="Open the session list"
-                onClick={() => setDrawer(true)}
-              >
-                <Icon name="menu" />
-              </button>
-              <span className="work-title">Singletree</span>
-            </header>
-            <NewSession inputRef={input} onConnection={() => setDialog("connection")} />
-          </div>
+          <NewSession inputRef={input} onConnection={() => setDialog({ kind: "connection" })} />
         )}
       </main>
+
+      {files !== "closed" && (
+        // The panel is the landmark: a second one around it would name the same thing twice.
+        <div className="files" inert={drawer && drawerOpen}>
+          <FilesPanel />
+        </div>
+      )}
 
       <p className="sr-only" role="status" aria-live="polite">
         {announcement}
       </p>
 
-      {dialog === "connection" && <ConnectionDialog onClose={() => setDialog(null)} />}
-      {dialog === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === "connection" && <ConnectionDialog onClose={closeDialog} />}
+      {dialog?.kind === "shortcuts" && (
+        <ShortcutsDialog singleKeys={singleKeys} onClose={closeDialog} />
+      )}
+      {dialog?.kind === "delete" && <DeleteDialog record={dialog.record} onClose={closeDialog} />}
     </div>
   );
 }

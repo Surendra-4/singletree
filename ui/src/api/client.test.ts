@@ -78,20 +78,46 @@ describe("requests", () => {
 });
 
 describe("failures, in words for the user", () => {
-  it("uses the server's own message", async () => {
+  it("uses the server's own message, as a sentence", async () => {
     const { api } = client(() =>
-      json(409, { error: { kind: "not_pending", message: "call c1 is not waiting for approval" } }),
+      json(409, { error: { kind: "conflict", message: "the session kept changing; try again" } }),
     );
-    expect(await failure(() => api.cancel("s"))).toBe("call c1 is not waiting for approval");
+    expect(await failure(() => api.cancel("s"))).toBe("The session kept changing; try again.");
   });
 
-  it("points at the connection settings when the key is refused", async () => {
-    const { api } = client(() =>
-      json(401, { error: { kind: "unauthorized", message: "send a key" } }),
+  it("says how many completion checks a message may bring without naming the field", async () => {
+    const message = "body.checks: 9 checks are over this server's limit of 8";
+    const { api } = client(() => json(422, { error: { kind: "invalid_request", message } }));
+    expect(await failure(() => api.cancel("s"))).toBe(
+      "9 checks are over this server's limit of 8.",
     );
-    expect(await failure(() => api.meta())).toBe(
-      "The server refused the API key. Check it in Connection.",
-    );
+  });
+
+  it("points at the connection settings when the key is refused, and says so once", async () => {
+    const refusals: [status: number, kind: string][] = [
+      [401, "unauthorized"],
+      // What a client stuck on a bad key is told after many requests: waiting does not help.
+      [429, "auth_rate_limited"],
+    ];
+    for (const [status, kind] of refusals) {
+      let refused = 0;
+      const requests: unknown[] = [];
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+        requests.push(input);
+        return json(status, { error: { kind, message: "no key" } }, { "Retry-After": "9" });
+      }) as typeof fetch;
+      const api = createApi(() => ({ baseUrl: "", apiKey: "k" }), {
+        fetchImpl,
+        onRefused: () => {
+          refused += 1;
+        },
+      });
+      expect(await failure(() => api.meta())).toBe(
+        "The server refused the API key. Check it in Connection.",
+      );
+      expect(requests).toHaveLength(1);
+      expect(refused).toBe(1);
+    }
   });
 
   it("passes on how long the server asked to wait, once its own retries are used up", async () => {
@@ -103,10 +129,76 @@ describe("failures, in words for the user", () => {
       ),
     );
     expect(await failure(() => api.meta())).toBe(
-      "8 sessions are already working Try again in 5 s.",
+      "As many of your sessions are working as the server allows at once. This one can start when another finishes. Try again in 5 s.",
     );
     expect(requests).toHaveLength(4);
     expect(waits).toEqual([5000, 5000, 5000]);
+  });
+
+  it("has its own sentence for each failure the server names", async () => {
+    const named: [status: number, kind: string, sentence: string][] = [
+      [
+        409,
+        "session_full",
+        "This session's log has reached the server's limit on events, so it takes no more messages. Start a new session to go on.",
+      ],
+      [
+        429,
+        "too_many_sessions",
+        "The server keeps as many sessions for you as it allows. Delete one you no longer need, then try again.",
+      ],
+      [
+        429,
+        "too_many_streams",
+        "The server has as many of your sessions open as it allows at once. Close a tab that shows one.",
+      ],
+      [
+        503,
+        "sandbox_busy",
+        "The server is running as many sandboxes as it may at once, so it cannot read this session's files right now. Try again in 3 s.",
+      ],
+      [503, "overloaded", "The server is busy. Try again in 3 s."],
+      [429, "rate_limited", "Requests are coming faster than the server allows. Try again in 3 s."],
+      [
+        421,
+        "host_not_allowed",
+        "The server does not answer to this host name. Use one of its own addresses, or add this name to its allowed_hosts.",
+      ],
+      [
+        403,
+        "cross_origin",
+        "This server asks for no key, so it takes requests only from its own pages. Open the interface at the server's own address, or add this page's origin to its cors_origins.",
+      ],
+      [
+        409,
+        "workspace_not_recorded",
+        "The workspace was not recorded at that point, so a fork cannot start there. Fork from another step.",
+      ],
+      [409, "not_pending", "That call is no longer waiting for approval."],
+    ];
+    for (const [status, kind, sentence] of named) {
+      const { api } = client(() =>
+        json(
+          status,
+          { error: { kind, message: "the server's own words" } },
+          { "Retry-After": "3" },
+        ),
+      );
+      expect(await failure(() => api.fork("s", 3))).toBe(sentence);
+    }
+  });
+
+  it("does not ask again for a limit that only the user can lift", async () => {
+    const { api, requests, busy } = client(() =>
+      json(
+        429,
+        { error: { kind: "too_many_sessions", message: "50 sessions" } },
+        { "Retry-After": "5" },
+      ),
+    );
+    await failure(() => api.listSessions());
+    expect(requests).toHaveLength(1);
+    expect(busy).toEqual([]);
   });
 
   it("falls back to the status when the body is not the API's error format", async () => {
@@ -163,18 +255,28 @@ describe("a busy server", () => {
 
   it("does not repeat a write that is not safe to repeat", async () => {
     const { api, requests, busy } = client(overloaded);
-    expect(await failure(() => api.fork("s", 3))).toBe(
-      "the server is overloaded Try again in 2 s.",
-    );
+    expect(await failure(() => api.fork("s", 3))).toBe("The server is busy. Try again in 2 s.");
     expect(requests).toHaveLength(1);
     expect(busy).toEqual([]);
   });
 
   it("stops after three more tries and reports it", async () => {
     const { api, requests, busy } = client(overloaded);
-    expect(await failure(() => api.meta())).toBe("the server is overloaded Try again in 2 s.");
+    expect(await failure(() => api.meta())).toBe("The server is busy. Try again in 2 s.");
     expect(requests).toHaveLength(4);
     expect(busy).toEqual([true, false]);
+  });
+
+  it("waits for a busy sandbox the same way", async () => {
+    const { api, requests, waits } = client(
+      answers(
+        () => json(503, { error: { kind: "sandbox_busy", message: "" } }, { "Retry-After": "1" }),
+        () => json(200, { entries: [] }),
+      ),
+    );
+    expect(await api.listFiles("s")).toEqual({ entries: [] });
+    expect(requests).toHaveLength(2);
+    expect(waits).toEqual([1000]);
   });
 
   it("does not treat another 503 as busy", async () => {
@@ -183,7 +285,25 @@ describe("a busy server", () => {
         error: { kind: "sandbox_unavailable", message: "the sandbox is not available" },
       }),
     );
-    expect(await failure(() => api.listFiles("s"))).toBe("the sandbox is not available");
+    expect(await failure(() => api.listFiles("s"))).toBe("The sandbox is not available.");
     expect(requests).toHaveLength(1);
+  });
+});
+
+describe("a read the caller stops", () => {
+  it("passes the signal on and keeps the abort as it is", async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    }) as typeof fetch;
+    const api = createApi(() => ({ baseUrl: "", apiKey: "" }), { fetchImpl });
+    const stop = new AbortController();
+    const pending = api.diff("s", "snap_2", "snap_1", stop.signal);
+    stop.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(signals).toEqual([stop.signal]);
   });
 });

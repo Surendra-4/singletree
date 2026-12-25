@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadChecks,
   loadConnection,
+  loadRailOpen,
+  loadSingleKeys,
   saveChecks,
   saveConnection,
+  saveRailOpen,
+  saveSingleKeys,
   takeSettingsNotice,
 } from "./settings";
 
@@ -37,6 +41,16 @@ describe("stored settings", () => {
     expect(loadChecks("ses_1")).toEqual([{ name: "tests", command: "pytest -q" }]);
     expect(loadChecks("ses_2")).toEqual([]);
     expect(takeSettingsNotice()).toBeNull();
+  });
+
+  it("shows the rail and keeps the one-character shortcuts on until told otherwise", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    expect(loadRailOpen()).toBe(true);
+    expect(loadSingleKeys()).toBe(true);
+    saveRailOpen(false);
+    saveSingleKeys(false);
+    expect(loadRailOpen()).toBe(false);
+    expect(loadSingleKeys()).toBe(false);
   });
 
   it("forgets a session's checks when they are saved empty", () => {

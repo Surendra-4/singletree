@@ -1,0 +1,94 @@
+.approval {
+  --hover: var(--raised-2);
+  padding: 14px 14px 12px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  animation: rise-in 0.26s var(--ease);
+}
+.approval header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.approval h2 {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.approval header span {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.approval > p {
+  margin: 2px 0 10px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.approval pre {
+  max-height: 168px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--r-md);
+  background: var(--raised-2);
+  font: 400 13px / 20px var(--mono);
+}
+.approval pre:focus-visible {
+  outline-offset: 0;
+}
+
+.approval > .approval-file {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--ink);
+  font: 400 13px / 20px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.approval-file code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval pre.approval-change {
+  padding: 6px 0;
+}
+.approval-change > span {
+  display: block;
+  min-width: max-content;
+  padding: 0 10px;
+}
+.approval-change [data-kind="add"] {
+  background: var(--add-bg);
+}
+.approval-change [data-kind="del"] {
+  background: var(--del-bg);
+}
+
+.btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .btns {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .btns .btn.text {
+    order: 3;
+    /* As wide as the row and its own inset, so that its text starts at the card's text edge. */
+    width: calc(100% + 6px);
+    margin: 2px 0 0 -6px;
+    justify-content: flex-start;
+    white-space: normal;
+    text-align: left;
+  }
+}

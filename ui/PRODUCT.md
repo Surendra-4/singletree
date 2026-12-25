@@ -15,7 +15,7 @@ web
 ## Stack
 
 delegated: Vite + React 19 + TypeScript (strict), zustand for state, @tanstack/react-virtual
-for the transcript, plain CSS with custom properties, no component kit. The brief named this
+for long files and diffs, plain CSS with custom properties, no component kit. The brief named this
 stack; the choice was not the builder's.
 
 ## Users
@@ -77,8 +77,11 @@ only the latest state cannot offer this.
 
 ## Brand Commitments
 
-- Name: Singletree. No logo, palette or typeface was given. *(The visual world is decided in
-  DESIGN.md, not here.)*
+- Name: Singletree. No logo was given.
+- Palette and type are the owner's own, taken from the owner's portfolio site and approved on
+  the mockup: a white ground, or near-black in the dark theme; ink #0f1013; one neon blue,
+  #1fcbff; Host Grotesk for what is read and JetBrains Mono for code. *(How they are used is
+  recorded in DESIGN.md, not here.)*
 - Voice *(inferred from the architecture document's own prose)*: plain, exact, no hype; says
   what happened and what the user can do next.
 

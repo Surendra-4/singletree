@@ -1,0 +1,190 @@
+// How the thread words what the log says: the live status, a queued message, how a run ended,
+// harness notes, calls and model calls that went wrong, and the facts of a run.
+
+import type { Delivery } from "../../api/types";
+import { formatDuration, formatTokens, sentence } from "../../format";
+import type { NoteEntry, Part, RunResult, Status, StepEntry, ToolEntry } from "../../state/thread";
+import type { RingState } from "../Ring";
+
+const plain = (text: string): Part => ({ text, code: false });
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export function statusParts(status: Status): Part[] {
+  switch (status.kind) {
+    case "preparing":
+      return [plain(status.stepNo === null ? "Starting" : "Working")];
+    case "waiting_for_slot":
+      return [
+        // The count is from the moment the call joined the queue: the server does not update it.
+        plain(
+          `Waiting for a model slot${status.ahead > 0 ? `, ${status.ahead} ahead when it joined` : ""}`,
+        ),
+      ];
+    case "thinking":
+      return [plain("Thinking")];
+    case "writing":
+      return [plain("Writing")];
+    case "running_tool":
+      return status.call.label;
+    case "waiting_for_approval":
+      return [plain("Waiting for you")];
+    case "checking":
+      return [plain("Running the check "), { text: status.check.command, code: true }];
+    case "stopping":
+      return [plain("Stopping")];
+  }
+}
+
+export function statusRing(status: Status): RingState {
+  if (status.kind === "waiting_for_approval") return "waiting";
+  // Nothing works on a run that stops, or on one whose model call waits for a slot.
+  return status.kind === "stopping" || status.kind === "waiting_for_slot" ? "idle" : "live";
+}
+
+/** When a message the server holds will reach the agent. */
+export function queuedWords(delivery: Delivery, runOpen: boolean): string {
+  if (!runOpen) return "Queued. The agent has not started on it yet.";
+  if (delivery === "next_step") return "Queued. Goes to the agent at its next step.";
+  if (delivery === "interrupt") return "Queued. Interrupts the agent now.";
+  return "Queued. Goes to the agent after this turn.";
+}
+
+const BUDGETS: Record<string, string> = {
+  max_steps: "step",
+  max_tokens: "token",
+  max_seconds: "time",
+};
+
+/** How a run ended, when it did not simply complete. */
+export function endWords(result: RunResult): { text: string; ring: RingState } | null {
+  const said = result.error?.message ? sentence(result.error.message) : null;
+  switch (result.status) {
+    case "completed":
+      return result.verified === false
+        ? { text: "Completed, but a completion check still fails.", ring: "bad" }
+        : null;
+    case "failed":
+      return { text: said ? `The run failed. ${said}` : "The run failed.", ring: "bad" };
+    case "cancelled":
+      return { text: "The run was stopped.", ring: "idle" };
+    case "stalled":
+      return { text: said ? `The run stalled. ${said}` : "The run stalled.", ring: "bad" };
+    case "budget_exhausted": {
+      const budget = BUDGETS[result.error?.kind ?? ""];
+      return {
+        text: budget ? `The run used up its ${budget} budget.` : "The run used up its budget.",
+        ring: "bad",
+      };
+    }
+  }
+}
+
+/** The facts of a run in one line. Queue wait is said only when it was long enough to feel. */
+export function factsLine(result: RunResult): string {
+  const facts = [count(result.steps, "step"), `${formatTokens(result.tokens)} tokens`];
+  if (result.cachedShare !== null) facts.push(`${result.cachedShare} of the prompt from cache`);
+  if (result.ttftMs !== null) facts.push(`first token ${formatDuration(result.ttftMs)}`);
+  if (result.queueMs >= 1000) facts.push(`waited ${formatDuration(result.queueMs)} for a slot`);
+  return facts.join(" · ");
+}
+
+/** A harness note in one line, and what it told the model or kept, to read on request. */
+export function noteWords(note: NoteEntry["note"]): { text: string; detail: string | null } {
+  switch (note.type) {
+    case "guard": {
+      if (note.finalOnly) {
+        return {
+          text: "The harness took the tools away and asked for the final answer: the agent was still repeating itself.",
+          detail: note.text || null,
+        };
+      }
+      const text = {
+        stall: "The harness stepped in: the agent was repeating itself.",
+        repair_limit: "The harness stepped in: too many calls in a row were not valid.",
+        check_failed: "The harness sent the agent back to work: a completion check failed.",
+        empty_output: "The harness asked the model again: it could not use the output.",
+      }[note.guard];
+      return { text, detail: note.text || null };
+    }
+    case "compaction": {
+      const what =
+        note.strategy === "summarize"
+          ? "earlier steps summarised"
+          : `${count(note.elided, "tool output")} shortened`;
+      const size = `${formatTokens(note.tokensBefore)} to ${formatTokens(note.tokensAfter)} tokens`;
+      return {
+        text: `The harness compacted the context: ${what}, ${size}.`,
+        detail: note.summary,
+      };
+    }
+    case "cancel":
+      return {
+        text: note.reason === "user" ? "You asked the run to stop." : "A stop was requested.",
+        detail: null,
+      };
+  }
+}
+
+export function repairWords(repairs: readonly string[]): string {
+  return `The harness repaired this call: ${repairs.join("; ")}.`;
+}
+
+/** The one-line name of a step that proposed no call. */
+export function stepTitle(entry: StepEntry): string {
+  if (entry.error !== null) {
+    if (entry.error.kind === "interrupted") return "Model call stopped by your message";
+    if (entry.error.kind === "cancelled") return "Model call stopped";
+    if (entry.error.kind === "queue_full") return "Model server busy, called again";
+    return "Model call failed";
+  }
+  if (entry.parseError !== null) return "Output the harness could not use";
+  return entry.reasoning.trim() !== "" ? "Thought" : "Said";
+}
+
+/** What went wrong in a step, in a sentence. Null when nothing did. */
+export function stepProblem(entry: StepEntry): string | null {
+  if (entry.parseError !== null) {
+    return `The harness could not use this output. ${sentence(entry.parseError.message)}`;
+  }
+  if (entry.error === null) return null;
+  if (entry.error.kind === "interrupted") return "A message you sent stopped this model call.";
+  if (entry.error.kind === "cancelled") return "The model call was stopped with the run.";
+  return sentence(entry.error.message || `The model call failed (${entry.error.kind})`);
+}
+
+/** The word that marks a call which did not go through, beside its label. */
+export function callMark(entry: ToolEntry): { text: string; tone: "bad" | "warn" } | null {
+  switch (entry.outcome) {
+    case "failed":
+      return { text: entry.item.error?.kind === "cancelled" ? "stopped" : "failed", tone: "bad" };
+    case "invalid":
+      return { text: "not valid", tone: "bad" };
+    case "denied":
+      return { text: "denied", tone: "bad" };
+    case "waiting":
+      return { text: "needs your approval", tone: "warn" };
+    default:
+      return null;
+  }
+}
+
+/** Why a call did not go through, in a sentence. Null for one that did, or may still. */
+export function callProblem(entry: ToolEntry): string | null {
+  const { item, outcome } = entry;
+  if (outcome === "invalid") return sentence(item.invalid?.message || "The call was not valid");
+  if (outcome === "denied") {
+    if (item.approval?.status !== "denied") {
+      return sentence(item.error?.message || "The call was not allowed");
+    }
+    return item.approval.note
+      ? `You denied this call: ${sentence(item.approval.note)}`
+      : "You denied this call.";
+  }
+  if (outcome === "failed") return sentence(item.error?.message || "The call failed");
+  return null;
+}
+
+export function filesChangedWords(files: number): string {
+  return `${count(files, "file")} changed`;
+}

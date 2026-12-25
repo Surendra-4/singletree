@@ -1,0 +1,195 @@
+.composer {
+  --hover: var(--raised-2);
+  position: relative;
+  padding: 12px 10px 10px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-composer);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  transition: border-color 0.12s;
+}
+.composer:focus-within {
+  border-color: var(--ink-3);
+}
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 0 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 16px / 24px var(--sans);
+  resize: none;
+}
+.composer textarea::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 8px 0 0 -8px;
+}
+.composer-row .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+.composer-set {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.composer-set .chip {
+  min-width: 0;
+}
+.composer-set .chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-count {
+  flex: none;
+  margin-right: 8px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.composer-count[data-over="true"] {
+  color: var(--bad);
+}
+
+/* The mark on a control whose setting differs from the server's default. */
+.icon-btn[data-changed="true"] {
+  position: relative;
+}
+.icon-btn[data-changed="true"]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  transition:
+    background 0.12s,
+    transform 0.12s;
+}
+.send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.send:disabled {
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+.send.stop {
+  background: var(--ink);
+  color: var(--bg);
+}
+.send.stop:hover:not(:disabled) {
+  background: var(--ink-2);
+}
+.send.stop:disabled {
+  opacity: 0.5;
+}
+
+/* Every panel of the composer hangs on the composer's box, not on the control that opens it. */
+.composer .popup {
+  position: static;
+}
+.composer .popup-panel {
+  max-width: 100%;
+}
+
+.checks-panel {
+  display: grid;
+  gap: 4px;
+  width: min(520px, 100vw - 48px);
+  max-width: 100%;
+  padding: 2px 4px 4px;
+}
+.checks-panel > .btn.primary {
+  justify-self: end;
+}
+.checks {
+  display: grid;
+  gap: 4px;
+  padding: 0 6px;
+}
+.checks ul {
+  display: grid;
+  gap: 6px;
+}
+.checks li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 6px;
+}
+.checks .btn.text {
+  justify-self: start;
+  margin-left: 0;
+}
+/* Brought into view, the line about the limit keeps clear of the panel's edge. */
+.checks .field-hint {
+  scroll-margin-bottom: 8px;
+}
+
+.settings-panel {
+  width: min(400px, 100vw - 48px);
+  max-width: 100%;
+}
+.settings-panel .field {
+  padding: 6px 10px;
+}
+.settings-panel .field-label {
+  font-weight: 400;
+}
+.settings-panel select.input {
+  width: auto;
+  max-width: 180px;
+}
+.settings-panel .switch-row .input {
+  flex: none;
+  width: 104px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On the new-session screen the panels open downwards, into the lower half of the pane. */
+.empty .popup-panel {
+  max-height: max(200px, 50dvh - 100px);
+}
+
+@media (max-width: 760px) {
+  .checks li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .checks li .input.mono {
+    grid-row: 2;
+  }
+  .composer-set .chip {
+    max-width: 124px;
+  }
+  /* While a message is timed into a run, its delivery takes the place of the session's facts. */
+  .composer-row:has(.send:not(.stop)):has(.stop) .composer-set {
+    display: none;
+  }
+}

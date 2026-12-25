@@ -6,16 +6,31 @@
 //   MOCK_SPEED  divides every simulated wait, default 1
 //
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
-// the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
-// 25 s). Without a directive the model reads README.md and answers in Markdown.
+// the call), `!and <name> <json>` (one more call in the step of the `!tool` line before it),
+// `!say <text>` (the final answer), `!cut <text>` (a final answer that the output limit cuts off
+// after that text), `!slow` (a final answer that streams for about 25 s), `!fail <text>` (the
+// model call fails with that message and the run ends as failed), `!queue <ahead>` (the first
+// model call waits for a slot behind that many others until POST /__mock/free-slots). A few
+// plain messages have steps of their own: `SCRIPTS` in fixtures.mjs. To any other message the
+// model reads README.md and answers in Markdown.
+// A session starts with a few files, and its log records them as its first snapshot.
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
-// not on the server. Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
+// not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
+// one over 1 MB is not there. A fork follows the server's rule: see `forkPoint`.
+// Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
 // `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
 // {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
-// 503 "overloaded".
+// 503 "overloaded"; POST /__mock/revoke-key ends every stream with the `error` frame of a
+// revoked key and answers 401 from then on to every request that does not carry
+// `Authorization: Bearer mock-key`, until the next reset; POST /__mock/long-session with
+// {turns, title} adds a finished session of that many short turns and answers with its record;
+// POST /__mock/hold-streams with {paragraphs} makes every streamed text wait once it has sent
+// that many paragraphs, until POST /__mock/release-streams or the next reset, so that a test
+// can act while an answer is still arriving however slow the machine is;
+// POST /__mock/free-slots gives every model call that `!queue` holds its slot.
 
 import http from "node:http";
-import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
+import { SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
 import {
   diffWorkspaces,
   dirEntries,
@@ -34,8 +49,10 @@ const PORT = Number(process.env.PORT ?? 8787);
 const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
 const TENANT = "tenant_local";
 const MAX_MESSAGE_CHARS = 64_000;
+const MAX_CHECKS = 8;
 const CHUNK_MS = 25;
 const SNAPSHOT_MAX_CHARS = 50_000;
+const FILE_MAX_CHARS = 20_000;
 
 const MODELS = [
   {
@@ -60,16 +77,30 @@ const META = {
   auth: "none",
   default_config: mergeConfig(),
   limits: {
+    max_sessions_per_tenant: 500,
+    max_streams_per_tenant: 64,
     max_active_sessions_per_tenant: 8,
     max_queue_per_endpoint: 256,
     requests_per_minute: 300,
     max_message_chars: MAX_MESSAGE_CHARS,
+    max_session_events: 20_000,
+    max_steps: 400,
+    max_run_seconds: 18_000,
+    max_tool_timeout_s: 1200,
+    max_tool_output_chars: 120_000,
+    max_check_timeout_s: 1200,
+    max_checks_per_message: MAX_CHECKS,
   },
 };
 
 /** @type {Map<string, any>} */
 let sessions = new Map();
 let counter = 0;
+/** Set by /__mock/revoke-key: from then on the mock asks for a key, like a server with keys. */
+let keyRevoked = false;
+const MOCK_KEY = "Bearer mock-key";
+/** Set by /__mock/hold-streams: a streamed text waits once it has sent this many paragraphs. */
+let holdAfter = null;
 const nextId = (prefix) => `${prefix}_${(++counter).toString(36).padStart(5, "0")}`;
 
 // ---------------------------------------------------------------------------- sessions and the log
@@ -98,6 +129,7 @@ function newSession({ id, title, config, workspace, parent_id = null, forked_at_
     run: null,
     driving: false,
     waiting: false,
+    slotHeld: false,
     cancelRequested: false,
     briefed: false,
     dead: false,
@@ -237,15 +269,20 @@ function append(session, datas) {
   return stored;
 }
 
-/** Send live output to the open streams and keep it merged for readers that join mid-call. */
-function publish(session, kind, call_id, text) {
-  const delta = { type: "delta", kind, call_id, text };
+/**
+ * Send live output to the open streams and keep it for readers that join mid-call: the text
+ * merged, and of the statuses only that the call is queued, for as long as it is. `ahead` goes
+ * with that one.
+ */
+function publish(session, kind, call_id, text, ahead) {
+  const delta = { type: "delta", kind, call_id, text, ahead };
+  const key = `${call_id}:${kind}`;
   if (kind !== "status") {
-    const key = `${call_id}:${kind}`;
     const merged = session.inflight.get(key);
     if (merged) merged.text += text;
     else session.inflight.set(key, { ...delta });
-  }
+  } else if (text === "queued") session.inflight.set(key, delta);
+  else session.inflight.delete(key);
   for (const res of session.streams) res.write(deltaFrame(delta));
 }
 
@@ -307,25 +344,35 @@ const SLOW_ANSWER = Array.from(
 
 /** What the model will do for a user message: a list of steps, each one model call. */
 function plan(text) {
+  const scripted = SCRIPTS.get(text.trim());
+  if (scripted) return [...scripted];
   const steps = [];
   let final = null;
+  let ahead;
   for (const line of text.split("\n")) {
-    const tool = /^\s*!tool\s+(\S+)\s*(.*)$/.exec(line);
+    const tool = /^\s*!(tool|and)\s+(\S+)\s*(.*)$/.exec(line);
     if (tool) {
-      let args = tool[2];
+      let args = tool[3];
       try {
-        args = tool[2].trim() === "" ? {} : JSON.parse(tool[2]);
+        args = tool[3].trim() === "" ? {} : JSON.parse(tool[3]);
       } catch {
         // Kept as text: validation reports it the way a model's broken JSON would be reported.
       }
-      steps.push({
-        reasoning: `The next action is a call to ${tool[1]}.`,
-        calls: [{ name: tool[1], args }],
-      });
+      const call = { name: tool[2], args };
+      const before = steps.at(-1);
+      if (tool[1] === "and" && before?.calls) before.calls.push(call);
+      else steps.push({ reasoning: `The next action is a call to ${tool[2]}.`, calls: [call] });
       continue;
     }
-    const say = /^\s*!say\s+(.*)$/.exec(line);
-    if (say) final = { text: say[1] };
+    const fail = /^\s*!fail\s+(.*)$/.exec(line);
+    if (fail) {
+      steps.push({ fail: fail[1] });
+      continue;
+    }
+    const say = /^\s*!(say|cut)\s+(.*)$/.exec(line);
+    const queue = /^\s*!queue\s+(\d+)\s*$/.exec(line);
+    if (say) final = { text: say[2], cut: say[1] === "cut" };
+    else if (queue) ahead = Number(queue[1]);
     else if (/^\s*!slow\b/.test(line)) final = { text: SLOW_ANSWER };
   }
   if (steps.length === 0 && final === null) {
@@ -339,7 +386,8 @@ function plan(text) {
       { reasoning: "The README and the listing are enough to answer.", text: DEFAULT_ANSWER },
     ];
   }
-  return [...steps, final ?? { text: "Done." }];
+  const [first, ...rest] = [...steps, final ?? { text: "Done." }];
+  return [{ ...first, ahead }, ...rest];
 }
 
 /** The decision and the rule name, in the order of the server's `engine/permissions.py`. */
@@ -454,13 +502,44 @@ function completeRun(session, status, { verified = null, error = null } = {}) {
 
 /** Stream `text` as deltas. Returns why it stopped early, or null when all of it was sent. */
 async function stream(session, call_id, kind, text) {
+  let sent = "";
   for (const chunk of text.match(/[\s\S]{1,5}/g) ?? []) {
     publish(session, kind, call_id, chunk);
+    sent += chunk;
     await pause(session, CHUNK_MS);
+    while (holdAfter !== null && sent.split("\n\n").length > holdAfter) {
+      if (session.dead || session.cancelRequested || interrupted(session)) break;
+      await pause(session, Number.POSITIVE_INFINITY);
+    }
     if (session.dead || session.cancelRequested) return "cancelled";
     if (interrupted(session)) return "interrupted";
   }
   return null;
+}
+
+function releaseStreams() {
+  holdAfter = null;
+  for (const session of sessions.values()) signal(session);
+}
+
+/**
+ * The model call's wait for a slot, in ms. Every third call waits for a moment, and one that
+ * `!queue` holds until POST /__mock/free-slots, or until it is stopped.
+ */
+async function waitForSlot(session, call_id, ahead) {
+  if (ahead === undefined && session.modelCalls % 3 !== 1) return 0;
+  publish(session, "status", call_id, "queued", ahead ?? 0);
+  if (ahead === undefined) {
+    await pause(session, 700);
+    return 700;
+  }
+  const began = Date.now();
+  session.slotHeld = true;
+  while (session.slotHeld && !session.dead && !session.cancelRequested && !interrupted(session)) {
+    await pause(session, Number.POSITIVE_INFINITY);
+  }
+  session.slotHeld = false;
+  return elapsed(began);
 }
 
 async function modelStep(session) {
@@ -501,9 +580,9 @@ async function modelStep(session) {
 
   const began = Date.now();
   session.modelCalls += 1;
-  const queue_ms = session.modelCalls % 3 === 1 ? 700 : 0;
-  await pause(session, queue_ms);
+  const queue_ms = await waitForSlot(session, call_id, step.ahead);
   let stopped = session.cancelRequested ? "cancelled" : interrupted(session) ? "interrupted" : null;
+  if (queue_ms > 0 && !stopped) publish(session, "status", call_id, "started");
   const ttft_ms = 260;
   if (!stopped) await pause(session, ttft_ms);
   stopped ??= await stream(session, call_id, "reasoning", step.reasoning ?? "");
@@ -517,6 +596,12 @@ async function modelStep(session) {
         : errorInfo("cancelled", "The run was cancelled during this model call.");
     append(session, [E.modelFailed(call_id, error)]);
     if (stopped === "interrupted") run.script.unshift(step);
+    return;
+  }
+  if (step.fail) {
+    const error = errorInfo("model_unavailable", step.fail);
+    append(session, [E.modelFailed(call_id, error)]);
+    completeRun(session, "failed", { error });
     return;
   }
   publish(session, "status", call_id, "done");
@@ -546,6 +631,7 @@ async function modelStep(session) {
       text,
       reasoning,
       calls,
+      finish_reason: step.cut ? "length" : undefined,
       usage,
       timing: { queue_ms, ttft_ms, total_ms: elapsed(began) },
       slot: [...session.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % (model.slots ?? 1),
@@ -775,6 +861,10 @@ class HttpError extends Error {
 let overload = { count: 0, retry_after: 1, path: "" };
 
 const invalid = (message) => new HttpError(422, "invalid_request", message);
+const unauthorized = () =>
+  new HttpError(401, "unauthorized", "send a valid API key as 'Authorization: Bearer <key>'", {
+    "WWW-Authenticate": "Bearer",
+  });
 
 function send(res, status, body, headers = {}) {
   if (body === undefined) {
@@ -846,6 +936,9 @@ async function createSession(req) {
     workspace: new Map(Object.entries(STARTER_FILES)),
   });
   append(session, [E.sessionCreated(config)]);
+  // The starter files are in the workspace before any call: the log records them, as it does
+  // every later change.
+  if (config.features.snapshots) snapshot(session, null);
   sessions.set(session.id, session);
   return record(session);
 }
@@ -870,6 +963,11 @@ async function postMessage(session, req) {
     checks.some((c) => typeof c?.name !== "string" || typeof c?.command !== "string")
   ) {
     throw invalid("checks must be a list of {name, command}.");
+  }
+  if (checks.length > MAX_CHECKS) {
+    throw invalid(
+      `body.checks: ${checks.length} checks are over this server's limit of ${MAX_CHECKS}`,
+    );
   }
   const message_id =
     typeof body.message_id === "string" && body.message_id ? body.message_id : nextId("msg");
@@ -920,34 +1018,87 @@ function postCancel(session) {
   return { seq: event.seq };
 }
 
+/**
+ * The server's fork rule: where a fork at `at_seq` ends and the record of the workspace it starts
+ * from (null when nothing had changed the workspace yet), or null when the log has no record of
+ * the files as they were at that point. A mutating call changes the workspace from its
+ * `tool.started` on, and its `workspace.snapshotted` follows its `tool.completed`. So a fork that
+ * names the result of such a call is one event longer and starts from that record, and one that
+ * ends while the call is running, or after a call that left no record, has nothing to start from.
+ */
+function forkPoint(events, at_seq) {
+  const names = new Map();
+  let recorded = null;
+  let changing = null;
+  let completed = false;
+  for (const { data } of events.slice(0, at_seq)) {
+    switch (data.type) {
+      case "tool.requested":
+        names.set(data.call.call_id, data.call.name);
+        break;
+      case "tool.started":
+        if (MUTATING.has(names.get(data.call_id))) {
+          changing = data.call_id;
+          completed = false;
+        }
+        break;
+      case "tool.completed":
+        if (data.call_id === changing) completed = true;
+        break;
+      case "workspace.snapshotted":
+        recorded = data;
+        changing = null;
+        break;
+    }
+  }
+  if (changing === null) return { seq: at_seq, recorded };
+  const following = events[at_seq]?.data;
+  if (completed && following?.type === "workspace.snapshotted" && following.call_id === changing)
+    return { seq: at_seq + 1, recorded: following };
+  return null;
+}
+
+const notRecorded = (whatHappened) =>
+  new HttpError(
+    409,
+    "workspace_not_recorded",
+    `${whatHappened}, so a fork from it could not have its files; fork from a point where the workspace was recorded`,
+  );
+
 async function postFork(parent, req) {
   const { at_seq } = await readJson(req);
   if (!Number.isInteger(at_seq) || at_seq < 1 || at_seq > parent.events.length) {
     throw invalid(`at_seq must be between 1 and ${parent.events.length}.`);
   }
-  const copied = parent.events.slice(1, at_seq);
-  const recorded = copied.filter((event) => event.data.type === "workspace.snapshotted");
-  const last = recorded.at(-1);
-  if (last && last.data.snapshot_id === null) {
-    throw new HttpError(
-      409,
-      "workspace_not_recorded",
-      `the workspace was not recorded at event ${last.seq} (${last.data.reason}), so a fork cannot start from event ${at_seq}`,
+  const point = forkPoint(parent.events, at_seq);
+  if (point === null) {
+    throw notRecorded(
+      "a command had changed, or was changing, the workspace at that point and it was not recorded there",
     );
   }
-  const snapshots = recorded.map((e) => e.data.snapshot_id).filter((id) => id !== null);
-  const base = snapshots.length > 0 ? parent.snapshots.get(snapshots.at(-1)) : parent.initial;
+  const { recorded } = point;
+  if (recorded && recorded.snapshot_id === null) {
+    const why = recorded.reason === "too_large" ? "was too large to record" : "failed to record";
+    throw notRecorded(`the workspace ${why} at that point`);
+  }
+  const copied = parent.events.slice(1, point.seq);
+  const snapshots = copied
+    .filter((event) => event.data.type === "workspace.snapshotted")
+    .map((event) => event.data.snapshot_id)
+    .filter((id) => id !== null);
+  const base = recorded ? parent.snapshots.get(recorded.snapshot_id) : parent.initial;
   const session = newSession({
     id: nextId("ses"),
     title: parent.title,
     config: parent.config,
     workspace: new Map(base),
     parent_id: parent.id,
-    forked_at_seq: at_seq,
+    forked_at_seq: point.seq,
   });
-  // Snapshot ids in the copied log keep working in the fork, so its history can still be scrubbed.
+  // Snapshot ids in the copied log keep working in the fork, so its files at an earlier point
+  // can still be read.
   for (const id of snapshots) session.snapshots.set(id, new Map(parent.snapshots.get(id)));
-  append(session, [E.sessionCreated(parent.config, parent.id, at_seq)]);
+  append(session, [E.sessionCreated(parent.config, parent.id, point.seq)]);
   for (const event of copied) session.events.push({ ...event, session_id: session.id });
   const startedCalls = fold(session);
   if (session.run) {
@@ -961,6 +1112,46 @@ async function postFork(parent, req) {
   sessions.set(session.id, session);
   drive(session);
   return record(session);
+}
+
+/** A finished session of `turns` short turns, for opening a long log. */
+function longSession(turns, title) {
+  const config = mergeConfig();
+  const session = newSession({
+    id: nextId("ses"),
+    title,
+    config,
+    workspace: new Map(Object.entries(STARTER_FILES)),
+  });
+  append(session, [E.sessionCreated(config)]);
+  snapshot(session, null);
+  for (let turn = 1; turn <= turns; turn += 1) {
+    const [message_id, run_id, call_id] = [nextId("msg"), nextId("run"), nextId("mc")];
+    const text = `Answer ${turn} of ${turns}.`;
+    const usage = {
+      prompt_tokens: 400 + turn,
+      completion_tokens: tokens(text),
+      cached_tokens: 400,
+    };
+    const timing = { queue_ms: 0, ttft_ms: 200, total_ms: 600 };
+    append(session, [
+      E.userMessage(message_id, `Question ${turn} of ${turns}`),
+      E.runStarted(run_id),
+      E.messageDelivered(message_id),
+      E.modelRequested({
+        call_id,
+        run_id,
+        step: 1,
+        model: MODELS[0].model,
+        est_prompt_tokens: usage.prompt_tokens,
+      }),
+      E.modelCompleted({ call_id, text, usage, timing }),
+      E.runCompleted({ run_id, status: "completed", final_text: text, steps: 1, usage }),
+    ]);
+  }
+  fold(session);
+  sessions.set(session.id, session);
+  return session;
 }
 
 function openStream(session, req, res, query) {
@@ -1002,10 +1193,50 @@ async function route(req, res) {
     }
     return send(res, 200, { dropped });
   }
+  if (method === "POST" && path === "/__mock/hold-streams") {
+    const { paragraphs } = await readJson(req);
+    if (!Number.isInteger(paragraphs) || paragraphs < 1)
+      throw invalid("paragraphs must be a whole number from 1.");
+    holdAfter = paragraphs;
+    return send(res, 200, { paragraphs });
+  }
+  if (method === "POST" && path === "/__mock/release-streams") {
+    releaseStreams();
+    return send(res, 200, {});
+  }
   if (method === "POST" && path === "/__mock/reset") {
+    releaseStreams();
     seed();
     overload.count = 0;
+    keyRevoked = false;
     return send(res, 200, { sessions: sessions.size });
+  }
+  if (method === "POST" && path === "/__mock/long-session") {
+    const { turns = 500, title = "" } = await readJson(req);
+    if (!Number.isInteger(turns) || turns < 1 || turns > 2000)
+      throw invalid("turns must be a whole number from 1 to 2000.");
+    return send(res, 201, record(longSession(turns, title || `A session of ${turns} turns`)));
+  }
+  if (method === "POST" && path === "/__mock/free-slots") {
+    const held = [...sessions.values()].filter((session) => session.slotHeld);
+    for (const session of held) {
+      session.slotHeld = false;
+      signal(session);
+    }
+    return send(res, 200, { freed: held.length });
+  }
+  if (method === "POST" && path === "/__mock/revoke-key") {
+    keyRevoked = true;
+    const { kind, message } = unauthorized();
+    const body = JSON.stringify({ error: { kind, message } });
+    let ended = 0;
+    for (const session of sessions.values()) {
+      for (const stream of session.streams) {
+        stream.end(`event: error\ndata: ${body}\n\n`);
+        ended += 1;
+      }
+    }
+    return send(res, 200, { ended });
   }
   if (method === "POST" && path === "/__mock/overload") {
     overload = { count: 0, retry_after: 1, path: "", ...(await readJson(req)) };
@@ -1013,13 +1244,16 @@ async function route(req, res) {
   }
   if (!path.startsWith("/v1/"))
     throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  if (keyRevoked && req.headers.authorization !== MOCK_KEY) throw unauthorized();
   if (overload.count > 0 && path.endsWith(overload.path)) {
     overload.count -= 1;
     throw new HttpError(503, "overloaded", "the server is overloaded", {
       "Retry-After": String(overload.retry_after),
     });
   }
-  if (method === "GET" && path === "/v1/meta") return send(res, 200, META);
+  if (method === "GET" && path === "/v1/meta") {
+    return send(res, 200, { ...META, auth: keyRevoked ? "api_key" : "none" });
+  }
   if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
   if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
 
@@ -1057,6 +1291,13 @@ async function route(req, res) {
       const content = filesAt(session, query.get("snapshot")).get(query.get("path") ?? "");
       if (content === undefined)
         throw new HttpError(404, "not_found", `There is no file ${query.get("path")}.`);
+      if (content.length > FILE_MAX_CHARS) {
+        throw new HttpError(
+          413,
+          "file_too_large",
+          `${query.get("path")} has ${content.length} characters; the limit is ${FILE_MAX_CHARS}`,
+        );
+      }
       return send(res, 200, content, { "content-type": "application/octet-stream" });
     }
     case "GET diff": {

@@ -4,10 +4,12 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
-  useEffect,
+  useMemo,
   useRef,
-  useState,
 } from "react";
+import { Toned } from "../code/Toned";
+import { languageOf, toneText } from "../code/tones";
+import { CopyButton } from "../components/thread/CopyButton";
 import { type Block, type ListBlock, type ParsedMarkdown, parseMarkdown } from "./blocks";
 import { type InlineNode, parseInline } from "./inline";
 
@@ -60,58 +62,36 @@ function list(block: ListBlock): ReactElement {
   return el("ol", block.start === 1 ? null : { start: block.start }, items);
 }
 
-type CopyState = "idle" | "copied" | "failed";
-const COPY_LABEL: Record<CopyState, string> = {
-  idle: "Copy",
-  copied: "Copied",
-  failed: "Copy failed",
-};
-
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
-  const [state, setState] = useState<CopyState>("idle");
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  const show = (next: CopyState): void => {
-    setState(next);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState("idle"), 1500);
-  };
-  const copy = (): void => {
-    // The clipboard API is missing on a page served over plain http from another host.
-    if (navigator.clipboard === undefined) {
-      show("failed");
-      return;
-    }
-    navigator.clipboard.writeText(code).then(
-      () => show("copied"),
-      () => show("failed"),
-    );
-  };
-
+  const spans = useMemo(() => toneText(code, languageOf(lang)), [code, lang]);
   return (
-    <figure className="md-code">
-      <figcaption>
+    <figure className="code">
+      <figcaption className="code-head">
         <span>{lang === "" ? "text" : lang}</span>
-        <button type="button" className="md-copy" onClick={copy}>
-          {COPY_LABEL[state]}
-        </button>
+        <CopyButton text={code} label="Copy code" />
       </figcaption>
-      <pre>
-        <code>{code}</code>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a block that scrolls takes focus so the keyboard can scroll it */}
+      <pre tabIndex={0}>
+        <code>
+          <Toned spans={spans} />
+        </code>
       </pre>
     </figure>
   );
 }
 
-const HEADING_TAG = { 1: "h3", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as const;
+/**
+ * The page's h1 is the session's title. Whatever level a text starts its headings at, its
+ * shallowest one (`top`) is an h2 under that, and the others keep their distance from it.
+ */
+const headingTag = (level: number, top: number): string => `h${Math.min(6, 2 + level - top)}`;
 
-function render(block: Block): ReactElement {
+function render(block: Block, top: number): ReactElement {
   switch (block.kind) {
     case "paragraph":
       return el("p", null, text(block.text));
     case "heading":
-      return el(HEADING_TAG[block.level], null, text(block.text));
+      return el(headingTag(block.level, top), null, text(block.text));
     case "code":
       return <CodeBlock lang={block.lang} code={block.text} />;
     case "list":
@@ -142,7 +122,8 @@ function render(block: Block): ReactElement {
         ),
       );
       return (
-        <div className="md-table">
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: as for a block of code
+        <div className="md-table" tabIndex={0}>
           <table>
             <thead>{head}</thead>
             {el("tbody", null, rows)}
@@ -155,8 +136,8 @@ function render(block: Block): ReactElement {
 
 // A span that did not change between two parses is the same object, so this memo is what
 // keeps finished blocks out of the render while the last one streams.
-const BlockView = memo(function BlockView({ block }: { block: Block }) {
-  return render(block);
+const BlockView = memo(function BlockView({ block, top }: { block: Block; top: number }) {
+  return render(block, top);
 });
 
 export const Markdown = memo(function Markdown({ source }: { source: string }) {
@@ -165,10 +146,14 @@ export const Markdown = memo(function Markdown({ source }: { source: string }) {
   const cache = useRef<ParsedMarkdown | undefined>(undefined);
   const parsed = parseMarkdown(source, cache.current);
   cache.current = parsed;
+  const top = parsed.spans.reduce(
+    (least, { block }) => (block.kind === "heading" ? Math.min(least, block.level) : least),
+    6,
+  );
   return (
     <div className="md">
       {parsed.spans.map((span) => (
-        <BlockView key={span.key} block={span.block} />
+        <BlockView key={span.key} block={span.block} top={top} />
       ))}
     </div>
   );

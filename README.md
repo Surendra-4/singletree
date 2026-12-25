@@ -53,9 +53,11 @@ cannot be set up the server refuses to start.
 the switches that help a given model. With `profiles_dir` set, the server applies that
 profile to new sessions.
 
-**A chat UI that shows what the agent did.** One line per tool call that opens to its
-arguments, output and diff; approvals inline; a queue with three delivery modes while a run is
-in progress; a timeline you can scrub, with the workspace as it was at each step.
+**A chat UI that shows what the agent did.** Each answer has one line that sums up its work
+and unfolds into the steps, each of which opens to its output and diff. The call that waits
+for approval sits above the message box. A message sent while a run is in progress is
+delivered in one of three modes. A files panel lists what the session changed and shows every
+file as it is now or as it was after any step.
 
 ## Quick start
 
