@@ -185,7 +185,7 @@
   border-radius: var(--r-sm);
 }
 .status {
-  gap: 10px;
+  gap: 8px;
   color: var(--ink-2);
 }
 button.work-line:hover,
@@ -200,7 +200,7 @@ button.status:hover {
   transform: rotate(90deg);
 }
 .status .ring {
-  margin-top: 6px;
+  margin-top: 3px;
 }
 .work-line .t,
 .status .t {
@@ -601,12 +601,12 @@ button.check:hover {
 .end {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   margin-top: 14px;
   color: var(--ink-2);
 }
 .end .ring {
-  margin-top: 6px;
+  margin-top: 3px;
 }
 
 /* ---------- Around the blocks ---------- */
