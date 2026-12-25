@@ -237,8 +237,10 @@ export function SessionView({
                   {scrubbed?.section ? `${sectionWords(scrubbed.section).toLowerCase()}, ` : ""}
                   event {scrubSeq} of {head}
                 </strong>
-                {scrubbed ? `, ${formatClock(scrubbed.ts)}` : ""}. The session is unchanged; fork
-                from {scrubbed?.section || "here"} to continue from this point.
+                {scrubbed ? `, ${formatClock(scrubbed.ts)}` : ""}. The session is unchanged
+                {notRecorded
+                  ? "."
+                  : `; fork from ${scrubbed?.section || "here"} to continue from this point.`}
               </p>
               <button type="button" className="btn btn-primary" onClick={() => scrubTo(null)}>
                 Back to latest

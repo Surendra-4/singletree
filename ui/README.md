@@ -93,7 +93,9 @@ UI_URL=http://127.0.0.1:8642 npm run e2e:real
 `UI_URL` is where the interface is served: the server itself, or a `npm run dev` server that
 proxies to it. To cover API keys as well, run a second server with `auth = "api_key"`, create a
 key (`singletree tenants create NAME`, then `singletree keys create --tenant ID`) and pass
-`KEY_UI_URL` and `SINGLETREE_KEY`.
+`KEY_UI_URL` and `SINGLETREE_KEY`. To cover a workspace that is too large to snapshot, run
+one more server with `snapshot_max_mb = 0` under `[sandbox]` and pass its address as
+`TINY_UI_URL`.
 
 Screenshots of the main states, at 1440 and 390 px in both themes, come from a server with an
 empty database and land in `test-results/shots/`:

@@ -254,6 +254,61 @@ test("with API keys: a missing key and a wrong key are refused plainly, the righ
   await expect(runEnded(page, 1, DONE)).toBeVisible();
 });
 
+test("a workspace too large to snapshot is marked as not recorded and cannot be forked", async ({
+  page,
+}) => {
+  const tinyUrl = process.env.TINY_UI_URL;
+  test.skip(!tinyUrl, "set TINY_UI_URL to a server whose sandbox.snapshot_max_mb is 0");
+  const why = "it is over the snapshot size limit";
+
+  await page.goto(`${tinyUrl}/#/new`);
+  await page
+    .getByRole("textbox", { name: "Task for the agent" })
+    .fill('!tool write_file {"path":"notes.txt","content":"v1"}');
+  await page.getByRole("button", { name: "Start session" }).click();
+  await expect(runEnded(page, 1, DONE)).toBeVisible();
+  await page.getByRole("button", { name: "Timeline" }).click();
+
+  const workspace = page.getByRole("complementary", { name: "Workspace" });
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  const fork = timeline.getByRole("button", { name: /^Fork from here/ });
+
+  // At the head: the files as they are now, and a plain statement of what is missing.
+  await expect(workspace.getByText("Current files. Not recorded at event 13")).toBeVisible();
+  await expect(
+    workspace.getByText(`The workspace was not recorded at event 13: ${why}.`, { exact: false }),
+  ).toBeVisible();
+  await expect(workspace.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
+  await expect(fork).toBeDisabled();
+  await expect(timeline.getByText(/so a fork cannot start here/)).toBeVisible();
+
+  await transcript(page)
+    .getByRole("button", { name: /^Write notes\.txt/ })
+    .click();
+  await expect(
+    transcript(page).getByText(`The workspace was not recorded after this call: ${why}.`),
+  ).toBeVisible();
+
+  // At that point in the past: the marker says why, and no older state stands in for it.
+  await transcript(page).getByRole("button", { name: "Step 1.1", exact: true }).click();
+  await expect(page.getByText("Viewing step 1.1, event 13 of 16")).toBeVisible();
+  await expect(timeline.getByText(`Workspace not recorded: ${why}`)).toBeVisible();
+  await expect(workspace.getByText("Not recorded at event 13", { exact: true })).toBeVisible();
+  await expect(workspace.getByText("Nothing was recorded before it either.")).toBeVisible();
+  await expect(workspace.getByRole("button", { name: /notes\.txt/ })).toHaveCount(0);
+  await expect(fork).toBeDisabled();
+
+  // The server agrees with the disabled control.
+  const sessionId = decodeURIComponent(new URL(page.url()).hash.replace("#/s/", ""));
+  const refused = await page.request.post(`${tinyUrl}/v1/sessions/${sessionId}/fork`, {
+    data: { at_seq: 13 },
+  });
+  expect(refused.status()).toBe(409);
+  expect(((await refused.json()) as { error: { kind: string } }).error.kind).toBe(
+    "workspace_not_recorded",
+  );
+});
+
 test("the bundled page runs under the server's content security policy", async ({ page }) => {
   const violations: string[] = [];
   page.on("console", (message) => {
