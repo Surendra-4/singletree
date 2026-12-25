@@ -114,6 +114,7 @@ class GatedSteps(ScriptedStepRunner):
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
         if self._passing > 0:
             self._passing -= 1
@@ -135,6 +136,7 @@ class GatedSteps(ScriptedStepRunner):
             new_call_id=new_call_id,
             on_delta=on_delta,
             exists=exists,
+            final_only=final_only,
         )
 
 
@@ -1412,6 +1414,7 @@ class RenderedWhere(ScriptedStepRunner):
         tools: Sequence[ToolSpec],
         refs: RefTable,
         chars_per_token: float,
+        final_only: bool = False,
     ) -> PreparedStep:
         self.threads.append(threading.get_ident())
         return super().prepare(
@@ -1422,6 +1425,7 @@ class RenderedWhere(ScriptedStepRunner):
             tools=tools,
             refs=refs,
             chars_per_token=chars_per_token,
+            final_only=final_only,
         )
 
 

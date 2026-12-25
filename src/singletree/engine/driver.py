@@ -471,12 +471,13 @@ class _Drive:
                     prepared,
                     client,
                     config=self._state.config,
-                    tools=self._offered(),
+                    tools=self._tools,
                     refs=self._state.refs,
                     slot_id=lease.slot_id,
                     new_call_id=lambda: self._deps.new_id("call"),
                     on_delta=publish,
                     exists=self._exists,
+                    final_only=self._final_only(),
                 )
         except (ModelError, QueueFull) as exc:
             return self._fault(exc)
@@ -519,7 +520,7 @@ class _Drive:
     ) -> PreparedStep:
         """Render the request for these entries. The work grows with the transcript, so a
         long one is rendered off the event loop, like the fold of a long log."""
-        state, tools = self._state, self._offered()
+        state, tools, final_only = self._state, self._tools, self._final_only()
         return await off_loop(
             len(entries),
             lambda: self._deps.steps.prepare(
@@ -530,15 +531,16 @@ class _Drive:
                 tools=tools,
                 refs=state.refs,
                 chars_per_token=state.chars_per_token,
+                final_only=final_only,
             ),
         )
 
-    def _offered(self) -> list[ToolSpec]:
-        """The tools the next model step may use: none when the stall guard has asked for the
-        final answer. It is read from the folded log, so a call retried after a fault or
+    def _final_only(self) -> bool:
+        """Whether the next model step may use no tool, because the stall guard has asked for
+        the final answer. It is read from the folded log, so a call retried after a fault or
         resumed by another worker is prepared and read the same way."""
         run = self._state.run
-        return [] if run is not None and run.forced_answer == "due" else self._tools
+        return run is not None and run.forced_answer == "due"
 
     async def _fit(
         self, endpoint: EndpointConfig, client: ModelClient, capabilities: Capabilities

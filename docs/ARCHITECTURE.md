@@ -140,9 +140,15 @@ pattern over the last 6 steps; 4 failed tool calls in a row. The first trigger a
 different approach. The second trigger, with `features.final_on_stall`, appends a stall event
 whose note says that the model is repeating itself, that no tools are available in its next
 step, and that it must give its final answer now and say what is done and what is not. The
-event's `detail` carries `"final_only": true`, and the next model call is prepared and executed
-with no tools in both protocols: `native` sends none, and the `json` schema keeps only the
-final-answer shape. The fold reads the mark from the event, so a call retried after a fault, a
+event's `detail` carries `"final_only": true`, and the next model step may use no tool. Where
+the `json` schema is enforced, the schema keeps only the final-answer shape and the prompt stays
+as it was, tool descriptions included: the request begins with the whole request of the step
+before and ends with the note, so the server's prefix cache holds. Where nothing enforces the
+shape, the tools leave the request: `native` sends none, and a `json` prompt whose schema is
+only asked for lists none. That step loses the cached prefix. (`tool_choice: "none"` would keep
+the tools in a `native` request, but llama.cpp then lets the text of a tool call through as
+content.) In every case the step's `tools_digest` is that of no tools, and a call the model
+still writes is `invalid`. The fold reads the mark from the event, so a call retried after a fault, a
 resume by another worker and a replay all make the same request. A usable answer to that step
 is concluded by rule 5 like any other: completion checks still run, and a failed check gives
 the model its tools back. An empty or unreadable reply, or one with tool calls, ends the run

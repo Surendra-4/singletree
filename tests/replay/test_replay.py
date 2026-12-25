@@ -177,8 +177,10 @@ async def test_a_session_made_to_answer_without_tools_replays_identically(
     """The model reads one file for as long as it is offered a tool. The second stall note
     takes the tools away, and the replay has to leave them out of that request as well."""
     read = json.dumps({"path": "notes.txt"})
+    sent: list[ModelRequest] = []
 
     async def rereading(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        sent.append(request)
         schema = request.response_schema
         if request.tools:
             again = RawToolCall(call_id="call_0", name="read_file", arguments=read)
@@ -203,6 +205,12 @@ async def test_a_session_made_to_answer_without_tools_replays_identically(
     requests = [e.data for e in events if isinstance(e.data, ModelRequested)]
     assert requests[-1].tools_digest != requests[-2].tools_digest
     assert (events[-1].data.status, events[-1].data.final_text) == ("completed", "It says: one")
+    # What the model server has cached from the step before is the beginning of this request.
+    before, answer = sent[-2:]
+    assert answer.messages[: len(before.messages)] == before.messages
+    if protocol == "auto":
+        assert requests[-1].system_digest == requests[-2].system_digest
+        assert '"name": "read_file"' in answer.messages[0].content
 
     report = await replay(events)
 

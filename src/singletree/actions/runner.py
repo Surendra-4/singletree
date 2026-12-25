@@ -43,20 +43,27 @@ class DefaultStepRunner:
         tools: Sequence[ToolSpec],
         refs: RefTable,
         chars_per_token: float,
+        final_only: bool = False,
     ) -> PreparedStep:
         protocol = choose_protocol(config.features.protocol, capabilities)
         enforced = protocol == "json" and capabilities.json_schema
-        system = system_text(config.system_prompt, protocol, tools, enforced=enforced)
+        usable = () if final_only else tuple(tools)
+        # A step that may only answer comes after many steps that had the tools, and the
+        # server has their prompt cached. Where the schema is enforced, the schema alone keeps
+        # the model from calling a tool, so the prompt goes on describing them and the cache
+        # holds. Where nothing enforces the shape, the tools have to leave the prompt too.
+        described = tools if enforced else usable
+        system = system_text(config.system_prompt, protocol, described, enforced=enforced)
         history = render_messages(transcript, protocol)
         schema: dict[str, JsonValue] | None = None
         grounded = 0
         if enforced:
             constrain = config.features.grounding == "constrain"
-            schema, grounded = action_schema(tools, refs if constrain else {})
+            schema, grounded = action_schema(usable, refs if constrain else {})
         request = ModelRequest(
             model=endpoint.model,
             messages=(ChatMessage(role="system", content=system), *history),
-            tools=tuple(tools) if protocol == "native" else (),
+            tools=usable if protocol == "native" else (),
             response_schema=schema,
             temperature=config.temperature,
             seed=config.seed,
@@ -67,7 +74,7 @@ class DefaultStepRunner:
             protocol=protocol,
             enforced=enforced,
             system_digest=_digest(system),
-            tools_digest=_digest([spec.model_dump(mode="json") for spec in tools]),
+            tools_digest=_digest([spec.model_dump(mode="json") for spec in usable]),
             messages_digest=_digest([message.model_dump(mode="json") for message in history]),
             est_prompt_tokens=math.ceil(_prompt_chars(request) / chars_per_token),
             grounded_params=grounded,
@@ -85,9 +92,11 @@ class DefaultStepRunner:
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
         request = prepared.request.model_copy(update={"slot_id": slot_id})
-        reader = ReplyReader(tools, refs, config.features, new_call_id, exists)
+        usable = () if final_only else tools
+        reader = ReplyReader(usable, refs, config.features, new_call_id, exists)
         if prepared.protocol == "native":
             return await reader.read_native(await client.complete(request, on_delta=on_delta))
         sink = None if on_delta is None else _action_sink(on_delta)

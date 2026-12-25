@@ -445,8 +445,13 @@ class StepRunner(Protocol):
         tools: Sequence[ToolSpec],
         refs: RefTable,
         chars_per_token: float,
+        final_only: bool = False,
     ) -> PreparedStep:
-        """Pure and deterministic: the same inputs give the same request and digests."""
+        """Pure and deterministic: the same inputs give the same request and digests.
+
+        `tools` are the session's tools. With `final_only` the step may use none of them and
+        has to answer: the request is built so that a tool call cannot be made, and
+        `tools_digest` is that of no tools."""
         ...
 
     async def execute(
@@ -461,9 +466,13 @@ class StepRunner(Protocol):
         new_call_id: Callable[[], str],
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
+        final_only: bool = False,
     ) -> Step:
         """Call the model. Model-side faults raise; unusable output comes back as a Step with
         `parse_error` or with calls marked `invalid`, never as an exception.
+
+        `tools` and `final_only` are what the request was prepared with. In a `final_only`
+        step every call the model still writes comes back `invalid`.
 
         `exists` lets grounding accept a reference the table does not hold but the environment
         does. Without it, only the table counts."""
