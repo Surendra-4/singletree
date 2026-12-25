@@ -66,11 +66,25 @@ async def test_records_one_line_per_attempt_with_what_the_log_says(
         "error_kind": None,
         "verified": True,
         "seconds": 5.0,
+        "grader_output": "",
         **EXPECTED_COUNTS,
     }
     assert (
         AttemptRecord.model_validate_json(records[0].model_dump_json(by_alias=True)) == records[0]
     )
+
+
+async def test_a_record_keeps_what_the_grader_printed(tmp_path: Path, tasks: list[Task]) -> None:
+    script = b"echo expected 1 line, found 0; echo see answer.txt >&2; exit 1\n"
+    tasks[1].grading[f"{GRADING_DIR}/grader/grade.sh"] = script
+    runtime, _ = fake_runtime(tmp_path, tasks)
+
+    records = await run_tasks(runtime, tasks, SessionConfig(), label="x", repeats=1, concurrency=1)
+
+    assert [(r.passed, r.grader_output) for r in records] == [
+        (True, ""),
+        (False, "expected 1 line, found 0\nsee answer.txt"),
+    ]
 
 
 def test_a_record_says_why_a_run_stopped_short() -> None:
