@@ -65,8 +65,13 @@ function SessionBar({
         onClick={() => (filesOpen ? closeFiles() : showFiles(null))}
       >
         <Icon name="panel" size={18} />
-        Files
-        {changed !== null && changed > 0 && <span className="count">{changed} changed</span>}
+        <span className="words">Files</span>
+        {changed !== null && changed > 0 && (
+          <span className="count">
+            {changed}
+            <span className="words"> changed</span>
+          </span>
+        )}
       </button>
       <Popup
         kind="menu"
