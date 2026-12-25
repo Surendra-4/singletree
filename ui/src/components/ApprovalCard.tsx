@@ -1,0 +1,186 @@
+// The approval card: the call that waits for the user, in plain words, with what it would run
+// or change. It sits in the dock above the composer until the call is allowed or denied.
+
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { diffLines, diffStats } from "../diff/lines";
+import { useApp } from "../state/app";
+import type { ToolItem } from "../state/transcript";
+import { KeyHint } from "./KeyHint";
+import "./approval.css";
+
+/** A card that has just appeared does not take a key that was already on its way. */
+const ARM_MS = 400;
+
+const SIGN = { same: " ", add: "+", del: "−" } as const;
+
+interface Wording {
+  title: string;
+  why: string;
+  /** What "always allow" covers: the server grants a whole tool for the session. */
+  always: string;
+}
+
+function wordingOf(tool: string): Wording {
+  switch (tool) {
+    case "run":
+      return {
+        title: "Allow this command?",
+        why: "Permissions are set to ask, so every command waits for you.",
+        always: "Always allow commands in this session",
+      };
+    case "write_file":
+      return {
+        title: "Allow writing this file?",
+        why: "Permissions are set to ask, so every change to a file waits for you.",
+        always: "Always allow writing files in this session",
+      };
+    case "edit_file":
+      return {
+        title: "Allow this edit?",
+        why: "Permissions are set to ask, so every change to a file waits for you.",
+        always: "Always allow edits in this session",
+      };
+    default:
+      return {
+        title: `Allow this call to ${tool}?`,
+        why: "Permissions are set to ask, so this call waits for you.",
+        always: `Always allow ${tool} in this session`,
+      };
+  }
+}
+
+const text = (item: ToolItem, key: string): string => {
+  const value = item.args[key];
+  return typeof value === "string" ? value : "";
+};
+
+function Change({ path, before, after }: { path: string; before: string; after: string }) {
+  const lines = useMemo(
+    () => diffLines(before, after).filter((line) => line.kind !== "same"),
+    [before, after],
+  );
+  const { added, removed } = diffStats(lines);
+  return (
+    <>
+      <p className="approval-file">
+        <code>{path}</code>
+        {added > 0 && <span className="plus">+{added}</span>}
+        {removed > 0 && <span className="minus">−{removed}</span>}
+      </p>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a block that scrolls takes focus so the keyboard can scroll it */}
+      <pre className="approval-change" tabIndex={0}>
+        {lines.map((line) => (
+          <span key={`${line.kind}:${line.before}:${line.after}`} data-kind={line.kind}>
+            {SIGN[line.kind]} {line.text}
+          </span>
+        ))}
+      </pre>
+    </>
+  );
+}
+
+/** Whether Enter and Escape may answer the card from where the key was pressed. */
+function mayAnswerFrom(target: EventTarget | null, card: HTMLElement): boolean {
+  if (card.closest("[inert]") || document.querySelector("dialog[open], .popup-panel")) return false;
+  if (!(target instanceof HTMLElement)) return false;
+  // The composer takes the keys as soon as it holds any text.
+  if (target instanceof HTMLTextAreaElement) {
+    return target.value === "" && card.parentElement?.contains(target) === true;
+  }
+  return target.closest("button, a, input, select, [tabindex='0']") === null;
+}
+
+export function ApprovalCard({
+  item,
+  others,
+  inputRef,
+}: {
+  item: ToolItem;
+  /** How many more calls wait behind this one. */
+  others: number;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+}) {
+  const approve = useApp((s) => s.approve);
+  const [sent, setSent] = useState(false);
+  const [armedAt] = useState(() => performance.now() + ARM_MS);
+  const card = useRef<HTMLElement>(null);
+  const { title, why, always } = wordingOf(item.name);
+  const { callId } = item;
+
+  const answer = useCallback(
+    (decision: "allow" | "deny", scope: "once" | "session") => {
+      // The card goes away with the answer; focus that was on it moves on to the composer.
+      if (card.current?.contains(document.activeElement)) inputRef.current?.focus();
+      setSent(true);
+      void approve(callId, decision, scope).finally(() => setSent(false));
+    },
+    [approve, callId, inputRef],
+  );
+
+  useEffect(() => {
+    if (sent) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      const plain = !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
+      if (!plain || event.repeat || event.isComposing || performance.now() < armedAt) return;
+      if (!card.current || !mayAnswerFrom(event.target, card.current)) return;
+      event.preventDefault();
+      answer(event.key === "Enter" ? "allow" : "deny", "once");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [answer, armedAt, sent]);
+
+  return (
+    <section ref={card} className="approval" aria-labelledby="approval-title">
+      <header>
+        <h2 id="approval-title">{title}</h2>
+        {others > 0 && <span>{others} more waiting</span>}
+      </header>
+      <p>{why}</p>
+      {item.name === "run" ? (
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
+        <pre tabIndex={0}>{text(item, "command")}</pre>
+      ) : item.name === "write_file" ? (
+        <Change path={text(item, "path")} before="" after={text(item, "content")} />
+      ) : item.name === "edit_file" ? (
+        <Change
+          path={text(item, "path")}
+          before={text(item, "old_text")}
+          after={text(item, "new_text")}
+        />
+      ) : (
+        <pre>{item.approval?.summary || item.name}</pre>
+      )}
+      <div className="btns">
+        <button
+          type="button"
+          className="btn text"
+          disabled={sent}
+          onClick={() => answer("allow", "session")}
+        >
+          {always}
+        </button>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="btn ghost"
+          aria-keyshortcuts="Escape"
+          disabled={sent}
+          onClick={() => answer("deny", "once")}
+        >
+          Deny<KeyHint>Esc</KeyHint>
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          aria-keyshortcuts="Enter"
+          disabled={sent}
+          onClick={() => answer("allow", "once")}
+        >
+          Allow<KeyHint>Enter</KeyHint>
+        </button>
+      </div>
+    </section>
+  );
+}

@@ -1,7 +1,7 @@
 # Singletree web interface
 
-The chat workspace for a Singletree server: sessions, the transcript folded from the event log,
-approvals, the timeline scrubber with the workspace at each snapshot, and forks.
+The chat interface of a Singletree server: sessions, the conversation folded from the event log,
+approvals, the files as they were at each step, and forks.
 
 Vite, React 19 and TypeScript in strict mode. State is one zustand store; the transcript is
 virtualised with `@tanstack/react-virtual`; Markdown and line diffs are small modules in this
@@ -127,5 +127,7 @@ follows and its three test routes are described at the top of `mock/server.mjs`.
 
 ## Fonts
 
-Go and Go Mono by Bigelow & Holmes, subset and served from `public/fonts/` under the licence in
-`public/fonts/LICENSE-go-fonts.txt`. Nothing is loaded from another host at run time.
+Host Grotesk (Element Type) and JetBrains Mono (JetBrains), the variable Latin files of the
+`@fontsource-variable` packages, served from `public/fonts/` under the SIL Open Font License in
+`LICENSE-host-grotesk.txt` and `LICENSE-jetbrains-mono.txt` beside them. Nothing is loaded from
+another host at run time.

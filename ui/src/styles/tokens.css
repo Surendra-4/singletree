@@ -1,142 +1,91 @@
-/* Two-ink printing. Ink is the user and the model; the petrol spot colour is Singletree itself
-   (the rail, selection, focus, harness notes). Amber, red and green appear only with meaning:
-   a person must act, something failed, a check passed. */
+/* Design tokens. Each color is written once as light-dark(light, dark): the system preference
+   picks the side, and a saved theme on <html data-theme> overrides it through color-scheme. */
 
 @font-face {
-  font-family: "Go";
-  src: url("/fonts/Go-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
+  font-family: "Host Grotesk";
+  src: url("/fonts/host-grotesk.woff2") format("woff2");
+  font-weight: 300 800;
   font-display: swap;
 }
 @font-face {
-  font-family: "Go";
-  src: url("/fonts/Go-Italic.woff2") format("woff2");
-  font-weight: 400;
-  font-style: italic;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Go";
-  src: url("/fonts/Go-Medium.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Go";
-  src: url("/fonts/Go-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Go Mono";
-  src: url("/fonts/Go-Mono.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Go Mono";
-  src: url("/fonts/Go-Mono-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
   font-display: swap;
 }
 
 :root {
   color-scheme: light dark;
 
-  --font-ui: "Go", "Lucida Grande", "Lucida Sans Unicode", system-ui, sans-serif;
-  --font-mono: "Go Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --bg: light-dark(#ffffff, #0b0b0d);
+  --surface: light-dark(#f4f4f2, #141417);
+  --surface-2: light-dark(#ebebe7, #1b1b1f);
+  --line: light-dark(#e6e6e2, #24242a);
+  --line-2: light-dark(#d4d4ce, #34343c);
+  --ink: light-dark(#0f1013, #f3f3f0);
+  --ink-2: light-dark(#464850, #bcbcc2);
+  --ink-3: light-dark(#6a6c74, #91919a);
 
-  /* Fixed scale, about 1.13 between steps. */
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-md: 0.875rem;
-  --text-lg: 0.9375rem;
-  --text-xl: 1.0625rem;
-  --text-2xl: 1.25rem;
-  --text-code: 0.78125rem;
+  /* What floats above the page (composer, approval card, popovers, dialogs), and the fill of
+     what sits on it (a hovered control, a block of code). */
+  --raised: light-dark(var(--bg), var(--surface));
+  --raised-2: light-dark(var(--surface), var(--surface-2));
+  /* The fill of a hovered or pressed control. A container that is not on --bg sets its own:
+     --raised-2 on a raised one, --surface-2 on a --surface one. */
+  --hover: var(--surface);
 
-  --paper: light-dark(oklch(0.985 0.003 205), oklch(0.19 0.012 220));
-  --paper-2: light-dark(oklch(0.962 0.006 205), oklch(0.225 0.014 220));
-  --paper-3: light-dark(oklch(0.932 0.009 205), oklch(0.27 0.016 220));
-  --rule: light-dark(oklch(0.89 0.01 205), oklch(0.31 0.016 220));
-  --rule-strong: light-dark(oklch(0.76 0.014 205), oklch(0.44 0.018 220));
+  /* The one accent. --accent fills, --accent-mark draws (dots, the caret, the focus ring),
+     --accent-text is the accent as text. */
+  --accent: #1fcbff;
+  --accent-hover: #5cdaff;
+  --accent-mark: light-dark(#0090d0, #1fcbff);
+  --accent-text: light-dark(#0077b3, #6fdcff);
+  --accent-soft: light-dark(#e2f7ff, #0a2532);
+  --on-accent: #0f1013;
 
-  --ink: light-dark(oklch(0.23 0.02 225), oklch(0.93 0.008 205));
-  --ink-2: light-dark(oklch(0.4 0.02 220), oklch(0.8 0.014 210));
-  --ink-3: light-dark(oklch(0.5 0.018 220), oklch(0.7 0.016 212));
+  --ok: light-dark(#1a7f37, #4cc26b);
+  --bad: light-dark(#c62828, #ff6b62);
+  --warn: light-dark(#b25e00, #f0b24a);
+  --add-bg: light-dark(#e8f6ec, #0f2718);
+  --del-bg: light-dark(#fdeceb, #2c1314);
 
-  --spot: light-dark(oklch(0.43 0.085 208), oklch(0.8 0.085 200));
-  --spot-fill: light-dark(oklch(0.38 0.075 210), oklch(0.78 0.085 200));
-  --spot-fill-hover: light-dark(oklch(0.33 0.07 211), oklch(0.84 0.08 200));
-  --on-spot: light-dark(oklch(0.985 0.01 200), oklch(0.2 0.03 215));
-  --spot-tint: light-dark(oklch(0.95 0.022 203), oklch(0.265 0.035 208));
-  --spot-rule: light-dark(oklch(0.84 0.045 205), oklch(0.4 0.05 208));
-  --select: light-dark(oklch(0.86 0.06 205), oklch(0.42 0.07 208));
+  --scrim: light-dark(rgb(15 16 19 / 0.28), rgb(0 0 0 / 0.56));
+  --shadow:
+    0 1px 2px light-dark(rgb(15 16 19 / 0.04), rgb(0 0 0 / 0.4)),
+    0 12px 32px -12px light-dark(rgb(15 16 19 / 0.14), rgb(0 0 0 / 0.7));
 
-  --rail: light-dark(oklch(0.33 0.062 212), oklch(0.245 0.042 212));
-  --rail-2: light-dark(oklch(0.385 0.066 211), oklch(0.295 0.046 211));
-  --rail-3: light-dark(oklch(0.44 0.07 210), oklch(0.345 0.05 210));
-  --rail-rule: light-dark(oklch(0.43 0.06 211), oklch(0.34 0.045 211));
-  --rail-ink: light-dark(oklch(0.97 0.012 200), oklch(0.94 0.012 200));
-  --rail-ink-2: light-dark(oklch(0.84 0.04 202), oklch(0.78 0.035 205));
-  --rail-ok: oklch(0.84 0.13 155);
+  --sans: "Host Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
-  --amber: light-dark(oklch(0.46 0.105 65), oklch(0.83 0.12 82));
-  --amber-mark: light-dark(oklch(0.72 0.15 72), oklch(0.8 0.14 80));
-  --amber-tint: light-dark(oklch(0.965 0.035 88), oklch(0.27 0.035 80));
-  --amber-rule: light-dark(oklch(0.83 0.095 82), oklch(0.44 0.065 80));
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --red: light-dark(oklch(0.5 0.18 28), oklch(0.76 0.14 25));
-  --red-tint: light-dark(oklch(0.96 0.022 25), oklch(0.27 0.04 25));
-  --red-rule: light-dark(oklch(0.84 0.07 25), oklch(0.44 0.08 25));
+  --r-xs: 5px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
+  --r-card: 16px;
+  --r-bubble: 20px;
+  --r-composer: 22px;
 
-  --green: light-dark(oklch(0.45 0.11 152), oklch(0.79 0.13 152));
-  --green-tint: light-dark(oklch(0.955 0.035 152), oklch(0.265 0.04 152));
-
-  --shadow-overlay:
-    0 12px 32px -8px oklch(0.2 0.04 220 / 0.28), 0 2px 8px -2px oklch(0.2 0.04 220 / 0.18);
-  --scrim: oklch(0.2 0.03 220 / 0.45);
-
-  --radius: 4px;
-  --rail-width: 264px;
-  --panel-width: 440px;
-  --head-height: 48px;
-  --gutter: 56px;
-  --pad: 24px;
-  --column: 800px;
-
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --t-fast: 130ms;
-  --t-med: 200ms;
-  /* Keyframe names, so reduced motion can switch every animation off in one place. */
-  --motion-pulse: pulse;
-  --motion-caret: caret;
+  --rail: 264px;
+  --files: 460px;
+  --bar: 52px;
+  /* The width of the conversation column and of the dock under it, as a share of the main
+     pane. The gutter is the least room kept free on the column's left. */
+  --gutter: 44px;
+  --column: min(100% - 2 * var(--gutter), 736px);
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (max-width: 760px) {
   :root {
-    --t-fast: 0ms;
-    --t-med: 0ms;
-    --motion-pulse: none;
-    --motion-caret: none;
+    --column: calc(100% - 32px);
   }
 }
 
-:root[data-theme="light"] {
+[data-theme="light"] {
   color-scheme: light;
 }
-:root[data-theme="dark"] {
+[data-theme="dark"] {
   color-scheme: dark;
-}
-
-@media (max-width: 860px) {
-  :root {
-    --gutter: 44px;
-    --pad: 12px;
-  }
 }

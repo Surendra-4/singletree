@@ -1,0 +1,247 @@
+// What a new session is created with besides its model and permissions: a title, the harness
+// features and the budgets of a run. Only what is changed here is sent; the server fills in
+// the rest from its own defaults.
+
+import type { Budgets, Features, SessionConfig } from "../api/types";
+import { Icon } from "./Icon";
+import { Popup } from "./Popup";
+
+export interface SettingsDraft {
+  title: string;
+  features: Partial<Features>;
+  budgets: Partial<Budgets>;
+}
+
+export const NO_SETTINGS: SettingsDraft = { title: "", features: {}, budgets: {} };
+
+type Toggle = "repair" | "stall_guard" | "env_brief" | "verify_completion" | "snapshots";
+
+const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
+  {
+    key: "repair",
+    label: "Repair malformed calls",
+    explain:
+      "Fix broken JSON, misspelt tool names and wrong argument types before asking the model again.",
+  },
+  {
+    key: "stall_guard",
+    label: "Stall guard",
+    explain:
+      "Notice when the model repeats a step or keeps failing, and ask it for a different approach.",
+  },
+  {
+    key: "env_brief",
+    label: "Workspace brief",
+    explain: "Show the model the workspace layout before its first call.",
+  },
+  {
+    key: "verify_completion",
+    label: "Verify completion",
+    explain: "Run your completion checks before accepting a final answer.",
+  },
+  {
+    key: "snapshots",
+    label: "Snapshots",
+    explain:
+      "Record the workspace after every call that changes it. The files at a step and forks rely on this.",
+  },
+];
+
+type Choice = "protocol" | "grounding" | "compaction";
+
+const CHOICES: {
+  [Key in Choice]: { label: string; explain: string; options: [Features[Key], string][] };
+} = {
+  protocol: {
+    label: "Action protocol",
+    explain:
+      "How the model states its action. Auto uses a JSON action when the server can enforce its schema, and native tool calls otherwise.",
+    options: [
+      ["auto", "Auto"],
+      ["native", "Native tool calls"],
+      ["json", "JSON action"],
+    ],
+  },
+  grounding: {
+    label: "Grounding",
+    explain:
+      "Hold file arguments to paths the workspace has shown. Constrain does it while the model writes; validate checks afterwards.",
+    options: [
+      ["constrain", "Constrain"],
+      ["validate", "Validate"],
+      ["off", "Off"],
+    ],
+  },
+  compaction: {
+    label: "Compaction",
+    explain:
+      "What happens when the context fills up: replace old tool outputs with stubs, then summarise old steps. Your messages are never cut.",
+    options: [
+      ["elide_then_summarize", "Elide, then summarise"],
+      ["elide", "Elide only"],
+      ["off", "Off"],
+    ],
+  },
+};
+
+type Budget = "max_steps" | "max_tokens" | "max_seconds";
+
+const BUDGETS: { key: Budget; label: string; explain: string }[] = [
+  { key: "max_steps", label: "Steps", explain: "Model calls a run may make." },
+  { key: "max_tokens", label: "Tokens", explain: "Prompt and completion tokens a run may use." },
+  { key: "max_seconds", label: "Seconds", explain: "How long a run may take." },
+];
+
+function Select<Key extends Choice>({
+  name,
+  value,
+  onChange,
+}: {
+  name: Key;
+  value: Features[Key];
+  onChange: (value: Features[Key]) => void;
+}) {
+  const { label, explain, options } = CHOICES[name];
+  return (
+    <label className="switch-row">
+      <span className="text">
+        {label}
+        <span className="explain">{explain}</span>
+      </span>
+      <select
+        className="input"
+        value={value}
+        onChange={(event) => {
+          const chosen = options.find(([option]) => option === event.target.value);
+          if (chosen) onChange(chosen[0]);
+        }}
+      >
+        {options.map(([option, words]) => (
+          <option key={option} value={option}>
+            {words}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function SessionSettings({
+  defaults,
+  draft,
+  place,
+  onChange,
+}: {
+  defaults: SessionConfig;
+  draft: SettingsDraft;
+  place: "above-start" | "below-start";
+  onChange: (draft: SettingsDraft) => void;
+}) {
+  const features = { ...defaults.features, ...draft.features };
+  const changed =
+    Object.keys(draft.features).length +
+    Object.keys(draft.budgets).length +
+    (draft.title.trim() === "" ? 0 : 1);
+
+  /** A setting put back to the server's default is not an override any more. */
+  const setFeature = <Key extends keyof Features>(key: Key, value: Features[Key]) => {
+    const { [key]: _, ...others } = draft.features;
+    const next = value === defaults.features[key] ? others : { ...others, [key]: value };
+    onChange({ ...draft, features: next });
+  };
+  const setBudget = (key: Budget, text: string) => {
+    const { [key]: _, ...others } = draft.budgets;
+    const value = Number(text);
+    const usable = text.trim() !== "" && Number.isInteger(value) && value > 0;
+    const next = usable ? { ...others, [key]: value } : others;
+    onChange({ ...draft, budgets: next });
+  };
+
+  return (
+    <Popup
+      kind="dialog"
+      label="Session settings"
+      place={place}
+      trigger={(props) => (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={changed === 0 ? "Session settings" : `Session settings, ${changed} changed`}
+          title="Session settings"
+          data-changed={changed > 0}
+          {...props}
+        >
+          <Icon name="sliders" size={18} />
+        </button>
+      )}
+    >
+      {() => (
+        <div className="settings-panel">
+          <label className="field">
+            <span className="field-label">Title</span>
+            <input
+              className="input"
+              placeholder="Taken from your first message"
+              value={draft.title}
+              maxLength={200}
+              onChange={(event) => onChange({ ...draft, title: event.target.value })}
+            />
+          </label>
+          <hr className="panel-rule" />
+          <p className="panel-title">Harness</p>
+          {SWITCHES.map((item) => (
+            <label key={item.key} className="switch-row">
+              <span className="text">
+                {item.label}
+                <span className="explain">{item.explain}</span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={features[item.key]}
+                aria-checked={features[item.key]}
+                onChange={(event) => setFeature(item.key, event.target.checked)}
+              />
+            </label>
+          ))}
+          <Select
+            name="protocol"
+            value={features.protocol}
+            onChange={(value) => setFeature("protocol", value)}
+          />
+          <Select
+            name="grounding"
+            value={features.grounding}
+            onChange={(value) => setFeature("grounding", value)}
+          />
+          <Select
+            name="compaction"
+            value={features.compaction}
+            onChange={(value) => setFeature("compaction", value)}
+          />
+          <hr className="panel-rule" />
+          <p className="panel-title">Budgets of a run</p>
+          {BUDGETS.map((item) => (
+            <label key={item.key} className="switch-row">
+              <span className="text">
+                {item.label}
+                <span className="explain">{item.explain}</span>
+              </span>
+              <input
+                className="input"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                placeholder={String(defaults.budgets[item.key])}
+                value={draft.budgets[item.key] ?? ""}
+                onChange={(event) => setBudget(item.key, event.target.value)}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+    </Popup>
+  );
+}
