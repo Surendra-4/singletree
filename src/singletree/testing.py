@@ -121,6 +121,10 @@ class StaticModels:
     def names(self) -> list[str]:
         return list(self._entries)
 
+    async def close(self) -> None:
+        for _, client in self._entries.values():
+            await client.close()
+
 
 class ImmediateScheduler:
     """An InferenceScheduler with no limits: every lease is granted at once on slot 0."""

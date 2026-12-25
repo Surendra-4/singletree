@@ -65,6 +65,15 @@ class SandboxError(SingletreeError):
     """A sandbox operation failed for a reason the model can be told about."""
 
 
+class ModelError(SingletreeError):
+    """A model call failed. `kind` and `retryable` are what `model.failed` records."""
+
+    def __init__(self, kind: str, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.retryable = retryable
+
+
 # ---------------------------------------------------------------------------- store
 
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
@@ -283,6 +292,7 @@ class ModelRegistry(Protocol):
         ...
 
     def names(self) -> list[str]: ...
+    async def close(self) -> None: ...
 
 
 # ---------------------------------------------------------------------------- transcript and steps
