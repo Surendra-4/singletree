@@ -18,6 +18,7 @@ from singletree.events import (
 from .stack import LONG_ANSWER, SLOW, WAIT_FOR_GO, Client, Server, of, seq_of, tool
 
 LONG_ANSWER_S = 100  # what the slow model needs for LONG_ANSWER when nothing stops it
+UNHURRIED = " ".join(f"word{n}" for n in range(1, 17))
 
 
 def delivered(events: list, message_id: str) -> int:
@@ -124,8 +125,9 @@ async def test_an_after_turn_message_waits_for_the_run_to_end_and_starts_the_nex
 ) -> None:
     session_id = await client.create_session(model=SLOW)
     async with client.stream(session_id) as stream:
-        first = await client.say(session_id, "!say one two three four five six")
-        await stream.until_delta()
+        # Five seconds of answer on the slow model, so the second message arrives during it.
+        first = await client.say(session_id, f"!say {UNHURRIED}")
+        await stream.until_delta("reasoning")
         second = await client.say(session_id, "!say the second answer")
         earlier = await stream.until(RunCompleted)
         later = await stream.until(RunCompleted)
@@ -134,7 +136,7 @@ async def test_an_after_turn_message_waits_for_the_run_to_end_and_starts_the_nex
     assert posted(events, second) < seq_of(events, earlier) < delivered(events, second)
     assert delivered(events, first) < posted(events, second)
     assert not of(events, ModelFailed)
-    assert earlier.final_text == "one two three four five six"
+    assert earlier.final_text == UNHURRIED
     assert later.final_text == "the second answer"
     opened = [seq_of(events, run) for run in of(events, RunStarted)]
     assert len(opened) == 2

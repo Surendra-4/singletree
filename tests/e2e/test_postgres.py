@@ -39,6 +39,13 @@ Start = Callable[[ServerConfig], Awaitable[ServerProcess]]
 APPEND = "echo line >> log.txt"
 
 
+@pytest.fixture
+def start(postgres_url: str, start: Start) -> Start:
+    """The same `start`, set up after the database: pytest then kills the processes before it
+    drops the schema they are connected to."""
+    return start
+
+
 def process_config(directory: Path, database_url: str, role: str) -> ServerConfig:
     return config_for(directory, database_url=database_url, role=role, port=free_port(), lease_s=3)
 

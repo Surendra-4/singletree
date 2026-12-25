@@ -58,7 +58,10 @@ async def test_a_run_survives_a_server_killed_during_a_model_call(
     server = await start(crash_config(tmp_path))
     async with Client(server.url) as client:
         session_id = await client.create_session(model=SLOW)
-        await client.say(session_id, tool("run", command=APPEND))
+        # The slow model proposes a call word by word. The comment makes that take some five
+        # seconds, which is the time there is to kill the server in the middle of it.
+        padding = " ".join(["slowly"] * 12)
+        await client.say(session_id, tool("run", command=f"{APPEND}  # {padding}"))
         async with client.stream(session_id) as stream:
             await stream.until_delta("reasoning")  # the model has begun to propose the call
             await server.kill()

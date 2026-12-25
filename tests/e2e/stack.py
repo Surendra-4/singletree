@@ -230,11 +230,18 @@ class Client:
         """Follow the session from its first event, or from after `last_event_id` the way a
         browser reconnects."""
         headers = {} if last_event_id is None else {"Last-Event-ID": str(last_event_id)}
-        url = f"/v1/sessions/{session_id}/stream"
-        async with self.http.stream("GET", url, headers=headers, timeout=None) as response:
+        # The stream may stay silent for as long as it likes; `EventStream` bounds each wait.
+        request = self.http.build_request(
+            "GET", f"/v1/sessions/{session_id}/stream", headers=headers, timeout=None
+        )
+        async with asyncio.timeout(DEADLINE_S):
+            response = await self.http.send(request, stream=True)
+        try:
             assert response.status_code == 200, await response.aread()
             assert response.headers["content-type"].startswith("text/event-stream")
             yield EventStream(response.aiter_lines())
+        finally:
+            await response.aclose()
 
     async def finished(self, session_id: str, *, runs: int = 1) -> list[Event]:
         """Wait until the session has completed this many runs and return its log so far."""

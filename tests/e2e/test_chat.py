@@ -53,7 +53,8 @@ async def test_a_message_is_answered_and_the_answer_streams(client: Client) -> N
 async def test_a_reader_that_reconnects_misses_nothing_and_sees_nothing_twice(
     client: Client,
 ) -> None:
-    words = " ".join(f"w{n}" for n in range(1, 17))
+    # Seven seconds of answer on the slow model: the reader is back long before it ends.
+    words = " ".join(f"w{n}" for n in range(1, 25))
     session_id = await client.create_session(model=SLOW)
     await client.say(session_id, f"!say {words}")
 

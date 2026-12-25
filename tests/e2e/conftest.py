@@ -10,7 +10,7 @@ import pytest
 
 from singletree.config import ServerConfig
 
-from .stack import Client, Server, ServerProcess, config_for, serving
+from .stack import DEADLINE_S, Client, Server, ServerProcess, config_for, serving
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ async def postgres_url() -> AsyncIterator[str]:
     if url is None:
         pytest.skip("SINGLETREE_TEST_POSTGRES_URL is not set")
     schema = f"e2e_{uuid.uuid4().hex}"
-    admin = await asyncpg.connect(url)
+    admin = await asyncpg.connect(url, command_timeout=DEADLINE_S)
     try:
         await admin.execute(f"CREATE SCHEMA {schema}")
         try:
