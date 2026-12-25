@@ -9,13 +9,15 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
+from singletree.protocols import Overloaded
 from singletree.store import open_store
+from singletree.store import postgres as postgres_store
 from singletree.store.memory import MemoryStore
 from singletree.store.migrations import load_migrations
 from singletree.store.postgres import PostgresStore
 from singletree.store.sqlite import SqliteStore
 
-from .conftest import Database, message, queued_session
+from .conftest import Database, _postgres_database, message, queued_session
 
 
 @pytest.mark.parametrize("backend_name", ["sqlite", "postgres"])
@@ -124,3 +126,28 @@ async def test_open_store_does_not_repeat_a_password_it_cannot_use() -> None:
         await open_store("mysql://admin:hunter2@db.example/singletree")
 
     assert "hunter2" not in str(refused.value)
+
+
+@pytest.mark.postgres
+async def test_postgresql_with_every_connection_taken_is_overloaded_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Waiting out the deadline for a connection is not a fault of the operation, and the
+    server must be able to say so: it answers 503, not 500."""
+    monkeypatch.setattr(postgres_store, "_ACQUIRE_TIMEOUT_S", 0.05)
+    async with _postgres_database() as database:
+        store = await database.open()
+        try:
+            assert isinstance(store, PostgresStore)
+            await store.migrate()
+            taken = [await store._pool.acquire() for _ in range(store._pool.get_max_size())]
+
+            with pytest.raises(Overloaded) as refused:
+                await store.get_tenant("ten_1")
+            assert refused.value.retry_after_s > 0
+
+            for connection in taken:
+                await store._pool.release(connection)
+            assert await store.get_tenant("ten_1") is None
+        finally:
+            await store.close()

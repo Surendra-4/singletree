@@ -17,11 +17,12 @@ prefix, must not depend on whether a worker has just stored a call or has read i
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 
 import asyncpg
-from asyncpg.pool import PoolAcquireContext
+from asyncpg.pool import PoolConnectionProxy
 from pydantic import JsonValue, TypeAdapter
 
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
@@ -30,6 +31,7 @@ from singletree.protocols import (
     ApiKey,
     LeaseLost,
     NotFound,
+    Overloaded,
     SeqConflict,
     SessionRecord,
     SessionStatus,
@@ -40,6 +42,7 @@ from singletree.store.migrations import load_migrations
 
 _CONNECT_TIMEOUT_S = 10.0
 _ACQUIRE_TIMEOUT_S = 10.0
+_OVERLOADED_RETRY_S = 5.0  # what a caller that found every connection busy is told to wait
 _COMMAND_TIMEOUT_S = 30.0
 _MIGRATION_TIMEOUT_S = 600.0
 _CLOSE_TIMEOUT_S = 10.0
@@ -164,20 +167,31 @@ class PostgresStore:
         except TimeoutError:
             self._pool.terminate()
 
-    def _acquire(self) -> PoolAcquireContext[asyncpg.Record]:
-        return self._pool.acquire(timeout=_ACQUIRE_TIMEOUT_S)
+    @contextlib.asynccontextmanager
+    async def _connection(self) -> AsyncIterator[PoolConnectionProxy[asyncpg.Record]]:
+        """A connection from the pool, given back afterwards. When none comes free within the
+        deadline, more is waiting for the database than this process gets through: that is
+        said as `Overloaded`, so that callers can tell it from a fault of their operation."""
+        try:
+            conn = await self._pool.acquire(timeout=_ACQUIRE_TIMEOUT_S)
+        except TimeoutError:
+            raise Overloaded(_OVERLOADED_RETRY_S) from None
+        try:
+            yield conn
+        finally:
+            await self._pool.release(conn)
 
     async def _fetch(self, query: str, *args: object) -> list[asyncpg.Record]:
-        async with self._acquire() as conn:
+        async with self._connection() as conn:
             return await conn.fetch(query, *args)
 
     async def _fetchrow(self, query: str, *args: object) -> asyncpg.Record | None:
-        async with self._acquire() as conn:
+        async with self._connection() as conn:
             return await conn.fetchrow(query, *args)
 
     async def migrate(self) -> None:
         migrations = await asyncio.to_thread(load_migrations, "postgres")
-        async with self._acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             await conn.execute(
                 "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK, timeout=_MIGRATION_TIMEOUT_S
             )
@@ -366,7 +380,7 @@ class PostgresStore:
     async def read(
         self, session_id: str, *, after_seq: int = 0, limit: int | None = None
     ) -> list[Event]:
-        async with self._acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(
                 "SELECT seq, ts, data FROM events WHERE session_id = $1 AND seq > $2"
                 " ORDER BY seq LIMIT $3",

@@ -13,7 +13,13 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
-from singletree.protocols import NotFound, QueueFull, SandboxError, SandboxUnavailable
+from singletree.protocols import (
+    NotFound,
+    Overloaded,
+    QueueFull,
+    SandboxError,
+    SandboxUnavailable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +40,7 @@ class ApiError(HTTPException):
 
 
 def retry_after(seconds: float) -> dict[str, str]:
-    """The header for a 429: whole seconds, at least one."""
+    """The header for a 429 or a 503: whole seconds, at least one."""
     return {"Retry-After": str(max(1, math.ceil(seconds)))}
 
 
@@ -86,6 +92,18 @@ async def _queue_full(request: Request, exc: Exception) -> JSONResponse:
     return error_response(429, "queue_full", str(exc), retry_after(exc.retry_after_s))
 
 
+async def _overloaded(request: Request, exc: Exception) -> JSONResponse:
+    """Not logged: under overload this is the answer to most requests, and the request
+    counter already tells them apart by status."""
+    assert isinstance(exc, Overloaded)
+    return error_response(
+        503,
+        "overloaded",
+        "the server has more work than it can take right now; try again shortly",
+        retry_after(exc.retry_after_s),
+    )
+
+
 async def _sandbox_error(request: Request, exc: Exception) -> JSONResponse:
     return error_response(400, "sandbox_error", str(exc))
 
@@ -106,6 +124,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(NotFound, _not_found)
     app.add_exception_handler(QueueFull, _queue_full)
+    app.add_exception_handler(Overloaded, _overloaded)
     app.add_exception_handler(SandboxError, _sandbox_error)
     app.add_exception_handler(SandboxUnavailable, _sandbox_unavailable)
     app.add_exception_handler(Exception, _internal_error)

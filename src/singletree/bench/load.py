@@ -50,6 +50,7 @@ _CONNECTING_AT_ONCE = 256  # stays under the accept backlog of a server with def
 _REQUEST_TIMEOUT_S = 30.0
 _READ_BYTES = 64 * 1024
 _ERROR_PAUSE_S = 1.0  # a user whose step failed waits this long, so errors cannot spin the loop
+_LONGEST_PAUSE_S = 30.0  # however long a refusal's Retry-After asks a user to stay away
 _RECONNECT_PAUSE_S = 0.5
 _SAMPLE_EVERY_S = 1.0
 _LAG_TICK_S = 0.05
@@ -100,7 +101,7 @@ class Level(Frozen):
 
 
 class Report(Frozen):
-    url: str
+    urls: tuple[str, ...]  # user n talks to url n modulo their number
     workload: Workload
     turns: int
     words: int
@@ -239,16 +240,21 @@ def frame_fields(frame: bytes) -> tuple[bytes, bytes]:
 
 
 class _Failure(Exception):
-    """A step of a user's script did not work. `kind` is what the report counts it under."""
+    """A step of a user's script did not work. `kind` is what the report counts it under,
+    and `pause_s` how long the server asked the user to stay away."""
 
-    def __init__(self, kind: str) -> None:
+    def __init__(self, kind: str, pause_s: float = 0.0) -> None:
         super().__init__(kind)
         self.kind = kind
+        self.pause_s = pause_s
 
 
-def _expect(status: int, wanted: int) -> None:
+def _expect(status: int, wanted: int, headers: dict[str, str]) -> None:
+    """Fail on any status but `wanted`, keeping the Retry-After of a refusal: a client that
+    comes back sooner than a 429 or a 503 asked is part of the overload."""
     if status != wanted:
-        raise _Failure(f"http_{status}")
+        wait = headers.get("retry-after", "")
+        raise _Failure(f"http_{status}", float(wait) if wait.isdigit() else 0.0)
 
 
 @contextlib.asynccontextmanager
@@ -274,15 +280,19 @@ class _Connection:
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
 
-    async def request(self, method: str, path: str, body: bytes | None = None) -> tuple[int, bytes]:
-        """Send a request and return the status and body of its response."""
+    async def request(self, method: str, path: str, body: bytes, *, expect: int) -> bytes:
+        """Send a request and return the body of its response, whose status must be
+        `expect`."""
         async with _exchange():
             status, headers = await self.send(method, path, body=body)
             assert self._reader is not None
             if headers.get("transfer-encoding", "").lower() == "chunked":
-                return status, await _read_chunked(self._reader)
-            length = int(headers.get("content-length", "0"))
-            return status, await self._reader.readexactly(length)
+                answer = await _read_chunked(self._reader)
+            else:
+                length = int(headers.get("content-length", "0"))
+                answer = await self._reader.readexactly(length)
+        _expect(status, expect, headers)
+        return answer
 
     async def send(
         self, method: str, path: str, *, headers: str = "", body: bytes | None = None
@@ -372,7 +382,7 @@ class _Stream:
                 self._path,
                 headers=f"Accept: text/event-stream\r\nLast-Event-ID: {self._cursor}\r\n",
             )
-        _expect(status, 200)
+        _expect(status, 200, headers)
         if headers.get("transfer-encoding", "").lower() != "chunked":
             raise _Failure("stream_not_chunked")
         self._decoder = SseDecoder()
@@ -424,7 +434,7 @@ def _is_output(delta: bytes) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class Options:
-    target: Target
+    targets: tuple[Target, ...]  # user n talks to target n modulo their number, all its life
     users: tuple[int, ...]  # the levels, ascending
     keys: tuple[str, ...] = ()  # user n sends key n modulo their number; none for auth "none"
     workload: Workload = "chat"
@@ -490,9 +500,11 @@ class _Load:
         """Climb through the levels. `on_level` gets the report so far after each one, in a
         thread, so a run that is cut short still leaves the levels it finished."""
         options = self._options
-        target = options.target
         report = Report(
-            url=f"{'https' if target.tls else 'http'}://{target.host}:{target.port}",
+            urls=tuple(
+                f"{'https' if target.tls else 'http'}://{target.host}:{target.port}"
+                for target in options.targets
+            ),
             workload=options.workload,
             turns=options.turns,
             words=options.words,
@@ -604,21 +616,21 @@ class _Load:
         keys = self._options.keys
         key = keys[index % len(keys)] if keys else None
         tenant = self._tenant_of[index % len(self._tenant_of)]
+        target = self._options.targets[index % len(self._options.targets)]
         while True:
             try:
-                await self._session(key, tenant)
+                await self._session(target, key, tenant)
             except _Failure as failure:
                 if self._window is not None:
                     self._window.errors[failure.kind] += 1
-                await asyncio.sleep(_ERROR_PAUSE_S)
+                await asyncio.sleep(min(max(failure.pause_s, _ERROR_PAUSE_S), _LONGEST_PAUSE_S))
 
-    async def _session(self, key: str | None, tenant: int) -> None:
+    async def _session(self, target: Target, key: str | None, tenant: int) -> None:
         options = self._options
-        rest = _Connection(options.target, key, self._connecting)
-        events = _Connection(options.target, key, self._connecting)
+        rest = _Connection(target, key, self._connecting)
+        events = _Connection(target, key, self._connecting)
         try:
-            status, body = await rest.request("POST", "/v1/sessions", b"{}")
-            _expect(status, 201)
+            body = await rest.request("POST", "/v1/sessions", b"{}", expect=201)
             try:
                 session_id = SessionRecord.model_validate_json(body).id
             except ValidationError as error:
@@ -644,10 +656,12 @@ class _Load:
         posted = time.monotonic()
         try:
             async with asyncio.timeout(options.turn_timeout_s):
-                status, _ = await rest.request(
-                    "POST", f"/v1/sessions/{session_id}/messages", json.dumps(message).encode()
+                await rest.request(
+                    "POST",
+                    f"/v1/sessions/{session_id}/messages",
+                    json.dumps(message).encode(),
+                    expect=202,
                 )
-                _expect(status, 202)
                 first_output, run = await stream.run_end()
         except TimeoutError:
             raise _Failure("timeout") from None
@@ -671,7 +685,7 @@ def _milliseconds(seconds: Sequence[float]) -> Percentiles | None:
 
 
 async def run_load(options: Options, on_level: Callable[[Report], None]) -> Report:
-    """Run every level against the target and return the report."""
+    """Run every level against the targets and return the report."""
     return await _Load(options).run(on_level)
 
 
@@ -712,7 +726,7 @@ def _options(args: argparse.Namespace) -> Options:
         if not keys:
             raise ValueError(f"{args.keys} holds no key")
     return Options(
-        target=parse_target(args.url),
+        targets=tuple(parse_target(url) for url in args.url),
         users=tuple(users),
         keys=keys,
         workload=args.workload,
@@ -784,7 +798,13 @@ def add_load_command(commands: argparse._SubParsersAction[argparse.ArgumentParse
             "limits.max_active_sessions_per_tenant), or they are what gets measured."
         ),
     )
-    load.add_argument("--url", required=True, help="the server, for example http://127.0.0.1:8642")
+    load.add_argument(
+        "--url",
+        action="append",
+        required=True,
+        help="the server, for example http://127.0.0.1:8642; repeat it for several api "
+        "processes, and the users are dealt out to them in turn",
+    )
     load.add_argument(
         "--users",
         type=_positive_int,
