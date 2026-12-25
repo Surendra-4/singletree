@@ -61,17 +61,17 @@ class QueueFull(SingletreeError):
         self.retry_after_s = retry_after_s
 
 
-class SandboxError(SingletreeError):
-    """A sandbox operation failed for a reason the model can be told about."""
-
-
 class ModelError(SingletreeError):
-    """A model call failed. `kind` and `retryable` are what `model.failed` records."""
+    """A model call failed. `retryable` says whether the same call may succeed if sent again."""
 
     def __init__(self, kind: str, message: str, *, retryable: bool) -> None:
         super().__init__(message)
         self.kind = kind
         self.retryable = retryable
+
+
+class SandboxError(SingletreeError):
+    """A sandbox operation failed for a reason the model can be told about."""
 
 
 # ---------------------------------------------------------------------------- store

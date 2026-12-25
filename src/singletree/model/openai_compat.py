@@ -335,7 +335,7 @@ class OpenAICompatClient:
             return ModelError("rate_limited", message, retryable=True)
         if status >= httpx.codes.INTERNAL_SERVER_ERROR and not detail.startswith(_SCHEMA_ERROR):
             return ModelError("server_error", message, retryable=True)
-        return ModelError("rejected", message, retryable=False)
+        return ModelError("bad_request", message, retryable=False)
 
 
 def _generic_backend(
