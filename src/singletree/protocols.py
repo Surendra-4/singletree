@@ -65,6 +65,13 @@ class SandboxError(SingletreeError):
     """A sandbox operation failed for a reason the model can be told about."""
 
 
+class SandboxUnavailable(SingletreeError):
+    """The sandbox itself failed (no daemon, no image, a container that will not start).
+
+    Nothing the model does can fix it, so tools let it propagate instead of reporting it.
+    """
+
+
 # ---------------------------------------------------------------------------- store
 
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
@@ -474,6 +481,8 @@ class ToolOutput(Frozen):
     output: str
     error: ErrorInfo | None = None
     refs: tuple[Ref, ...] = ()
+    truncated: bool = False  # `output` is the head and tail of a longer text
+    full_output_path: str | None = None  # workspace file holding the uncut output
 
 
 class Tool(Protocol):
