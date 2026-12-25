@@ -425,7 +425,8 @@ class DockerSandboxProvider(WorkspaceProvider):
         if in_the_way <= 0:
             return
         ours = {sandbox.name for sandbox in self._sandboxes.values() if sandbox.guests}
-        unused = [other for other in running if other not in ours | self._coming_up]
+        ours |= self._coming_up
+        unused = [other for other in running if other not in ours]
         resting = await self._resting(await asyncio.to_thread(self._longest_unused_first, unused))
         if len(resting) < in_the_way:
             raise SandboxBusy
