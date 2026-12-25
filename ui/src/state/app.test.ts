@@ -85,14 +85,16 @@ describe("the files panel", () => {
     expect(app().files).toEqual({ open: true, at: 12, tab: "changes", path: "parser.py" });
   });
 
-  it("keeps the open file while the point stays, and closes it when the point moves", () => {
+  it("keeps the open file when it is closed and opened again, and when the point moves", () => {
     app().showFiles(12, "parser.py");
     app().closeFiles();
     expect(app().files).toMatchObject({ open: false, at: 12, path: "parser.py" });
     app().showFiles(12);
     expect(app().files).toMatchObject({ open: true, path: "parser.py" });
     app().showFiles(20);
-    expect(app().files).toMatchObject({ at: 20, path: null });
+    expect(app().files).toMatchObject({ at: 20, path: "parser.py" });
+    app().showFiles(null);
+    expect(app().files).toMatchObject({ at: null, path: "parser.py" });
   });
 
   it("closes the open file when the tab changes, and on request", () => {
