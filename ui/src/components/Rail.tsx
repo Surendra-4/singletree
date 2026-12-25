@@ -171,6 +171,7 @@ export function Rail({
   const connection = useApp((s) => s.connection);
   const navigate = useApp((s) => s.navigate);
   const refresh = useApp((s) => s.refreshSessions);
+  const busy = useApp((s) => s.busy);
   const olderCursor = useApp((s) => s.olderCursor);
   const loadOlder = useApp((s) => s.loadOlderSessions);
   const [filter, setFilter] = useState("");
@@ -193,8 +194,9 @@ export function Rail({
 
   // A failed list refresh counts: the server may be gone although the page once reached it.
   const link = load.state === "error" ? "error" : metaLoad.state;
-  const serverState =
-    link === "ready" && meta
+  const serverState = busy
+    ? "The server is busy, retrying"
+    : link === "ready" && meta
       ? `Singletree ${meta.version}`
       : link === "loading"
         ? "Connecting…"

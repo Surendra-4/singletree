@@ -70,6 +70,8 @@ interface AppState {
   route: Route;
   open: OpenSession | null;
   timelineOpen: boolean;
+  /** A request is waiting to be tried again because the server said it is busy. */
+  busy: boolean;
   /** Text for the polite status line: run start and finish, approvals waiting. */
   announcement: string;
   /** The last action that failed, shown until dismissed or the next success. */
@@ -101,7 +103,8 @@ interface AppState {
   setChecks: (checks: Check[]) => void;
   setTimelineOpen: (open: boolean) => void;
   scrubTo: (seq: number | null) => void;
-  forkAt: (seq: number) => Promise<void>;
+  /** Fork and open the new session. Resolves to the server's reason when it refuses this point. */
+  forkAt: (seq: number) => Promise<string | null>;
   dismissNotice: () => void;
 }
 
@@ -142,8 +145,14 @@ function announce(events: readonly SessionEvent[], after: number): string | null
 
 const isEvent = (item: SessionEvent | Delta): item is SessionEvent => "seq" in item;
 
-// Declared before the store it reads from: the getter only runs when a request is made.
-export const api: Api = createApi(() => useApp.getState().connection);
+// Declared before the store it reads from: the callbacks only run when a request is made.
+let waitingOnBusyServer = 0;
+export const api: Api = createApi(() => useApp.getState().connection, {
+  onBusy: (waiting) => {
+    waitingOnBusyServer += waiting ? 1 : -1;
+    useApp.setState({ busy: waitingOnBusyServer > 0 });
+  },
+});
 
 export const useApp = create<AppState>()((set, get) => {
   let stream: StreamHandle | null = null;
@@ -310,6 +319,7 @@ export const useApp = create<AppState>()((set, get) => {
     route: { view: "new" },
     open: null,
     timelineOpen: loadTimelineOpen(),
+    busy: false,
     announcement: "",
     notice: null,
 
@@ -511,15 +521,20 @@ export const useApp = create<AppState>()((set, get) => {
 
     forkAt: async (seq) => {
       const open = get().open;
-      if (!open) return;
+      if (!open) return null;
       try {
         const record = await api.fork(open.id, seq);
         saveChecks(record.id, open.checks);
         set({ sessions: [record, ...get().sessions] });
         get().navigate({ view: "session", id: record.id });
       } catch (error) {
+        // The timeline says this one beside the fork control, where the choice was made.
+        if (error instanceof ApiError && error.kind === "workspace_not_recorded") {
+          return error.message;
+        }
         fail(error);
       }
+      return null;
     },
 
     dismissNotice: () => set({ notice: null }),

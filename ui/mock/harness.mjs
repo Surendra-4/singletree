@@ -155,11 +155,12 @@ export const E = {
     truncated,
     full_output_path,
   }),
-  workspaceSnapshotted: (snapshot_id, call_id = null, files_changed = 0) => ({
+  workspaceSnapshotted: (snapshot_id, call_id = null, files_changed = 0, reason = "") => ({
     type: "workspace.snapshotted",
     snapshot_id,
     call_id,
     files_changed,
+    reason,
   }),
   contextCompacted: ({
     strategy,

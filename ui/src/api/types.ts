@@ -195,9 +195,12 @@ export interface ToolCompleted {
 
 export interface WorkspaceSnapshotted {
   type: "workspace.snapshotted";
-  snapshot_id: string;
+  /** Null when the workspace could not be recorded at this point. */
+  snapshot_id: string | null;
   call_id: string | null;
   files_changed: number;
+  /** Why it was not recorded: "too_large" or "failed". Empty when it was. */
+  reason: string;
 }
 
 export interface ContextCompacted {

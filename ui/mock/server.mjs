@@ -8,7 +8,11 @@
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
 // 25 s). Without a directive the model reads README.md and answers in Markdown.
-// Test helpers: POST /__mock/drop-streams, POST /__mock/reset.
+// A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
+// not on the server. Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
+// `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
+// {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
+// 503 "overloaded".
 
 import http from "node:http";
 import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
@@ -31,6 +35,7 @@ const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
 const TENANT = "tenant_local";
 const MAX_MESSAGE_CHARS = 64_000;
 const CHUNK_MS = 25;
+const SNAPSHOT_MAX_CHARS = 50_000;
 
 const MODELS = [
   {
@@ -148,7 +153,7 @@ function fold(session, pending = [], script = []) {
           session.grants.add(toolNames.get(data.call_id));
         break;
       case "workspace.snapshotted":
-        session.lastSnapshot = data.snapshot_id;
+        if (data.snapshot_id !== null) session.lastSnapshot = data.snapshot_id;
         break;
     }
   }
@@ -690,6 +695,12 @@ function clip(session, call_id, output) {
 }
 
 function snapshot(session, call_id) {
+  let size = 0;
+  for (const content of session.workspace.values()) size += content.length;
+  if (size > SNAPSHOT_MAX_CHARS) {
+    append(session, [E.workspaceSnapshotted(null, call_id, 0, "too_large")]);
+    return;
+  }
   const id = `snap_${session.id.slice(4)}_${String(session.snapshots.size + 1).padStart(2, "0")}`;
   const frozen = new Map(session.workspace);
   const previous = session.lastSnapshot ? session.snapshots.get(session.lastSnapshot) : null;
@@ -747,16 +758,21 @@ const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "Authorization, Content-Type, Last-Event-ID",
   "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-expose-headers": "Retry-After",
   "access-control-max-age": "600",
 };
 
 class HttpError extends Error {
-  constructor(status, kind, message) {
+  constructor(status, kind, message, headers = {}) {
     super(message);
     this.status = status;
     this.kind = kind;
+    this.headers = headers;
   }
 }
+
+/** Set by POST /__mock/overload: how many more requests to which path are turned away. */
+let overload = { count: 0, retry_after: 1, path: "" };
 
 const invalid = (message) => new HttpError(422, "invalid_request", message);
 
@@ -910,9 +926,16 @@ async function postFork(parent, req) {
     throw invalid(`at_seq must be between 1 and ${parent.events.length}.`);
   }
   const copied = parent.events.slice(1, at_seq);
-  const snapshots = copied
-    .filter((event) => event.data.type === "workspace.snapshotted")
-    .map((e) => e.data.snapshot_id);
+  const recorded = copied.filter((event) => event.data.type === "workspace.snapshotted");
+  const last = recorded.at(-1);
+  if (last && last.data.snapshot_id === null) {
+    throw new HttpError(
+      409,
+      "workspace_not_recorded",
+      `the workspace was not recorded at event ${last.seq} (${last.data.reason}), so a fork cannot start from event ${at_seq}`,
+    );
+  }
+  const snapshots = recorded.map((e) => e.data.snapshot_id).filter((id) => id !== null);
   const base = snapshots.length > 0 ? parent.snapshots.get(snapshots.at(-1)) : parent.initial;
   const session = newSession({
     id: nextId("ses"),
@@ -972,7 +995,8 @@ async function route(req, res) {
     let dropped = 0;
     for (const session of sessions.values()) {
       for (const stream of session.streams) {
-        stream.destroy();
+        if (query.get("retry")) stream.end(`retry: ${query.get("retry")}\n\n`);
+        else stream.destroy();
         dropped += 1;
       }
     }
@@ -980,10 +1004,21 @@ async function route(req, res) {
   }
   if (method === "POST" && path === "/__mock/reset") {
     seed();
+    overload.count = 0;
     return send(res, 200, { sessions: sessions.size });
+  }
+  if (method === "POST" && path === "/__mock/overload") {
+    overload = { count: 0, retry_after: 1, path: "", ...(await readJson(req)) };
+    return send(res, 200, overload);
   }
   if (!path.startsWith("/v1/"))
     throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  if (overload.count > 0 && path.endsWith(overload.path)) {
+    overload.count -= 1;
+    throw new HttpError(503, "overloaded", "the server is overloaded", {
+      "Retry-After": String(overload.retry_after),
+    });
+  }
   if (method === "GET" && path === "/v1/meta") return send(res, 200, META);
   if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
   if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
@@ -1040,7 +1075,8 @@ const server = http.createServer((req, res) => {
     if (!known) console.error(err);
     if (res.headersSent) return res.end();
     const kind = known ? err.kind : "internal";
-    send(res, known ? err.status : 500, { error: { kind, message: err.message } });
+    const headers = known ? err.headers : {};
+    send(res, known ? err.status : 500, { error: { kind, message: err.message } }, headers);
   });
 });
 
