@@ -82,7 +82,8 @@ const MAX_WAIT_S = 30;
 
 export function createApi(connection: () => Connection, options: ApiOptions = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 
   const url = (path: string, query?: Record<string, string | number | undefined>) => {
     const search = new URLSearchParams();
@@ -142,7 +143,8 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
         try {
           return await attempt(method, target, body);
         } catch (error) {
-          const again = repeatable && error instanceof ApiError && error.busy && tries < BUSY_RETRIES;
+          const again =
+            repeatable && error instanceof ApiError && error.busy && tries < BUSY_RETRIES;
           if (!again) throw error;
           if (!waited) options.onBusy?.(true);
           waited = true;
@@ -181,9 +183,10 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
 
     // The message id makes the server ignore a repeat, so posting again is safe.
     postMessage: async (id: string, message: MessageInput) =>
-      (await (
-        await send("POST", url(`${session(id)}/messages`), message, true)
-      ).json()) as { message_id: string; seq: number },
+      (await (await send("POST", url(`${session(id)}/messages`), message, true)).json()) as {
+        message_id: string;
+        seq: number;
+      },
     approve: async (id: string, approval: ApprovalInput) => {
       await send("POST", url(`${session(id)}/approvals`), approval);
     },

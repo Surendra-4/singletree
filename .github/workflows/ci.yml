@@ -26,7 +26,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest -q -m "not postgres and not docker and not llm"
+      - run: uv run pytest -q -m "not postgres and not docker"
 
   integration:
     runs-on: ubuntu-24.04
@@ -61,20 +61,13 @@ jobs:
         working-directory: ui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Every step below is skipped while the repository has no web UI.
-      - if: hashFiles('ui/package.json') != ''
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - if: hashFiles('ui/package.json') != ''
-        run: npm ci
-      - if: hashFiles('ui/package.json') != ''
-        run: npm run lint
-      - if: hashFiles('ui/package.json') != ''
-        run: npm run typecheck
-      - if: hashFiles('ui/package.json') != ''
-        run: npm test
-      - if: hashFiles('ui/package.json') != ''
-        run: npm run build
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
