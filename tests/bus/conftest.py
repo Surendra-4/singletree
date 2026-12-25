@@ -8,6 +8,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
 import pytest
@@ -94,3 +95,50 @@ async def inflight_becomes(bus: Bus, session_id: str, expected: Sequence[Delta])
         # Polling on purpose: nothing signals that a bus has flushed.
         while list(await bus.inflight(session_id)) != list(expected):  # noqa: ASYNC110
             await asyncio.sleep(0.005)
+
+
+class Relay:
+    """A TCP relay in front of the database that a test can cut and restore: a network fault."""
+
+    def __init__(self, dsn: str) -> None:
+        url = urlsplit(dsn)
+        self._database = (url.hostname or "127.0.0.1", url.port or 5432)
+        self._url = url
+        self._port = 0
+        self._server: asyncio.Server | None = None
+        self._writers: set[asyncio.StreamWriter] = set()
+
+    @property
+    def dsn(self) -> str:
+        """The database's DSN, routed through this relay."""
+        credentials = self._url.netloc.rpartition("@")[0]
+        return urlunsplit(self._url._replace(netloc=f"{credentials}@127.0.0.1:{self._port}"))
+
+    async def start(self) -> None:
+        """Listen, on the same port as before when this is a restart."""
+        self._server = await asyncio.start_server(self._relay, "127.0.0.1", self._port)
+        self._port = self._server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        """Refuse new connections and cut the open ones."""
+        if self._server is not None:
+            self._server.close()
+            self._server = None
+        for writer in self._writers:
+            writer.transport.abort()
+        self._writers.clear()
+
+    async def _relay(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        database_reader, database_writer = await asyncio.open_connection(*self._database)
+        self._writers |= {writer, database_writer}
+        await asyncio.gather(
+            self._copy(reader, database_writer), self._copy(database_reader, writer)
+        )
+
+    @staticmethod
+    async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(OSError):
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        writer.transport.abort()

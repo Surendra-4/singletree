@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
@@ -11,7 +12,7 @@ from singletree.bus.postgres import LISTEN_APPLICATION_NAME, PostgresBus
 from singletree.events import Appended, Delta, SessionConfig, UserMessage
 from singletree.ids import new_id
 
-from .conftest import WAIT_S, Postgres, inflight_becomes, take
+from .conftest import FLUSH_S, WAIT_S, Postgres, Relay, inflight_becomes, take
 
 pytestmark = pytest.mark.postgres
 
@@ -156,3 +157,44 @@ async def test_open_bus_opens_postgresql(postgres: Postgres) -> None:
         assert isinstance(bus, PostgresBus)
     finally:
         await bus.close()
+
+
+class Heard(logging.Handler):
+    """Sets `event` when the bus logs a message containing `phrase`."""
+
+    def __init__(self, phrase: str) -> None:
+        super().__init__()
+        self._phrase = phrase
+        self.event = asyncio.Event()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._phrase in record.getMessage():
+            self.event.set()
+
+
+async def test_bus_recovers_after_the_database_was_unreachable(postgres: Postgres) -> None:
+    session = await postgres.store.create_session("ten_local", SessionConfig())
+    relay = Relay(postgres.dsn)
+    await relay.start()
+    bus = await PostgresBus.open(relay.dsn, flush_s=FLUSH_S)
+    failed_to_reconnect = Heard("bus cannot listen")
+    logging.getLogger("singletree.bus.postgres").addHandler(failed_to_reconnect)
+    try:
+        await bus.wait_work(0.01)
+        async with bus.subscribe(session.id) as items:
+            await relay.stop()
+            await bus.publish(session.id, Appended(seq=1))
+            await bus.publish(session.id, text("c1", "lost"))
+            await bus.notify_work()
+            await asyncio.wait_for(failed_to_reconnect.event.wait(), WAIT_S)
+
+            await relay.start()
+
+            assert await take(items, 1) == [Appended(seq=1)]
+            await asyncio.wait_for(bus.wait_work(3600), WAIT_S)
+            await bus.publish(session.id, Appended(seq=2))
+            assert await take(items, 1) == [Appended(seq=2)]
+    finally:
+        logging.getLogger("singletree.bus.postgres").removeHandler(failed_to_reconnect)
+        await bus.close()
+        await relay.stop()

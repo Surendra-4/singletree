@@ -10,6 +10,9 @@ backoff, and then every local reader gets an `Appended` carrying its session's c
 `wait_work` returns: readers re-read the log, workers look for work. That `Appended` can arrive
 after a newer one, so readers must treat a seq at or below their cursor as nothing new.
 
+Publishing is best effort: a database fault is logged and the item is dropped, because readers
+catch up from the log anyway.
+
 `inflight` reads a table that publishers fill from a buffer at most once per flush interval, so
 a reader that joins late can miss up to one interval of text until the final event arrives.
 """
@@ -130,6 +133,20 @@ class PostgresBus:
     # ---- publishing
 
     async def publish(self, session_id: str, item: BusItem) -> None:
+        """Best effort, as the Bus contract allows: a database fault is logged, not raised, so
+        it cannot fail the model call or the request whose output this is."""
+        try:
+            await self._publish(session_id, item)
+        except _DATABASE_ERRORS:
+            log.warning("bus could not publish; readers catch up from the log", exc_info=True)
+
+    async def notify_work(self) -> None:
+        try:
+            await self._notify(_WORK, "")
+        except _DATABASE_ERRORS:
+            log.warning("bus could not wake workers; they poll", exc_info=True)
+
+    async def _publish(self, session_id: str, item: BusItem) -> None:
         if isinstance(item, Appended):
             await self._notify(_APPENDED, f"{session_id} {item.seq}")
             return
@@ -143,9 +160,6 @@ class PostgresBus:
             self._has_unflushed.set()
         for payload in _delta_payloads(session_id, item):
             await self._notify(_DELTA, payload)
-
-    async def notify_work(self) -> None:
-        await self._notify(_WORK, "")
 
     async def _notify(self, channel: str, payload: str) -> None:
         async with self._acquire() as conn:
@@ -181,7 +195,7 @@ class PostgresBus:
             await asyncio.sleep(self._flush_s)
             try:
                 await self._flush()
-            except _DATABASE_ERRORS:
+            except Exception:  # whatever went wrong, later output must still be flushed
                 log.warning("bus could not store in-flight output", exc_info=True)
 
     async def _flush(self) -> None:
@@ -232,7 +246,7 @@ class PostgresBus:
         while True:
             try:
                 await self._listen_until_lost()
-            except _DATABASE_ERRORS:
+            except Exception:  # whatever went wrong, readers need this loop to go on
                 log.warning("bus cannot listen; retrying", exc_info=True, extra={"in_s": backoff})
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, _BACKOFF_MAX_S)
@@ -241,8 +255,8 @@ class PostgresBus:
                 backoff = _BACKOFF_MIN_S
 
     async def _listen_until_lost(self) -> None:
-        """Returns when a connection that was listening closes. Raises when the connection
-        cannot be made or stops answering."""
+        """Returns when a connection that was listening closes. Raises when it cannot be made
+        or stops answering."""
         conn = await asyncpg.connect(
             self._dsn,
             timeout=_CONNECT_TIMEOUT_S,
