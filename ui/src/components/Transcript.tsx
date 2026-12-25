@@ -363,7 +363,10 @@ export function Transcript({
     overscan: 8,
     getItemKey: (index) => rows[index]?.key ?? index,
   });
-  const total = virtualizer.getTotalSize();
+  // Only the rows near the viewport are rendered; padding stands in for the rest.
+  const items = virtualizer.getVirtualItems();
+  const before = items[0]?.start ?? 0;
+  const after = virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0);
 
   const [shownKey, setShownKey] = useState(resetKey);
   if (shownKey !== resetKey) {
@@ -372,15 +375,15 @@ export function Transcript({
     setAway(false);
   }
 
-  // Follow the end while pinned. `total` changes as rows are added, measured or grow.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect must re-run on size and on a new view
+  // Follow the end while pinned. Rows are in normal flow, so a growing row moves what is below
+  // it in the same frame; this runs after every render to keep up with it.
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element && pinned.current) {
       element.scrollTop = element.scrollHeight;
       lastTop.current = element.scrollTop;
     }
-  }, [total, rows.length, shownKey]);
+  });
 
   const onScroll = () => {
     const element = scroller.current;
@@ -415,8 +418,8 @@ export function Transcript({
         tabIndex={0}
         onScroll={onScroll}
       >
-        <div className="transcript-rows" style={{ height: total }}>
-          {virtualizer.getVirtualItems().map((virtual) => {
+        <div className="transcript-rows" style={{ paddingTop: before, paddingBottom: after }}>
+          {items.map((virtual) => {
             const row = rows[virtual.index];
             if (!row) return null;
             const opens = row.type === "user" && row.section !== null && virtual.index > 0;
@@ -426,7 +429,6 @@ export function Transcript({
                 data-index={virtual.index}
                 ref={virtualizer.measureElement}
                 className={`row row-${row.type}${opens ? " row-opens" : ""}`}
-                style={{ transform: `translateY(${virtual.start}px)` }}
               >
                 <div className="gutter">
                   <Gutter row={row} onLocate={onLocate} />

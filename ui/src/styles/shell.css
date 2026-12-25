@@ -704,6 +704,9 @@ body,
     flex-wrap: wrap;
     gap: 8px;
   }
+  .new-hint {
+    flex-basis: 100%;
+  }
   .composer-bar .segmented {
     order: 3;
     width: 100%;
