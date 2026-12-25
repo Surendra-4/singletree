@@ -1,0 +1,588 @@
+"""The driver: performs the effect `decide` asks for, records it in the log, and repeats.
+
+It holds nothing the log does not hold. Every append names the log head it was decided
+against, so input that arrives in between is noticed, folded in and decided on again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
+from enum import Enum
+from typing import Literal
+
+from singletree.config import EndpointConfig
+from singletree.engine import context, permissions
+from singletree.engine.decide import (
+    BRIEF_TOOL,
+    Append,
+    Brief,
+    CallModel,
+    Idle,
+    RunCheck,
+    RunTool,
+    StartRun,
+    Wait,
+    decide,
+)
+from singletree.events import (
+    Appended,
+    BusItem,
+    CacheOutcome,
+    Check,
+    CheckCompleted,
+    ContextCompacted,
+    Delta,
+    ErrorInfo,
+    EventData,
+    MessageDelivered,
+    ModelCompleted,
+    ModelFailed,
+    ModelRequested,
+    RunStarted,
+    Timing,
+    ToolCall,
+    ToolCompleted,
+    ToolRequested,
+    ToolStarted,
+    WorkspaceSnapshotted,
+)
+from singletree.protocols import (
+    Capabilities,
+    DriveResult,
+    EngineDeps,
+    LeaseLost,
+    ModelClient,
+    ModelError,
+    NotFound,
+    PreparedStep,
+    QueueFull,
+    SandboxError,
+    SeqConflict,
+    SessionRecord,
+    SlotLease,
+    Step,
+    ToolContext,
+    ToolOutput,
+    ToolSpec,
+)
+from singletree.state import Entry, SessionState, apply, elided, summarized
+
+logger = logging.getLogger(__name__)
+
+Sleep = Callable[[float], Awaitable[None]]
+
+
+class _Watch(Enum):
+    ABORTED = "aborted"  # external input made the awaited work pointless; it was cancelled
+
+
+class Engine:
+    """Drives sessions from their logs. It keeps no session state between calls, so one
+    instance serves every session a worker holds, and any worker can pick up any session."""
+
+    def __init__(self, deps: EngineDeps, *, sleep: Sleep = asyncio.sleep) -> None:
+        self._deps = deps
+        self._sleep = sleep
+
+    async def drive(self, session_id: str, *, worker_id: str) -> DriveResult:
+        session = await self._deps.store.get_session(session_id)
+        if session is None:
+            raise NotFound(f"session {session_id}")
+        return await _Drive(self._deps, self._sleep, session, worker_id).run()
+
+
+class _Drive:
+    """One call to `Engine.drive`: the folded state and the bus subscription it works from."""
+
+    def __init__(
+        self, deps: EngineDeps, sleep: Sleep, session: SessionRecord, worker_id: str
+    ) -> None:
+        self._deps = deps
+        self._sleep = sleep
+        self._session_id = session.id
+        self._tenant_id = session.tenant_id
+        self._worker_id = worker_id
+        self._state = SessionState()
+        self._tools: list[ToolSpec] = []
+        self._specs: dict[str, ToolSpec] = {}
+        self._input = asyncio.Event()  # the bus announced events beyond our head
+        self._stale = False  # external events were folded in since the last decision
+
+    async def run(self) -> DriveResult:
+        outcome: Literal["idle", "waiting", "lost_lease"]
+        # Subscribe before loading, so nothing appended after the load goes unannounced.
+        async with self._deps.bus.subscribe(self._session_id) as items:
+            listener = asyncio.create_task(self._listen(items))
+            try:
+                await self._reload()
+                self._tools = self._deps.tools.specs(self._state.config.tools)
+                self._specs = {spec.name: spec for spec in self._tools}
+                outcome = await self._loop()
+            except LeaseLost:
+                logger.info("lease lost", extra=self._log_fields())
+                outcome = "lost_lease"
+            finally:
+                await _stop(listener)
+        return DriveResult(outcome=outcome, seen_seq=self._state.seq)
+
+    async def _loop(self) -> Literal["idle", "waiting"]:
+        while True:
+            self._stale = False
+            effect = decide(self._state, now=self._deps.now(), specs=self._specs)
+            match effect:
+                case Idle():
+                    return "idle"
+                case Wait():
+                    return "waiting"
+                case Append(events):
+                    await self._try_append(events)
+                case StartRun(message_ids):
+                    started = RunStarted(run_id=self._deps.new_id("run"))
+                    delivered = [MessageDelivered(message_id=i) for i in message_ids]
+                    await self._try_append([started, *delivered])
+                case Brief():
+                    listing = ToolCall(
+                        call_id=self._deps.new_id("call"),
+                        name=BRIEF_TOOL,
+                        args={"path": ".", "depth": 2},
+                    )
+                    await self._try_append(
+                        [ToolRequested(call=listing, origin="harness", rule="harness")]
+                    )
+                case RunTool(call, attempt):
+                    await self._run_tool(call, attempt)
+                case RunCheck(check):
+                    await self._run_check(check)
+                case CallModel(backoff_s):
+                    await self._call_model(backoff_s)
+
+    # ---- the log
+
+    async def _reload(self) -> None:
+        events = await self._deps.store.read(self._session_id, after_seq=self._state.seq)
+        for event in events:
+            self._state = apply(self._state, event)
+        self._stale = self._stale or bool(events)
+
+    async def _try_append(self, events: Sequence[EventData]) -> bool:
+        """Append against the head this drive decided from. False means external input got
+        there first: it has been folded in and the caller's decision may no longer hold."""
+        try:
+            stored = await self._deps.store.append(
+                self._session_id, events, expected_seq=self._state.seq, writer=self._worker_id
+            )
+        except SeqConflict:
+            await self._reload()
+            return False
+        for event in stored:
+            self._state = apply(self._state, event)
+        await self._deps.bus.publish(self._session_id, Appended(seq=stored[-1].seq))
+        return True
+
+    async def _record(self, *events: EventData) -> None:
+        """Append the result of work already done. Input that moved the head does not undo the
+        work, so fold it in and append again until it is in the log."""
+        while not await self._try_append(events):
+            pass
+
+    async def _listen(self, items: AsyncIterator[BusItem]) -> None:
+        async for item in items:
+            if isinstance(item, Appended) and item.seq > self._state.seq:
+                self._input.set()
+
+    async def _watch[T](
+        self, work: Awaitable[T], abort: Callable[[SessionState], bool]
+    ) -> T | Literal[_Watch.ABORTED]:
+        """Await `work` while following external input. When `abort` holds for the state with
+        that input folded in, cancel the work and say so instead of returning its result."""
+        task = asyncio.ensure_future(work)
+        try:
+            while not abort(self._state):
+                signal = asyncio.ensure_future(self._input.wait())
+                try:
+                    await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    signal.cancel()
+                if task.done():
+                    return task.result()
+                self._input.clear()
+                await self._reload()
+            return _Watch.ABORTED
+        finally:
+            if not task.done():
+                await _stop(task)
+
+    # ---- tools and checks
+
+    async def _run_tool(self, call: ToolCall, attempt: int) -> None:
+        if not await self._try_append([ToolStarted(call_id=call.call_id, attempt=attempt)]):
+            return
+        started = self._deps.monotonic()
+        result = await self._watch(self._invoke(call), _cancelled)
+        if result is _Watch.ABORTED:
+            return
+        await self._record(
+            ToolCompleted(
+                call_id=call.call_id,
+                ok=result.ok,
+                output=result.output,
+                error=result.error,
+                refs=result.refs,
+                duration_ms=(self._deps.monotonic() - started) * 1000,
+                truncated=result.truncated,
+                full_output_path=result.full_output_path,
+            )
+        )
+        if self._specs[call.name].mutating and self._state.config.features.snapshots:
+            await self._snapshot(call.call_id)
+
+    async def _invoke(self, call: ToolCall) -> ToolOutput:
+        """Run one tool call. Whatever goes wrong comes back as a failed result the model can
+        read: a tool that hangs or raises must not take the run down with it."""
+        tool = self._deps.tools.get(call.name)
+        if tool is None:
+            return _tool_failure("unknown_tool", f"There is no tool named {call.name}.")
+        budgets = self._state.config.budgets
+        limit = budgets.tool_timeout_s if tool.spec.timeout_s is None else tool.spec.timeout_s
+        try:
+            sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
+            tool_context = ToolContext(
+                session_id=self._session_id,
+                tenant_id=self._tenant_id,
+                call_id=call.call_id,
+                sandbox=sandbox,
+                budgets=budgets,
+            )
+            async with asyncio.timeout(limit):
+                return await tool.run(call.args, tool_context)
+        except TimeoutError:
+            return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")
+        except Exception as exc:
+            logger.exception("tool crashed", extra={**self._log_fields(), "tool": call.name})
+            return _tool_failure("tool_crashed", f"{call.name} crashed: {_text(exc)}")
+
+    async def _snapshot(self, call_id: str) -> None:
+        try:
+            snapshot_id = await self._deps.sandboxes.snapshot(self._session_id)
+            if snapshot_id is None:
+                return
+            changes = await self._deps.sandboxes.diff(
+                self._session_id, self._state.last_snapshot_id, snapshot_id
+            )
+        except SandboxError:
+            logger.warning("snapshot failed", extra=self._log_fields(), exc_info=True)
+            return
+        await self._record(
+            WorkspaceSnapshotted(
+                snapshot_id=snapshot_id, call_id=call_id, files_changed=len(changes)
+            )
+        )
+
+    async def _run_check(self, check: Check) -> None:
+        result = await self._watch(self._check(check), _cancelled)
+        if result is not _Watch.ABORTED:
+            await self._record(result)
+
+    async def _check(self, check: Check) -> CheckCompleted:
+        try:
+            sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
+            result = await sandbox.exec(
+                check.command,
+                timeout_s=check.timeout_s,
+                max_output_chars=self._state.config.budgets.max_tool_output_chars,
+            )
+        except SandboxError as exc:
+            return CheckCompleted(name=check.name, ok=False, output=str(exc))
+        parts = [result.stdout.strip(), result.stderr.strip()]
+        if result.timed_out:
+            parts.append(f"(timed out after {check.timeout_s:g} s)")
+        return CheckCompleted(
+            name=check.name,
+            ok=result.exit_code == 0 and not result.timed_out,
+            exit_code=result.exit_code,
+            output="\n".join(part for part in parts if part),
+            duration_ms=result.duration_ms,
+        )
+
+    # ---- the model
+
+    async def _call_model(self, backoff_s: float) -> None:
+        if backoff_s > 0:
+            slept = await self._watch(self._sleep(backoff_s), _cancelled)
+            if slept is _Watch.ABORTED:
+                return
+        name = self._state.config.model
+        try:
+            endpoint, client = self._deps.models.get(name)
+        except NotFound:
+            await self._model_unavailable(
+                ErrorInfo(kind="unknown_model", message=f"No model endpoint is named {name}.")
+            )
+            return
+        try:
+            capabilities = await client.capabilities()
+        except Exception as exc:
+            await self._model_unavailable(self._fault(exc))
+            return
+        prepared = await self._fit(endpoint, client, capabilities)
+        run = self._state.run
+        if prepared is None or run is None or self._stale:
+            return
+        call_id = self._deps.new_id("model")
+        requested = ModelRequested(
+            call_id=call_id,
+            run_id=run.run_id,
+            step=run.steps + 1,
+            endpoint=endpoint.name,
+            model=endpoint.model,
+            protocol=prepared.protocol,
+            enforced=prepared.enforced,
+            system_digest=prepared.system_digest,
+            tools_digest=prepared.tools_digest,
+            messages_digest=prepared.messages_digest,
+            est_prompt_tokens=prepared.est_prompt_tokens,
+            grounded_params=prepared.grounded_params,
+        )
+        if not await self._try_append([requested]):
+            return
+        try:
+            outcome = await self._watch(
+                self._generate(prepared, endpoint, client, call_id), _cancelled_or_interrupted
+            )
+        finally:
+            done = Delta(kind="status", call_id=call_id, text="done")
+            await self._deps.bus.publish(self._session_id, done)
+        if outcome is _Watch.ABORTED:
+            return  # the call stays open in the log; `decide` closes it for the right reason
+        if isinstance(outcome, ErrorInfo):
+            await self._record(ModelFailed(call_id=call_id, error=outcome))
+            return
+        step, lease = outcome
+        completed = _completed(call_id, step, lease, capabilities)
+        while not await self._try_append([completed, *self._requests(step, call_id)]):
+            pass
+
+    def _requests(self, step: Step, call_id: str) -> list[ToolRequested]:
+        return [
+            permissions.request(
+                proposed,
+                call_id,
+                mode=self._state.config.permission_mode,
+                grants=self._state.grants,
+                specs=self._specs,
+            )
+            for proposed in step.calls
+        ]
+
+    async def _generate(
+        self, prepared: PreparedStep, endpoint: EndpointConfig, client: ModelClient, call_id: str
+    ) -> tuple[Step, SlotLease] | ErrorInfo:
+        async def publish(kind: Literal["text", "reasoning"], text: str) -> None:
+            delta = Delta(kind=kind, call_id=call_id, text=text)
+            await self._deps.bus.publish(self._session_id, delta)
+
+        try:
+            async with self._lease(endpoint) as lease:
+                step = await self._deps.steps.execute(
+                    prepared,
+                    client,
+                    config=self._state.config,
+                    tools=self._tools,
+                    refs=self._state.refs,
+                    slot_id=lease.slot_id,
+                    new_call_id=lambda: self._deps.new_id("call"),
+                    on_delta=publish,
+                )
+        except Exception as exc:
+            return self._fault(exc)
+        return step, lease
+
+    async def _model_unavailable(self, error: ErrorInfo) -> None:
+        """Record a model call that could not even be requested. `decide` then retries or ends
+        the run from the log, as it does for any other fault."""
+        await self._record(ModelFailed(call_id=self._deps.new_id("model"), error=error))
+
+    def _fault(self, exc: Exception) -> ErrorInfo:
+        if isinstance(exc, ModelError):
+            return ErrorInfo(kind=exc.kind, message=str(exc), retryable=exc.retryable)
+        if isinstance(exc, QueueFull):
+            return ErrorInfo(kind="queue_full", message=str(exc), retryable=True)
+        # Not a fault the model layer classified. Most are transient, and retries are bounded.
+        logger.warning("model call failed", extra=self._log_fields(), exc_info=exc)
+        return ErrorInfo(kind="model_error", message=_text(exc), retryable=True)
+
+    def _lease(self, endpoint: EndpointConfig) -> AbstractAsyncContextManager[SlotLease]:
+        return self._deps.scheduler.lease(
+            endpoint=endpoint.name, session_id=self._session_id, tenant_id=self._tenant_id
+        )
+
+    # ---- the context budget
+
+    def _prepare(
+        self, endpoint: EndpointConfig, capabilities: Capabilities, entries: Sequence[Entry]
+    ) -> PreparedStep:
+        return self._deps.steps.prepare(
+            endpoint=endpoint,
+            capabilities=capabilities,
+            config=self._state.config,
+            transcript=[entry.item for entry in entries],
+            tools=self._tools,
+            refs=self._state.refs,
+            chars_per_token=self._state.chars_per_token,
+        )
+
+    async def _fit(
+        self, endpoint: EndpointConfig, client: ModelClient, capabilities: Capabilities
+    ) -> PreparedStep | None:
+        """Prepare the next request, compacting the transcript first when it has grown past
+        the budget. None means no request can be made now and the driver must decide again."""
+        budget = context.token_budget(capabilities, endpoint)
+        mode = self._state.config.features.compaction
+        prepared = self._prepare(endpoint, capabilities, self._state.entries)
+        if mode != "off" and prepared.est_prompt_tokens > context.COMPACT_ABOVE * budget:
+            prepared = await self._elide(endpoint, capabilities, prepared)
+            if (
+                mode == "elide_then_summarize"
+                and prepared.est_prompt_tokens > context.COMPACT_TARGET * budget
+            ):
+                summarised = await self._summarize(endpoint, client, capabilities, prepared, budget)
+                if summarised is None:
+                    return None
+                prepared = summarised
+        if prepared.est_prompt_tokens > budget:
+            await self._model_unavailable(
+                ErrorInfo(
+                    kind="context_overflow",
+                    message=(
+                        f"The prompt needs about {prepared.est_prompt_tokens} tokens and the "
+                        f"model has room for {budget}."
+                    ),
+                )
+            )
+            return None
+        return prepared
+
+    async def _elide(
+        self, endpoint: EndpointConfig, capabilities: Capabilities, before: PreparedStep
+    ) -> PreparedStep:
+        call_ids = context.elidable(self._state.transcript)
+        if not call_ids:
+            return before
+        after = self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
+        await self._record(
+            ContextCompacted(
+                strategy="elide",
+                elided_call_ids=call_ids,
+                tokens_before=before.est_prompt_tokens,
+                tokens_after=after.est_prompt_tokens,
+            )
+        )
+        return after
+
+    async def _summarize(
+        self,
+        endpoint: EndpointConfig,
+        client: ModelClient,
+        capabilities: Capabilities,
+        before: PreparedStep,
+        budget: int,
+    ) -> PreparedStep | None:
+        """Replace the oldest steps with a summary. Returns `before` when there is nothing to
+        summarise or no summary could be had, and None when the run was cancelled meanwhile."""
+        upto_seq = context.summary_cut(self._state.entries)
+        if upto_seq is None:
+            return before
+        summary = await self._watch(self._summary(endpoint, client, upto_seq, budget), _cancelled)
+        if summary is _Watch.ABORTED:
+            return None
+        if not summary:
+            return before
+        after = self._prepare(
+            endpoint, capabilities, summarized(self._state.entries, upto_seq, summary)
+        )
+        await self._record(
+            ContextCompacted(
+                strategy="summarize",
+                summary=summary,
+                summarized_upto_seq=upto_seq,
+                tokens_before=before.est_prompt_tokens,
+                tokens_after=after.est_prompt_tokens,
+            )
+        )
+        return after
+
+    async def _summary(
+        self, endpoint: EndpointConfig, client: ModelClient, upto_seq: int, budget: int
+    ) -> str:
+        """Ask the model for the summary. Empty when it could not be had: compaction is an
+        optimisation, and the caller still checks whether the prompt fits without it."""
+        try:
+            async with self._lease(endpoint) as lease:
+                request = context.summary_request(
+                    self._state.entries,
+                    upto_seq,
+                    model=endpoint.model,
+                    config=self._state.config,
+                    slot_id=lease.slot_id,
+                    max_tokens=min(context.SUMMARY_MAX_TOKENS, endpoint.max_output_tokens),
+                    max_chars=int(budget * self._state.chars_per_token),
+                )
+                result = await client.complete(request)
+        except Exception:
+            logger.warning("summarisation failed", extra=self._log_fields(), exc_info=True)
+            return ""
+        return result.text.strip()
+
+    def _log_fields(self) -> dict[str, str]:
+        return {"session_id": self._session_id, "worker_id": self._worker_id}
+
+
+async def _stop[T](task: asyncio.Future[T]) -> None:
+    """Cancel background work and wait until it has let go. Waiting this way, and not by
+    awaiting the task, keeps a cancellation aimed at the caller from being swallowed."""
+    task.cancel()
+    await asyncio.wait({task})
+    if not task.cancelled() and (error := task.exception()) is not None:
+        logger.warning("background work failed", exc_info=error)
+
+
+def _cancelled(state: SessionState) -> bool:
+    return state.cancel_requested
+
+
+def _cancelled_or_interrupted(state: SessionState) -> bool:
+    return state.cancel_requested or any(m.delivery == "interrupt" for m in state.queued)
+
+
+def _completed(
+    call_id: str, step: Step, lease: SlotLease, capabilities: Capabilities
+) -> ModelCompleted:
+    cache: CacheOutcome = "n/a"
+    if step.usage.cached_tokens > 0:
+        cache = "hit"
+    elif capabilities.slots is not None:
+        cache = "miss"
+    return ModelCompleted(
+        call_id=call_id,
+        text=step.text,
+        reasoning=step.reasoning,
+        calls=step.calls,
+        finish_reason=step.finish_reason,
+        usage=step.usage,
+        timing=Timing(queue_ms=lease.queue_ms, ttft_ms=step.ttft_ms, total_ms=step.total_ms),
+        slot=lease.slot_id,
+        cache=cache,
+        raw=step.raw,
+        parse_error=step.parse_error,
+    )
+
+
+def _tool_failure(kind: str, message: str) -> ToolOutput:
+    return ToolOutput(ok=False, output="", error=ErrorInfo(kind=kind, message=message))
+
+
+def _text(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__

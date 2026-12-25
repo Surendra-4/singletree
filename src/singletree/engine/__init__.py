@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-from singletree.protocols import EngineDeps
+from singletree.engine.driver import Engine
 
-
-class Engine:
-    """Placeholder until the engine lands."""
-
-    def __init__(self, deps: EngineDeps) -> None:
-        raise NotImplementedError
+__all__ = ["Engine"]
