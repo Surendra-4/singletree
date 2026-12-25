@@ -8,6 +8,7 @@ import logging
 import pytest
 
 from singletree.bus import open_bus
+from singletree.bus import postgres as postgres_bus
 from singletree.bus.postgres import LISTEN_APPLICATION_NAME, PostgresBus
 from singletree.events import Appended, Delta, SessionConfig, UserMessage
 from singletree.ids import new_id
@@ -155,7 +156,8 @@ async def test_notifications_the_bus_cannot_read_are_dropped(postgres: Postgres)
             ("singletree_delta", "not json"),
             ("singletree_delta", "5"),
             ("singletree_delta", '["only", "two"]'),
-            ("singletree_delta", f'["{session_id}", "shouting", "c1", "text"]'),
+            ("singletree_delta", f'["{session_id}", "text", "c1", "no number"]'),
+            ("singletree_delta", f'["{session_id}", "shouting", "c1", "text", 0]'),
             ("singletree_appended", f"{session_id} many"),
             ("singletree_appended", "no-seq"),
         ]:
@@ -212,3 +214,51 @@ async def test_bus_recovers_after_the_database_was_unreachable(postgres: Postgre
         logging.getLogger("singletree.bus.postgres").removeHandler(failed_to_reconnect)
         await bus.close()
         await relay.stop()
+
+
+def output(piece: str) -> Delta:
+    """A delta the bus only passes on: tool output is not kept for late readers."""
+    return Delta(kind="tool_output", call_id="t1", text=piece)
+
+
+async def test_a_burst_is_one_round_trip_and_repeated_tokens_all_arrive(
+    postgres: Postgres, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One statement per token made the database the pace of every model call. In one
+    statement, PostgreSQL would deliver equal notifications once, and tokens do repeat."""
+    publisher, reader = await postgres.open_bus(), await postgres.open_bus()
+    session_id = new_id("ses")
+    round_trips = 0
+    acquire = publisher._acquire
+
+    def counting_acquire() -> object:
+        nonlocal round_trips
+        round_trips += 1
+        return acquire()
+
+    monkeypatch.setattr(publisher, "_acquire", counting_acquire)
+
+    async with reader.subscribe(session_id) as items:
+        for _ in range(300):
+            await publisher.publish(session_id, output("the "))
+        await publisher.publish(session_id, Appended(seq=2))
+        await publisher.notify_work()
+
+        assert await take(items, 301) == [output("the ")] * 300 + [Appended(seq=2)]
+    await asyncio.wait_for(reader.wait_work(3600), WAIT_S)
+    assert round_trips == 1
+
+
+async def test_publishers_wait_while_the_sender_is_a_full_outbox_behind(
+    postgres: Postgres, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(postgres_bus, "_OUTBOX_MAX", 8)
+    bus = await postgres.open_bus()
+    session_id = new_id("ses")
+
+    async with bus.subscribe(session_id) as items:
+        for n in range(100):
+            await bus.publish(session_id, output(str(n)))
+            assert len(bus._outbox) <= 8
+
+        assert [delta.text for delta in await take(items, 100)] == [str(n) for n in range(100)]

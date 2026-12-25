@@ -17,7 +17,8 @@
 #   memory://                           nothing is kept; for trying things out
 database_url = "sqlite:///data/singletree.db"
 
-# Directory for the server's own files.
+# Not read by anything yet: the database file and the workspaces have their own options
+# (database_url above, sandbox.root below).
 data_dir = "data"
 
 # Address and port to listen on. Use 0.0.0.0 only behind a reverse proxy or inside a container.
@@ -47,8 +48,8 @@ worker_concurrency = 64
 # another worker resumes its sessions once this has passed.
 lease_s = 30.0
 
-# Directory of per-model feature profiles written by `singletree bench`. Leave it out to run
-# every model with the built-in defaults.
+# Where `singletree bench ablate` writes the per-model feature profile it measures, unless its
+# --profiles option names another directory. Left out, that is profiles/.
 # profiles_dir = "profiles"
 
 # One [[endpoints]] table per model server. A session's `model` setting is an endpoint name;

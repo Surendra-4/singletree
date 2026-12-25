@@ -1,9 +1,12 @@
 """Bus over PostgreSQL LISTEN/NOTIFY, for deployments of more than one process.
 
 Every process keeps one connection that listens on three channels and hands what arrives to its
-local readers, so a publisher needs no knowledge of who reads. Each notification is sent in a
-transaction of its own: PostgreSQL drops a notification that repeats an earlier one of the same
-transaction, which would eat repeated tokens.
+local readers, so a publisher needs no knowledge of who reads. Publishers queue their
+notifications and one task sends everything that is waiting in a single statement: a round trip
+per token would tie the speed of every model call to the database, and its cost is shared by
+all the tokens that arrive while it is under way. PostgreSQL drops a notification that repeats
+an earlier one of the same transaction, which would eat repeated tokens, so every delta carries
+a number that makes it unlike the others.
 
 When the listening connection is lost, notifications are lost with it. It reconnects with
 backoff, and then every local reader gets an `Appended` carrying its session's current head, and
@@ -21,10 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 
@@ -37,12 +41,18 @@ from singletree.events import Appended, BusItem, Delta
 log = logging.getLogger(__name__)
 
 _APPENDED = "singletree_appended"  # payload: "<session id> <seq>"
-_DELTA = "singletree_delta"  # payload: JSON [session id, kind, call id, text]
+_DELTA = "singletree_delta"  # payload: JSON [session id, kind, call id, text, number]
 _WORK = "singletree_work"  # no payload
 LISTEN_APPLICATION_NAME = "singletree-listen"  # names the connection in pg_stat_activity
 
+_NOTIFY_ALL = (
+    "SELECT pg_notify(channel, payload)"
+    " FROM unnest($1::text[], $2::text[]) AS queued (channel, payload)"
+)
 _NOTIFY_MAX_BYTES = 7999
 _ESCAPED_CHAR_BYTES = 12  # json.dumps writes a character outside the BMP as two \uXXXX escapes
+_NUMBER_DIGITS = 20  # room in a payload for the number that tells equal deltas apart
+_OUTBOX_MAX = 4096  # notifications waiting for the sender before publishers are made to wait
 
 _POOL_SIZE = 4
 _CONNECT_TIMEOUT_S = 10.0
@@ -72,12 +82,16 @@ async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
     a round trip per publish. The pool's sessions hold nothing to reset: they never LISTEN."""
 
 
-def _delta_payloads(session_id: str, delta: Delta) -> list[str]:
-    """One payload per notification, cutting long text so each fits PostgreSQL's limit."""
-    envelope = len(json.dumps([session_id, delta.kind, delta.call_id, ""]))
+def _delta_payloads(session_id: str, delta: Delta, numbers: Iterator[int]) -> list[str]:
+    """One payload per notification, cutting long text so each fits PostgreSQL's limit. Each
+    takes a number from `numbers`, so no two payloads of a process are the same."""
+    envelope = len(json.dumps([session_id, delta.kind, delta.call_id, "", 0])) + _NUMBER_DIGITS
     size = max(1, (_NOTIFY_MAX_BYTES - envelope) // _ESCAPED_CHAR_BYTES)
     pieces = [delta.text[i : i + size] for i in range(0, len(delta.text), size)] or [""]
-    return [json.dumps([session_id, delta.kind, delta.call_id, piece]) for piece in pieces]
+    return [
+        json.dumps([session_id, delta.kind, delta.call_id, piece, next(numbers)])
+        for piece in pieces
+    ]
 
 
 class PostgresBus:
@@ -93,6 +107,10 @@ class PostgresBus:
         self._has_unflushed = asyncio.Event()
         self._inflight_lock = asyncio.Lock()  # keeps a flush from re-adding rows a delete removed
         self._purged_at = time.monotonic()
+        self._outbox: list[tuple[str, str]] = []  # (channel, payload), in the order published
+        self._outbox_filled = asyncio.Event()
+        self._outbox_has_room = asyncio.Event()
+        self._delta_numbers = itertools.count()
         self._tasks: list[asyncio.Task[None]] = []
 
     @classmethod
@@ -107,7 +125,11 @@ class PostgresBus:
             reset=_keep_session,
         )
         bus = cls(dsn, pool, flush_s=flush_s)
-        bus._tasks = [asyncio.create_task(bus._listen()), asyncio.create_task(bus._flush_loop())]
+        bus._tasks = [
+            asyncio.create_task(bus._listen()),
+            asyncio.create_task(bus._flush_loop()),
+            asyncio.create_task(bus._send_loop()),
+        ]
         try:
             async with asyncio.timeout(_CONNECT_TIMEOUT_S):
                 await bus._listening.wait()
@@ -141,10 +163,7 @@ class PostgresBus:
             log.warning("bus could not publish; readers catch up from the log", exc_info=True)
 
     async def notify_work(self) -> None:
-        try:
-            await self._notify(_WORK, "")
-        except _DATABASE_ERRORS:
-            log.warning("bus could not wake workers; they poll", exc_info=True)
+        await self._notify(_WORK, "")
 
     async def _publish(self, session_id: str, item: BusItem) -> None:
         if isinstance(item, Appended):
@@ -158,12 +177,40 @@ class PostgresBus:
             call.touched = time.monotonic()
             self._unflushed.add((session_id, item.call_id))
             self._has_unflushed.set()
-        for payload in _delta_payloads(session_id, item):
+        for payload in _delta_payloads(session_id, item, self._delta_numbers):
             await self._notify(_DELTA, payload)
 
     async def _notify(self, channel: str, payload: str) -> None:
-        async with self._acquire() as conn:
-            await conn.execute("SELECT pg_notify($1, $2)", channel, payload)
+        """Queue a notification for the sender. This waits only while the sender is a full
+        outbox behind, which slows publishers down to what the database takes."""
+        while len(self._outbox) >= _OUTBOX_MAX:
+            self._outbox_has_room.clear()
+            await self._outbox_has_room.wait()
+        self._outbox.append((channel, payload))
+        self._outbox_filled.set()
+
+    async def _send_loop(self) -> None:
+        """Send what publishers queued: all of it in one statement, in the order published.
+        A batch the database does not take is dropped, as any undelivered notification is."""
+        while True:
+            await self._outbox_filled.wait()
+            self._outbox_filled.clear()
+            batch, self._outbox = self._outbox, []
+            self._outbox_has_room.set()
+            try:
+                async with self._acquire() as conn:
+                    await conn.execute(
+                        _NOTIFY_ALL,
+                        [channel for channel, _ in batch],
+                        [payload for _, payload in batch],
+                    )
+            except _DATABASE_ERRORS:
+                log.warning(
+                    "bus could not send %d notifications; readers catch up from the log and "
+                    "workers poll",
+                    len(batch),
+                    exc_info=True,
+                )
 
     # ---- in-flight output
 
@@ -310,7 +357,7 @@ class PostgresBus:
                 session_id, _, seq = str(payload).rpartition(" ")
                 item = Appended(seq=int(seq))
             else:
-                session_id, kind, call_id, text = json.loads(str(payload))
+                session_id, kind, call_id, text, _number = json.loads(str(payload))
                 item = Delta(kind=kind, call_id=call_id, text=text)
         except (ValueError, TypeError):
             log.warning("bus dropped a malformed notification", extra={"channel": channel})
