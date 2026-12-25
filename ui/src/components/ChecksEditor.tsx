@@ -14,44 +14,41 @@ export function ChecksEditor({
 
   return (
     <div className="checks">
-      {checks.length > 0 && (
-        <ul className="checks-list">
-          {checks.map((check, at) => (
-            <li key={at} className="checks-row">
-              <input
-                className="input checks-name"
-                aria-label={`Check ${at + 1} name`}
-                placeholder="Name"
-                value={check.name}
-                onChange={(e) => patch(at, { name: e.target.value })}
-              />
-              <input
-                className="input input-mono checks-command"
-                aria-label={`Check ${at + 1} command`}
-                placeholder="Command, e.g. python -m pytest -q"
-                value={check.command}
-                spellCheck={false}
-                onChange={(e) => patch(at, { command: e.target.value })}
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`Remove check ${at + 1}`}
-                title="Remove"
-                onClick={() => onChange(checks.filter((_, index) => index !== at))}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul>
+        {checks.map((check, at) => (
+          <li key={at}>
+            <input
+              className="input"
+              aria-label={`Check ${at + 1} name`}
+              placeholder="Name"
+              value={check.name}
+              onChange={(event) => patch(at, { name: event.target.value })}
+            />
+            <input
+              className="input mono"
+              aria-label={`Check ${at + 1} command`}
+              placeholder="python -m pytest -q"
+              value={check.command}
+              spellCheck={false}
+              onChange={(event) => patch(at, { command: event.target.value })}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={`Remove check ${at + 1}`}
+              onClick={() => onChange(checks.filter((_, index) => index !== at))}
+            >
+              <Icon name="close" />
+            </button>
+          </li>
+        ))}
+      </ul>
       <button
         type="button"
-        className="btn btn-quiet"
+        className="btn text"
         onClick={() => onChange([...checks, { name: "", command: "" }])}
       >
-        <Icon name="plus" size={14} />
+        <Icon name="plus" />
         Add a check
       </button>
     </div>

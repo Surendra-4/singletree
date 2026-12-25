@@ -44,7 +44,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
         <label className="field">
           <span className="field-label">Server URL</span>
           <input
-            className="input input-mono"
+            className="input mono"
             type="url"
             inputMode="url"
             placeholder={globalThis.location.origin}
@@ -63,7 +63,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
           <div className="field-row">
             <input
               id="api-key"
-              className="input input-mono"
+              className="input mono"
               type={reveal ? "text" : "password"}
               autoComplete="off"
               spellCheck={false}
@@ -72,7 +72,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
             />
             <button
               type="button"
-              className="btn"
+              className="btn ghost"
               aria-pressed={reveal}
               onClick={() => setReveal(!reveal)}
             >
@@ -84,24 +84,24 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
             kept in this browser only.
           </span>
         </div>
-        <p className={`probe probe-${probe.state}`} role="status">
+        <p className="probe" data-state={probe.state} role="status">
           {probe.state === "testing" && "Asking the server…"}
           {(probe.state === "ok" || probe.state === "error") && probe.text}
         </p>
         <footer className="dialog-foot">
           <button
             type="button"
-            className="btn"
+            className="btn ghost"
             disabled={probe.state === "testing"}
             onClick={() => void test()}
           >
             Test connection
           </button>
-          <span className="composer-fill" />
-          <button type="button" className="btn btn-quiet" onClick={onClose}>
+          <span className="spacer" />
+          <button type="button" className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary">
+          <button type="submit" className="btn primary">
             Save
           </button>
         </footer>
