@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import secrets
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -20,14 +18,7 @@ from singletree.protocols import (
     SessionStatus,
     Tenant,
 )
-
-
-def hash_secret(secret: str) -> str:
-    return hashlib.sha256(secret.encode()).hexdigest()
-
-
-def new_secret() -> str:
-    return f"st_{secrets.token_urlsafe(32)}"
+from singletree.store.keys import hash_secret, new_secret, secret_prefix
 
 
 @dataclass(slots=True)
@@ -85,7 +76,7 @@ class MemoryStore:
             id=new_id("key"),
             tenant_id=tenant_id,
             label=label,
-            prefix=secret[:10],
+            prefix=secret_prefix(secret),
             created_at=self._now(),
         )
         self._keys[hash_secret(secret)] = key
