@@ -104,7 +104,7 @@ export function SessionView({
             {title}
           </h1>
           {stream.phase === "reconnecting" ? (
-            <span className="chip chip-wait" title={stream.reason ?? undefined}>
+            <span className="chip" title={stream.reason ?? undefined}>
               <span className="mark mark-running" aria-hidden="true" />
               Reconnecting{stream.attempt > 1 ? `, attempt ${stream.attempt}` : ""}
             </span>
