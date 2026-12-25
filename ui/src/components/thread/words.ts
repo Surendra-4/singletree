@@ -16,7 +16,10 @@ export function statusParts(status: Status): Part[] {
       return [plain(status.stepNo === null ? "Starting" : "Working")];
     case "waiting_for_slot":
       return [
-        plain(`Waiting for a model slot${status.ahead > 0 ? `, ${status.ahead} ahead` : ""}`),
+        // The count is from the moment the call joined the queue: the server does not update it.
+        plain(
+          `Waiting for a model slot${status.ahead > 0 ? `, ${status.ahead} ahead when it joined` : ""}`,
+        ),
       ];
     case "thinking":
       return [plain("Thinking")];

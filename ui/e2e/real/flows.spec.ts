@@ -317,7 +317,7 @@ test.describe("a server without keys", () => {
     ).toBeVisible({ timeout: 30_000 });
     await startSession(page, "!say third in line", { model: "single" });
     const waiting = log.getByRole("button", {
-      name: /^Waiting for a model slot, 1 ahead step 1 · /,
+      name: /^Waiting for a model slot, 1 ahead when it joined step 1 · /,
     });
     await expect(waiting).toBeVisible({ timeout: 30_000 });
     const row = sessionRow(page, "!say third in line");

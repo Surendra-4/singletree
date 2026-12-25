@@ -138,7 +138,7 @@ test("a model call that waits for a slot says so in the thread and in the rail u
   await startSession(page, "!queue 2\n!say my turn now");
   const log = thread(page);
   const waiting = log.getByRole("button", {
-    name: /^Waiting for a model slot, 2 ahead step 1 · /,
+    name: /^Waiting for a model slot, 2 ahead when it joined step 1 · /,
   });
   await expect(waiting).toBeVisible();
   await expect(sessionRow(page, "!queue 2")).toHaveAccessibleName("!queue 2 Queued");
@@ -165,7 +165,7 @@ test("a page that joins or comes back while a model call waits for a slot knows 
   await startSession(page, "!queue 1\n!slow");
   const log = thread(page);
   const waiting = log.getByRole("button", {
-    name: /^Waiting for a model slot, 1 ahead step 1 · /,
+    name: /^Waiting for a model slot, 1 ahead when it joined step 1 · /,
   });
   await expect(waiting).toBeVisible();
   await page.reload();
