@@ -259,6 +259,27 @@ button.status:hover {
   padding: 0 8px 4px;
   overflow: hidden;
 }
+/* When the reader opens the list, its lines settle in one after the other and the run's facts
+   after them. A long list takes no longer than a short one: every line past the fifth comes
+   with the facts. A line that arrives later, while the list is open, is simply there. */
+.work[data-settling="true"] :is(.steps > *, .facts) {
+  animation: rise-in 0.26s var(--ease) 150ms backwards;
+}
+.work[data-settling="true"] .steps > :nth-child(1) {
+  animation-delay: 0ms;
+}
+.work[data-settling="true"] .steps > :nth-child(2) {
+  animation-delay: 30ms;
+}
+.work[data-settling="true"] .steps > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.work[data-settling="true"] .steps > :nth-child(4) {
+  animation-delay: 90ms;
+}
+.work[data-settling="true"] .steps > :nth-child(5) {
+  animation-delay: 120ms;
+}
 /* The last line of a list brings the facts under it along when it is brought into view. */
 .steps:not(:last-child) > :last-child {
   scroll-margin-bottom: 34px;
@@ -331,8 +352,26 @@ button.step[aria-expanded="true"] {
   white-space: normal;
 }
 
+/* What a step opens to unfolds from under its line. The room around it is for the focus ring
+   of what it holds, as around the list. */
 .opened {
-  padding-bottom: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.22s var(--ease),
+    opacity 0.22s var(--ease);
+}
+@starting-style {
+  .opened {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+.opened > div {
+  margin: 0 -8px;
+  padding: 0 8px 6px;
+  overflow: hidden;
 }
 .thought,
 .problem {

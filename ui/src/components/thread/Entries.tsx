@@ -53,7 +53,11 @@ function Row({
         <span>{words}</span>
         {meta && <span className="meta">{meta}</span>}
       </button>
-      {open && <div className="opened">{children()}</div>}
+      {open && (
+        <div className="opened">
+          <div>{children()}</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // One agent block: the line that sums up its work and unfolds into it, the answer, what
 // followed the answer, and the answer's actions.
 
-import { memo, useId, useRef, useState } from "react";
+import { type AnimationEvent, memo, useId, useRef, useState } from "react";
 import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
@@ -57,6 +57,9 @@ function ForkButton({ seq }: { seq: number }) {
   );
 }
 
+/** What settles in last when a work list opens: the run's facts, or the list's last line. */
+const LAST_TO_SETTLE = ".facts, .steps:last-child > :last-child";
+
 export const AgentTurn = memo(function AgentTurn({
   block,
   last,
@@ -69,6 +72,8 @@ export const AgentTurn = memo(function AgentTurn({
   const [open, setOpen] = useState(false);
   // The list is first drawn when it is first opened, and stays for the fold to close over.
   const [drawn, setDrawn] = useState(false);
+  // From the moment the reader opens the list until its last line has settled in.
+  const [settling, setSettling] = useState(false);
   const work = useRef<HTMLDivElement>(null);
   const foldId = useId();
   const { status, summary, entries, answer, result } = block;
@@ -82,7 +87,12 @@ export const AgentTurn = memo(function AgentTurn({
   const toggle = () => {
     if (!open) opened(work.current);
     setDrawn(true);
+    setSettling(!open);
     setOpen(!open);
+  };
+  const settled = (event: AnimationEvent) => {
+    // The lines come in order, so the last of them is the last to arrive.
+    if (event.target instanceof Element && event.target.matches(LAST_TO_SETTLE)) setSettling(false);
   };
 
   const line = status ? (
@@ -115,7 +125,13 @@ export const AgentTurn = memo(function AgentTurn({
       data-seq-end={block.seqEnd ?? undefined}
     >
       {hasLine && (
-        <div ref={work} className="work" data-open={open}>
+        <div
+          ref={work}
+          className="work"
+          data-open={open}
+          data-settling={settling}
+          onAnimationEnd={settled}
+        >
           {unfolds ? (
             <button
               type="button"
@@ -158,7 +174,13 @@ export const AgentTurn = memo(function AgentTurn({
         </div>
       )}
       {fromActions && (
-        <div ref={work} className="work details" data-open={open}>
+        <div
+          ref={work}
+          className="work details"
+          data-open={open}
+          data-settling={settling}
+          onAnimationEnd={settled}
+        >
           {fold}
         </div>
       )}
