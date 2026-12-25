@@ -9,6 +9,13 @@ import { ModelChip, PermissionChip } from "./ConfigChips";
 import { Notice } from "./Notice";
 import { NO_SETTINGS, SessionSettings } from "./SessionSettings";
 
+/** Tasks a new sandbox can carry out with nothing in it but files and a shell. */
+const EXAMPLES = [
+  "Write a script that counts the words in a text file, and test it on a sample.",
+  "Keep a to-do list in a Markdown file, and add a command that prints the open items.",
+  "Write a function that reads dates like 25/12/2024 and 25.12.2024, with tests, and run them.",
+];
+
 export function NewSession({
   inputRef,
   onConnection,
@@ -28,6 +35,8 @@ export function NewSession({
   const [permission, setPermission] = useState<PermissionMode | null>(null);
   const [settings, setSettings] = useState(NO_SETTINGS);
   const [checks, setChecks] = useState<Check[]>([]);
+  // An example is put into the composer by starting the composer again with it.
+  const [start, setStart] = useState({ text: "", round: 0 });
 
   return (
     <div className="stage">
@@ -51,8 +60,10 @@ export function NewSession({
         )}
         {notice && <Notice onDismiss={dismissNotice}>{notice}</Notice>}
         <Composer
+          key={start.round}
           inputRef={inputRef}
           kind="task"
+          draft={start.text}
           maxChars={meta?.limits.max_message_chars ?? null}
           blocked={meta === null}
           checks={checks}
@@ -95,7 +106,18 @@ export function NewSession({
             </>
           )}
         </Composer>
-        <p className="hint">It works in a fresh sandbox with files and a shell.</p>
+        <div className="starters">
+          <p>It works in a fresh sandbox with files and a shell.</p>
+          <ul aria-label="Example tasks">
+            {EXAMPLES.map((text) => (
+              <li key={text}>
+                <button type="button" onClick={() => setStart({ text, round: start.round + 1 })}>
+                  {text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     </div>
   );
