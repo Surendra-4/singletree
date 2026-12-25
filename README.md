@@ -192,4 +192,4 @@ sandbox image.
 
 ## License
 
-MIT
+MITNC-1.1, in [`LICENSE`](LICENSE). It is a source-available license, not an OSI open-source one.

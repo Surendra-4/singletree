@@ -33,7 +33,7 @@ stack; the choice was not the builder's.
 
 ## Product Purpose
 
-Singletree is an open-source, self-hosted agent harness server: an LLM agent that calls tools,
+Singletree is a source-available, self-hosted agent harness server: an LLM agent that calls tools,
 edits files and runs commands in a sandbox. This web interface is how a person talks to the
 agent, sees exactly what it did, answers its approval requests, and goes back to any earlier
 point of a session. Success: the user can trust and steer a run without reading raw JSON, and
