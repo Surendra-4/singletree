@@ -15,6 +15,7 @@ from typing import Literal
 
 from singletree.config import EndpointConfig
 from singletree.engine import context, permissions
+from singletree.engine.busy import WaitsOutBusy
 from singletree.engine.decide import (
     BRIEF_TOOL,
     Append,
@@ -299,15 +300,23 @@ class _Drive:
 
     async def _invoke(self, call: ToolCall) -> ToolOutput:
         """Run one tool call. Whatever goes wrong comes back as a failed result the model can
-        read: a tool that hangs or raises must not take the run down with it."""
+        read: a tool that hangs or raises must not take the run down with it.
+
+        A sandbox operation that finds every sandbox in use is tried again for about a minute
+        before the call fails for it (see `busy`). The log holds nothing of the wait: the
+        model is not told, a replay has no wait to repeat, and a worker that takes over from
+        one that died while waiting applies the crash rule to the `tool.started` it finds."""
         tool = self._deps.tools.get(call.name)
         assert tool is not None  # `decide` runs only tools whose spec this registry listed
         budgets = self._state.config.budgets
         limit = budgets.tool_timeout_s
         try:
             sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
-            tool_context = ToolContext(call_id=call.call_id, sandbox=sandbox, budgets=budgets)
-            async with asyncio.timeout(limit + self._tool_grace_s):
+            async with asyncio.timeout(limit + self._tool_grace_s) as deadline:
+                patient = WaitsOutBusy(
+                    sandbox, self._sleep, on_wait=lambda wait_s: _put_off(deadline, wait_s)
+                )
+                tool_context = ToolContext(call_id=call.call_id, sandbox=patient, budgets=budgets)
                 return await tool.run(call.args, tool_context)
         except TimeoutError:
             return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")
@@ -365,7 +374,9 @@ class _Drive:
     async def _check(self, check: Check) -> CheckCompleted:
         try:
             sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
-            result = await sandbox.exec(
+            # A check that could not run counts as failed, and the model would be sent back to
+            # mend work that nothing is wrong with: so a check waits for a sandbox as well.
+            result = await WaitsOutBusy(sandbox, self._sleep).exec(
                 check.command,
                 timeout_s=check.timeout_s,
                 max_output_chars=self._state.config.budgets.max_tool_output_chars,
@@ -685,6 +696,13 @@ async def _stop[T](task: asyncio.Future[T]) -> None:
     await asyncio.wait({task})
     if not task.cancelled() and (error := task.exception()) is not None:
         logger.warning("background work failed", exc_info=error)
+
+
+def _put_off(deadline: asyncio.Timeout, seconds: float) -> None:
+    """Move a deadline that is running by this much."""
+    when = deadline.when()
+    assert when is not None  # it was made with a delay
+    deadline.reschedule(when + seconds)
 
 
 def _cancelled(state: SessionState) -> bool:

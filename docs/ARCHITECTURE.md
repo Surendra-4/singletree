@@ -292,11 +292,23 @@ Sandbox drivers implement `SandboxProvider`:
   it is lost, as on an idle stop. The running containers are counted from the Docker daemon's
   list, so the limit holds for every server process on the host together. When a command runs
   in every one of them, the operation raises `SandboxBusy`, a `SandboxUnavailable`: a file
-  route answers 503 `sandbox_busy` with `Retry-After`, and a tool call fails the way it does
-  for any other sandbox outage, with `error.kind="sandbox_unavailable"`; the engine does not
-  run it again. With `unsafe-process` a sandbox runs only while one of its commands or file
+  route answers 503 `sandbox_busy` with `Retry-After`, and the engine waits (below). With
+  `unsafe-process` a sandbox runs only while one of its commands or file
   operations does, so none can be stopped for another and the limit is on the sessions that
   have one in progress.
+- **A busy sandbox is waited for** (`engine/busy.py`). A sandbox operation of a tool call or of
+  a completion check that raises `SandboxBusy` is tried again after 1, 2, 4, 8, 15 and 30
+  seconds: a minute in all for one call or check, over all its operations. A provider refuses
+  before it starts anything, so only the refused operation is repeated and no command runs
+  twice. The pauses do not count against the tool's timeout, and a cancel ends a pause at once.
+  If the sandbox is still busy after the last pause, the call fails the way it does for any
+  other sandbox outage, with `error.kind="sandbox_unavailable"`, and the engine does not run
+  it again; a check counts as failed. Nothing of the wait is in the log: the model is not
+  told, and a replay has nothing to repeat. `tool.started` is appended before the call first
+  asks for the sandbox, so a worker that takes over from one that died during a wait applies
+  the crash rule: it runs an idempotent call again and closes any other as `interrupted`,
+  without running it. The worker heartbeats the session's lease through a wait as it does
+  through any other work.
 - `selftest()` runs a command through the driver at startup. If the driver cannot isolate, the
   server does not start. There is no fallback to unsandboxed execution.
 
