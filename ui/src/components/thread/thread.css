@@ -145,6 +145,21 @@
 .acts:has([aria-expanded="true"]) {
   opacity: 1;
 }
+/* Where a pointer hovers, the actions of an answer that a message follows take no room. They
+   show in the gap before that message, which is as wide as between any two turns, and the block
+   is padded by the gap so that it still paints them. */
+@media (hover: hover) {
+  .thread > .agent:has(+ .user) {
+    margin-bottom: -36px;
+    padding-bottom: 36px;
+  }
+  .thread > .agent:has(+ .user) > .acts {
+    margin: 4px 0 -32px -6px;
+  }
+  .thread > .agent:has(+ .user) > .acts:has([aria-expanded="true"]) {
+    margin-bottom: 0;
+  }
+}
 
 .edit {
   width: 100%;
