@@ -150,6 +150,11 @@ with `status="stalled"`; such calls are closed, not run. With `final_on_stall` o
 trigger gets the same note as the first. Either way a further trigger in the same run ends it
 with `status="stalled"`.
 
+A user message delivered into the run (`next_step` or `interrupt`) is a new instruction, and the
+guard starts afresh for it: no triggers are counted and no earlier calls are compared. If the
+final answer was due, it no longer is, and the next step is offered the tools again. The note
+that asked for the answer stays in the transcript, before the user's message.
+
 **Invalid-call guard.** 3 consecutive model steps whose calls were all invalid append
 `guard.intervened(kind="repair_limit")`; 6 end the run with `status="failed"`.
 

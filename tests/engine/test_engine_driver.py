@@ -91,10 +91,12 @@ MODEL_STEP = ["model.requested", "model.completed"]
 
 
 class GatedSteps(ScriptedStepRunner):
-    """Holds every model call until the test opens the gate, so input can arrive mid-call."""
+    """Holds every model call from the `first_held`-th on until the test opens the gate, so
+    input can arrive mid-call."""
 
-    def __init__(self, steps: Sequence[ScriptedStep]) -> None:
+    def __init__(self, steps: Sequence[ScriptedStep], *, first_held: int = 1) -> None:
         super().__init__(steps)
+        self._passing = first_held - 1  # calls still to let through without waiting
         self.entered = asyncio.Event()
         self.gate = asyncio.Event()
         self.stopped = asyncio.Event()
@@ -113,13 +115,16 @@ class GatedSteps(ScriptedStepRunner):
         on_delta: DeltaSink | None = None,
         exists: ExistenceCheck | None = None,
     ) -> Step:
-        self.entered.set()
-        try:
-            await self.gate.wait()
-        except asyncio.CancelledError:
-            self.cancelled += 1
-            self.stopped.set()
-            raise
+        if self._passing > 0:
+            self._passing -= 1
+        else:
+            self.entered.set()
+            try:
+                await self.gate.wait()
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                self.stopped.set()
+                raise
         return await super().execute(
             prepared,
             client,
@@ -882,6 +887,36 @@ async def test_a_fault_in_the_step_without_tools_is_retried_without_tools() -> N
         "run.completed",
     ]
     assert (await finished(kit)).status == "completed"
+
+
+async def test_a_message_from_the_user_while_the_answer_is_due_gives_the_tools_back() -> None:
+    script = [
+        *rereads(6),
+        step(call("c7", "read_file", path="b.py")),
+        step(text="b.py is read as well."),
+    ]
+    steps = GatedSteps(script, first_held=7)
+    kit = await Kit(steps).open()
+    await kit.say("go")
+    driving = asyncio.create_task(kit.drive())
+    await steps.entered.wait()  # the step that may only answer is under way
+
+    await kit.say("Stop. Read b.py instead.", delivery="interrupt")
+    await steps.stopped.wait()
+    steps.gate.set()
+    await asyncio.wait_for(driving, 1)
+
+    assert steps.offered == [ALL_TOOLS] * 8  # the call without tools never got an answer
+    requests = await kit.of(ModelRequested)
+    with_all_tools = [request.tools_digest == requests[0].tools_digest for request in requests]
+    assert with_all_tools == [True] * 6 + [False] + [True] * 2
+    assert kit.tools.ran == [f"c{n}" for n in range(1, 8)]
+    assert [note.detail for note in await kit.of(GuardIntervened)] == [
+        {"trigger": 1},
+        {"trigger": 2, "final_only": True},
+    ]
+    done = await finished(kit)
+    assert (done.status, done.final_text) == ("completed", "b.py is read as well.")
 
 
 async def test_with_final_on_stall_off_three_stalls_end_the_run_as_before() -> None:

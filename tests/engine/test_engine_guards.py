@@ -229,6 +229,68 @@ def test_a_failed_check_gives_the_tools_back_and_the_next_stall_ends_the_run() -
     assert state.run is None
 
 
+def test_a_message_from_the_user_gives_the_tools_back_and_restarts_the_stall_guard() -> None:
+    redirect = UserMessage(message_id="m2", text="Read b.py instead.", delivery="next_step")
+    state = then(asked_for_the_answer(), redirect)
+    assert open_run(state).forced_answer == "due"  # said, and not yet shown to the model
+
+    state, delivered = settle(state)
+    assert delivered == MessageDelivered(message_id="m2")
+    run = open_run(state)
+    assert (run.forced_answer, run.stall_triggers, run.actions) == (None, 0, ())
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+
+    state, first = settle(then(state, *repeats(3, start=7)))
+    assert isinstance(first, GuardIntervened)
+    assert first.detail == {"trigger": 1}
+    state, second = settle(then(state, *repeats(3, start=10)))
+    assert isinstance(second, GuardIntervened)
+    assert second.detail == {"trigger": 2, "final_only": True}
+    assert open_run(state).forced_answer == "due"
+
+
+def test_an_interrupt_that_stops_the_step_without_tools_gives_them_back() -> None:
+    state = then(
+        asked_for_the_answer(),
+        model_requested("g7"),
+        UserMessage(message_id="m2", text="Stop. Read b.py.", delivery="interrupt"),
+    )
+    state, closed = settle(state)
+    assert isinstance(closed, ModelFailed)
+    assert closed.error.kind == "interrupted"
+    assert open_run(state).forced_answer == "due"
+
+    state, delivered = settle(state)
+    assert delivered == MessageDelivered(message_id="m2")
+    assert open_run(state).forced_answer is None
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+
+
+def test_a_message_that_waits_for_the_end_of_the_run_leaves_the_answer_due() -> None:
+    state = then(asked_for_the_answer(), UserMessage(message_id="m2", text="Then read b.py."))
+
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+    assert open_run(state).forced_answer == "due"
+    assert open_run(state).stall_triggers == 2
+
+
+def test_a_message_delivered_between_repeats_makes_the_guard_count_from_there() -> None:
+    """A `next_step` message is delivered just before the guard is consulted. The repeats
+    before it were work on the old instruction and are no evidence against the new one."""
+    redirect = UserMessage(message_id="m2", text="Check it once more.", delivery="next_step")
+    state, _ = settle(running(*repeats(3)))
+    state, delivered = settle(then(state, *repeats(3, start=4), redirect))
+    assert delivered == MessageDelivered(message_id="m2")
+    assert open_run(state).stall_triggers == 0
+
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+    state = then(state, *repeats(2, start=7))
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+    state, note = settle(then(state, *repeats(1, start=9)))
+    assert isinstance(note, GuardIntervened)
+    assert note.detail == {"trigger": 1}
+
+
 def test_with_final_on_stall_off_the_second_stall_is_a_note_like_the_first() -> None:
     config = quiet(Features(env_brief=False, final_on_stall=False))
     state, first = settle(running(*repeats(3), config=config))
