@@ -85,6 +85,14 @@ describe("failures, in words for the user", () => {
     expect(await failure(() => api.cancel("s"))).toBe("The session kept changing; try again.");
   });
 
+  it("says how many completion checks a message may bring without naming the field", async () => {
+    const message = "body.checks: 9 checks are over this server's limit of 8";
+    const { api } = client(() => json(422, { error: { kind: "invalid_request", message } }));
+    expect(await failure(() => api.cancel("s"))).toBe(
+      "9 checks are over this server's limit of 8.",
+    );
+  });
+
   it("points at the connection settings when the key is refused, and says so once", async () => {
     const refusals: [status: number, kind: string][] = [
       [401, "unauthorized"],

@@ -341,6 +341,8 @@ export interface Limits {
   max_tool_timeout_s: number;
   max_tool_output_chars: number;
   max_check_timeout_s: number;
+  /** The most completion checks one message may bring. Older servers have no such limit. */
+  max_checks_per_message?: number;
 }
 
 export interface Meta {
