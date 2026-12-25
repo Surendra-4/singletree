@@ -96,7 +96,8 @@ test("the new-session screen fits, and a task sent from it opens the conversatio
 }) => {
   await expectWithinWindow("the message box", messageBox(page));
   await expectWithinWindow("the send button", sendButton(page));
-  await expectWithinWindow("the permissions chip",
+  await expectWithinWindow(
+    "the permissions chip",
     page.getByRole("button", { name: /^Permissions: / }),
   );
   // A touch screen is not given the focus: its keyboard would cover half of the screen.
@@ -126,12 +127,13 @@ test("the composer stays at the bottom of a long conversation and sends", async 
   await expectNoSidewaysScroll(page);
 });
 
-test.fixme(
-  "a call that waits for approval fits the screen with its buttons in reach",
-  { annotation: { type: "bug", description: "At 390 px the approval card is wider than the screen: it ends at x = 752, so the diff and the buttons are cut off." } },
-  async ({
-  page,
-}) => {
+test.fixme("a call that waits for approval fits the screen with its buttons in reach", {
+  annotation: {
+    type: "bug",
+    description:
+      "At 390 px the approval card is wider than the screen: it ends at x = 752, so the diff and the buttons are cut off.",
+  },
+}, async ({ page }) => {
   await openFromDrawer(page, "Add a --json flag to the CLI");
   const card = page.getByRole("region", { name: "Allow this edit?" });
   await expect(card).toBeVisible();

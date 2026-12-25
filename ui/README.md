@@ -72,14 +72,16 @@ npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 
 ### Against the mock
 
-`npm run e2e` builds the app, serves it with `vite preview`, starts the mock as its API and runs
-every flow in `e2e/*.spec.ts`: the connection, the new-session screen, the conversation,
-approvals, a run in progress, the files panel, forks, the rail, the phone layout at 390 px and
-the keyboard. Each test resets the mock and runs alone and in any order. The tests take turns
-(one worker), because they share the one mock.
+`npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, the
+new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
+sidebar, the phone layout at 390 px and the keyboard. Each test resets the mock and runs alone
+and in any order.
 
-The preview server listens on 4173 and the mock on 8787. Where those are taken, set `UI_PORT`
-and `MOCK_PORT`.
+Four tests run at once. A test resets the mock it uses, so every worker has a mock of its own
+and a `vite preview` server in front of it: worker n listens on 4173 + n, and its mock on
+8787 + n. `E2E_WORKERS` sets how many there are; `UI_PORT` and `MOCK_PORT` move the two ranges
+where those ports are taken. A test marked `fixme` waits for a fix in the interface, which its
+annotation names.
 
 ### Against real servers
 

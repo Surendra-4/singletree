@@ -127,12 +127,13 @@ test("the work line unfolds to one entry per step and the facts of the run, and 
   await expect(log.getByText(/^10 steps · /)).not.toBeInViewport();
 });
 
-test.fixme(
-  "an entry is named in words that are apart: the call, how it ended, how long it took",
-  { annotation: { type: "bug", description: "The name of an entry runs its words together: the button reads Ran python -m pytest -qfailed 1.8 s, with no space before failed (also before not valid, denied, and after Said and Thought)." } },
-  async ({
-  page,
-}) => {
+test.fixme("an entry is named in words that are apart: the call, how it ended, how long it took", {
+  annotation: {
+    type: "bug",
+    description:
+      "The name of an entry runs its words together: the button reads Ran python -m pytest -qfailed 1.8 s, with no space before failed (also before not valid, denied, and after Said and Thought).",
+  },
+}, async ({ page }) => {
   await openSession(page, DATES);
   await openWork(page, DATES_WORK);
   const log = thread(page);
@@ -259,7 +260,9 @@ test("harness notes read as sentences and open to what the harness told the agen
   await openSession(page, "Port the build script to Python");
   await openWork(page, /^Read build\.sh, wrote build\.py, ran python build\.py/);
   await openEntry(page, /^The harness stepped in: the agent was repeating itself\./);
-  await expect(log.getByText(/3 times in a row with the same result\. That is not making/)).toBeVisible();
+  await expect(
+    log.getByText(/3 times in a row with the same result\. That is not making/),
+  ).toBeVisible();
   await openEntry(
     page,
     /^The harness took the tools away and asked for the final answer: the agent was still repeating itself\./,
@@ -420,7 +423,9 @@ test("Copy answer, Copy message and Copy code put the text on the clipboard and 
 
   await log.getByRole("button", { name: "Copy answer" }).click();
   await expect(log.getByRole("button", { name: "Copied" })).toBeVisible();
-  expect(await clipboard()).toMatch(/^The repository is a small Python package:\n\n- `tinyqueue\/`/);
+  expect(await clipboard()).toMatch(
+    /^The repository is a small Python package:\n\n- `tinyqueue\/`/,
+  );
   await page.clock.runFor(2000);
   await expect(log.getByRole("button", { name: "Copy answer" })).toBeVisible();
   await page.clock.resume();

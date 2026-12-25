@@ -251,7 +251,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       // No server.
       await connection.getByRole("button", { name: "Save" }).click();
       await newSession();
-      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
       await shot("64-not-connected");
     });
   }

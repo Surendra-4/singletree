@@ -327,7 +327,21 @@ test.describe("a server without keys", () => {
     await send(page, `!say ${words(400)}`);
     await expect(answer(page, /^w1 w2 w3/)).toBeVisible({ timeout: 30_000 });
     await send(page, "!say that is enough", "Interrupt now");
-    await expect(answer(page, "that is enough")).toBeVisible({ timeout: 30_000 });
+
+    // The model call is stopped where it was, the message goes in at once, and the run goes on.
+    await expect(log.getByText("You: !say that is enough")).toBeVisible();
+    await expect(log.getByText(/^Queued\./)).toHaveCount(0);
+    await log
+      .getByRole("button", { name: /^Thought · / })
+      .last()
+      .click();
+    await log.getByRole("button", { name: /^Model call stopped by your message/ }).click();
+    await expect(log.getByText("A message you sent stopped this model call.")).toBeVisible();
+    await expect(stopButton(page)).toBeVisible();
+
+    // The scripted model reads its script again from the top, so the run is ended by hand.
+    await stopButton(page).click();
+    await expect(log.getByText("The run was stopped.")).toBeVisible();
     await runEnded(page);
     await expect(answer(page, words(400))).toHaveCount(0);
     // The interruption did not end the run: the third run holds both messages.

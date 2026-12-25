@@ -152,22 +152,27 @@ test("the reader's place is kept while output streams, and Jump to latest return
 }) => {
   await startSession(page, "!slow");
   const log = thread(page);
+  const paragraphs = log.getByText(/^This is paragraph \d+ of/);
   await expect(log.getByText(/This is paragraph 12 of/)).toBeVisible();
   const jump = page.getByRole("button", { name: "Jump to latest" });
   await expect(jump).toHaveCount(0);
 
+  // The reader scrolls up while the answer is still being written.
   await log.hover();
   await page.mouse.wheel(0, -400);
   await expect(jump).toBeVisible();
   const place = await log.evaluate((element) => element.scrollTop);
-  await expect(log.getByText(/This is paragraph 22 of/)).toBeAttached();
+  expect(await paragraphs.count()).toBeLessThan(37);
+
+  // The rest arrives below, and the reader stays where they were.
+  await slowAnswerEnded(page);
   expect(await log.evaluate((element) => element.scrollTop)).toBe(place);
-  await expect(log.getByText(/This is paragraph 22 of/)).not.toBeInViewport();
+  await expect(paragraphs.last()).not.toBeInViewport();
+  await expect(jump).toBeVisible();
 
   await jump.click();
   await expect(jump).toHaveCount(0);
-  await slowAnswerEnded(page);
-  await expect(log.getByText(/This is paragraph 37 of/)).toBeInViewport();
+  await expect(paragraphs.last()).toBeInViewport();
   await runEnded(page);
   await expect(log.getByRole("button", { name: "Copy answer" })).toBeInViewport();
 });

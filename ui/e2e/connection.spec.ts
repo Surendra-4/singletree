@@ -287,11 +287,18 @@ test("a stream the server is too busy to open is retried, and the page says so m
 });
 
 test("the session list says when it is no longer being updated, and recovers", async ({ page }) => {
+  // The list is asked for every five seconds. The page's clock is held here, so that the test
+  // decides when that is, and nothing asks in between.
+  await page.clock.install();
+  await page.reload();
+  await expect(sessionRow(page, "Summarise the repo layout")).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 2000);
+
   await page.route("**/v1/sessions?*", (route) => route.abort());
+  await page.clock.runFor(5000);
   const stale = rail(page)
     .getByRole("status")
     .filter({ hasText: "This list is not being updated." });
-  await expect(stale).toBeVisible({ timeout: 15_000 });
   await expect(stale).toContainText(UNREACHABLE);
   await expect(
     rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
