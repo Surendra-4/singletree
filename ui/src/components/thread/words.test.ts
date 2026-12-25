@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EventData, RunStatus } from "../../api/types";
-import { call, ev, log } from "../../state/fixtures.test-util";
+import { call, ev, foldEvents, log } from "../../state/fixtures.test-util";
 import {
   type AgentBlock,
   buildThread,
@@ -8,7 +8,6 @@ import {
   type StepEntry,
   type ToolEntry,
 } from "../../state/thread";
-import { foldEvents } from "../../state/transcript";
 import {
   callMark,
   callProblem,

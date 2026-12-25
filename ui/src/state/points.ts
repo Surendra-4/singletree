@@ -17,7 +17,7 @@ export type NotRecorded =
   /** Nothing had changed the workspace by then, or the session does not record it. */
   | { state: "nothing_yet" };
 
-export type Recorded = { state: "recorded"; snapshot: RecordedSnapshot } | NotRecorded;
+type Recorded = { state: "recorded"; snapshot: RecordedSnapshot } | NotRecorded;
 
 /** Where files are read from: a snapshot, or the workspace as it is now. */
 export type Source =
@@ -86,9 +86,4 @@ export function changesAt(transcript: Transcript, at: number | null): Changes {
       ? null
       : snapshotAt(transcript.snapshots, transcript.forkedAtSeq);
   return between(start, recordAt(transcript, at ?? transcript.lastSeq));
-}
-
-/** What the events from `first` to `last` changed, for one answer of the agent. */
-export function changesIn(transcript: Transcript, first: number, last: number): Changes {
-  return between(snapshotAt(transcript.snapshots, first - 1), recordAt(transcript, last));
 }

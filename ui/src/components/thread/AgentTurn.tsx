@@ -26,7 +26,7 @@ function StatusWords({ status }: { status: Status }) {
   ].filter((part) => part !== null);
   return (
     <>
-      <Ring state={statusRing(status)} size={8} />
+      <Ring state={statusRing(status)} />
       <span>
         <Words parts={statusParts(status)} />
       </span>

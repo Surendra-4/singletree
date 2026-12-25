@@ -54,12 +54,6 @@ const PATHS = {
       <path d="M9.75 3.2v9.6" />
     </>
   ),
-  history: (
-    <>
-      <path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.75" />
-      <path d="M2.5 2.8v2.6h2.6M8 5.2V8l2 1.3" />
-    </>
-  ),
   fork: (
     <>
       <circle cx="4.8" cy="4" r="1.44" />
@@ -68,13 +62,6 @@ const PATHS = {
       <path d="M4.8 5.44V6.4a2.4 2.4 0 0 0 2.4 2.4h1.6a2.4 2.4 0 0 0 2.4-2.4V5.44M8 8.8v1.76" />
     </>
   ),
-  sun: (
-    <>
-      <circle cx="8" cy="8" r="2.6" />
-      <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1" />
-    </>
-  ),
-  moon: <path d="M13 9.2A5.5 5.5 0 0 1 6.8 3a5.5 5.5 0 1 0 6.2 6.2z" />,
   keyboard: (
     <>
       <rect x="1.5" y="4" width="13" height="8" rx="1.5" />
@@ -86,11 +73,6 @@ const PATHS = {
   ),
   send: <path d="M8 12.4V3.6M4.15 7.35 8 3.5l3.85 3.85" strokeWidth={HEAVY} />,
   down: <path d="M8 3v9.5M3.8 8.5 8 12.7l4.2-4.2" />,
-  file: <path d="M4 2h5l3 3v9H4zM9 2v3h3" />,
-  folder: <path d="M2 4.5h4l1.5 1.5H14v7H2z" />,
-  wrench: (
-    <path d="M10.5 2.5a3 3 0 0 0-2.9 3.9L2.8 11.2a1.4 1.4 0 0 0 2 2l4.8-4.8a3 3 0 0 0 3.9-2.9l-1.8 1.8-1.7-.5-.5-1.7z" />
-  ),
   // The product's mark: a ring on the line it pulls, as a singletree sits in a harness.
   harness: (
     <g strokeWidth={HEAVY}>
@@ -99,7 +81,6 @@ const PATHS = {
     </g>
   ),
   alert: <path d="M8 2.5 14 13H2zM8 6.5v3M8 11.2h.01" />,
-  layers: <path d="M8 2.5 13.5 5.5 8 8.5 2.5 5.5zM2.5 8.5 8 11.5l5.5-3" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

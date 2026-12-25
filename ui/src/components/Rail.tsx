@@ -68,7 +68,7 @@ function SessionRow({
         onClick={onOpen}
       >
         <span className="title">{title}</span>
-        {presence && <Ring state={presence.state} size={8} label={presence.label} />}
+        {presence && <Ring state={presence.state} label={presence.label} />}
       </button>
       <Popup
         kind="menu"
@@ -139,7 +139,7 @@ function Connection({ onOpen }: { onOpen: () => void }) {
       title={`${text}, ${detail}`}
       onClick={onOpen}
     >
-      <Ring state={state} size={8} />
+      <Ring state={state} />
       <span>{text}</span>
     </button>
   );

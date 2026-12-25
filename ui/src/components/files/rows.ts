@@ -4,7 +4,7 @@ import { type DiffLine, diffLines, diffStats, toHunks } from "../../diff/lines";
 
 export type DiffRow = { kind: "hunk"; text: string } | { kind: "line"; line: DiffLine };
 
-export interface FileDiff {
+interface FileDiff {
   rows: DiffRow[];
   added: number;
   removed: number;
@@ -50,7 +50,7 @@ export function fileDiff(before: string, after: string, whole: string | null): F
   const lines = diffLines(before, after);
   const hunks =
     whole === null
-      ? toHunks(lines).hunks.map((hunk) => ({ text: hunkHeader(hunk.lines), lines: hunk.lines }))
+      ? toHunks(lines).map((hunk) => ({ text: hunkHeader(hunk), lines: hunk }))
       : [{ text: whole, lines }];
   const rows: DiffRow[] = [];
   let lastLine = 0;

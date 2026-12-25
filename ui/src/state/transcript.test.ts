@@ -1,15 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Delta, SessionEvent } from "../api/types";
-import { call, ev, log } from "./fixtures.test-util";
+import { call, ev, foldEvents, log } from "./fixtures.test-util";
 import {
   applyDeltas,
   applyEvents,
   emptyTranscript,
-  foldEvents,
   type Item,
   isRecorded,
   markLiveStale,
-  recordedBefore,
   type StepItem,
   snapshotAt,
   statusOf,
@@ -441,10 +439,6 @@ describe("snapshots", () => {
     expect(at25).toEqual({ seq: 20, id: null, reason: "too_large" });
     expect(isRecorded(at25)).toBe(false);
     expect(isRecorded(snapshotAt(snapshots, 45))).toBe(true);
-    // The diff of the snapshot at 40 is measured against the last one that was recorded.
-    expect(recordedBefore(snapshots, 40)?.id).toBe("a");
-    expect(recordedBefore(snapshots, 30)?.id).toBe("a");
-    expect(recordedBefore(snapshots, 10)).toBeNull();
   });
 });
 

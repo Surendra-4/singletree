@@ -134,19 +134,17 @@ describe("toHunks", () => {
 
   it("returns no hunks for an unchanged file", () => {
     const text = before.join("\n");
-    expect(toHunks(diffLines(text, text))).toEqual({ hunks: [], skippedAfter: 30 });
-    expect(toHunks([])).toEqual({ hunks: [], skippedAfter: 0 });
+    expect(toHunks(diffLines(text, text))).toEqual([]);
+    expect(toHunks([])).toEqual([]);
   });
 
-  it("surrounds a change with context and counts what it leaves out", () => {
+  it("surrounds a change with context", () => {
     const after = [...before];
     after[14] = "changed";
-    const { hunks, skippedAfter } = toHunks(diffLines(before.join("\n"), after.join("\n")));
+    const hunks = toHunks(diffLines(before.join("\n"), after.join("\n")));
     expect(hunks).toHaveLength(1);
-    expect(hunks[0]?.skippedBefore).toBe(11);
-    expect(shape(hunks[0]?.lines ?? [])).toBe("   -+   ");
-    expect(hunks[0]?.lines[0]?.before).toBe(12);
-    expect(skippedAfter).toBe(12);
+    expect(shape(hunks[0] ?? [])).toBe("   -+   ");
+    expect(hunks[0]?.[0]?.before).toBe(12);
   });
 
   it("merges changes whose context touches and splits ones further apart", () => {
@@ -154,22 +152,18 @@ describe("toHunks", () => {
     after[4] = "changed 5";
     after[10] = "changed 11";
     after[25] = "changed 26";
-    const { hunks, skippedAfter } = toHunks(diffLines(before.join("\n"), after.join("\n")));
-    expect(hunks.map((hunk) => shape(hunk.lines))).toEqual(["   -+     -+   ", "   -+   "]);
-    expect(hunks.map((hunk) => hunk.skippedBefore)).toEqual([1, 8]);
-    expect(skippedAfter).toBe(1);
+    const hunks = toHunks(diffLines(before.join("\n"), after.join("\n")));
+    expect(hunks.map(shape)).toEqual(["   -+     -+   ", "   -+   "]);
   });
 
-  it("accounts for every line exactly once", () => {
+  it("keeps every changed line, once and in order", () => {
     const after = [...before];
     after.splice(2, 1);
     after.splice(20, 0, "inserted");
     const lines = diffLines(before.join("\n"), after.join("\n"));
     for (const context of [0, 1, 3, 100]) {
-      const { hunks, skippedAfter } = toHunks(lines, context);
-      const rebuilt = hunks.flatMap((hunk) => hunk.lines);
-      const skipped = hunks.reduce((sum, hunk) => sum + hunk.skippedBefore, 0) + skippedAfter;
-      expect(rebuilt.length + skipped).toBe(lines.length);
+      const rebuilt = toHunks(lines, context).flat();
+      expect(new Set(rebuilt).size).toBe(rebuilt.length);
       expect(rebuilt.filter((line) => line.kind !== "same")).toEqual(
         lines.filter((line) => line.kind !== "same"),
       );
@@ -177,17 +171,12 @@ describe("toHunks", () => {
   });
 
   it("clips context at the ends of the file", () => {
-    const { hunks, skippedAfter } = toHunks(diffLines("a\nb", "x\nb"));
-    expect(hunks).toEqual([
-      {
-        skippedBefore: 0,
-        lines: [
-          { kind: "del", text: "a", before: 1, after: null },
-          { kind: "add", text: "x", before: null, after: 1 },
-          { kind: "same", text: "b", before: 2, after: 2 },
-        ],
-      },
+    expect(toHunks(diffLines("a\nb", "x\nb"))).toEqual([
+      [
+        { kind: "del", text: "a", before: 1, after: null },
+        { kind: "add", text: "x", before: null, after: 1 },
+        { kind: "same", text: "b", before: 2, after: 2 },
+      ],
     ]);
-    expect(skippedAfter).toBe(0);
   });
 });

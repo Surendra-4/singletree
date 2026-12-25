@@ -101,7 +101,7 @@ export function After({ block }: { block: AgentBlock }) {
       )}
       {end && (
         <p className="end">
-          <Ring state={end.ring} size={8} />
+          <Ring state={end.ring} />
           {end.text}
         </p>
       )}

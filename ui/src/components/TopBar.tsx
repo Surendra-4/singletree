@@ -60,7 +60,7 @@ function SessionBar({
       )}
       {stream.phase === "reconnecting" && (
         <span className="bar-note" role="status" title={stream.reason ?? undefined}>
-          <Ring state="live" size={8} />
+          <Ring state="live" />
           {stream.busy
             ? "The server is busy, retrying"
             : `Reconnecting${stream.attempt > 1 ? `, attempt ${stream.attempt}` : ""}`}
