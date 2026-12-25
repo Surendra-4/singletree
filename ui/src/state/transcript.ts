@@ -26,12 +26,18 @@ export interface UserItem {
   key: string;
   /** Where the message sits in the log: its delivery point once delivered, else where it was sent. */
   seq: number;
+  /** Where the message was sent. */
+  sentSeq: number;
+  /** A run was open when it was sent, so the agent went on working before it was delivered. */
+  sentDuringRun: boolean;
   ts: string;
   messageId: string;
   text: string;
   delivery: Delivery;
   checks: Check[];
   delivered: boolean;
+  /** When it reached the model; `ts` stays the time it was sent. */
+  deliveredTs: string | null;
   /** Set on the message that opens a run, so the margin can number the run. */
   runNo: number | null;
 }
@@ -94,6 +100,8 @@ export interface ToolItem {
   snapshotId: string | null;
   /** Why the workspace was not recorded after this call, when it was not. */
   notRecorded: string | null;
+  /** The last event the log holds about the call: its result, or the workspace record after it. */
+  endSeq: number | null;
 }
 
 type Note =
@@ -179,6 +187,11 @@ export interface Transcript {
   run: OpenRun | null;
   runCount: number;
   cancelRequested: boolean;
+  /**
+   * When the session last moved on: the time of the newest event other than a message being
+   * queued. Whatever an open run is doing now, it has been doing since then.
+   */
+  movedAt: string | null;
   /** Tool call ids waiting for the user's decision, oldest first. */
   pendingApprovals: string[];
   snapshots: Snapshot[];
@@ -200,6 +213,7 @@ export const emptyTranscript: Transcript = {
   run: null,
   runCount: 0,
   cancelRequested: false,
+  movedAt: null,
   pendingApprovals: [],
   snapshots: [],
   messageIds: new Set(),
@@ -217,6 +231,7 @@ interface Draft {
   run: OpenRun | null;
   runCount: number;
   cancelRequested: boolean;
+  movedAt: string | null;
   pendingApprovals: string[];
   snapshots: Snapshot[];
   messageIds: Set<string>;
@@ -265,6 +280,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
   const { seq, ts, data } = event;
   const key = `e${seq}`;
   draft.lastSeq = seq;
+  if (data.type !== "user.message") draft.movedAt = ts;
 
   switch (data.type) {
     case "session.created":
@@ -279,12 +295,15 @@ function ingest(draft: Draft, event: SessionEvent): void {
         kind: "user",
         key: `m:${data.message_id}`,
         seq,
+        sentSeq: seq,
+        sentDuringRun: draft.run !== null,
         ts,
         messageId: data.message_id,
         text: data.text,
         delivery: data.delivery,
         checks: data.checks,
         delivered: false,
+        deliveredTs: null,
         runNo: null,
       });
       break;
@@ -303,6 +322,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         ...message,
         seq,
         delivered: true,
+        deliveredTs: ts,
         runNo: opensRun && draft.run ? draft.run.runNo : null,
       });
       break;
@@ -407,6 +427,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           fullOutputPath: null,
           snapshotId: null,
           notRecorded: null,
+          endSeq: null,
         },
         `tool:${data.call.call_id}`,
       );
@@ -454,6 +475,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         durationMs: data.duration_ms,
         truncated: data.truncated,
         fullOutputPath: data.full_output_path,
+        endSeq: seq,
       }));
       break;
 
@@ -464,6 +486,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           ...tool,
           snapshotId: data.snapshot_id,
           notRecorded: data.snapshot_id === null ? data.reason : null,
+          endSeq: seq,
         }));
       }
       break;

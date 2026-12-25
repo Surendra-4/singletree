@@ -91,6 +91,20 @@ describe("replay", () => {
     expect(incremental).toEqual(foldEvents(events));
   });
 
+  it("knows when the session last moved on, which a message being queued does not do", () => {
+    const events = log(
+      ev.created(),
+      ev.user("m1", "go"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.modelRequested("c1", "r1", 1),
+      ev.user("m2", "wait"),
+    );
+    expect(foldEvents(events.slice(0, 2)).movedAt).toBe(events[0]?.ts);
+    expect(foldEvents(events.slice(0, 5)).movedAt).toBe(events[4]?.ts);
+    expect(foldEvents(events).movedAt).toBe(events[4]?.ts);
+  });
+
   it("folds a prefix of the log to the session as of that event", () => {
     const state = foldEvents(finishedRun().slice(0, 8));
     expect(statusOf(state)).toBe("running");
@@ -231,6 +245,26 @@ describe("queued messages", () => {
     expect(delivered.messageIds.has("m2")).toBe(true);
   });
 
+  it("keeps where and when a message was sent after its delivery moved it", () => {
+    const events = log(
+      ev.created(),
+      ev.user("m1", "first"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.user("m2", "and also this", "next_step"),
+      ev.delivered("m2"),
+    );
+    const [first, second] = foldEvents(events).items;
+    expect(first).toMatchObject({ sentSeq: 2, seq: 4, sentDuringRun: false });
+    expect(first).toMatchObject({ ts: events[1]?.ts, deliveredTs: events[3]?.ts });
+    expect(second).toMatchObject({ sentSeq: 5, seq: 6, sentDuringRun: true });
+    expect(foldEvents(events.slice(0, 5)).queued[0]).toMatchObject({
+      sentSeq: 5,
+      sentDuringRun: true,
+      deliveredTs: null,
+    });
+  });
+
   it("reports queued when a message waits and no run is open", () => {
     const state = foldEvents(log(ev.created(), ev.user("m1", "hi")));
     expect(statusOf(state)).toBe("queued");
@@ -363,6 +397,16 @@ describe("snapshots", () => {
     const state = foldEvents(events);
     expect(state.snapshots).toEqual([{ seq: 10, id: "snap_1", reason: "" }]);
     expect(tool(state, "t1")).toMatchObject({ snapshotId: "snap_1", notRecorded: null });
+  });
+
+  it("keeps the last event of a tool call: its result, then the workspace record after it", () => {
+    const events = [
+      ...finishedRun().slice(0, 9),
+      ...log(ev.snapshot("snap_1", "t1")).map((e) => ({ ...e, seq: 10 })),
+    ];
+    expect(tool(foldEvents(events.slice(0, 8)), "t1").endSeq).toBeNull();
+    expect(tool(foldEvents(events.slice(0, 9)), "t1").endSeq).toBe(9);
+    expect(tool(foldEvents(events), "t1").endSeq).toBe(10);
   });
 
   it("keeps a point where the workspace could not be recorded, with the reason", () => {
