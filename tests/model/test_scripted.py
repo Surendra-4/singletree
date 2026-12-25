@@ -181,6 +181,37 @@ async def test_a_new_user_turn_after_an_answer_is_followed() -> None:
     assert result.text == "two"
 
 
+@pytest.mark.parametrize(
+    "before",
+    ["Tool result (run):\nexit code 0\n\nran", "[harness] Try a different approach."],
+)
+async def test_a_user_turn_joined_to_a_tool_result_or_a_note_is_followed(before: str) -> None:
+    """The renderer merges a message sent while a tool ran into the message of its result."""
+    result = await ScriptedClient(ENDPOINT).complete(
+        request(
+            user('!tool run {"command": "make"}'),
+            ChatMessage(role="assistant", content='{"thought": "t", "tool": "run"}'),
+            user(f"{before}\n\n!say steered"),
+            native=True,
+        )
+    )
+
+    assert result.text == "steered"
+
+
+async def test_a_tool_result_that_only_mentions_a_directive_is_still_a_result() -> None:
+    result = await ScriptedClient(ENDPOINT).complete(
+        request(
+            user('!tool read_file {"path": "a.txt"}'),
+            ChatMessage(role="assistant", content='{"thought": "t", "tool": "read_file"}'),
+            user("Tool result (read_file):\n1\tsend !say hello\n2\t!say hello"),
+            native=True,
+        )
+    )
+
+    assert result.text == "Done. The tool returned: 1\tsend !say hello"
+
+
 async def test_pacing_sleeps_once_per_token_and_reports_its_own_timing() -> None:
     sleeps: list[float] = []
     deltas: list[str] = []
