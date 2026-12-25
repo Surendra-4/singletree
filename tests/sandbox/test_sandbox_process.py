@@ -23,30 +23,11 @@ async def test_exec_reports_streams_exit_code_and_duration(sandbox: Sandbox) -> 
     assert result.duration_ms > 0
 
 
-async def test_exec_runs_in_the_workspace_or_a_directory_inside_it(
-    sandbox: Sandbox, workspace: Path
-) -> None:
-    (workspace / "sub").mkdir()
-
+async def test_exec_runs_at_the_workspace_root(sandbox: Sandbox, workspace: Path) -> None:
     assert (await sandbox.exec("pwd", timeout_s=30)).stdout.strip() == str(workspace)
-    assert (await sandbox.exec("pwd", timeout_s=30, cwd="sub")).stdout.strip() == str(
-        workspace / "sub"
-    )
 
 
-async def test_exec_refuses_a_working_directory_that_is_not_one(
-    sandbox: Sandbox, workspace: Path
-) -> None:
-    (workspace / "file.txt").write_text("x")
-
-    with pytest.raises(SandboxError, match="not a directory"):
-        await sandbox.exec("pwd", timeout_s=30, cwd="file.txt")
-    with pytest.raises(SandboxError, match="leaves the workspace"):
-        await sandbox.exec("pwd", timeout_s=30, cwd="..")
-
-
-async def test_exec_feeds_stdin_and_gives_none_by_default(sandbox: Sandbox) -> None:
-    assert (await sandbox.exec("cat", timeout_s=30, stdin=b"fed in")).stdout == "fed in"
+async def test_exec_gives_a_command_no_input(sandbox: Sandbox) -> None:
     assert (await sandbox.exec("cat", timeout_s=30)).stdout == ""
 
 
@@ -299,13 +280,11 @@ async def test_writing_outside_the_workspace_is_refused(
 
 
 @pytest.mark.parametrize("path", ["..", "/etc", "dir", "nul\0byte"])
-async def test_listing_or_running_outside_the_workspace_is_refused(
+async def test_listing_outside_the_workspace_is_refused(
     sandbox: Sandbox, outside: Path, path: str
 ) -> None:
     with pytest.raises(SandboxError):
         await sandbox.walk(path)
-    with pytest.raises(SandboxError):
-        await sandbox.exec("ls", timeout_s=30, cwd=path)
 
 
 async def test_walk_lists_links_without_entering_them(sandbox: Sandbox, outside: Path) -> None:

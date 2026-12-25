@@ -82,11 +82,11 @@ def _is_list_option(name: str, path: Sequence[str]) -> bool:
             raise ConfigError(f"{name}: there is no option {'.'.join(path)}")
         annotation = field.annotation
         if depth == len(path) - 1:
-            return get_origin(annotation) is tuple
+            break
         if not (isinstance(annotation, type) and issubclass(annotation, BaseModel)):
             raise ConfigError(f"{name}: {'.'.join(path[: depth + 1])} has no options of its own")
         model = annotation
-    raise ConfigError(f"{name}: no option is named")
+    return get_origin(annotation) is tuple
 
 
 def _parse_list(name: str, raw: str) -> list[object]:
@@ -96,8 +96,7 @@ def _parse_list(name: str, raw: str) -> list[object]:
         parsed = json.loads(raw)
     except json.JSONDecodeError as error:
         raise ConfigError(f"{name}: not a valid JSON array: {error}") from error
-    if not isinstance(parsed, list):
-        raise ConfigError(f"{name}: expected a JSON array")
+    assert isinstance(parsed, list)  # text that starts with "[" parses as a list or not at all
     return parsed
 
 

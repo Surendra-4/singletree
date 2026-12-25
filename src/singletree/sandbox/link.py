@@ -72,27 +72,18 @@ class GuestSandbox(ABC):
         return False
 
     async def exec(
-        self,
-        command: str,
-        *,
-        timeout_s: float,
-        cwd: str = ".",
-        stdin: bytes | None = None,
-        max_output_chars: int = 65_536,
+        self, command: str, *, timeout_s: float, max_output_chars: int = 65_536
     ) -> ExecResult:
         request: dict[str, JsonValue] = {
             "op": "exec",
             "command": command,
-            "cwd": cwd,
             "timeout_s": timeout_s,
-            "has_stdin": stdin is not None,
             "max_output": max_output_chars,
             "reap": self._reap,
         }
         try:
             reply, _ = await self._ask(
                 request,
-                stdin or b"",
                 wait_s=timeout_s + _EXEC_GRACE_S,
                 reply_limit=2 * _ESCAPED * max_output_chars + _HEADER_ROOM,
                 repeatable=False,

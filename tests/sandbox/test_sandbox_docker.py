@@ -38,12 +38,10 @@ def running(session_id: str) -> bool:
 # ---------------------------------------------------------------------------- confinement
 
 
-async def test_commands_run_with_streams_stdin_and_working_directory(box: Sandbox) -> None:
-    await box.write_file("sub/note.txt", b"x")
+async def test_commands_run_at_the_workspace_root_with_streams_and_no_input(box: Sandbox) -> None:
+    result = await box.exec("cat; pwd; echo err >&2; exit 4", timeout_s=30)
 
-    result = await box.exec("cat; pwd; echo err >&2; exit 4", timeout_s=30, cwd="sub", stdin=b"in ")
-
-    assert (result.stdout, result.stderr, result.exit_code) == ("in /workspace/sub\n", "err\n", 4)
+    assert (result.stdout, result.stderr, result.exit_code) == ("/workspace\n", "err\n", 4)
 
 
 async def test_commands_run_as_the_harness_user_without_privileges(
@@ -207,8 +205,6 @@ async def test_a_planted_link_cannot_reach_a_host_path(
             await box.stat(path)
     with pytest.raises(SandboxError, match="symbolic link"):
         await box.walk("host_dir")
-    with pytest.raises(SandboxError, match="symbolic link"):
-        await box.exec("ls", timeout_s=30, cwd="slash")
 
     assert secret.read_text() == "HOST-SECRET"
     assert [(entry.path, entry.is_dir) for entry in await box.walk()] == [

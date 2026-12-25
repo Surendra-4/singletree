@@ -7,10 +7,10 @@ symbolic link is always resolved where the command that planted it ran, never on
 It must stay self-contained: standard library only, nothing imported from singletree, and
 syntax that Python 3.9 accepts, because it runs on whatever python3 the sandbox image has.
 
-Protocol: one JSON request line on stdin, then `size` raw bytes (a file to write, or a command's
-stdin). One JSON reply line on stdout, then raw bytes for `read`. `{"ok": false, "error": ...}`
-is a refusal the model can be told about. Stdin reaching end-of-input while a command runs means
-the harness gave up on it, and the command is killed.
+Protocol: one JSON request line on stdin, then `size` raw bytes (a file to write). One JSON reply
+line on stdout, then raw bytes for `read`. `{"ok": false, "error": ...}` is a refusal the model
+can be told about. Stdin reaching end-of-input while a command runs means the harness gave up
+on it, and the command is killed.
 """
 
 from __future__ import annotations
@@ -239,11 +239,6 @@ def _kill_group(group: int) -> None:
         os.killpg(group, signal.SIGKILL)
 
 
-def _feed(pipe: IO[bytes], data: bytes) -> None:
-    with contextlib.suppress(BrokenPipeError), pipe:  # the command may exit without reading
-        pipe.write(data)
-
-
 def _kill_group_when_abandoned(group: int) -> None:
     while os.read(0, 4096):
         pass
@@ -252,28 +247,20 @@ def _kill_group_when_abandoned(group: int) -> None:
 
 
 def run_command(
-    root: str,
-    command: str,
-    cwd: str,
-    timeout_s: float,
-    stdin: bytes | None,
-    max_output: int,
-    reap: bool,
+    root: str, command: str, timeout_s: float, max_output: int, reap: bool
 ) -> dict[str, object]:
-    """Run a shell command in its own process group and report how it ended.
+    """Run a shell command at the workspace root, in its own process group, and report how it
+    ended.
 
     The group is killed on timeout and when the harness goes away. With `reap` it is also
     killed once the shell exits, for a driver that has no container to end stray processes.
     """
-    relative, directory = resolve(root, cwd)
-    if not os.path.isdir(directory):
-        raise Refused(f"{relative} is not a directory, so a command cannot run there.")
     started = time.monotonic()
-    with _explained("run a command in", relative):
+    with _explained("run a command in", "."):
         process = subprocess.Popen(
             ["/bin/sh", "-c", command],
-            cwd=directory,
-            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
@@ -281,9 +268,6 @@ def run_command(
     assert process.stdout is not None
     assert process.stderr is not None
     captures = (_Capture(process.stdout, max_output), _Capture(process.stderr, max_output))
-    if stdin is not None:
-        assert process.stdin is not None
-        threading.Thread(target=_feed, args=(process.stdin, stdin), daemon=True).start()
     threading.Thread(target=_kill_group_when_abandoned, args=(process.pid,), daemon=True).start()
     timed_out = False
     try:
@@ -330,9 +314,7 @@ def _serve(
         return run_command(
             root,
             _text(request, "command"),
-            cwd=_text(request, "cwd"),
             timeout_s=_number(request, "timeout_s"),
-            stdin=payload if request["has_stdin"] else None,
             max_output=int(_number(request, "max_output")),
             reap=bool(request["reap"]),
         ), b""

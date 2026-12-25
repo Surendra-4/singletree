@@ -439,13 +439,7 @@ class Sandbox(Protocol):
     """One session's isolated workspace. Paths are relative to its root; escapes are refused."""
 
     async def exec(
-        self,
-        command: str,
-        *,
-        timeout_s: float,
-        cwd: str = ".",
-        stdin: bytes | None = None,
-        max_output_chars: int = 65_536,
+        self, command: str, *, timeout_s: float, max_output_chars: int = 65_536
     ) -> ExecResult: ...
 
     async def read_file(self, path: str, *, max_bytes: int = 1_000_000) -> bytes: ...

@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
-from singletree.protocols import NotFound, QueueFull, SandboxError, SandboxUnavailable
+from singletree.protocols import NotFound, SandboxError, SandboxUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -81,11 +81,6 @@ async def _not_found(request: Request, exc: Exception) -> JSONResponse:
     return error_response(404, "not_found", f"no {exc}")
 
 
-async def _queue_full(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, QueueFull)
-    return error_response(429, "queue_full", str(exc), retry_after(exc.retry_after_s))
-
-
 async def _sandbox_error(request: Request, exc: Exception) -> JSONResponse:
     return error_response(400, "sandbox_error", str(exc))
 
@@ -105,7 +100,6 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(NotFound, _not_found)
-    app.add_exception_handler(QueueFull, _queue_full)
     app.add_exception_handler(SandboxError, _sandbox_error)
     app.add_exception_handler(SandboxUnavailable, _sandbox_unavailable)
     app.add_exception_handler(Exception, _internal_error)
