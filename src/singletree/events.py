@@ -1,0 +1,319 @@
+"""The session log schema: every durable fact about a session is one of these events.
+
+Events are history. Fields may be added with defaults, never renamed, removed or re-typed.
+The JSON form is the same in the store, on the SSE stream and in exported sessions.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+
+class Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+# ---------------------------------------------------------------------------- session config
+
+Protocol_ = Literal["auto", "native", "json"]
+Delivery = Literal["after_turn", "next_step", "interrupt"]
+RunStatus = Literal["completed", "failed", "cancelled", "stalled", "budget_exhausted"]
+CacheOutcome = Literal["hit", "restored", "miss", "n/a"]
+
+
+class Budgets(Frozen):
+    max_steps: int = 40
+    max_tokens: int = 400_000  # prompt + completion tokens summed over the run
+    max_seconds: int = 1800
+    tool_timeout_s: float = 120
+    max_tool_output_chars: int = 12_000  # longer outputs are cut and saved to a workspace file
+    max_check_rounds: int = 2  # how many times failed completion checks send the model back to work
+
+
+class Features(Frozen):
+    """Every harness behaviour that can be switched. `singletree bench` measures these per model."""
+
+    protocol: Protocol_ = "auto"  # how the model states its action; auto picks from capabilities
+    grounding: Literal["off", "validate", "constrain"] = "constrain"
+    repair: bool = True  # fix malformed calls before asking the model again
+    stall_guard: bool = True
+    env_brief: bool = True  # show the workspace layout before the first model call
+    compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
+    verify_completion: bool = True  # run the user's checks before accepting a final answer
+    snapshots: bool = True  # record the workspace after each mutating tool call
+
+
+class SessionConfig(Frozen):
+    model: str = "default"  # name of a configured endpoint
+    system_prompt: str = ""  # added after the built-in prompt
+    permission_mode: Literal["auto", "ask", "readonly"] = "auto"
+    tools: tuple[str, ...] | None = None  # None means every registered tool
+    features: Features = Features()
+    budgets: Budgets = Budgets()
+    temperature: float = 0.2
+    seed: int | None = None
+
+
+class Check(Frozen):
+    """A completion check: a shell command run in the sandbox. Exit code 0 means it passed."""
+
+    name: str
+    command: str
+    timeout_s: float = 120
+
+
+# ---------------------------------------------------------------------------- shared value types
+
+
+class Usage(Frozen):
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0  # prompt tokens the server did not have to process again
+
+
+class Timing(Frozen):
+    queue_ms: float = 0  # waiting for an inference slot
+    ttft_ms: float | None = None  # request sent until the first token
+    total_ms: float = 0
+
+
+class ErrorInfo(Frozen):
+    kind: str  # machine-readable, e.g. "timeout", "invalid_arguments", "denied", "interrupted"
+    message: str
+    retryable: bool = False
+
+
+class ToolCall(Frozen):
+    call_id: str
+    name: str
+    args: dict[str, JsonValue]
+
+
+class ProposedCall(Frozen):
+    """A tool call as the harness will run it, plus what had to be done to the model's output."""
+
+    call: ToolCall
+    repairs: tuple[str, ...] = ()  # one note per fix, empty when the model's output was used as is
+    invalid: ErrorInfo | None = None  # set when the call cannot be run even after repair
+
+
+class Ref(Frozen):
+    """A value the environment has shown to exist, e.g. a file path a tool returned."""
+
+    kind: str
+    value: str
+
+
+# ---------------------------------------------------------------------------- events
+
+
+class SessionCreated(Frozen):
+    type: Literal["session.created"] = "session.created"
+    config: SessionConfig
+    parent_id: str | None = None
+    forked_at_seq: int | None = None
+
+
+class UserMessage(Frozen):
+    type: Literal["user.message"] = "user.message"
+    message_id: str
+    text: str
+    delivery: Delivery = "after_turn"
+    checks: tuple[Check, ...] = ()
+
+
+class MessageDelivered(Frozen):
+    """The point in the log where a queued user message became visible to the model."""
+
+    type: Literal["message.delivered"] = "message.delivered"
+    message_id: str
+
+
+class RunStarted(Frozen):
+    type: Literal["run.started"] = "run.started"
+    run_id: str
+
+
+class ModelRequested(Frozen):
+    type: Literal["model.requested"] = "model.requested"
+    call_id: str
+    run_id: str
+    step: int
+    endpoint: str
+    model: str
+    protocol: Literal["native", "json"]
+    enforced: bool  # the server constrains the output to the schema
+    system_digest: str
+    tools_digest: str
+    messages_digest: str
+    est_prompt_tokens: int
+    grounded_params: int = 0  # arguments restricted to live references in this request
+
+
+class ModelCompleted(Frozen):
+    type: Literal["model.completed"] = "model.completed"
+    call_id: str
+    text: str = ""
+    reasoning: str = ""
+    calls: tuple[ProposedCall, ...] = ()
+    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    usage: Usage = Usage()
+    timing: Timing = Timing()
+    slot: int | None = None
+    cache: CacheOutcome = "n/a"
+    raw: str | None = None  # the model's unparsed output, kept when it differs from text
+    parse_error: ErrorInfo | None = None  # the output could not be read as an action
+
+
+class ModelFailed(Frozen):
+    type: Literal["model.failed"] = "model.failed"
+    call_id: str
+    error: ErrorInfo
+
+
+class ToolRequested(Frozen):
+    type: Literal["tool.requested"] = "tool.requested"
+    call: ToolCall
+    origin: Literal["model", "harness"] = "model"
+    model_call_id: str | None = None
+    repairs: tuple[str, ...] = ()
+    invalid: ErrorInfo | None = None
+    decision: Literal["allow", "ask", "deny"] = "allow"
+    rule: str = ""  # which permission rule decided
+
+
+class ApprovalRequested(Frozen):
+    type: Literal["approval.requested"] = "approval.requested"
+    call_id: str
+    summary: str
+
+
+class ApprovalResolved(Frozen):
+    type: Literal["approval.resolved"] = "approval.resolved"
+    call_id: str
+    decision: Literal["allow", "deny"]
+    scope: Literal["once", "session"] = "once"
+    note: str = ""
+
+
+class ToolStarted(Frozen):
+    type: Literal["tool.started"] = "tool.started"
+    call_id: str
+    attempt: int = 1
+
+
+class ToolCompleted(Frozen):
+    type: Literal["tool.completed"] = "tool.completed"
+    call_id: str
+    ok: bool
+    output: str = ""
+    error: ErrorInfo | None = None
+    refs: tuple[Ref, ...] = ()
+    duration_ms: float = 0
+    truncated: bool = False
+    full_output_path: str | None = None  # workspace file holding the uncut output
+
+
+class WorkspaceSnapshotted(Frozen):
+    type: Literal["workspace.snapshotted"] = "workspace.snapshotted"
+    snapshot_id: str
+    call_id: str | None = None
+    files_changed: int = 0
+
+
+class ContextCompacted(Frozen):
+    type: Literal["context.compacted"] = "context.compacted"
+    strategy: Literal["elide", "summarize"]
+    elided_call_ids: tuple[str, ...] = ()
+    summary: str | None = None
+    summarized_upto_seq: int | None = None
+    tokens_before: int
+    tokens_after: int
+
+
+class GuardIntervened(Frozen):
+    type: Literal["guard.intervened"] = "guard.intervened"
+    kind: Literal["stall", "repair_limit", "check_failed", "empty_output"]
+    note: str  # shown to the model as a harness note
+    detail: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class CheckCompleted(Frozen):
+    type: Literal["check.completed"] = "check.completed"
+    name: str
+    ok: bool
+    exit_code: int | None = None
+    output: str = ""
+    duration_ms: float = 0
+
+
+class CancelRequested(Frozen):
+    type: Literal["cancel.requested"] = "cancel.requested"
+    reason: str = "user"
+
+
+class RunCompleted(Frozen):
+    type: Literal["run.completed"] = "run.completed"
+    run_id: str
+    status: RunStatus
+    final_text: str = ""
+    verified: bool | None = None  # completion checks: passed, failed, or none were given
+    steps: int = 0
+    usage: Usage = Usage()
+    duration_ms: float = 0
+    error: ErrorInfo | None = None
+
+
+EventData = Annotated[
+    SessionCreated
+    | UserMessage
+    | MessageDelivered
+    | RunStarted
+    | ModelRequested
+    | ModelCompleted
+    | ModelFailed
+    | ToolRequested
+    | ApprovalRequested
+    | ApprovalResolved
+    | ToolStarted
+    | ToolCompleted
+    | WorkspaceSnapshotted
+    | ContextCompacted
+    | GuardIntervened
+    | CheckCompleted
+    | CancelRequested
+    | RunCompleted,
+    Field(discriminator="type"),
+]
+
+
+class Event(Frozen):
+    session_id: str
+    seq: int  # 1-based, no gaps within a session
+    ts: datetime  # UTC
+    data: EventData
+
+
+# ---------------------------------------------------------------------------- live items, never stored
+
+
+class Delta(Frozen):
+    """A piece of in-flight output. Never stored; a client that missed it gets the final event."""
+
+    type: Literal["delta"] = "delta"
+    kind: Literal["text", "reasoning", "tool_output", "status"]
+    call_id: str
+    text: str
+
+
+class Appended(Frozen):
+    """Durable events up to `seq` can now be read from the store."""
+
+    type: Literal["appended"] = "appended"
+    seq: int
+
+
+BusItem = Delta | Appended

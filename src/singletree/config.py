@@ -1,0 +1,59 @@
+"""Deployment configuration. Per-session settings live in `events.SessionConfig`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from singletree.events import Frozen
+
+
+class EndpointConfig(Frozen):
+    """One OpenAI-compatible model server."""
+
+    name: str  # what a session's `model` field refers to
+    base_url: str  # e.g. http://127.0.0.1:8080/v1 (ignored by the scripted backend)
+    model: str  # model id sent in requests
+    api_key_env: str | None = (
+        None  # name of an environment variable; the key itself is never stored
+    )
+    backend: Literal["auto", "llamacpp", "ollama", "vllm", "openai", "scripted"] = "auto"
+    slots: int | None = None  # requests served at once; None asks the server, falling back to 4
+    context_window: int | None = None  # None asks the server; set it when the server cannot say
+    max_output_tokens: int = 1024
+    request_timeout_s: float = 600
+
+
+class SandboxConfig(Frozen):
+    driver: Literal["docker", "unsafe-process"] = "docker"
+    root: Path = Path("data/workspaces")
+    image: str = "singletree-sandbox:latest"
+    network: Literal["none", "bridge"] = "none"
+    memory_mb: int = 1024
+    cpus: float = 1.0
+    pids: int = 256
+    idle_stop_s: int = 900
+    snapshot_max_mb: int = 64  # larger workspaces are not snapshotted
+
+
+class Limits(Frozen):
+    max_active_sessions_per_tenant: int = 8
+    max_queue_per_endpoint: int = 256  # model calls waiting for a slot before new ones get 429
+    requests_per_minute: int = 300
+    max_message_chars: int = 64_000
+
+
+class ServerConfig(Frozen):
+    database_url: str = "sqlite:///data/singletree.db"
+    data_dir: Path = Path("data")
+    host: str = "127.0.0.1"
+    port: int = 8642
+    role: Literal["all", "api", "worker"] = "all"
+    endpoints: tuple[EndpointConfig, ...] = ()
+    sandbox: SandboxConfig = SandboxConfig()
+    limits: Limits = Limits()
+    auth: Literal["api_key", "none"] = "api_key"  # "none" serves one local tenant without keys
+    cors_origins: tuple[str, ...] = ()
+    worker_concurrency: int = 64  # sessions one worker process drives at a time
+    lease_s: float = 30
+    profiles_dir: Path | None = None  # per-model feature profiles written by `singletree bench`

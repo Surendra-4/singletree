@@ -1,0 +1,539 @@
+"""Interfaces between the parts of Singletree.
+
+Each part depends on this file and on `events.py`, never on another part's internals. That is
+what lets the store, the model client, the sandbox and the scheduler be swapped or faked.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, Protocol
+
+from pydantic import Field, JsonValue
+
+from singletree.config import EndpointConfig
+from singletree.events import (
+    Budgets,
+    BusItem,
+    Delta,
+    ErrorInfo,
+    Event,
+    EventData,
+    Frozen,
+    ProposedCall,
+    Ref,
+    SessionConfig,
+    ToolCall,
+    Usage,
+)
+
+# ---------------------------------------------------------------------------- errors
+
+
+class SingletreeError(Exception):
+    """Base class for errors the harness raises on purpose."""
+
+
+class SeqConflict(SingletreeError):
+    """An append expected a different head. Reload the log and decide again."""
+
+    def __init__(self, head_seq: int) -> None:
+        super().__init__(f"log head is {head_seq}")
+        self.head_seq = head_seq
+
+
+class LeaseLost(SingletreeError):
+    """Another worker now owns this session. Stop writing to it."""
+
+
+class NotFound(SingletreeError):
+    pass
+
+
+class QueueFull(SingletreeError):
+    """Too many model calls are already waiting. Callers should answer 429 with Retry-After."""
+
+    def __init__(self, retry_after_s: float) -> None:
+        super().__init__("inference queue is full")
+        self.retry_after_s = retry_after_s
+
+
+class SandboxError(SingletreeError):
+    """A sandbox operation failed for a reason the model can be told about."""
+
+
+# ---------------------------------------------------------------------------- store
+
+SessionStatus = Literal["idle", "queued", "running", "waiting"]
+
+
+class Tenant(Frozen):
+    id: str
+    name: str
+    created_at: datetime
+
+
+class ApiKey(Frozen):
+    id: str
+    tenant_id: str
+    label: str
+    prefix: str  # first characters of the secret, safe to show
+    created_at: datetime
+
+
+class SessionRecord(Frozen):
+    id: str
+    tenant_id: str
+    title: str
+    status: SessionStatus  # queued: has unprocessed input; running: a worker holds the lease
+    config: SessionConfig
+    head_seq: int
+    created_at: datetime
+    updated_at: datetime
+    parent_id: str | None = None
+    forked_at_seq: int | None = None
+
+
+class EventStore(Protocol):
+    """Durable sessions, their logs, and the work queue. One implementation per database."""
+
+    async def migrate(self) -> None: ...
+    async def close(self) -> None: ...
+
+    async def create_tenant(self, name: str) -> Tenant: ...
+    async def get_tenant(self, tenant_id: str) -> Tenant | None: ...
+    async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
+        """Return the key record and the secret. Only a hash of the secret is stored."""
+        ...
+
+    async def resolve_api_key(self, secret: str) -> ApiKey | None: ...
+    async def revoke_api_key(self, key_id: str) -> None: ...
+
+    async def create_session(
+        self,
+        tenant_id: str,
+        config: SessionConfig,
+        *,
+        title: str = "",
+        parent_id: str | None = None,
+        forked_at_seq: int | None = None,
+        events: Sequence[EventData] = (),
+    ) -> SessionRecord:
+        """Create a session whose log starts with `session.created`, followed by `events`."""
+        ...
+
+    async def get_session(
+        self, session_id: str, *, tenant_id: str | None = None
+    ) -> SessionRecord | None:
+        """Return None when missing, or when `tenant_id` is given and does not own the session."""
+        ...
+
+    async def list_sessions(
+        self, tenant_id: str, *, limit: int = 50, before: str | None = None
+    ) -> list[SessionRecord]:
+        """Newest first. `before` is a session id used as the paging cursor."""
+        ...
+
+    async def delete_session(self, session_id: str) -> None: ...
+    async def set_title(self, session_id: str, title: str) -> None: ...
+
+    async def append(
+        self,
+        session_id: str,
+        events: Sequence[EventData],
+        *,
+        expected_seq: int | None = None,
+        writer: str | None = None,
+        wake: bool = False,
+        dedupe_key: str | None = None,
+    ) -> list[Event]:
+        """Append atomically and return the stored events.
+
+        expected_seq: fail with SeqConflict unless the log head equals it (None appends at head).
+        writer: fail with LeaseLost unless this worker holds an unexpired lease on the session.
+        wake: mark the session as having unprocessed input so a worker claims it.
+        dedupe_key: if the session already has an append with this key, store nothing and
+            return the events of that earlier append (makes client retries safe).
+        """
+        ...
+
+    async def read(
+        self, session_id: str, *, after_seq: int = 0, limit: int | None = None
+    ) -> list[Event]: ...
+
+    async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
+        """Lease up to `limit` sessions that have unprocessed input and no live lease."""
+        ...
+
+    async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:
+        """Extend the lease. False means it was lost."""
+        ...
+
+    async def release(
+        self, session_id: str, worker_id: str, *, seen_seq: int, waiting: bool = False
+    ) -> None:
+        """Give the lease back. The session stays queued if its head moved past `seen_seq`,
+        so input that arrived while the worker was finishing is never lost."""
+        ...
+
+    async def count_active(self, tenant_id: str) -> int:
+        """Sessions of this tenant that are queued or running."""
+        ...
+
+
+class Bus(Protocol):
+    """Live fan-out to stream readers and workers. Loss is tolerated: the log is the truth."""
+
+    async def publish(self, session_id: str, item: BusItem) -> None: ...
+    def subscribe(self, session_id: str) -> AbstractAsyncContextManager[AsyncIterator[BusItem]]: ...
+    async def inflight(self, session_id: str) -> Sequence[Delta]:
+        """Deltas of the model call in progress, merged per kind, for a reader that joins late."""
+        ...
+
+    async def notify_work(self) -> None: ...
+    async def wait_work(self, timeout_s: float) -> None:
+        """Return when notify_work was called (by any process) or after the timeout."""
+        ...
+
+    async def close(self) -> None: ...
+
+
+# ---------------------------------------------------------------------------- model layer
+
+
+class Capabilities(Frozen):
+    backend: Literal["llamacpp", "ollama", "vllm", "openai", "unknown"] = "unknown"
+    context_window: int = 8192  # tokens one request may use, prompt plus output
+    native_tools: bool = True  # accepts `tools` and returns `tool_calls`
+    json_schema: bool = False  # enforces `response_format` of type json_schema while decoding
+    slots: int | None = None
+    slot_pinning: bool = False  # honours a slot id per request
+    tokenizer: bool = False  # can count tokens exactly
+
+
+class ToolSpec(Frozen):
+    name: str
+    description: str
+    parameters: dict[str, JsonValue]  # JSON Schema of type object
+    mutating: bool = False  # changes the workspace or anything outside it
+    idempotent: bool = True  # safe to run again if the harness crashed mid-call
+    # parameter name -> reference kind it must name, e.g. {"path": "file"}
+    ref_params: dict[str, str] = Field(default_factory=dict)
+    timeout_s: float | None = None
+
+
+class ChatMessage(Frozen):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = ""
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_call_id: str | None = None
+
+
+class ModelRequest(Frozen):
+    model: str
+    messages: tuple[ChatMessage, ...]
+    tools: tuple[ToolSpec, ...] = ()
+    response_schema: dict[str, JsonValue] | None = None
+    temperature: float = 0.2
+    seed: int | None = None
+    max_tokens: int = 1024
+    slot_id: int | None = None
+
+
+class RawToolCall(Frozen):
+    call_id: str
+    name: str
+    arguments: str  # exactly what the model produced, possibly not valid JSON
+
+
+class ModelResult(Frozen):
+    text: str = ""
+    reasoning: str = ""
+    tool_calls: tuple[RawToolCall, ...] = ()
+    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    usage: Usage = Usage()
+    ttft_ms: float | None = None
+    total_ms: float = 0
+
+
+DeltaSink = Callable[[Literal["text", "reasoning"], str], Awaitable[None]]
+
+
+class ModelClient(Protocol):
+    async def capabilities(self) -> Capabilities:
+        """Probe the server once and cache the answer."""
+        ...
+
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        """Run one completion, streaming pieces to `on_delta`. Cancelling the awaiting task
+        must close the HTTP stream so the server stops generating."""
+        ...
+
+    async def close(self) -> None: ...
+
+
+class ModelRegistry(Protocol):
+    def get(self, name: str) -> tuple[EndpointConfig, ModelClient]:
+        """Raise NotFound for an unknown endpoint name."""
+        ...
+
+    def names(self) -> list[str]: ...
+
+
+# ---------------------------------------------------------------------------- transcript and steps
+
+
+class UserTurn(Frozen):
+    kind: Literal["user"] = "user"
+    message_id: str
+    text: str
+
+
+class AssistantStep(Frozen):
+    kind: Literal["assistant"] = "assistant"
+    call_id: str
+    text: str = ""
+    reasoning: str = ""
+    calls: tuple[ToolCall, ...] = ()
+
+
+class ToolOutcome(Frozen):
+    kind: Literal["tool"] = "tool"
+    call_id: str
+    name: str
+    ok: bool
+    output: str
+    elided: bool = False
+
+
+class HarnessNote(Frozen):
+    kind: Literal["note"] = "note"
+    text: str
+
+
+class Summary(Frozen):
+    kind: Literal["summary"] = "summary"
+    text: str
+
+
+TranscriptItem = UserTurn | AssistantStep | ToolOutcome | HarnessNote | Summary
+RefTable = Mapping[str, tuple[str, ...]]  # reference kind -> values, oldest first
+
+
+class PreparedStep(Frozen):
+    """A model request ready to send, with the facts the log records about it."""
+
+    request: ModelRequest
+    protocol: Literal["native", "json"]
+    enforced: bool
+    system_digest: str
+    tools_digest: str
+    messages_digest: str
+    est_prompt_tokens: int
+    grounded_params: int = 0
+
+
+class Step(Frozen):
+    """What the model did in one call, already parsed, repaired and validated."""
+
+    text: str = ""
+    reasoning: str = ""
+    calls: tuple[ProposedCall, ...] = ()
+    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    usage: Usage = Usage()
+    ttft_ms: float | None = None
+    total_ms: float = 0
+    raw: str | None = None
+    parse_error: ErrorInfo | None = None
+
+
+class StepRunner(Protocol):
+    """Turns a transcript into a model request and the model's output into a Step.
+
+    This is where the action protocol (native tool calls or a schema-constrained JSON action),
+    repair and grounding live. The engine never looks at raw model output.
+    """
+
+    def prepare(
+        self,
+        *,
+        endpoint: EndpointConfig,
+        capabilities: Capabilities,
+        config: SessionConfig,
+        transcript: Sequence[TranscriptItem],
+        tools: Sequence[ToolSpec],
+        refs: RefTable,
+        chars_per_token: float,
+    ) -> PreparedStep:
+        """Pure and deterministic: the same inputs give the same request and digests."""
+        ...
+
+    async def execute(
+        self,
+        prepared: PreparedStep,
+        client: ModelClient,
+        *,
+        config: SessionConfig,
+        tools: Sequence[ToolSpec],
+        refs: RefTable,
+        slot_id: int | None,
+        new_call_id: Callable[[], str],
+        on_delta: DeltaSink | None = None,
+    ) -> Step:
+        """Call the model. Model-side faults raise; unusable output comes back as a Step with
+        `parse_error` or with calls marked `invalid`, never as an exception."""
+        ...
+
+
+# ---------------------------------------------------------------------------- sandbox and tools
+
+
+class ExecResult(Frozen):
+    exit_code: int | None  # None when the command was killed
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    truncated: bool = False
+    duration_ms: float = 0
+
+
+class DirEntry(Frozen):
+    path: str  # relative to the workspace root, POSIX separators
+    is_dir: bool
+    size: int = 0
+
+
+class FileChange(Frozen):
+    path: str
+    change: Literal["added", "modified", "deleted"]
+
+
+class Sandbox(Protocol):
+    """One session's isolated workspace. Paths are relative to its root; escapes are refused."""
+
+    async def exec(
+        self,
+        command: str,
+        *,
+        timeout_s: float,
+        cwd: str = ".",
+        stdin: bytes | None = None,
+        max_output_chars: int = 65_536,
+    ) -> ExecResult: ...
+
+    async def read_file(self, path: str, *, max_bytes: int = 1_000_000) -> bytes: ...
+    async def write_file(self, path: str, data: bytes) -> None: ...
+    async def stat(self, path: str) -> DirEntry | None: ...
+    async def walk(self, path: str = ".", *, max_entries: int = 2000) -> list[DirEntry]:
+        """Everything under `path`, skipping `.git` and `node_modules` contents."""
+        ...
+
+
+class SandboxProvider(Protocol):
+    async def selftest(self) -> None:
+        """Raise if this driver cannot isolate commands on this host. Called at startup so the
+        server refuses to run instead of running commands unsandboxed."""
+        ...
+
+    async def get(self, session_id: str, tenant_id: str) -> Sandbox:
+        """Create the session's sandbox on first use, then return the same one."""
+        ...
+
+    async def snapshot(self, session_id: str) -> str | None:
+        """Record the workspace's files. None when the workspace is over the size limit."""
+        ...
+
+    async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]: ...
+    async def read_snapshot_file(self, session_id: str, snapshot_id: str, path: str) -> bytes: ...
+    async def clone(
+        self, source_session_id: str, snapshot_id: str | None, session_id: str, tenant_id: str
+    ) -> None:
+        """Create a new session's workspace from a snapshot of another (empty when None)."""
+        ...
+
+    async def destroy(self, session_id: str) -> None: ...
+    async def close(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolContext:
+    session_id: str
+    tenant_id: str
+    call_id: str
+    sandbox: Sandbox
+    budgets: Budgets
+
+
+class ToolOutput(Frozen):
+    ok: bool
+    output: str
+    error: ErrorInfo | None = None
+    refs: tuple[Ref, ...] = ()
+
+
+class Tool(Protocol):
+    spec: ToolSpec
+
+    async def run(self, args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        """Never raises for a failure the model could act on; returns ok=False instead."""
+        ...
+
+
+class ToolRegistry(Protocol):
+    def get(self, name: str) -> Tool | None: ...
+    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
+        """Specs in a stable order (it is part of the prompt, and so of the prefix cache)."""
+        ...
+
+
+# ---------------------------------------------------------------------------- scheduling
+
+
+class SlotLease(Frozen):
+    endpoint: str
+    slot_id: int | None  # None when the server has no addressable slots
+    queue_ms: float
+
+
+class InferenceScheduler(Protocol):
+    def lease(
+        self, *, endpoint: str, session_id: str, tenant_id: str
+    ) -> AbstractAsyncContextManager[SlotLease]:
+        """Wait for a slot on the endpoint, fairly across tenants, preferring the slot this
+        session used last. Raises QueueFull when too many calls are already waiting."""
+        ...
+
+    def stats(self) -> dict[str, JsonValue]: ...
+    async def close(self) -> None: ...
+
+
+class DriveResult(Frozen):
+    outcome: Literal["idle", "waiting", "lost_lease"]
+    seen_seq: int  # the last log position the driver took into account
+
+
+class SessionDriver(Protocol):
+    async def drive(self, session_id: str, *, worker_id: str) -> DriveResult:
+        """Advance one leased session until it has nothing left to do, needs a human, or the
+        lease is lost. Safe to call again after a crash at any point. The caller owns the
+        lease: it heartbeats while this runs and releases with `seen_seq` afterwards."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class EngineDeps:
+    store: EventStore
+    bus: Bus
+    models: ModelRegistry
+    scheduler: InferenceScheduler
+    sandboxes: SandboxProvider
+    tools: ToolRegistry
+    steps: StepRunner
+    new_id: Callable[[str], str]
+    now: Callable[[], datetime]
+    monotonic: Callable[[], float]

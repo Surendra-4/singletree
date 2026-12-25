@@ -1,0 +1,258 @@
+"""In-memory EventStore. The reference for store semantics, and what tests and `memory://` use."""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from singletree.events import Event, EventData, SessionConfig, SessionCreated
+from singletree.ids import new_id
+from singletree.protocols import (
+    ApiKey,
+    LeaseLost,
+    NotFound,
+    SeqConflict,
+    SessionRecord,
+    SessionStatus,
+    Tenant,
+)
+
+
+def hash_secret(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def new_secret() -> str:
+    return f"st_{secrets.token_urlsafe(32)}"
+
+
+@dataclass(slots=True)
+class _Session:
+    id: str
+    tenant_id: str
+    title: str
+    config: SessionConfig
+    created_at: datetime
+    updated_at: datetime
+    parent_id: str | None
+    forked_at_seq: int | None
+    events: list[Event] = field(default_factory=list)
+    pending: bool = False
+    waiting: bool = False
+    lease_owner: str | None = None
+    lease_until: float = 0.0
+    dedupe: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+
+class MemoryStore:
+    def __init__(
+        self,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._now = now
+        self._monotonic = monotonic
+        self._sessions: dict[str, _Session] = {}
+        self._tenants: dict[str, Tenant] = {}
+        self._keys: dict[str, ApiKey] = {}  # secret hash -> key
+
+    async def migrate(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+    # ---- tenants and keys
+
+    async def create_tenant(self, name: str) -> Tenant:
+        tenant = Tenant(id=new_id("ten"), name=name, created_at=self._now())
+        self._tenants[tenant.id] = tenant
+        return tenant
+
+    async def get_tenant(self, tenant_id: str) -> Tenant | None:
+        return self._tenants.get(tenant_id)
+
+    async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
+        if tenant_id not in self._tenants:
+            raise NotFound(f"tenant {tenant_id}")
+        secret = new_secret()
+        key = ApiKey(
+            id=new_id("key"),
+            tenant_id=tenant_id,
+            label=label,
+            prefix=secret[:10],
+            created_at=self._now(),
+        )
+        self._keys[hash_secret(secret)] = key
+        return key, secret
+
+    async def resolve_api_key(self, secret: str) -> ApiKey | None:
+        return self._keys.get(hash_secret(secret))
+
+    async def revoke_api_key(self, key_id: str) -> None:
+        self._keys = {h: k for h, k in self._keys.items() if k.id != key_id}
+
+    # ---- sessions
+
+    def _status(self, s: _Session) -> SessionStatus:
+        if s.lease_owner is not None and s.lease_until > self._monotonic():
+            return "running"
+        if s.pending:
+            return "queued"
+        return "waiting" if s.waiting else "idle"
+
+    def _record(self, s: _Session) -> SessionRecord:
+        return SessionRecord(
+            id=s.id,
+            tenant_id=s.tenant_id,
+            title=s.title,
+            status=self._status(s),
+            config=s.config,
+            head_seq=len(s.events),
+            created_at=s.created_at,
+            updated_at=s.updated_at,
+            parent_id=s.parent_id,
+            forked_at_seq=s.forked_at_seq,
+        )
+
+    def _require(self, session_id: str) -> _Session:
+        try:
+            return self._sessions[session_id]
+        except KeyError:
+            raise NotFound(f"session {session_id}") from None
+
+    def _store(self, s: _Session, events: Sequence[EventData]) -> list[Event]:
+        now = self._now()
+        stored = [
+            Event(session_id=s.id, seq=len(s.events) + i + 1, ts=now, data=data)
+            for i, data in enumerate(events)
+        ]
+        s.events.extend(stored)
+        s.updated_at = now
+        return stored
+
+    async def create_session(
+        self,
+        tenant_id: str,
+        config: SessionConfig,
+        *,
+        title: str = "",
+        parent_id: str | None = None,
+        forked_at_seq: int | None = None,
+        events: Sequence[EventData] = (),
+    ) -> SessionRecord:
+        now = self._now()
+        s = _Session(
+            id=new_id("ses"),
+            tenant_id=tenant_id,
+            title=title,
+            config=config,
+            created_at=now,
+            updated_at=now,
+            parent_id=parent_id,
+            forked_at_seq=forked_at_seq,
+        )
+        created = SessionCreated(config=config, parent_id=parent_id, forked_at_seq=forked_at_seq)
+        self._store(s, [created, *events])
+        self._sessions[s.id] = s
+        return self._record(s)
+
+    async def get_session(
+        self, session_id: str, *, tenant_id: str | None = None
+    ) -> SessionRecord | None:
+        s = self._sessions.get(session_id)
+        if s is None or (tenant_id is not None and s.tenant_id != tenant_id):
+            return None
+        return self._record(s)
+
+    async def list_sessions(
+        self, tenant_id: str, *, limit: int = 50, before: str | None = None
+    ) -> list[SessionRecord]:
+        ids = sorted(
+            (i for i, s in self._sessions.items() if s.tenant_id == tenant_id), reverse=True
+        )
+        if before is not None:
+            ids = [i for i in ids if i < before]
+        return [self._record(self._sessions[i]) for i in ids[:limit]]
+
+    async def delete_session(self, session_id: str) -> None:
+        self._sessions.pop(session_id, None)
+
+    async def set_title(self, session_id: str, title: str) -> None:
+        self._require(session_id).title = title
+
+    # ---- the log
+
+    async def append(
+        self,
+        session_id: str,
+        events: Sequence[EventData],
+        *,
+        expected_seq: int | None = None,
+        writer: str | None = None,
+        wake: bool = False,
+        dedupe_key: str | None = None,
+    ) -> list[Event]:
+        s = self._require(session_id)
+        if dedupe_key is not None and dedupe_key in s.dedupe:
+            start, end = s.dedupe[dedupe_key]
+            return s.events[start:end]
+        if writer is not None and s.lease_owner != writer:
+            raise LeaseLost(session_id)
+        if expected_seq is not None and expected_seq != len(s.events):
+            raise SeqConflict(len(s.events))
+        start = len(s.events)
+        stored = self._store(s, events)
+        if dedupe_key is not None:
+            s.dedupe[dedupe_key] = (start, len(s.events))
+        if wake:
+            s.pending = True
+        return stored
+
+    async def read(
+        self, session_id: str, *, after_seq: int = 0, limit: int | None = None
+    ) -> list[Event]:
+        events = self._require(session_id).events[after_seq:]
+        return events if limit is None else events[:limit]
+
+    # ---- work queue
+
+    async def claim(self, worker_id: str, *, lease_s: float, limit: int = 1) -> list[str]:
+        now = self._monotonic()
+        claimed: list[str] = []
+        for s in sorted(self._sessions.values(), key=lambda s: s.updated_at):
+            if len(claimed) >= limit:
+                break
+            if s.pending and (s.lease_owner is None or s.lease_until <= now):
+                s.lease_owner, s.lease_until = worker_id, now + lease_s
+                claimed.append(s.id)
+        return claimed
+
+    async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:
+        s = self._sessions.get(session_id)
+        if s is None or s.lease_owner != worker_id:
+            return False
+        s.lease_until = self._monotonic() + lease_s
+        return True
+
+    async def release(
+        self, session_id: str, worker_id: str, *, seen_seq: int, waiting: bool = False
+    ) -> None:
+        s = self._sessions.get(session_id)
+        if s is None or s.lease_owner != worker_id:
+            return
+        s.lease_owner, s.lease_until = None, 0.0
+        s.pending = len(s.events) > seen_seq
+        s.waiting = waiting and not s.pending
+
+    async def count_active(self, tenant_id: str) -> int:
+        return sum(
+            1
+            for s in self._sessions.values()
+            if s.tenant_id == tenant_id and self._status(s) in ("queued", "running")
+        )
