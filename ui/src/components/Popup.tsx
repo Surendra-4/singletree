@@ -86,7 +86,11 @@ export function Popup({
       close();
       return;
     }
-    if (kind !== "menu") return;
+    if (kind === "dialog") {
+      // A field of the panel does not submit the form the panel may be part of.
+      if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
+      return;
+    }
     const items = [...(panel.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
     const focused = document.activeElement;
     const at = focused instanceof HTMLElement ? items.indexOf(focused) : -1;

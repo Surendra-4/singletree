@@ -114,6 +114,8 @@ export function Composer({
     const composing = event.nativeEvent.isComposing || event.keyCode === 229;
     if (event.key === "Enter" && !event.shiftKey && !composing) {
       event.preventDefault();
+      // A key that sends a message is used up: nothing else may read it as an answer.
+      if (ready) event.stopPropagation();
       submit();
     } else if (event.key === "Escape") {
       event.currentTarget.blur();
@@ -224,6 +226,7 @@ export function Composer({
                   onClick={() => {
                     setDelivery(option.value);
                     close();
+                    inputRef.current?.focus();
                   }}
                 >
                   <Icon name="check" />
