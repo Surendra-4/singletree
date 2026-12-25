@@ -56,19 +56,24 @@ SQLite, one process:
 | 2,000 | 24.8 | not recorded | not recorded | 0 | 194 MB | 11 |
 
 At 2,000 users every stream stayed open and no request failed. One event loop tops out near
-45 to 50 runs a second, which is more than 2,000 streamed tokens a second: far more than a
-local model server produces.
+45 to 50 runs a second, which is about 2,000 streamed tokens a second.
 
-PostgreSQL, one API process and two worker processes:
+PostgreSQL, API and worker processes on one database (memory is per API process):
 
-| Users | Runs/s | First output p50 / p95 | Completed p95 | Errors | API memory | Box load |
-|---:|---:|---|---|---:|---:|---:|
-| 100 | 49.4 | 323 ms / 608 ms | 2.2 s | 0 | 107 MB | 20 |
-| 1,000 | 22.7 | 7.4 s / 16.8 s | 25.2 s | 717 | 191 MB | 21 |
+| Processes | Users | Runs/s | First output p50 / p95 | Completed p95 | Errors | Memory | Box load |
+|---|---:|---:|---|---|---:|---:|---:|
+| 1 api + 2 workers | 100 | 49.4 | 323 ms / 608 ms | 2.2 s | 0 | 107 MB | 20 |
+| 1 api + 2 workers | 1,000 | 33.7 | 8.0 s / 16.1 s | 24.5 s | 684 answered 503 | 163 MB | 16 |
+| 3 api + 3 workers | 1,000 | 96.4 | 1.2 s / 3.5 s | 13.3 s | 0 | 120 MB | 23 |
+| 3 api + 3 workers | 2,000 | 88.6 | 3.0 s / 11.3 s | 30.2 s | 0 | 147 MB | 25 |
+| 4 api + 2 workers | 2,000 | 65.0 | 5.8 s / 13.8 s | 35.7 s | 0 | 128 MB | 23 |
 
-At 1,000 users a single API process is past its limit: it answered some requests with an error
-and dropped 140 streams. The database was idle; the API process's event loop was the limit.
-See the README for the current state of this.
+One API process is past its limit at 1,000 users: its event loop is saturated while the
+database sits idle. It now degrades instead of breaking: requests it cannot serve get 503 with
+`Retry-After`, and streams end between frames and resume from the client's last event. Adding
+processes removes the limit: three API and three worker processes served 2,000 users with no
+errors and no dropped streams. In that run every process used about 0.6 of a core, so the box
+was the limit, not the design. Each process needs 15 database connections.
 
 With one tool call per turn at 100 users: 18.5 runs/s on SQLite and 33.7 on PostgreSQL, no
 errors. With 4 inference slots and two tenants of 30 and 10 users, each tenant completed 51
