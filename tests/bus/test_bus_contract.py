@@ -29,7 +29,6 @@ async def test_readers_get_every_item_in_the_order_published(bus: Bus) -> None:
         Delta(kind="reasoning", call_id="c1", text="Hm"),
         text("c1", "Hel"),
         text("c1", "Hel"),
-        Delta(kind="tool_output", call_id="t1", text="$ ls\n"),
         Appended(seq=3),
         done("c1"),
     ]
@@ -74,7 +73,6 @@ async def test_inflight_merges_the_output_of_a_call_per_kind(bus: Bus) -> None:
     await bus.publish(session_id, text("c1", "Hel"))
     await bus.publish(session_id, Delta(kind="reasoning", call_id="c1", text="m"))
     await bus.publish(session_id, text("c1", "lo"))
-    await bus.publish(session_id, Delta(kind="tool_output", call_id="t1", text="$ ls\n"))
     await bus.publish(session_id, Delta(kind="status", call_id="c1", text="thinking"))
     await bus.publish(other, text("c2", "elsewhere"))
 

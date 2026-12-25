@@ -21,7 +21,6 @@ from singletree.protocols import SingletreeError
 
 ENV_PREFIX = "SINGLETREE_"
 CONFIG_PATH_ENV = "SINGLETREE_CONFIG"  # read by the CLI as the default for --config
-_TEST_ENV_PREFIX = "SINGLETREE_TEST_"  # the test suite's own variables, never options
 
 
 class ConfigError(SingletreeError):
@@ -38,9 +37,13 @@ def load_config(path: Path | None) -> ServerConfig:
         config = ServerConfig.model_validate(data)
     except ValidationError as error:
         raise ConfigError(_describe(error)) from error
-    problems = _range_problems(config)
-    if problems:
-        raise ConfigError("invalid configuration:\n" + "\n".join(f"  {p}" for p in problems))
+    # The one rule the models cannot state field by field: a session names its endpoint.
+    names = [endpoint.name for endpoint in config.endpoints]
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ConfigError(
+            f"invalid configuration:\n  endpoints: more than one is named {', '.join(repeated)}"
+        )
     return config
 
 
@@ -55,11 +58,7 @@ def _read_file(path: Path) -> dict[str, object]:
 
 
 def _is_override(name: str) -> bool:
-    return (
-        name.startswith(ENV_PREFIX)
-        and name != CONFIG_PATH_ENV
-        and not name.startswith(_TEST_ENV_PREFIX)
-    )
+    return name.startswith(ENV_PREFIX) and name != CONFIG_PATH_ENV
 
 
 def _apply_override(data: dict[str, object], name: str, raw: str) -> None:
@@ -82,11 +81,11 @@ def _is_list_option(name: str, path: Sequence[str]) -> bool:
             raise ConfigError(f"{name}: there is no option {'.'.join(path)}")
         annotation = field.annotation
         if depth == len(path) - 1:
-            return get_origin(annotation) is tuple
+            break
         if not (isinstance(annotation, type) and issubclass(annotation, BaseModel)):
             raise ConfigError(f"{name}: {'.'.join(path[: depth + 1])} has no options of its own")
         model = annotation
-    raise ConfigError(f"{name}: no option is named")
+    return get_origin(annotation) is tuple
 
 
 def _parse_list(name: str, raw: str) -> list[object]:
@@ -96,8 +95,7 @@ def _parse_list(name: str, raw: str) -> list[object]:
         parsed = json.loads(raw)
     except json.JSONDecodeError as error:
         raise ConfigError(f"{name}: not a valid JSON array: {error}") from error
-    if not isinstance(parsed, list):
-        raise ConfigError(f"{name}: expected a JSON array")
+    assert isinstance(parsed, list)  # text that starts with "[" parses as a list or not at all
     return parsed
 
 
@@ -119,26 +117,3 @@ def _shown_input(loc: Sequence[int | str], value: object) -> str:
     if "database_url" in loc or not isinstance(value, str | int | float | bool):
         return ""
     return f" (got {value!r})"
-
-
-def _range_problems(config: ServerConfig) -> list[str]:
-    positive = {
-        "lease_s": config.lease_s,
-        "worker_concurrency": config.worker_concurrency,
-        "limits.max_active_sessions_per_tenant": config.limits.max_active_sessions_per_tenant,
-        "limits.max_queue_per_endpoint": config.limits.max_queue_per_endpoint,
-        "limits.requests_per_minute": config.limits.requests_per_minute,
-        "limits.max_message_chars": config.limits.max_message_chars,
-    }
-    problems = [
-        f"{option}: must be greater than 0 (got {value})"
-        for option, value in positive.items()
-        if value <= 0
-    ]
-    if not 0 < config.port < 65536:
-        problems.append(f"port: must be between 1 and 65535 (got {config.port})")
-    names = [endpoint.name for endpoint in config.endpoints]
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    if repeated:
-        problems.append(f"endpoints: more than one is named {', '.join(repeated)}")
-    return problems

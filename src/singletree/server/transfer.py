@@ -13,26 +13,39 @@ from singletree.events import CancelRequested, Event, SessionConfig, SessionCrea
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.appends import announce
-from singletree.server.errors import describe_validation, invalid
-from singletree.server.history import has_open_run, snapshot_ids
+from singletree.server.errors import ApiError, describe_validation, invalid
+from singletree.server.history import last_snapshot, read_after
 from singletree.server.schemas import Fork
 from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
 
 IMPORT_PATH = API_PREFIX + "/sessions/import"
 MAX_IMPORT_BYTES = 32 * 1024 * 1024
-_PAGE = 500
 
 
 @router.post("/sessions/{session_id}/fork", status_code=201)
 async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecord:
-    """Start a new session from the first `at_seq` events, with the workspace as it was then."""
+    """Start a new session from the first `at_seq` events, with the workspace as it was then.
+
+    The workspace comes from the newest snapshot in those events, and is empty when there is
+    none. Where the log says the workspace could not be recorded, the fork is refused: its
+    files would be older than its log says, and nothing would show it.
+    """
     runtime = state.runtime
     if body.at_seq > session.head_seq:
         raise invalid(f"at_seq: the log ends at {session.head_seq}")
     prefix = await runtime.store.read(session.id, limit=body.at_seq)
-    snapshots = snapshot_ids(prefix)
+    recorded = last_snapshot(prefix)
+    if recorded is not None and recorded.snapshot_id is None:
+        why = "was too large to record" if recorded.reason == "too_large" else "failed to record"
+        raise ApiError(
+            409,
+            "workspace_not_recorded",
+            f"the workspace {why} at that point, so a fork from it could not have its files; "
+            "fork from a point where the workspace was recorded",
+        )
     child = await runtime.store.create_session(
         session.tenant_id,
         session.config,
@@ -43,7 +56,7 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
     )
     try:
         await runtime.sandboxes.clone(
-            session.id, snapshots[-1] if snapshots else None, child.id, session.tenant_id
+            session.id, recorded.snapshot_id if recorded else None, child.id, session.tenant_id
         )
     except BaseException:
         await runtime.store.delete_session(child.id)
@@ -74,15 +87,9 @@ async def import_session(request: Request, state: State, who: Auth) -> SessionRe
 
 
 async def export_lines(store: EventStore, session_id: str) -> AsyncIterator[str]:
-    """The session's log as JSON lines, one event per line, read a page at a time."""
-    cursor = 0
-    while True:
-        page = await store.read(session_id, after_seq=cursor, limit=_PAGE)
-        for event in page:
-            yield event.model_dump_json() + "\n"
-        if len(page) < _PAGE:
-            return
-        cursor = page[-1].seq
+    """The session's log as JSON lines, one event per line."""
+    async for event in read_after(store, session_id):
+        yield event.model_dump_json() + "\n"
 
 
 def parse_export(body: bytes) -> tuple[SessionConfig, list[Event]]:
@@ -116,7 +123,7 @@ async def _settled(
 ) -> SessionRecord:
     """A copied log can stop in the middle of a run that nothing here is carrying out. Ask the
     engine to close it, so the new session starts from a finished state."""
-    if not has_open_run(log):
+    if fold(log).run is None:
         return record
     stored = await runtime.store.append(record.id, [CancelRequested(reason=reason)], wake=True)
     await announce(runtime, record.id, stored[-1].seq)

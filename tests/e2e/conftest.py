@@ -45,9 +45,9 @@ async def start() -> AsyncIterator[Callable[[ServerConfig], Awaitable[ServerProc
 @pytest.fixture
 async def postgres_url() -> AsyncIterator[str]:
     """A database URL that selects an empty schema of its own, dropped afterwards."""
-    url = os.environ.get("SINGLETREE_TEST_POSTGRES_URL")
+    url = os.environ.get("TEST_SINGLETREE_POSTGRES_URL")
     if url is None:
-        pytest.skip("SINGLETREE_TEST_POSTGRES_URL is not set")
+        pytest.skip("TEST_SINGLETREE_POSTGRES_URL is not set")
     schema = f"e2e_{uuid.uuid4().hex}"
     admin = await asyncpg.connect(url, command_timeout=DEADLINE_S)
     try:

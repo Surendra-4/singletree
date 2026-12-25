@@ -52,7 +52,6 @@ def config_for(directory: Path, **changes: object) -> ServerConfig:
     no keys and a request budget no test uses up by accident."""
     base = ServerConfig(
         database_url=f"sqlite:///{directory / 'singletree.db'}",
-        data_dir=directory,
         auth="none",
         endpoints=(_scripted(FAST, 500), _scripted(SLOW, 4)),
         sandbox=SandboxConfig(driver="unsafe-process", root=directory / "workspaces"),
@@ -320,7 +319,7 @@ class ServerProcess:
     async def start(self) -> None:
         """Start the process and wait until it answers. Starting again after `kill` is the
         restart of a crashed server: same configuration, same data."""
-        file = self.config.data_dir / f"singletree-{self.config.port}.toml"
+        file = self.config.sandbox.root.parent / f"singletree-{self.config.port}.toml"
         await asyncio.to_thread(file.parent.mkdir, parents=True, exist_ok=True)
         await asyncio.to_thread(file.write_text, _toml(self.config))
         settings = {k: v for k, v in os.environ.items() if not k.startswith("SINGLETREE_")}

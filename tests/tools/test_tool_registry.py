@@ -18,7 +18,6 @@ def test_the_six_tools_come_in_the_fixed_order() -> None:
     registry = builtin_registry()
 
     assert [spec.name for spec in registry.specs()] == NAMES
-    assert [spec.name for spec in registry.specs(None)] == NAMES
 
 
 def test_allowed_tools_keep_the_fixed_order_and_unknown_names_are_ignored() -> None:

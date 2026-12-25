@@ -62,14 +62,14 @@ async def test_long_text_is_cut_into_notifications_that_fit(
     )
 
     async with bus.subscribe(session_id) as items:
-        await bus.publish(session_id, Delta(kind="tool_output", call_id="t1", text=long_text))
+        await bus.publish(session_id, text("c1", long_text))
         await bus.publish(session_id, Appended(seq=2))
         pieces = []
         while (item := (await take(items, 1))[0]) != Appended(seq=2):
             pieces.append(item)
 
     assert len(pieces) > 1
-    assert {(piece.kind, piece.call_id) for piece in pieces} == {("tool_output", "t1")}
+    assert {(piece.kind, piece.call_id) for piece in pieces} == {("text", "c1")}
     assert "".join(piece.text for piece in pieces) == long_text
     async with asyncio.timeout(WAIT_S):
         sizes = [await payload_sizes.get() for _ in pieces]
@@ -216,9 +216,35 @@ async def test_bus_recovers_after_the_database_was_unreachable(postgres: Postgre
         await relay.stop()
 
 
+async def test_output_a_flush_could_not_store_is_stored_by_a_later_one_and_logged_once(
+    postgres: Postgres, caplog: pytest.LogCaptureFixture
+) -> None:
+    relay = Relay(postgres.dsn)
+    await relay.start()
+    bus = await PostgresBus.open(relay.dsn, flush_s=FLUSH_S)
+    session_id = new_id("ses")
+    failed_to_store = Heard("bus could not store in-flight output")
+    logging.getLogger("singletree.bus.postgres").addHandler(failed_to_store)
+    try:
+        await relay.stop()
+        await bus.publish(session_id, text("c1", "kept"))
+        await asyncio.wait_for(failed_to_store.event.wait(), WAIT_S)
+        await asyncio.sleep(5 * FLUSH_S)  # time for more flushes to fail
+
+        await relay.start()
+
+        await inflight_becomes(bus, session_id, [text("c1", "kept")])
+        failures = [r for r in caplog.records if "could not store in-flight output" in r.message]
+        assert len(failures) == 1
+    finally:
+        logging.getLogger("singletree.bus.postgres").removeHandler(failed_to_store)
+        await bus.close()
+        await relay.stop()
+
+
 def output(piece: str) -> Delta:
-    """A delta the bus only passes on: tool output is not kept for late readers."""
-    return Delta(kind="tool_output", call_id="t1", text=piece)
+    """A delta the bus only passes on: a status is not kept for late readers."""
+    return Delta(kind="status", call_id="c1", text=piece)
 
 
 async def test_a_burst_is_one_round_trip_and_repeated_tokens_all_arrive(

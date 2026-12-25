@@ -37,6 +37,7 @@ from asyncpg.pool import PoolAcquireContext, PoolConnectionProxy
 
 from singletree.bus.fanout import Fanout
 from singletree.events import Appended, BusItem, Delta
+from singletree.pgpool import ACQUIRE_TIMEOUT_S, CONNECT_TIMEOUT_S, close_pool, open_pool
 
 log = logging.getLogger(__name__)
 
@@ -55,10 +56,7 @@ _NUMBER_DIGITS = 20  # room in a payload for the number that tells equal deltas 
 _OUTBOX_MAX = 4096  # notifications waiting for the sender before publishers are made to wait
 
 _POOL_SIZE = 4
-_CONNECT_TIMEOUT_S = 10.0
-_ACQUIRE_TIMEOUT_S = 10.0
 _COMMAND_TIMEOUT_S = 10.0
-_CLOSE_TIMEOUT_S = 10.0
 _PING_EVERY_S = 15.0  # a connection that died without closing is noticed within this time
 _BACKOFF_MIN_S = 0.1
 _BACKOFF_MAX_S = 5.0
@@ -75,11 +73,6 @@ class _Call:
 
     parts: dict[str, list[str]] = field(default_factory=dict)  # kind -> pieces of text
     touched: float = 0.0
-
-
-async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
-    """Stands in for the reset query asyncpg sends whenever a connection goes back to the pool,
-    a round trip per publish. The pool's sessions hold nothing to reset: they never LISTEN."""
 
 
 def _delta_payloads(session_id: str, delta: Delta, numbers: Iterator[int]) -> list[str]:
@@ -116,14 +109,8 @@ class PostgresBus:
     @classmethod
     async def open(cls, dsn: str, *, flush_s: float = 0.5) -> PostgresBus:
         """Connect and start listening. The database must already be migrated."""
-        pool = await asyncpg.create_pool(
-            dsn,
-            min_size=1,
-            max_size=_POOL_SIZE,
-            timeout=_CONNECT_TIMEOUT_S,
-            command_timeout=_COMMAND_TIMEOUT_S,
-            reset=_keep_session,
-        )
+        # The pool's sessions never LISTEN: that is the job of the one connection `_listen` keeps.
+        pool = await open_pool(dsn, size=_POOL_SIZE, command_timeout_s=_COMMAND_TIMEOUT_S)
         bus = cls(dsn, pool, flush_s=flush_s)
         bus._tasks = [
             asyncio.create_task(bus._listen()),
@@ -131,7 +118,7 @@ class PostgresBus:
             asyncio.create_task(bus._send_loop()),
         ]
         try:
-            async with asyncio.timeout(_CONNECT_TIMEOUT_S):
+            async with asyncio.timeout(CONNECT_TIMEOUT_S):
                 await bus._listening.wait()
         except BaseException:
             await bus.close()
@@ -143,14 +130,10 @@ class PostgresBus:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._fanout.close()
-        try:
-            async with asyncio.timeout(_CLOSE_TIMEOUT_S):
-                await self._pool.close()
-        except TimeoutError:
-            self._pool.terminate()
+        await close_pool(self._pool)
 
     def _acquire(self) -> PoolAcquireContext[asyncpg.Record]:
-        return self._pool.acquire(timeout=_ACQUIRE_TIMEOUT_S)
+        return self._pool.acquire(timeout=ACQUIRE_TIMEOUT_S)
 
     # ---- publishing
 
@@ -169,14 +152,14 @@ class PostgresBus:
         if isinstance(item, Appended):
             await self._notify(_APPENDED, f"{session_id} {item.seq}")
             return
-        if item.kind == "status" and item.text == "done":
-            await self._forget(session_id, item.call_id)
-        elif item.kind in ("text", "reasoning"):
+        if item.kind != "status":
             call = self._calls.setdefault((session_id, item.call_id), _Call())
             call.parts.setdefault(item.kind, []).append(item.text)
             call.touched = time.monotonic()
             self._unflushed.add((session_id, item.call_id))
             self._has_unflushed.set()
+        elif item.text == "done":
+            await self._forget(session_id, item.call_id)
         for payload in _delta_payloads(session_id, item, self._delta_numbers):
             await self._notify(_DELTA, payload)
 
@@ -244,38 +227,54 @@ class PostgresBus:
                 )
 
     async def _flush_loop(self) -> None:
+        failing = False  # a database that stays down is reported once, not once per interval
         while True:
             await self._has_unflushed.wait()
             await asyncio.sleep(self._flush_s)
             try:
                 await self._flush()
             except Exception:  # whatever went wrong, later output must still be flushed
-                log.warning("bus could not store in-flight output", exc_info=True)
+                if not failing:
+                    log.warning(
+                        "bus could not store in-flight output; it will try again", exc_info=True
+                    )
+                failing = True
+            else:
+                failing = False
 
     async def _flush(self) -> None:
-        """Write the merged text of every call that streamed since the last flush."""
+        """Write the merged text of every call that streamed since the last flush. Calls whose
+        text could not be written stay marked, so the next flush writes them."""
         async with self._inflight_lock:
             self._has_unflushed.clear()
             calls, self._unflushed = self._unflushed, set()
-            rows = [
-                (session_id, call_id, kind, "".join(parts).replace("\x00", "\ufffd"))
-                for session_id, call_id in calls
-                for kind, parts in self._calls[session_id, call_id].parts.items()
-            ]
-            async with self._acquire() as conn:
-                # Not for no rows (every call since the last flush has ended): asyncpg prepares
-                # the statement and then sends nothing more, which leaves the session inside
-                # an open transaction, holding a lock on the table, until its next use.
-                if rows:
-                    await conn.executemany(
-                        "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
-                        " VALUES ($1, $2, $3, $4, clock_timestamp())"
-                        " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
-                        " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
-                        rows,
-                    )
-                if time.monotonic() - self._purged_at >= _PURGE_EVERY_S:
-                    await self._purge(conn)
+            try:
+                await self._store(calls)
+            except BaseException:
+                self._unflushed |= calls
+                self._has_unflushed.set()
+                raise
+
+    async def _store(self, calls: set[tuple[str, str]]) -> None:
+        rows = [
+            (session_id, call_id, kind, "".join(parts).replace("\x00", "\ufffd"))
+            for session_id, call_id in calls
+            for kind, parts in self._calls[session_id, call_id].parts.items()
+        ]
+        async with self._acquire() as conn:
+            # Not for no rows (every call since the last flush has ended): asyncpg prepares
+            # the statement and then sends nothing more, which leaves the session inside
+            # an open transaction, holding a lock on the table, until its next use.
+            if rows:
+                await conn.executemany(
+                    "INSERT INTO bus_inflight (session_id, call_id, kind, text, updated_at)"
+                    " VALUES ($1, $2, $3, $4, clock_timestamp())"
+                    " ON CONFLICT (session_id, call_id, kind) DO UPDATE"
+                    " SET text = EXCLUDED.text, updated_at = EXCLUDED.updated_at",
+                    rows,
+                )
+            if time.monotonic() - self._purged_at >= _PURGE_EVERY_S:
+                await self._purge(conn)
 
     async def _purge(self, conn: PoolConnectionProxy[asyncpg.Record]) -> None:
         """Drop the output of calls that never ended: their worker crashed or lost its lease."""
@@ -317,7 +316,7 @@ class PostgresBus:
         or stops answering."""
         conn = await asyncpg.connect(
             self._dsn,
-            timeout=_CONNECT_TIMEOUT_S,
+            timeout=CONNECT_TIMEOUT_S,
             command_timeout=_COMMAND_TIMEOUT_S,
             server_settings={"application_name": LISTEN_APPLICATION_NAME},
         )

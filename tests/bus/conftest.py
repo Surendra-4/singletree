@@ -35,9 +35,9 @@ class Postgres:
 
 @contextlib.asynccontextmanager
 async def _postgres() -> AsyncIterator[Postgres]:
-    url = os.environ.get("SINGLETREE_TEST_POSTGRES_URL")
+    url = os.environ.get("TEST_SINGLETREE_POSTGRES_URL")
     if url is None:
-        pytest.skip("SINGLETREE_TEST_POSTGRES_URL is not set")
+        pytest.skip("TEST_SINGLETREE_POSTGRES_URL is not set")
     schema = f"test_{uuid.uuid4().hex}"
     dsn = f"{url}{'&' if '?' in url else '?'}search_path={schema}"
     buses: list[PostgresBus] = []

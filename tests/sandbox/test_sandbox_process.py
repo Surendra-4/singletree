@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from sandbox_support import eventually, process_alive, write_latin1_named_file
 
-from singletree.protocols import DirEntry, Sandbox, SandboxError
+from singletree.protocols import DirEntry, Sandbox, SandboxError, SandboxUnavailable
+from singletree.sandbox import link
 
 # ---------------------------------------------------------------------------- commands
 
@@ -23,37 +24,18 @@ async def test_exec_reports_streams_exit_code_and_duration(sandbox: Sandbox) -> 
     assert result.duration_ms > 0
 
 
-async def test_exec_runs_in_the_workspace_or_a_directory_inside_it(
-    sandbox: Sandbox, workspace: Path
-) -> None:
-    (workspace / "sub").mkdir()
-
+async def test_exec_runs_at_the_workspace_root(sandbox: Sandbox, workspace: Path) -> None:
     assert (await sandbox.exec("pwd", timeout_s=30)).stdout.strip() == str(workspace)
-    assert (await sandbox.exec("pwd", timeout_s=30, cwd="sub")).stdout.strip() == str(
-        workspace / "sub"
-    )
 
 
-async def test_exec_refuses_a_working_directory_that_is_not_one(
-    sandbox: Sandbox, workspace: Path
-) -> None:
-    (workspace / "file.txt").write_text("x")
-
-    with pytest.raises(SandboxError, match="not a directory"):
-        await sandbox.exec("pwd", timeout_s=30, cwd="file.txt")
-    with pytest.raises(SandboxError, match="leaves the workspace"):
-        await sandbox.exec("pwd", timeout_s=30, cwd="..")
-
-
-async def test_exec_feeds_stdin_and_gives_none_by_default(sandbox: Sandbox) -> None:
-    assert (await sandbox.exec("cat", timeout_s=30, stdin=b"fed in")).stdout == "fed in"
+async def test_exec_gives_a_command_no_input(sandbox: Sandbox) -> None:
     assert (await sandbox.exec("cat", timeout_s=30)).stdout == ""
 
 
 async def test_exec_does_not_pass_the_servers_environment(
     sandbox: Sandbox, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SINGLETREE_TEST_SECRET", "hunter2")
+    monkeypatch.setenv("TEST_SINGLETREE_SECRET", "hunter2")
 
     result = await sandbox.exec("env", timeout_s=30)
 
@@ -72,6 +54,27 @@ async def test_a_command_killed_by_a_signal_has_no_exit_code(sandbox: Sandbox) -
 
     assert result.exit_code is None
     assert not result.timed_out
+
+
+async def test_a_command_that_kills_the_guest_is_a_sandbox_fault_not_a_result(
+    sandbox: Sandbox, caplog: pytest.LogCaptureFixture
+) -> None:
+    with pytest.raises(SandboxUnavailable, match="gave no answer"):
+        await sandbox.exec("kill -9 $PPID", timeout_s=30)
+
+    assert "sandbox guest gave no reply" in caplog.messages
+    assert (await sandbox.exec("echo back", timeout_s=30)).stdout == "back\n"
+
+
+async def test_a_guest_that_does_not_answer_in_time_is_a_sandbox_fault_and_is_logged(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(link, "_EXEC_GRACE_S", -0.95)  # the host stops waiting after 50 ms
+
+    with pytest.raises(SandboxUnavailable, match="nothing within"):
+        await sandbox.exec("sleep 30", timeout_s=1)
+
+    assert "sandbox guest gave no reply in time" in caplog.messages
 
 
 async def test_timeout_kills_the_whole_process_group(sandbox: Sandbox, workspace: Path) -> None:
@@ -231,6 +234,39 @@ async def test_walk_cut_short_still_has_every_shallow_entry(
     assert [entry.path for entry in entries] == ["a", "b", "c", "a/0.txt"]
 
 
+async def test_walk_of_an_unreadable_directory_says_so_instead_of_listing_it_as_empty(
+    sandbox: Sandbox, workspace: Path
+) -> None:
+    (workspace / "locked").mkdir()
+    (workspace / "locked" / "hidden.txt").write_text("x")
+    (workspace / "locked").chmod(0o000)
+    try:
+        with pytest.raises(SandboxError, match=r"^Cannot list locked: Permission denied\.$"):
+            await sandbox.walk("locked")
+    finally:
+        (workspace / "locked").chmod(0o700)
+
+
+async def test_walk_lists_an_unreadable_directory_below_without_its_contents_and_logs_it(
+    sandbox: Sandbox, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (workspace / "locked").mkdir()
+    (workspace / "locked" / "hidden.txt").write_text("x")
+    (workspace / "open.txt").write_text("x")
+    (workspace / "locked").chmod(0o000)
+    try:
+        entries = await sandbox.walk()
+    finally:
+        (workspace / "locked").chmod(0o700)
+
+    assert [(entry.path, entry.is_dir) for entry in entries] == [
+        ("locked", True),
+        ("open.txt", False),
+    ]
+    logged = [r for r in caplog.records if "could not be read" in r.message]
+    assert [(r.path, r.directories) for r in logged] == [(".", 1)]
+
+
 async def test_walk_refuses_what_is_not_a_directory(sandbox: Sandbox, workspace: Path) -> None:
     (workspace / "file").write_text("x")
 
@@ -299,13 +335,11 @@ async def test_writing_outside_the_workspace_is_refused(
 
 
 @pytest.mark.parametrize("path", ["..", "/etc", "dir", "nul\0byte"])
-async def test_listing_or_running_outside_the_workspace_is_refused(
+async def test_listing_outside_the_workspace_is_refused(
     sandbox: Sandbox, outside: Path, path: str
 ) -> None:
     with pytest.raises(SandboxError):
         await sandbox.walk(path)
-    with pytest.raises(SandboxError):
-        await sandbox.exec("ls", timeout_s=30, cwd=path)
 
 
 async def test_walk_lists_links_without_entering_them(sandbox: Sandbox, outside: Path) -> None:

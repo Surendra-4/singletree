@@ -113,7 +113,6 @@ def test_list_options_take_commas_or_json(monkeypatch: pytest.MonkeyPatch) -> No
 def test_empty_and_reserved_variables_are_not_options(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SINGLETREE_PORT", "")
     monkeypatch.setenv("SINGLETREE_CONFIG", "/etc/singletree.toml")
-    monkeypatch.setenv("SINGLETREE_TEST_POSTGRES_URL", "postgresql://test")
 
     assert load_config(None) == ServerConfig()
 
@@ -210,7 +209,39 @@ def test_values_out_of_range_are_reported_together(tmp_path: Path) -> None:
 
         [limits]
         requests_per_minute = 0
+        """,
+    )
 
+    with pytest.raises(ConfigError) as raised:
+        load_config(path)
+
+    message = str(raised.value)
+    assert "port: Input should be less than 65536 (got 70000)" in message
+    assert "lease_s: Input should be greater than 0 (got 0)" in message
+    assert "worker_concurrency: Input should be greater than 0 (got -1)" in message
+    assert "limits.requests_per_minute: Input should be greater than 0 (got 0)" in message
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "port = 0",
+        "lease_s = -1.5",
+        "worker_concurrency = 0",
+        "limits.max_active_sessions_per_tenant = 0",
+        "limits.max_queue_per_endpoint = 0",
+        "limits.max_message_chars = -1",
+    ],
+)
+def test_every_count_and_duration_must_be_positive(tmp_path: Path, option: str) -> None:
+    with pytest.raises(ConfigError, match=option.split(" = ")[0] + ": Input should be greater"):
+        load_config(write(tmp_path, option + "\n"))
+
+
+def test_two_endpoints_cannot_share_a_name(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
         [[endpoints]]
         name = "a"
         base_url = "http://one"
@@ -223,15 +254,8 @@ def test_values_out_of_range_are_reported_together(tmp_path: Path) -> None:
         """,
     )
 
-    with pytest.raises(ConfigError) as raised:
+    with pytest.raises(ConfigError, match="endpoints: more than one is named a"):
         load_config(path)
-
-    message = str(raised.value)
-    assert "port: must be between 1 and 65535 (got 70000)" in message
-    assert "lease_s: must be greater than 0 (got 0.0)" in message
-    assert "worker_concurrency: must be greater than 0 (got -1)" in message
-    assert "limits.requests_per_minute: must be greater than 0 (got 0)" in message
-    assert "endpoints: more than one is named a" in message
 
 
 def test_a_database_password_is_never_echoed(tmp_path: Path) -> None:

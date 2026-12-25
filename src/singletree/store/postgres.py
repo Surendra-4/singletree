@@ -1,6 +1,7 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
-Every operation is one statement and so one round trip. `append` calls the SQL function
+An operation is one statement and so one round trip, except `migrate`, an `append` that
+repeats a dedupe key and a `read` that finds nothing. `append` calls the SQL function
 `append_events` from the schema, which locks the session's row: appends to one session queue
 behind each other and seqs stay gapless, while appends to different sessions never wait for
 each other. `claim` skips the rows another worker has locked instead of waiting for them. Every
@@ -27,6 +28,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
 from singletree.ids import new_id
+from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
 from singletree.protocols import (
     ApiKey,
     LeaseLost,
@@ -40,12 +42,9 @@ from singletree.protocols import (
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
 from singletree.store.migrations import load_migrations
 
-_CONNECT_TIMEOUT_S = 10.0
-_ACQUIRE_TIMEOUT_S = 10.0
 _OVERLOADED_RETRY_S = 5.0  # what a caller that found every connection busy is told to wait
 _COMMAND_TIMEOUT_S = 30.0
 _MIGRATION_TIMEOUT_S = 600.0
-_CLOSE_TIMEOUT_S = 10.0
 _MIGRATION_LOCK = 0x53696E676C657472  # advisory lock key: one migrating process per database
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
 
@@ -81,12 +80,6 @@ def _storable(data: EventData) -> tuple[EventData, str]:
     """The event as it will read back, and its JSON."""
     document = _jsonb(data.model_dump_json())
     return _EVENT_DATA.validate_json(document), document
-
-
-async def _keep_session(_conn: asyncpg.Connection[asyncpg.Record]) -> None:
-    """Stands in for the reset query asyncpg sends whenever a connection goes back to the pool,
-    a round trip per operation. This store leaves nothing on a session to reset: no LISTEN, no
-    session-level lock or setting, no cursor."""
 
 
 async def _init_connection(conn: asyncpg.Connection[asyncpg.Record]) -> None:
@@ -149,23 +142,14 @@ class PostgresStore:
     async def open(cls, dsn: str, *, pool_size: int = 10) -> PostgresStore:
         """Connect. `pool_size` caps this process's connections; keep the sum over all
         processes under the server's `max_connections`."""
-        pool = await asyncpg.create_pool(
-            dsn,
-            min_size=1,
-            max_size=pool_size,
-            timeout=_CONNECT_TIMEOUT_S,
-            command_timeout=_COMMAND_TIMEOUT_S,
-            init=_init_connection,
-            reset=_keep_session,
+        return cls(
+            await open_pool(
+                dsn, size=pool_size, command_timeout_s=_COMMAND_TIMEOUT_S, init=_init_connection
+            )
         )
-        return cls(pool)
 
     async def close(self) -> None:
-        try:
-            async with asyncio.timeout(_CLOSE_TIMEOUT_S):
-                await self._pool.close()
-        except TimeoutError:
-            self._pool.terminate()
+        await close_pool(self._pool)
 
     @contextlib.asynccontextmanager
     async def _connection(self) -> AsyncIterator[PoolConnectionProxy[asyncpg.Record]]:
@@ -173,7 +157,7 @@ class PostgresStore:
         deadline, more is waiting for the database than this process gets through: that is
         said as `Overloaded`, so that callers can tell it from a fault of their operation."""
         try:
-            conn = await self._pool.acquire(timeout=_ACQUIRE_TIMEOUT_S)
+            conn = await self._pool.acquire(timeout=ACQUIRE_TIMEOUT_S)
         except TimeoutError:
             raise Overloaded(_OVERLOADED_RETRY_S) from None
         try:
@@ -255,7 +239,14 @@ class PostgresStore:
         return None if row is None else _api_key(row)
 
     async def revoke_api_key(self, key_id: str) -> None:
-        await self._fetch("DELETE FROM api_keys WHERE id = $1", key_id)
+        if not await self._fetch("DELETE FROM api_keys WHERE id = $1 RETURNING id", key_id):
+            raise NotFound(f"key {key_id}")
+
+    async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
+        rows = await self._fetch(
+            "SELECT * FROM api_keys WHERE tenant_id = $1 ORDER BY created_at, id", tenant_id
+        )
+        return [_api_key(row) for row in rows]
 
     # ---- sessions
 
@@ -436,6 +427,8 @@ class PostgresStore:
         )
 
     async def count_active(self, tenant_id: str) -> int:
+        # The first condition repeats the one of the index `sessions_active` word for word,
+        # which lets the planner use it; the second leaves out the leases that have run out.
         row = await self._fetchrow(
             "SELECT count(*) AS active FROM sessions WHERE tenant_id = $1"
             " AND (pending OR lease_owner IS NOT NULL)"

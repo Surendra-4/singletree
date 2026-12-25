@@ -12,3 +12,4 @@ data
 tests
 docs
 bench
+src/singletree/server/static

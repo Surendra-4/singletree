@@ -72,6 +72,3 @@ def _numbers(value: JsonValue, path: str) -> Iterator[tuple[str, float]]:
     elif isinstance(value, dict):
         for key, child in value.items():
             yield from _numbers(child, f"{path}.{key}" if path else key)
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            yield from _numbers(child, f"{path}.{index}" if path else str(index))

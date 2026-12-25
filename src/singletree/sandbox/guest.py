@@ -7,10 +7,10 @@ symbolic link is always resolved where the command that planted it ran, never on
 It must stay self-contained: standard library only, nothing imported from singletree, and
 syntax that Python 3.9 accepts, because it runs on whatever python3 the sandbox image has.
 
-Protocol: one JSON request line on stdin, then `size` raw bytes (a file to write, or a command's
-stdin). One JSON reply line on stdout, then raw bytes for `read`. `{"ok": false, "error": ...}`
-is a refusal the model can be told about. Stdin reaching end-of-input while a command runs means
-the harness gave up on it, and the command is killed.
+Protocol: one JSON request line on stdin, then `size` raw bytes (a file to write). One JSON reply
+line on stdout, then raw bytes for `read`. `{"ok": false, "error": ...}` is a refusal the model
+can be told about. Stdin reaching end-of-input while a command runs means the harness gave up
+on it, and the command is killed.
 """
 
 from __future__ import annotations
@@ -153,13 +153,10 @@ def stat_entry(root: str, path: str) -> dict[str, object] | None:
 def _children(directory: str) -> list[tuple[str, os.stat_result]]:
     """A directory's entries in name order, not following links.
 
-    Empty when the directory cannot be opened (unreadable, or replaced by something else since
-    it was listed), so one bad directory does not fail a whole listing.
+    Raises OSError when the directory cannot be opened: it is unreadable, or was replaced by
+    something else since it was listed.
     """
-    try:
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        return []
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     found: list[tuple[str, os.stat_result]] = []
     try:
         with os.scandir(fd) as entries:
@@ -176,31 +173,42 @@ def printable(name: str) -> str:
     return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
-def walk(root: str, path: str, max_entries: int) -> list[dict[str, object]]:
+def walk(root: str, path: str, max_entries: int) -> tuple[list[dict[str, object]], int]:
     """List what is under a directory, nearest levels first, up to `max_entries`.
 
     Breadth-first, so a cut-off listing still shows every shallow entry. Links are listed and
     never entered, and neither are `.git` and `node_modules`. The listing also ends once its
     paths add up to a fixed amount of text, so no tree can make the reply unbounded.
+
+    The directory asked for must be readable. One further down that is not costs the listing
+    its contents, not the rest: it is listed itself, and counted in the second value returned.
     """
     relative, real = resolve(root, path)
+    entries: list[dict[str, object]] = []
+    unreadable = 0
+    room = _LISTING_CHARS
+    pending = deque([("" if relative == "." else relative + "/", real)])
     with _explained("list", relative):
         if not stat.S_ISDIR(os.stat(real).st_mode):
             raise Refused(f"{relative} is a file, not a directory.")
-    entries: list[dict[str, object]] = []
-    room = _LISTING_CHARS
-    pending = deque([("" if relative == "." else relative + "/", real)])
-    while pending and len(entries) < max_entries and room > 0:
-        prefix, directory = pending.popleft()
-        for name, status in _children(directory):
-            if len(entries) == max_entries or room <= 0:
-                break
-            shown = prefix + printable(name)
-            room -= len(shown)
-            entries.append(_entry(shown, status))
-            if stat.S_ISDIR(status.st_mode) and name not in _SKIPPED_DIRS:
-                pending.append((shown + "/", os.path.join(directory, name)))
-    return entries
+        while pending and len(entries) < max_entries and room > 0:
+            prefix, directory = pending.popleft()
+            try:
+                children = _children(directory)
+            except OSError:
+                if directory == real:
+                    raise
+                unreadable += 1
+                continue
+            for name, status in children:
+                if len(entries) == max_entries or room <= 0:
+                    break
+                shown = prefix + printable(name)
+                room -= len(shown)
+                entries.append(_entry(shown, status))
+                if stat.S_ISDIR(status.st_mode) and name not in _SKIPPED_DIRS:
+                    pending.append((shown + "/", os.path.join(directory, name)))
+    return entries, unreadable
 
 
 class _Capture(threading.Thread):
@@ -239,11 +247,6 @@ def _kill_group(group: int) -> None:
         os.killpg(group, signal.SIGKILL)
 
 
-def _feed(pipe: IO[bytes], data: bytes) -> None:
-    with contextlib.suppress(BrokenPipeError), pipe:  # the command may exit without reading
-        pipe.write(data)
-
-
 def _kill_group_when_abandoned(group: int) -> None:
     while os.read(0, 4096):
         pass
@@ -252,28 +255,20 @@ def _kill_group_when_abandoned(group: int) -> None:
 
 
 def run_command(
-    root: str,
-    command: str,
-    cwd: str,
-    timeout_s: float,
-    stdin: bytes | None,
-    max_output: int,
-    reap: bool,
+    root: str, command: str, timeout_s: float, max_output: int, reap: bool
 ) -> dict[str, object]:
-    """Run a shell command in its own process group and report how it ended.
+    """Run a shell command at the workspace root, in its own process group, and report how it
+    ended.
 
     The group is killed on timeout and when the harness goes away. With `reap` it is also
     killed once the shell exits, for a driver that has no container to end stray processes.
     """
-    relative, directory = resolve(root, cwd)
-    if not os.path.isdir(directory):
-        raise Refused(f"{relative} is not a directory, so a command cannot run there.")
     started = time.monotonic()
-    with _explained("run a command in", relative):
+    with _explained("run a command in", "."):
         process = subprocess.Popen(
             ["/bin/sh", "-c", command],
-            cwd=directory,
-            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
@@ -281,9 +276,6 @@ def run_command(
     assert process.stdout is not None
     assert process.stderr is not None
     captures = (_Capture(process.stdout, max_output), _Capture(process.stderr, max_output))
-    if stdin is not None:
-        assert process.stdin is not None
-        threading.Thread(target=_feed, args=(process.stdin, stdin), daemon=True).start()
     threading.Thread(target=_kill_group_when_abandoned, args=(process.pid,), daemon=True).start()
     timed_out = False
     try:
@@ -330,9 +322,7 @@ def _serve(
         return run_command(
             root,
             _text(request, "command"),
-            cwd=_text(request, "cwd"),
             timeout_s=_number(request, "timeout_s"),
-            stdin=payload if request["has_stdin"] else None,
             max_output=int(_number(request, "max_output")),
             reap=bool(request["reap"]),
         ), b""
@@ -345,7 +335,8 @@ def _serve(
     if op == "stat":
         return {"ok": True, "entry": stat_entry(root, path)}, b""
     if op == "walk":
-        return {"ok": True, "entries": walk(root, path, int(_number(request, "max_entries")))}, b""
+        entries, unreadable = walk(root, path, int(_number(request, "max_entries")))
+        return {"ok": True, "entries": entries, "unreadable": unreadable}, b""
     raise ValueError(f"unknown operation {op}")
 
 

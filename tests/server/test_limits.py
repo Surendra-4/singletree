@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from singletree.config import Limits
-from singletree.events import Event, EventData
-from singletree.protocols import QueueFull
 from singletree.server.ratelimit import RateLimiter
-from singletree.store.memory import MemoryStore
 
 from .harness import api_config, client_for, launch
 
@@ -188,32 +185,3 @@ async def test_a_streamed_body_over_the_limit_is_413() -> None:
         assert response.status_code == 413
         assert response.json()["error"]["kind"] == "body_too_large"
         assert len(await harness.log(session_id)) == 1
-
-
-class FullQueueStore(MemoryStore):
-    async def append(
-        self,
-        session_id: str,
-        events: Sequence[EventData],
-        *,
-        expected_seq: int | None = None,
-        writer: str | None = None,
-        wake: bool = False,
-        dedupe_key: str | None = None,
-    ) -> list[Event]:
-        raise QueueFull(retry_after_s=2.5)
-
-
-async def test_a_full_inference_queue_is_429_with_retry_after() -> None:
-    async with launch(store=FullQueueStore()) as harness:
-        session_id = await harness.session()
-
-        response = await harness.client.post(
-            f"/v1/sessions/{session_id}/messages", json={"text": "go"}
-        )
-
-        assert response.status_code == 429
-        assert response.json() == {
-            "error": {"kind": "queue_full", "message": "inference queue is full"}
-        }
-        assert response.headers["retry-after"] == "3"

@@ -17,10 +17,6 @@
 #   memory://                           nothing is kept; for trying things out
 database_url = "sqlite:///data/singletree.db"
 
-# Not read by anything yet: the database file and the workspaces have their own options
-# (database_url above, sandbox.root below).
-data_dir = "data"
-
 # Address and port to listen on. Use 0.0.0.0 only behind a reverse proxy or inside a container.
 host = "127.0.0.1"
 port = 8642

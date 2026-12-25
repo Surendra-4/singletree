@@ -5,5 +5,5 @@ set -eu
 B=$(cd "$(dirname "$0")/.." && pwd)
 python3 -I "$B/lib/unchanged.py" errors.py handlers.py docs/errors.md messages.json
 python3 -I "$B/lib/expect_file.py" docs/errors.md "$B/grader/errors.md"
-python3 -I "$B/grader/check.py"
+python3 -I "$B/lib/expect_json.py" messages.json "$B/grader/messages.json"
 python3 -I "$B/lib/hidden_tests.py" "$B/grader/test_hidden.py"

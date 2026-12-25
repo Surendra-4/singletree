@@ -12,10 +12,16 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from singletree.events import ErrorInfo, Ref
-from singletree.protocols import SandboxError, Tool, ToolContext, ToolOutput, ToolSpec
-from singletree.sandbox.guest import Refused, normalize
+from singletree.protocols import (
+    HARNESS_DIR,
+    SandboxError,
+    Tool,
+    ToolContext,
+    ToolOutput,
+    ToolSpec,
+)
+from singletree.sandbox import Refused, normalize
 
-HARNESS_DIR = ".singletree"  # the harness's own files in a workspace; tools never write here
 _NOTE_ROOM = 200  # characters of the budget kept for the note between head and tail
 _UNSAFE_IN_FILE_NAME = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -53,9 +59,13 @@ def workspace_path(path: str) -> str:
         raise ToolFailure("path_refused", str(refusal)) from None
 
 
+def in_harness_dir(relative: str) -> bool:
+    return relative == HARNESS_DIR or relative.startswith(HARNESS_DIR + "/")
+
+
 def writable_path(path: str) -> str:
     relative = workspace_path(path)
-    if relative == HARNESS_DIR or relative.startswith(HARNESS_DIR + "/"):
+    if in_harness_dir(relative):
         raise ToolFailure(
             "denied",
             f"{HARNESS_DIR}/ belongs to the harness and cannot be changed. Use another path.",

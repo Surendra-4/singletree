@@ -29,13 +29,7 @@ class FakeSandbox:
         self.files = files
 
     async def exec(
-        self,
-        command: str,
-        *,
-        timeout_s: float,
-        cwd: str = ".",
-        stdin: bytes | None = None,
-        max_output_chars: int = 65_536,
+        self, command: str, *, timeout_s: float, max_output_chars: int = 65_536
     ) -> ExecResult:
         raise AssertionError("the server never runs commands")
 

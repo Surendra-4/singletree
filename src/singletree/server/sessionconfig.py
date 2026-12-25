@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Mapping
+from pathlib import Path
 
 from pydantic import JsonValue, ValidationError
 
+from singletree.bench.profiles import Profile, ProfileError, apply_profile, load_profile
 from singletree.events import SessionConfig
 from singletree.protocols import ModelRegistry, NotFound
 from singletree.runtime import Runtime
 from singletree.server.errors import describe_validation, invalid
+
+logger = logging.getLogger(__name__)
 
 
 def default_config(models: ModelRegistry) -> SessionConfig:
@@ -22,15 +28,17 @@ def default_config(models: ModelRegistry) -> SessionConfig:
     return config.model_copy(update={"model": names[0]})
 
 
-def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) -> SessionConfig:
-    """Lay `partial` over the defaults and refuse a model or tool this server does not have."""
-    merged = _overlay(default_config(runtime.models).model_dump(mode="json"), partial)
+async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) -> SessionConfig:
+    """The session's config: what the client set, then the feature profile the bench measured
+    for the model, then the defaults. Refuses a model or tool this server does not have."""
     try:
-        config = SessionConfig.model_validate(merged)
+        config = SessionConfig.model_validate(partial)
     except ValidationError as error:
         raise invalid(describe_validation(error, prefix="config")) from error
+    if "model" not in config.model_fields_set:
+        config = config.model_copy(update={"model": default_config(runtime.models).model})
     try:
-        runtime.models.get(config.model)
+        endpoint, _ = runtime.models.get(config.model)
     except NotFound:
         known = ", ".join(runtime.models.names()) or "none"
         raise invalid(
@@ -39,15 +47,22 @@ def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) -> Sessi
     unknown = [name for name in config.tools or () if runtime.tools.get(name) is None]
     if unknown:
         raise invalid(f"config.tools: no tool is named {', '.join(unknown)}")
-    return config
+    profile = await _profile(runtime.config.profiles_dir, endpoint.model)
+    return config if profile is None else apply_profile(config, profile)
 
 
-def _overlay(base: dict[str, JsonValue], patch: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
-    merged = dict(base)
-    for key, value in patch.items():
-        current = merged.get(key)
-        if isinstance(current, dict) and isinstance(value, dict):
-            merged[key] = _overlay(current, value)
-        else:
-            merged[key] = value
-    return merged
+async def _profile(directory: Path | None, model: str) -> Profile | None:
+    """The model's profile, when the deployment keeps profiles and has one for it.
+
+    A profile that cannot be used is logged and left out: a bad file on disk must not stop
+    sessions from being created.
+    """
+    if directory is None:
+        return None
+    try:
+        return await asyncio.to_thread(load_profile, directory, model)
+    except (ProfileError, OSError, ValueError):  # ValueError: not UTF-8, or no usable file name
+        logger.warning(
+            "profile ignored", extra={"model": model, "directory": str(directory)}, exc_info=True
+        )
+        return None

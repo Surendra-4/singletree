@@ -12,7 +12,6 @@ from singletree.ids import new_id
 from singletree.protocols import SessionRecord
 from singletree.server.appends import announce, append_decided
 from singletree.server.errors import ApiError, retry_after
-from singletree.server.history import has_open_run, has_undelivered_message, pending_approvals
 from singletree.server.schemas import (
     Accepted,
     CreateSession,
@@ -25,6 +24,7 @@ from singletree.server.schemas import (
 )
 from singletree.server.sessionconfig import complete_config
 from singletree.server.state import API_PREFIX, Auth, Owned, State, require_session
+from singletree.state import fold
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -38,7 +38,7 @@ async def create_session(
     state: State, who: Auth, body: Annotated[CreateSession | None, Body()] = None
 ) -> SessionRecord:
     request = body or CreateSession()
-    config = complete_config(state.runtime, request.config)
+    config = await complete_config(state.runtime, request.config)
     record = await state.runtime.store.create_session(who.tenant_id, config, title=request.title)
     state.metrics.sessions_created.inc()
     return record
@@ -123,7 +123,14 @@ async def read_events(
 @router.post("/sessions/{session_id}/approvals", status_code=202)
 async def resolve_approval(body: ResolveApproval, session: Owned, state: State) -> Accepted:
     def decide(events: Sequence[Event]) -> ApprovalResolved:
-        if body.call_id not in pending_approvals(events):
+        run = fold(events).run
+        waiting = run is not None and any(
+            pending.call.call_id == body.call_id
+            and pending.approval_requested
+            and pending.resolution is None
+            for pending in run.calls
+        )
+        if not waiting:
             raise ApiError(409, "not_pending", f"call {body.call_id} is not waiting for approval")
         return ApprovalResolved(
             call_id=body.call_id, decision=body.decision, scope=body.scope, note=body.note
@@ -138,7 +145,8 @@ async def cancel(session: Owned, state: State) -> Accepted:
     `cancel.requested` must not be left in the log to meet the next run."""
 
     def decide(events: Sequence[Event]) -> CancelRequested | None:
-        in_progress = has_open_run(events) or has_undelivered_message(events)
+        session_state = fold(events)
+        in_progress = session_state.run is not None or bool(session_state.queued)
         return CancelRequested() if in_progress else None
 
     return Accepted(seq=await append_decided(state.runtime, session.id, decide))

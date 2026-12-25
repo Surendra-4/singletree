@@ -67,6 +67,51 @@ def test_create_a_tenant_then_a_key_then_revoke_it(
     assert store.closes == 3
 
 
+def test_revoking_a_key_that_does_not_exist_says_so(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["keys", "revoke", "key_mistyped"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err == "singletree: there is no key key_mistyped\n"
+    assert "no longer works" not in captured.err
+    assert store.closes == 1
+
+
+def test_keys_list_shows_what_tells_keys_apart_and_never_a_secret(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def two_tenants_with_keys() -> tuple[str, list[str]]:
+        tenant = await store.create_tenant("acme")
+        other = await store.create_tenant("other")
+        secrets = [(await store.create_api_key(tenant.id, label=label))[1] for label in ("ci", "")]
+        await store.create_api_key(other.id, label="theirs")
+        return tenant.id, secrets
+
+    tenant_id, secrets = asyncio.run(two_tenants_with_keys())
+    keys = asyncio.run(store.list_api_keys(tenant_id))
+
+    assert cli.main(["keys", "list", "--tenant", tenant_id]) == 0
+
+    captured = capsys.readouterr()
+    assert [line.split("\t") for line in captured.out.splitlines()] == [
+        [key.id, key.label, f"{key.prefix}...", key.created_at.isoformat(timespec="seconds")]
+        for key in keys
+    ]
+    assert [key.label for key in keys] == ["ci", ""]
+    assert not any(secret in captured.out + captured.err for secret in secrets)
+
+
+def test_keys_list_for_an_unknown_tenant_fails_cleanly(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["keys", "list", "--tenant", "ten_missing"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "singletree: there is no tenant ten_missing\n"
+
+
 def test_a_key_for_an_unknown_tenant_fails_cleanly(
     store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
 ) -> None:

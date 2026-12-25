@@ -98,10 +98,33 @@ async def test_revoked_api_key_stops_resolving(backend: Backend) -> None:
     kept, kept_secret = await store.create_api_key(tenant.id)
 
     await store.revoke_api_key(revoked.id)
-    await store.revoke_api_key("key_missing")
 
     assert await store.resolve_api_key(revoked_secret) is None
     assert await store.resolve_api_key(kept_secret) == kept
+    assert await store.list_api_keys(tenant.id) == [kept]
+
+
+async def test_revoking_a_key_that_does_not_exist_is_an_error(backend: Backend) -> None:
+    store = backend.store
+    tenant = await store.create_tenant("acme")
+    key, _ = await store.create_api_key(tenant.id)
+    await store.revoke_api_key(key.id)
+
+    for missing in ("key_missing", key.id):
+        with pytest.raises(NotFound, match=missing):
+            await store.revoke_api_key(missing)
+
+
+async def test_api_keys_are_listed_per_tenant_oldest_first(backend: Backend) -> None:
+    store = backend.store
+    tenant = await store.create_tenant("acme")
+    other = await store.create_tenant("other")
+    first, _ = await store.create_api_key(tenant.id, label="laptop")
+    await store.create_api_key(other.id, label="theirs")
+    second, _ = await store.create_api_key(tenant.id)
+
+    assert await store.list_api_keys(tenant.id) == [first, second]
+    assert await store.list_api_keys("ten_missing") == []
 
 
 # ---------------------------------------------------------------------------- sessions
