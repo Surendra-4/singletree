@@ -3,21 +3,32 @@
 .rewind {
   --hover: var(--raised-2);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px 8px;
   min-height: 46px;
   padding: 7px 8px 7px 16px;
   border: 1px solid var(--line-2);
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   background: var(--raised);
   box-shadow: var(--shadow);
   color: var(--ink-2);
   font-size: 13.5px;
   animation: rise-in 0.26s var(--ease);
 }
+/* The words keep a readable width: with the files open the pane can be narrow, and the controls
+   then go under them. Side by side, all of the room between the two is the words'. */
 .rewind p {
-  flex: 1;
+  flex: 999 1 13em;
   min-width: 0;
+  text-wrap: balance;
+}
+.rewind-moves {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
 }
 .rewind b {
   color: var(--ink);
@@ -29,20 +40,6 @@
 }
 .rewind .btn {
   height: 30px;
-  margin-left: 6px;
+  margin-left: auto;
   font-size: 13.5px;
-}
-
-@media (max-width: 760px) {
-  .rewind {
-    flex-wrap: wrap;
-    padding: 9px 8px 8px 14px;
-  }
-  .rewind p {
-    flex-basis: 100%;
-    padding-bottom: 4px;
-  }
-  .rewind .btn {
-    margin-left: auto;
-  }
 }

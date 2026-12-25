@@ -59,38 +59,40 @@ export function RewindBar({
       <p>
         <b>Rewound</b> to {whereOf(points, at)}
       </p>
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label="One step back"
-        title="One step back"
-        disabled={stepFrom(points, at, -1) === at}
-        onClick={() => step(-1)}
-      >
-        <Icon name="chevronLeft" />
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label="One step forward"
-        title="One step forward"
-        onClick={() => step(1)}
-      >
-        <Icon name="chevron" />
-      </button>
-      <button
-        ref={replay}
-        type="button"
-        className="icon-btn"
-        aria-label={playing ? "Stop the replay" : "Replay from here"}
-        title={playing ? "Stop the replay" : "Replay from here to now, a step at a time"}
-        onClick={playing ? stop : play}
-      >
-        <Icon name={playing ? "pause" : "play"} />
-      </button>
-      <button type="button" className="btn ghost" aria-keyshortcuts="Escape" onClick={now}>
-        Back to now<KeyHint>Esc</KeyHint>
-      </button>
+      <div className="rewind-moves">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="One step back"
+          title="One step back"
+          disabled={stepFrom(points, at, -1) === at}
+          onClick={() => step(-1)}
+        >
+          <Icon name="chevronLeft" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="One step forward"
+          title="One step forward"
+          onClick={() => step(1)}
+        >
+          <Icon name="chevron" />
+        </button>
+        <button
+          ref={replay}
+          type="button"
+          className="icon-btn"
+          aria-label={playing ? "Stop the replay" : "Replay from here"}
+          title={playing ? "Stop the replay" : "Replay from here to now, a step at a time"}
+          onClick={playing ? stop : play}
+        >
+          <Icon name={playing ? "pause" : "play"} />
+        </button>
+        <button type="button" className="btn ghost" aria-keyshortcuts="Escape" onClick={now}>
+          Back to now<KeyHint>Esc</KeyHint>
+        </button>
+      </div>
     </section>
   );
 }
