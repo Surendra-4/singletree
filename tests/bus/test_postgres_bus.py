@@ -99,6 +99,20 @@ async def test_flush_does_not_bring_back_a_call_that_is_done(postgres: Postgres)
     assert list(await bus.inflight(session_id)) == []
 
 
+async def test_a_flush_with_nothing_to_write_leaves_no_transaction_open(postgres: Postgres) -> None:
+    """A call that ends before the next flush leaves that flush without rows. A session left
+    in a transaction by it would hold a lock on the table for as long as the bus is idle."""
+    bus = await postgres.open_bus()
+    session_id = new_id("ses")
+
+    await bus.publish(session_id, text("c1", "Hello"))
+    await bus.publish(session_id, Delta(kind="status", call_id="c1", text="done"))
+    await asyncio.sleep(5 * FLUSH_S)
+
+    async with postgres.admin.transaction():
+        await postgres.admin.execute("LOCK TABLE bus_inflight IN ACCESS EXCLUSIVE MODE NOWAIT")
+
+
 async def test_output_of_a_call_that_never_ended_stops_being_served(postgres: Postgres) -> None:
     bus = await postgres.open_bus()
     session_id = new_id("ses")
