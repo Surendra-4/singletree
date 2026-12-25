@@ -36,9 +36,9 @@ session can be replayed with no model and no sandbox, which makes it a regressio
 costs nothing.
 
 **Fork from any step, files included.** The workspace is snapshotted after every tool call
-that can change it. Pick any point in a session's timeline and start a new session from it,
-with the conversation and the files as they were. A workspace over the snapshot size limit is
-not recorded, and a fork from such a point is refused.
+that can change it. Start a new session from a step of the agent's work or from the end of an
+answer, with the conversation and the files as they were. A workspace over the snapshot size
+limit is not recorded, and a fork from such a point is refused.
 
 **Local inference is shared fairly.** A llama.cpp server has a handful of slots. Model calls
 wait in a queue per tenant, the tenant with the fewest running calls goes next, and a session
@@ -53,11 +53,11 @@ cannot be set up the server refuses to start.
 the switches that help a given model. With `profiles_dir` set, the server applies that
 profile to new sessions.
 
-**A chat UI that shows what the agent did.** Each answer has one line that sums up its work
-and unfolds into the steps, each of which opens to its output and diff. The call that waits
-for approval sits above the message box. A message sent while a run is in progress is
-delivered in one of three modes. A files panel lists what the session changed and shows every
-file as it is now or as it was after any step.
+**A chat UI that shows what the agent did.** The work behind an answer is one line above it.
+The line unfolds into the steps, and each step opens to its command, output or change. The call
+that waits for approval sits above the message box. A message sent while a run is in progress
+is delivered in one of three modes. A files panel lists what the session changed and shows the
+files as they are now or as they were after any recorded step.
 
 ## Quick start
 

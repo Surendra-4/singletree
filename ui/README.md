@@ -2,14 +2,16 @@
 
 The chat interface of a Singletree server: the sessions in a sidebar, one conversation folded
 from the session's event log, the approval that waits above the message box, and beside the
-conversation the files as they are now or as they were after any step. A message can be edited
-and any answer forked, which continues in a new session.
+conversation the files as they are now or as they were after any recorded step. A message can
+be edited and sent again, and a new session can be forked from a recorded step or from the end
+of an answer. Both leave the session they start from as it is.
 
-Vite, React 19 and TypeScript in strict mode. State is one zustand store. The thread draws
-every block and leaves the ones off screen to the browser (`content-visibility`); long files
-and diffs are virtualised with `@tanstack/react-virtual`. Markdown and line diffs are small
-modules in this repository. There is no component kit: the styles are plain CSS on the tokens
-in `src/styles/tokens.css`.
+Vite, React 19 and TypeScript in strict mode. State is one zustand store. The thread draws its
+newest blocks first and the older ones a few at a time, and leaves the ones off screen to the
+browser (`content-visibility`); long files and diffs are virtualised with
+`@tanstack/react-virtual`. Markdown, line diffs and syntax highlighting are small modules in
+this repository. There is no component kit: the styles are plain CSS on the tokens in
+`src/styles/tokens.css`.
 
 ## Run it
 
@@ -63,7 +65,7 @@ server's `cors_origins`.
 ```sh
 npm run lint        # Biome: lint and format
 npm run typecheck   # tsc --noEmit
-npm test            # vitest: reducer, stream client, Markdown, diff
+npm test            # vitest: the state, the API client, Markdown, diffs, the files panel, wording
 npm run build       # typecheck, then dist/
 npx playwright install chromium   # once, for the commands below
 npm run e2e         # Playwright: the flows in e2e/ against the mock
@@ -121,13 +123,13 @@ SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 | `src/state/thread.ts` | the thread's view model: bubbles and agent blocks from the transcript |
 | `src/state/points.ts`, `workspace.ts`, `loader.ts` | the files at a point of the log, what is loaded for them, and the cache that loads each thing once |
 | `src/state/app.ts` | the store: connection, session list, the open session and its stream |
-| `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks |
+| `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks, whether the sidebar is shown, single-key shortcuts |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
-| `src/components/` | the sidebar, the bar, the composer, the approval card, dialogs and popups |
+| `src/components/` | the sidebar, the bar, the new-session screen, the composer, the approval card, dialogs and popups |
 | `src/components/thread/` | the conversation and how it words what the log says |
 | `src/components/files/` | the files panel: changes, all files, a file or a diff |
 | `src/styles/` | the tokens, the base and the shell's layout; a component's own styles are beside it |
-| `src/markdown/`, `src/diff/` | the Markdown renderer for model output and the line diff |
+| `src/markdown/`, `src/diff/`, `src/code/` | the Markdown renderer for model output, the line diff, and syntax highlighting |
 | `mock/` | the mock server, its fixtures and scripted model |
 | `e2e/` | Playwright flows against the mock, one file per part of the interface, and `screens.spec.ts` for screenshots; `e2e/real/` holds the flows against real servers and what starts them |
 | `PRODUCT.md`, `DESIGN.md` | product context and the design system |

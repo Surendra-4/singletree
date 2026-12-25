@@ -122,9 +122,11 @@ disk quotas, SSO. `docs/SECURITY.md` states the residual risks.
 Patterns adopted: one-line tool traces instead of JSON cards
 ([Tracecat](https://github.com/TracecatHQ/tracecat/pull/3830)); a visible queue with delivery
 modes (Zed); scroll that follows only at the bottom (the most reported complaint across Claude
-Code, Cursor and ChatGPT); SSE with the event sequence number as the id and replay from
-`Last-Event-ID`; the token stream kept out of ARIA live regions. The scrubber answers the most
-common rewind complaint: rewind that is turn-granular and loses file state.
+Code, Cursor and ChatGPT); SSE with the event sequence number as the id and replay from the
+last event the client has (`after` or `Last-Event-ID`); the token stream kept out of ARIA live
+regions. The most common rewind complaint is rewind that is turn-granular and loses file state.
+So every recorded step of the work opens the files as they were after it, and a new session can
+be forked from that step with those files.
 
 ## 7. Where Singletree is new, better, or standard
 
