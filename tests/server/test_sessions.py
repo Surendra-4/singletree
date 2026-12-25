@@ -233,6 +233,42 @@ async def test_list_sessions_pages_newest_first(harness: Harness) -> None:
     assert rest.json()["next_before"] is None
 
 
+@pytest.mark.parametrize(
+    ("body", "names"),
+    [
+        ('{"config": {"budgets": {"tool_timeout_s": 1e999}}}', "tool_timeout_s"),
+        ('{"config": {"temperature": NaN}}', "temperature"),
+    ],
+)
+async def test_create_session_refuses_a_number_json_cannot_hold(
+    harness: Harness, body: str, names: str
+) -> None:
+    """Stored, such a number reads back as null, and a session whose config cannot be read
+    breaks every listing of its tenant."""
+    response = await harness.client.post(
+        "/v1/sessions", content=body, headers={"Content-Type": "application/json"}
+    )
+
+    assert response.status_code == 422
+    message = response.json()["error"]["message"]
+    assert names in message
+    assert "finite number" in message
+    assert (await harness.client.get("/v1/sessions")).json()["sessions"] == []
+
+
+async def test_post_message_refuses_a_check_with_an_infinite_timeout(harness: Harness) -> None:
+    session_id = await harness.session()
+
+    response = await harness.client.post(
+        f"/v1/sessions/{session_id}/messages",
+        content='{"text": "hi", "checks": [{"name": "t", "command": "true", "timeout_s": 1e999}]}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert len(await harness.log(session_id)) == 1
+
+
 async def test_list_sessions_refuses_a_limit_out_of_range(harness: Harness) -> None:
     response = await harness.client.get("/v1/sessions", params={"limit": 0})
 

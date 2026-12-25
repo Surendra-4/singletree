@@ -288,6 +288,14 @@ async def bad_exports(harness: Harness) -> dict[str, tuple[str, str]]:
             "line 2",
         ),
         "not utf-8": ("\udcff", "line 1"),
+        "infinite number": (
+            export_of([created])
+            + message.model_dump_json().replace(
+                '"checks":[]', '"checks":[{"name":"t","command":"true","timeout_s":1e999}]'
+            )
+            + "\n",
+            "line 2",
+        ),
     }
 
 
@@ -302,6 +310,7 @@ async def bad_exports(harness: Harness) -> dict[str, tuple[str, str]]:
         "no session.created",
         "two session.created",
         "not utf-8",
+        "infinite number",
     ],
 )
 async def test_import_refuses_a_log_it_cannot_trust(harness: Harness, case: str) -> None:
