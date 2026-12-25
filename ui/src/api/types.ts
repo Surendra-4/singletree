@@ -1,0 +1,328 @@
+// Wire types, mirrored field for field from `src/singletree/events.py` and the store records in
+// `src/singletree/protocols.py`. The JSON is the same in the store, on the stream and in exports.
+
+export type Protocol = "auto" | "native" | "json";
+export type Delivery = "after_turn" | "next_step" | "interrupt";
+export type RunStatus = "completed" | "failed" | "cancelled" | "stalled" | "budget_exhausted";
+export type CacheOutcome = "hit" | "restored" | "miss" | "n/a";
+export type PermissionMode = "auto" | "ask" | "readonly";
+export type SessionStatus = "idle" | "queued" | "running" | "waiting";
+export type JsonValue =
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+export interface Budgets {
+  max_steps: number;
+  max_tokens: number;
+  max_seconds: number;
+  tool_timeout_s: number;
+  max_tool_output_chars: number;
+  max_check_rounds: number;
+}
+
+export interface Features {
+  protocol: Protocol;
+  grounding: "off" | "validate" | "constrain";
+  repair: boolean;
+  stall_guard: boolean;
+  env_brief: boolean;
+  compaction: "off" | "elide" | "elide_then_summarize";
+  verify_completion: boolean;
+  snapshots: boolean;
+}
+
+export interface SessionConfig {
+  model: string;
+  system_prompt: string;
+  permission_mode: PermissionMode;
+  tools: string[] | null;
+  features: Features;
+  budgets: Budgets;
+  temperature: number;
+  seed: number | null;
+}
+
+/** What `POST /v1/sessions` accepts as `config`: any subset, nested objects included. */
+export type PartialSessionConfig = Partial<Omit<SessionConfig, "features" | "budgets">> & {
+  features?: Partial<Features>;
+  budgets?: Partial<Budgets>;
+};
+
+export interface Check {
+  name: string;
+  command: string;
+  timeout_s?: number;
+}
+
+export interface Usage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  cached_tokens: number;
+}
+
+export interface Timing {
+  queue_ms: number;
+  ttft_ms: number | null;
+  total_ms: number;
+}
+
+export interface ErrorInfo {
+  kind: string;
+  message: string;
+  retryable: boolean;
+}
+
+export interface ToolCall {
+  call_id: string;
+  name: string;
+  args: Record<string, JsonValue>;
+}
+
+export interface ProposedCall {
+  call: ToolCall;
+  repairs: string[];
+  invalid: ErrorInfo | null;
+}
+
+export interface Ref {
+  kind: string;
+  value: string;
+}
+
+export interface SessionCreated {
+  type: "session.created";
+  config: SessionConfig;
+  parent_id: string | null;
+  forked_at_seq: number | null;
+}
+
+export interface UserMessage {
+  type: "user.message";
+  message_id: string;
+  text: string;
+  delivery: Delivery;
+  checks: Check[];
+}
+
+export interface MessageDelivered {
+  type: "message.delivered";
+  message_id: string;
+}
+
+export interface RunStarted {
+  type: "run.started";
+  run_id: string;
+}
+
+export interface ModelRequested {
+  type: "model.requested";
+  call_id: string;
+  run_id: string;
+  step: number;
+  endpoint: string;
+  model: string;
+  protocol: "native" | "json";
+  enforced: boolean;
+  system_digest: string;
+  tools_digest: string;
+  messages_digest: string;
+  est_prompt_tokens: number;
+  grounded_params: number;
+}
+
+export interface ModelCompleted {
+  type: "model.completed";
+  call_id: string;
+  text: string;
+  reasoning: string;
+  calls: ProposedCall[];
+  finish_reason: "stop" | "tool_calls" | "length";
+  usage: Usage;
+  timing: Timing;
+  slot: number | null;
+  cache: CacheOutcome;
+  raw: string | null;
+  parse_error: ErrorInfo | null;
+}
+
+export interface ModelFailed {
+  type: "model.failed";
+  call_id: string;
+  error: ErrorInfo;
+}
+
+export interface ToolRequested {
+  type: "tool.requested";
+  call: ToolCall;
+  origin: "model" | "harness";
+  model_call_id: string | null;
+  repairs: string[];
+  invalid: ErrorInfo | null;
+  decision: "allow" | "ask" | "deny";
+  rule: string;
+}
+
+export interface ApprovalRequested {
+  type: "approval.requested";
+  call_id: string;
+  summary: string;
+}
+
+export interface ApprovalResolved {
+  type: "approval.resolved";
+  call_id: string;
+  decision: "allow" | "deny";
+  scope: "once" | "session";
+  note: string;
+}
+
+export interface ToolStarted {
+  type: "tool.started";
+  call_id: string;
+  attempt: number;
+}
+
+export interface ToolCompleted {
+  type: "tool.completed";
+  call_id: string;
+  ok: boolean;
+  output: string;
+  error: ErrorInfo | null;
+  refs: Ref[];
+  duration_ms: number;
+  truncated: boolean;
+  full_output_path: string | null;
+}
+
+export interface WorkspaceSnapshotted {
+  type: "workspace.snapshotted";
+  snapshot_id: string;
+  call_id: string | null;
+  files_changed: number;
+}
+
+export interface ContextCompacted {
+  type: "context.compacted";
+  strategy: "elide" | "summarize";
+  elided_call_ids: string[];
+  summary: string | null;
+  summarized_upto_seq: number | null;
+  tokens_before: number;
+  tokens_after: number;
+}
+
+export interface GuardIntervened {
+  type: "guard.intervened";
+  kind: "stall" | "repair_limit" | "check_failed" | "empty_output";
+  note: string;
+  detail: Record<string, JsonValue>;
+}
+
+export interface CheckCompleted {
+  type: "check.completed";
+  name: string;
+  ok: boolean;
+  exit_code: number | null;
+  output: string;
+  duration_ms: number;
+}
+
+export interface CancelRequested {
+  type: "cancel.requested";
+  reason: string;
+}
+
+export interface RunCompleted {
+  type: "run.completed";
+  run_id: string;
+  status: RunStatus;
+  final_text: string;
+  verified: boolean | null;
+  steps: number;
+  usage: Usage;
+  duration_ms: number;
+  error: ErrorInfo | null;
+}
+
+export type EventData =
+  | SessionCreated
+  | UserMessage
+  | MessageDelivered
+  | RunStarted
+  | ModelRequested
+  | ModelCompleted
+  | ModelFailed
+  | ToolRequested
+  | ApprovalRequested
+  | ApprovalResolved
+  | ToolStarted
+  | ToolCompleted
+  | WorkspaceSnapshotted
+  | ContextCompacted
+  | GuardIntervened
+  | CheckCompleted
+  | CancelRequested
+  | RunCompleted;
+
+export type EventType = EventData["type"];
+
+export interface SessionEvent {
+  session_id: string;
+  seq: number;
+  ts: string;
+  data: EventData;
+}
+
+/** A piece of in-flight output. Never stored: a reader that missed it still gets the final event. */
+export interface Delta {
+  type: "delta";
+  kind: "text" | "reasoning" | "tool_output" | "status";
+  call_id: string;
+  text: string;
+}
+
+export interface SessionRecord {
+  id: string;
+  tenant_id: string;
+  title: string;
+  status: SessionStatus;
+  config: SessionConfig;
+  head_seq: number;
+  created_at: string;
+  updated_at: string;
+  parent_id: string | null;
+  forked_at_seq: number | null;
+}
+
+export interface DirEntry {
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface FileChange {
+  path: string;
+  change: "added" | "modified" | "deleted";
+}
+
+// `GET /v1/meta` is described only in prose ("version, models (name, model id, backend, context
+// window, slots), auth mode, default SessionConfig, limits"). These field names are this
+// client's reading of that sentence and must be checked against the server.
+export interface ModelInfo {
+  name: string;
+  model: string;
+  backend: string;
+  context_window: number;
+  slots: number | null;
+}
+
+export interface Meta {
+  version: string;
+  models: ModelInfo[];
+  auth: "none" | "key";
+  default_config: SessionConfig;
+  limits: Record<string, number>;
+}
+
+export interface ApiErrorBody {
+  error: { kind: string; message: string };
+}
