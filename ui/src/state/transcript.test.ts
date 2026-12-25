@@ -1,0 +1,384 @@
+import { describe, expect, it } from "vitest";
+import type { Delta, SessionEvent } from "../api/types";
+import { call, ev, log } from "./fixtures.test-util";
+import {
+  applyDeltas,
+  applyEvents,
+  emptyTranscript,
+  foldEvents,
+  type Item,
+  markLiveStale,
+  type StepItem,
+  snapshotAt,
+  statusOf,
+  type ToolItem,
+  type Transcript,
+} from "./transcript";
+
+const delta = (kind: Delta["kind"], callId: string, text: string): Delta => ({
+  type: "delta",
+  kind,
+  call_id: callId,
+  text,
+});
+
+const step = (state: Transcript, callId: string): StepItem => {
+  const item = state.items.find((i) => i.kind === "step" && i.callId === callId);
+  if (item?.kind !== "step") throw new Error(`no step ${callId}`);
+  return item;
+};
+
+const tool = (state: Transcript, callId: string): ToolItem => {
+  const item = state.items.find((i) => i.kind === "tool" && i.callId === callId);
+  if (item?.kind !== "tool") throw new Error(`no tool ${callId}`);
+  return item;
+};
+
+const kinds = (items: readonly Item[]) => items.map((i) => i.kind);
+
+/** One finished run: a message, a step that reads a file, a final answer. */
+const finishedRun = (): SessionEvent[] =>
+  log(
+    ev.created(),
+    ev.user("m1", "fix it"),
+    ev.runStarted("r1"),
+    ev.delivered("m1"),
+    ev.modelRequested("c1", "r1", 1),
+    ev.modelCompleted("c1", "Reading the file.", 120, 310),
+    ev.toolRequested(call("t1")),
+    ev.toolStarted("t1"),
+    ev.toolCompleted("t1", true, "1: x = 1"),
+    ev.modelRequested("c2", "r1", 2),
+    ev.modelCompleted("c2", "Done.", 30, 200),
+    ev.runCompleted("r1"),
+  );
+
+describe("replay", () => {
+  it("folds a finished run into message, steps, tool row and footer", () => {
+    const state = foldEvents(finishedRun());
+    expect(kinds(state.items)).toEqual(["user", "step", "tool", "step", "run"]);
+    expect(state.lastSeq).toBe(12);
+    expect(state.run).toBeNull();
+    expect(statusOf(state)).toBe("idle");
+    expect(step(state, "c1").text).toBe("Reading the file.");
+    expect(step(state, "c1").streaming).toBe(false);
+    expect(tool(state, "t1")).toMatchObject({ state: "ok", output: "1: x = 1", durationMs: 12 });
+  });
+
+  it("numbers runs and steps, and puts the run number on the message that opens it", () => {
+    const state = foldEvents(finishedRun());
+    expect(state.items[0]).toMatchObject({ kind: "user", runNo: 1, delivered: true });
+    expect(step(state, "c2")).toMatchObject({ runNo: 1, stepNo: 2 });
+  });
+
+  it("sums queue wait over the run and keeps the first call's time to first token", () => {
+    const footer = foldEvents(finishedRun()).items.at(-1);
+    expect(footer).toMatchObject({
+      kind: "run",
+      queueMs: 150,
+      ttftMs: 310,
+      steps: 1,
+      status: "completed",
+    });
+  });
+
+  it("gives the same transcript whether the log arrives at once or one event at a time", () => {
+    const events = finishedRun();
+    let incremental = emptyTranscript;
+    for (const event of events) incremental = applyEvents(incremental, [event]);
+    expect(incremental).toEqual(foldEvents(events));
+  });
+
+  it("folds a prefix of the log to the session as of that event", () => {
+    const state = foldEvents(finishedRun().slice(0, 8));
+    expect(statusOf(state)).toBe("running");
+    expect(tool(state, "t1").state).toBe("running");
+    expect(state.run).toMatchObject({ runNo: 1, steps: 1 });
+  });
+});
+
+describe("idempotence and ordering", () => {
+  it("ignores an event whose seq it has already seen", () => {
+    const events = finishedRun();
+    const once = foldEvents(events);
+    expect(applyEvents(once, events)).toBe(once);
+    expect(applyEvents(once, events.slice(3, 9))).toBe(once);
+  });
+
+  it("applies an overlapping batch only from the first new seq", () => {
+    const events = finishedRun();
+    const partial = foldEvents(events.slice(0, 6));
+    expect(applyEvents(partial, events.slice(2))).toEqual(foldEvents(events));
+  });
+
+  it("holds an event that arrives before the one it follows, then applies both in order", () => {
+    const events = finishedRun();
+    const upTo = (n: number) => foldEvents(events.slice(0, n));
+    const [e7, e8, e9] = [events[6], events[7], events[8]] as [
+      SessionEvent,
+      SessionEvent,
+      SessionEvent,
+    ];
+
+    const early = applyEvents(upTo(6), [e9, e8]);
+    expect(early.lastSeq).toBe(6);
+    expect(early.held.size).toBe(2);
+    expect(early.items).toEqual(upTo(6).items);
+
+    const filled = applyEvents(early, [e7]);
+    expect(filled.lastSeq).toBe(9);
+    expect(filled.held.size).toBe(0);
+    expect(filled).toEqual(upTo(9));
+  });
+
+  it("gives the same transcript for any arrival order", () => {
+    const events = finishedRun();
+    const shuffled = [...events].reverse();
+    expect(applyEvents(emptyTranscript, shuffled)).toEqual(foldEvents(events));
+  });
+});
+
+describe("live output", () => {
+  const streaming = () =>
+    foldEvents(
+      log(
+        ev.created(),
+        ev.user("m1", "hi"),
+        ev.runStarted("r1"),
+        ev.delivered("m1"),
+        ev.modelRequested("c1", "r1", 1),
+      ),
+    );
+
+  it("merges text and reasoning deltas into the step in flight", () => {
+    const state = applyDeltas(streaming(), [
+      delta("reasoning", "c1", "Think"),
+      delta("text", "c1", "Hel"),
+      delta("reasoning", "c1", "ing."),
+      delta("text", "c1", "lo"),
+    ]);
+    expect(step(state, "c1")).toMatchObject({
+      text: "Hello",
+      reasoning: "Thinking.",
+      streaming: true,
+    });
+  });
+
+  it("replaces the streamed text with the final event", () => {
+    const live = applyDeltas(streaming(), [delta("text", "c1", "Hel")]);
+    const done = applyEvents(live, [
+      {
+        ...live.items[0],
+        session_id: "ses_1",
+        seq: 6,
+        ts: "",
+        data: ev.modelCompleted("c1", "Hello there."),
+      },
+    ]);
+    expect(step(done, "c1")).toMatchObject({ text: "Hello there.", streaming: false });
+  });
+
+  it("drops deltas for unknown calls, finished calls and the status kind", () => {
+    const done = foldEvents(finishedRun());
+    expect(
+      applyDeltas(done, [
+        delta("text", "c2", "late"),
+        delta("text", "nope", "x"),
+        delta("status", "c2", "done"),
+      ]),
+    ).toBe(done);
+  });
+
+  it("changes only the item a delta belongs to", () => {
+    const before = streaming();
+    const after = applyDeltas(before, [delta("text", "c1", "x")]);
+    expect(after.items[0]).toBe(before.items[0]);
+    expect(after.items[1]).not.toBe(before.items[1]);
+  });
+
+  it("collects tool output while the tool runs and replaces it on completion", () => {
+    const running = foldEvents(finishedRun().slice(0, 8));
+    const live = applyDeltas(running, [
+      delta("tool_output", "t1", "$ ls\n"),
+      delta("tool_output", "t1", "a.py\n"),
+    ]);
+    expect(tool(live, "t1").output).toBe("$ ls\na.py\n");
+    const done = applyEvents(live, finishedRun().slice(8, 9));
+    expect(tool(done, "t1").output).toBe("1: x = 1");
+  });
+
+  it("after a reconnect, the merged in-flight delta replaces what was on screen instead of doubling it", () => {
+    const live = applyDeltas(streaming(), [delta("text", "c1", "Hello wor")]);
+    const reconnected = markLiveStale(live);
+    expect(step(reconnected, "c1").text).toBe("Hello wor");
+    const caughtUp = applyDeltas(reconnected, [
+      delta("text", "c1", "Hello world"),
+      delta("text", "c1", "!"),
+    ]);
+    expect(step(caughtUp, "c1").text).toBe("Hello world!");
+    expect(caughtUp.stale.size).toBe(0);
+  });
+
+  it("marks nothing stale when nothing is streaming", () => {
+    const done = foldEvents(finishedRun());
+    expect(markLiveStale(done)).toBe(done);
+  });
+});
+
+describe("queued messages", () => {
+  it("keeps a message queued until its delivery event and then places it at that point in the log", () => {
+    const events = log(
+      ev.created(),
+      ev.user("m1", "first"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.modelRequested("c1", "r1", 1),
+      ev.user("m2", "and also this", "next_step"),
+      ev.modelCompleted("c1", "ok"),
+      ev.delivered("m2"),
+    );
+    const waiting = foldEvents(events.slice(0, 7));
+    expect(waiting.queued.map((m) => m.messageId)).toEqual(["m2"]);
+    expect(waiting.queued[0]).toMatchObject({ delivered: false, delivery: "next_step" });
+    expect(kinds(waiting.items)).toEqual(["user", "step"]);
+
+    const delivered = foldEvents(events);
+    expect(delivered.queued).toEqual([]);
+    expect(kinds(delivered.items)).toEqual(["user", "step", "user"]);
+    expect(delivered.items[2]).toMatchObject({
+      messageId: "m2",
+      seq: 8,
+      sentSeq: 6,
+      delivered: true,
+      runNo: null,
+    });
+    expect(delivered.messageIds.has("m2")).toBe(true);
+  });
+
+  it("reports queued when a message waits and no run is open", () => {
+    const state = foldEvents(log(ev.created(), ev.user("m1", "hi")));
+    expect(statusOf(state)).toBe("queued");
+  });
+});
+
+describe("approvals", () => {
+  const asking = () =>
+    log(
+      ev.created(),
+      ev.user("m1", "edit"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.modelRequested("c1", "r1", 1),
+      ev.modelCompleted("c1", ""),
+      ev.toolRequested(call("t1", "edit_file"), "ask"),
+      ev.approvalRequested("t1"),
+    );
+
+  it("is pending after a replay, which is what a reload does", () => {
+    const state = foldEvents(asking());
+    expect(state.pendingApprovals).toEqual(["t1"]);
+    expect(statusOf(state)).toBe("waiting");
+    expect(tool(state, "t1")).toMatchObject({
+      state: "awaiting_approval",
+      approval: { status: "pending", summary: "edit_file src/a.py" },
+    });
+  });
+
+  it("records an allow with its scope and lets the call run", () => {
+    const events = [
+      ...asking(),
+      ...log(ev.approvalResolved("t1", "allow", "session"), ev.toolStarted("t1")).map((e, i) => ({
+        ...e,
+        seq: 9 + i,
+      })),
+    ];
+    const state = foldEvents(events);
+    expect(state.pendingApprovals).toEqual([]);
+    expect(tool(state, "t1")).toMatchObject({
+      state: "running",
+      approval: { status: "allowed", scope: "session" },
+    });
+    expect(statusOf(state)).toBe("running");
+  });
+
+  it("records a deny and the failed completion that follows", () => {
+    const events = [
+      ...asking(),
+      ...log(ev.approvalResolved("t1", "deny"), ev.toolCompleted("t1", false)).map((e, i) => ({
+        ...e,
+        seq: 9 + i,
+      })),
+    ];
+    const state = foldEvents(events);
+    expect(tool(state, "t1")).toMatchObject({
+      state: "failed",
+      approval: { status: "denied" },
+      error: { kind: "denied" },
+    });
+  });
+});
+
+describe("runs that end early", () => {
+  it("closes a step that was still streaming when the run was cancelled", () => {
+    const events = log(
+      ev.created(),
+      ev.user("m1", "go"),
+      ev.runStarted("r1"),
+      ev.delivered("m1"),
+      ev.modelRequested("c1", "r1", 1),
+      ev.cancel(),
+      ev.runCompleted("r1", "cancelled"),
+    );
+    const stopping = applyDeltas(foldEvents(events.slice(0, 6)), [delta("text", "c1", "Part")]);
+    expect(stopping.cancelRequested).toBe(true);
+    const state = applyEvents(stopping, events.slice(6));
+    expect(step(state, "c1")).toMatchObject({ streaming: false, text: "Part" });
+    expect(state.items.at(-1)).toMatchObject({ kind: "run", status: "cancelled" });
+    expect(state.cancelRequested).toBe(false);
+    expect(statusOf(state)).toBe("idle");
+  });
+
+  it("keeps a failed model call visible with its error", () => {
+    const state = foldEvents(
+      log(
+        ev.created(),
+        ev.user("m1", "go"),
+        ev.runStarted("r1"),
+        ev.delivered("m1"),
+        ev.modelRequested("c1", "r1", 1),
+        ev.modelFailed("c1", "timeout"),
+      ),
+    );
+    expect(step(state, "c1")).toMatchObject({ streaming: false, error: { kind: "timeout" } });
+  });
+});
+
+describe("snapshots", () => {
+  it("lists snapshots in order and attaches each to its tool call", () => {
+    const events = [
+      ...finishedRun().slice(0, 9),
+      ...log(ev.snapshot("snap_1", "t1")).map((e) => ({ ...e, seq: 10 })),
+    ];
+    const state = foldEvents(events);
+    expect(state.snapshots).toEqual([{ seq: 10, id: "snap_1", callId: "t1", filesChanged: 1 }]);
+    expect(tool(state, "t1").snapshotId).toBe("snap_1");
+  });
+
+  it("finds the newest snapshot at or before an event", () => {
+    const snapshots = [
+      { seq: 10, id: "a", callId: null, filesChanged: 1 },
+      { seq: 20, id: "b", callId: null, filesChanged: 2 },
+    ];
+    expect(snapshotAt(snapshots, 9)).toBeNull();
+    expect(snapshotAt(snapshots, 10)?.id).toBe("a");
+    expect(snapshotAt(snapshots, 19)?.id).toBe("a");
+    expect(snapshotAt(snapshots, 99)?.id).toBe("b");
+  });
+});
+
+describe("forks", () => {
+  it("remembers where a forked session came from", () => {
+    const state = foldEvents(log(ev.created("ses_parent", 42)));
+    expect(state).toMatchObject({ parentId: "ses_parent", forkedAtSeq: 42 });
+  });
+});

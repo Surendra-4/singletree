@@ -1,0 +1,770 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-25T02:55:56Z",
+  "title": "Design System: Singletree",
+  "extensions": {
+    "colorMeta": {
+      "spot": {
+        "role": "primary",
+        "displayName": "Petrol",
+        "canonical": "oklch(0.43 0.085 208)",
+        "dark": "oklch(0.8 0.085 200)",
+        "tonalRamp": [
+          "oklch(0.15 0.045 208)",
+          "oklch(0.27 0.057 208)",
+          "oklch(0.38 0.068 208)",
+          "oklch(0.5 0.08 208)",
+          "oklch(0.62 0.078 208)",
+          "oklch(0.74 0.066 208)",
+          "oklch(0.86 0.054 208)",
+          "oklch(0.95 0.045 208)"
+        ]
+      },
+      "spot-fill": {
+        "role": "primary",
+        "displayName": "Petrol Fill",
+        "canonical": "oklch(0.38 0.075 210)",
+        "dark": "oklch(0.78 0.085 200)",
+        "tonalRamp": [
+          "oklch(0.15 0.04 210)",
+          "oklch(0.27 0.05 210)",
+          "oklch(0.38 0.06 210)",
+          "oklch(0.5 0.071 210)",
+          "oklch(0.62 0.069 210)",
+          "oklch(0.74 0.058 210)",
+          "oklch(0.86 0.048 210)",
+          "oklch(0.95 0.04 210)"
+        ]
+      },
+      "spot-fill-hover": {
+        "role": "primary",
+        "displayName": "Petrol Fill Hover",
+        "canonical": "oklch(0.33 0.07 211)",
+        "dark": "oklch(0.84 0.08 200)",
+        "tonalRamp": [
+          "oklch(0.15 0.037 211)",
+          "oklch(0.27 0.047 211)",
+          "oklch(0.38 0.056 211)",
+          "oklch(0.5 0.066 211)",
+          "oklch(0.62 0.064 211)",
+          "oklch(0.74 0.054 211)",
+          "oklch(0.86 0.044 211)",
+          "oklch(0.95 0.037 211)"
+        ]
+      },
+      "on-spot": {
+        "role": "primary",
+        "displayName": "On Spot",
+        "canonical": "oklch(0.985 0.01 200)",
+        "dark": "oklch(0.2 0.03 215)",
+        "tonalRamp": [
+          "oklch(0.15 0.012 200)",
+          "oklch(0.27 0.015 200)",
+          "oklch(0.38 0.018 200)",
+          "oklch(0.5 0.021 200)",
+          "oklch(0.62 0.02 200)",
+          "oklch(0.74 0.017 200)",
+          "oklch(0.86 0.014 200)",
+          "oklch(0.95 0.012 200)"
+        ]
+      },
+      "spot-tint": {
+        "role": "primary",
+        "displayName": "Petrol Tint",
+        "canonical": "oklch(0.95 0.022 203)",
+        "dark": "oklch(0.265 0.035 208)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 203)",
+          "oklch(0.27 0.032 203)",
+          "oklch(0.38 0.039 203)",
+          "oklch(0.5 0.046 203)",
+          "oklch(0.62 0.044 203)",
+          "oklch(0.74 0.038 203)",
+          "oklch(0.86 0.031 203)",
+          "oklch(0.95 0.026 203)"
+        ]
+      },
+      "spot-rule": {
+        "role": "primary",
+        "displayName": "Spot Rule",
+        "canonical": "oklch(0.84 0.045 205)",
+        "dark": "oklch(0.4 0.05 208)",
+        "tonalRamp": [
+          "oklch(0.15 0.052 205)",
+          "oklch(0.27 0.066 205)",
+          "oklch(0.38 0.079 205)",
+          "oklch(0.5 0.093 205)",
+          "oklch(0.62 0.091 205)",
+          "oklch(0.74 0.077 205)",
+          "oklch(0.86 0.063 205)",
+          "oklch(0.95 0.052 205)"
+        ]
+      },
+      "select": {
+        "role": "primary",
+        "displayName": "Selection",
+        "canonical": "oklch(0.86 0.06 205)",
+        "dark": "oklch(0.42 0.07 208)",
+        "tonalRamp": [
+          "oklch(0.15 0.07 205)",
+          "oklch(0.27 0.088 205)",
+          "oklch(0.38 0.105 205)",
+          "oklch(0.5 0.124 205)",
+          "oklch(0.62 0.121 205)",
+          "oklch(0.74 0.102 205)",
+          "oklch(0.86 0.084 205)",
+          "oklch(0.95 0.07 205)"
+        ]
+      },
+      "rail": {
+        "role": "primary",
+        "displayName": "Rail Petrol",
+        "canonical": "oklch(0.33 0.062 212)",
+        "dark": "oklch(0.245 0.042 212)",
+        "tonalRamp": [
+          "oklch(0.15 0.033 212)",
+          "oklch(0.27 0.041 212)",
+          "oklch(0.38 0.05 212)",
+          "oklch(0.5 0.058 212)",
+          "oklch(0.62 0.057 212)",
+          "oklch(0.74 0.048 212)",
+          "oklch(0.86 0.039 212)",
+          "oklch(0.95 0.033 212)"
+        ]
+      },
+      "rail-2": {
+        "role": "primary",
+        "displayName": "Rail 2",
+        "canonical": "oklch(0.385 0.066 211)",
+        "dark": "oklch(0.295 0.046 211)",
+        "tonalRamp": [
+          "oklch(0.15 0.035 211)",
+          "oklch(0.27 0.044 211)",
+          "oklch(0.38 0.053 211)",
+          "oklch(0.5 0.062 211)",
+          "oklch(0.62 0.061 211)",
+          "oklch(0.74 0.051 211)",
+          "oklch(0.86 0.042 211)",
+          "oklch(0.95 0.035 211)"
+        ]
+      },
+      "rail-3": {
+        "role": "primary",
+        "displayName": "Rail 3",
+        "canonical": "oklch(0.44 0.07 210)",
+        "dark": "oklch(0.345 0.05 210)",
+        "tonalRamp": [
+          "oklch(0.15 0.037 210)",
+          "oklch(0.27 0.047 210)",
+          "oklch(0.38 0.056 210)",
+          "oklch(0.5 0.066 210)",
+          "oklch(0.62 0.064 210)",
+          "oklch(0.74 0.054 210)",
+          "oklch(0.86 0.044 210)",
+          "oklch(0.95 0.037 210)"
+        ]
+      },
+      "rail-rule": {
+        "role": "primary",
+        "displayName": "Rail Rule",
+        "canonical": "oklch(0.43 0.06 211)",
+        "dark": "oklch(0.34 0.045 211)",
+        "tonalRamp": [
+          "oklch(0.15 0.032 211)",
+          "oklch(0.27 0.04 211)",
+          "oklch(0.38 0.048 211)",
+          "oklch(0.5 0.056 211)",
+          "oklch(0.62 0.055 211)",
+          "oklch(0.74 0.047 211)",
+          "oklch(0.86 0.038 211)",
+          "oklch(0.95 0.032 211)"
+        ]
+      },
+      "rail-ink": {
+        "role": "primary",
+        "displayName": "Rail Ink",
+        "canonical": "oklch(0.97 0.012 200)",
+        "dark": "oklch(0.94 0.012 200)",
+        "tonalRamp": [
+          "oklch(0.15 0.014 200)",
+          "oklch(0.27 0.018 200)",
+          "oklch(0.38 0.021 200)",
+          "oklch(0.5 0.025 200)",
+          "oklch(0.62 0.024 200)",
+          "oklch(0.74 0.02 200)",
+          "oklch(0.86 0.017 200)",
+          "oklch(0.95 0.014 200)"
+        ]
+      },
+      "rail-ink-2": {
+        "role": "primary",
+        "displayName": "Rail Ink 2",
+        "canonical": "oklch(0.84 0.04 202)",
+        "dark": "oklch(0.78 0.035 205)",
+        "tonalRamp": [
+          "oklch(0.15 0.046 202)",
+          "oklch(0.27 0.059 202)",
+          "oklch(0.38 0.07 202)",
+          "oklch(0.5 0.083 202)",
+          "oklch(0.62 0.081 202)",
+          "oklch(0.74 0.068 202)",
+          "oklch(0.86 0.056 202)",
+          "oklch(0.95 0.046 202)"
+        ]
+      },
+      "rail-ok": {
+        "role": "tertiary",
+        "displayName": "Rail Green",
+        "canonical": "oklch(0.84 0.13 155)",
+        "dark": "oklch(0.84 0.13 155)",
+        "tonalRamp": [
+          "oklch(0.15 0.105 155)",
+          "oklch(0.27 0.134 155)",
+          "oklch(0.38 0.16 155)",
+          "oklch(0.5 0.188 155)",
+          "oklch(0.62 0.183 155)",
+          "oklch(0.74 0.155 155)",
+          "oklch(0.86 0.127 155)",
+          "oklch(0.95 0.105 155)"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Amber",
+        "canonical": "oklch(0.46 0.105 65)",
+        "dark": "oklch(0.83 0.12 82)",
+        "tonalRamp": [
+          "oklch(0.15 0.055 65)",
+          "oklch(0.27 0.07 65)",
+          "oklch(0.38 0.084 65)",
+          "oklch(0.5 0.099 65)",
+          "oklch(0.62 0.096 65)",
+          "oklch(0.74 0.081 65)",
+          "oklch(0.86 0.067 65)",
+          "oklch(0.95 0.055 65)"
+        ]
+      },
+      "amber-mark": {
+        "role": "secondary",
+        "displayName": "Amber Mark",
+        "canonical": "oklch(0.72 0.15 72)",
+        "dark": "oklch(0.8 0.14 80)",
+        "tonalRamp": [
+          "oklch(0.15 0.079 72)",
+          "oklch(0.27 0.1 72)",
+          "oklch(0.38 0.12 72)",
+          "oklch(0.5 0.141 72)",
+          "oklch(0.62 0.138 72)",
+          "oklch(0.74 0.116 72)",
+          "oklch(0.86 0.095 72)",
+          "oklch(0.95 0.079 72)"
+        ]
+      },
+      "amber-tint": {
+        "role": "secondary",
+        "displayName": "Amber Tint",
+        "canonical": "oklch(0.965 0.035 88)",
+        "dark": "oklch(0.27 0.035 80)",
+        "tonalRamp": [
+          "oklch(0.15 0.041 88)",
+          "oklch(0.27 0.052 88)",
+          "oklch(0.38 0.062 88)",
+          "oklch(0.5 0.072 88)",
+          "oklch(0.62 0.071 88)",
+          "oklch(0.74 0.06 88)",
+          "oklch(0.86 0.049 88)",
+          "oklch(0.95 0.041 88)"
+        ]
+      },
+      "amber-rule": {
+        "role": "secondary",
+        "displayName": "Amber Rule",
+        "canonical": "oklch(0.83 0.095 82)",
+        "dark": "oklch(0.44 0.065 80)",
+        "tonalRamp": [
+          "oklch(0.15 0.105 82)",
+          "oklch(0.27 0.134 82)",
+          "oklch(0.38 0.16 82)",
+          "oklch(0.5 0.188 82)",
+          "oklch(0.62 0.183 82)",
+          "oklch(0.74 0.155 82)",
+          "oklch(0.86 0.127 82)",
+          "oklch(0.95 0.105 82)"
+        ]
+      },
+      "red": {
+        "role": "tertiary",
+        "displayName": "Red",
+        "canonical": "oklch(0.5 0.18 28)",
+        "dark": "oklch(0.76 0.14 25)",
+        "tonalRamp": [
+          "oklch(0.15 0.095 28)",
+          "oklch(0.27 0.12 28)",
+          "oklch(0.38 0.144 28)",
+          "oklch(0.5 0.169 28)",
+          "oklch(0.62 0.165 28)",
+          "oklch(0.74 0.14 28)",
+          "oklch(0.86 0.114 28)",
+          "oklch(0.95 0.095 28)"
+        ]
+      },
+      "red-tint": {
+        "role": "tertiary",
+        "displayName": "Red Tint",
+        "canonical": "oklch(0.96 0.022 25)",
+        "dark": "oklch(0.27 0.04 25)",
+        "tonalRamp": [
+          "oklch(0.15 0.026 25)",
+          "oklch(0.27 0.032 25)",
+          "oklch(0.38 0.039 25)",
+          "oklch(0.5 0.046 25)",
+          "oklch(0.62 0.044 25)",
+          "oklch(0.74 0.038 25)",
+          "oklch(0.86 0.031 25)",
+          "oklch(0.95 0.026 25)"
+        ]
+      },
+      "red-rule": {
+        "role": "tertiary",
+        "displayName": "Red Rule",
+        "canonical": "oklch(0.84 0.07 25)",
+        "dark": "oklch(0.44 0.08 25)",
+        "tonalRamp": [
+          "oklch(0.15 0.081 25)",
+          "oklch(0.27 0.103 25)",
+          "oklch(0.38 0.123 25)",
+          "oklch(0.5 0.145 25)",
+          "oklch(0.62 0.141 25)",
+          "oklch(0.74 0.119 25)",
+          "oklch(0.86 0.098 25)",
+          "oklch(0.95 0.081 25)"
+        ]
+      },
+      "green": {
+        "role": "tertiary",
+        "displayName": "Green",
+        "canonical": "oklch(0.45 0.11 152)",
+        "dark": "oklch(0.79 0.13 152)",
+        "tonalRamp": [
+          "oklch(0.15 0.058 152)",
+          "oklch(0.27 0.074 152)",
+          "oklch(0.38 0.088 152)",
+          "oklch(0.5 0.103 152)",
+          "oklch(0.62 0.101 152)",
+          "oklch(0.74 0.085 152)",
+          "oklch(0.86 0.07 152)",
+          "oklch(0.95 0.058 152)"
+        ]
+      },
+      "green-tint": {
+        "role": "tertiary",
+        "displayName": "Green Tint",
+        "canonical": "oklch(0.955 0.035 152)",
+        "dark": "oklch(0.265 0.04 152)",
+        "tonalRamp": [
+          "oklch(0.15 0.041 152)",
+          "oklch(0.27 0.052 152)",
+          "oklch(0.38 0.062 152)",
+          "oklch(0.5 0.072 152)",
+          "oklch(0.62 0.071 152)",
+          "oklch(0.74 0.06 152)",
+          "oklch(0.86 0.049 152)",
+          "oklch(0.95 0.041 152)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "oklch(0.985 0.003 205)",
+        "dark": "oklch(0.19 0.012 220)",
+        "tonalRamp": [
+          "oklch(0.15 0.011 205)",
+          "oklch(0.27 0.013 205)",
+          "oklch(0.38 0.016 205)",
+          "oklch(0.5 0.019 205)",
+          "oklch(0.62 0.018 205)",
+          "oklch(0.74 0.016 205)",
+          "oklch(0.86 0.013 205)",
+          "oklch(0.95 0.011 205)"
+        ]
+      },
+      "paper-2": {
+        "role": "neutral",
+        "displayName": "Paper 2",
+        "canonical": "oklch(0.962 0.006 205)",
+        "dark": "oklch(0.225 0.014 220)",
+        "tonalRamp": [
+          "oklch(0.15 0.011 205)",
+          "oklch(0.27 0.013 205)",
+          "oklch(0.38 0.016 205)",
+          "oklch(0.5 0.019 205)",
+          "oklch(0.62 0.018 205)",
+          "oklch(0.74 0.016 205)",
+          "oklch(0.86 0.013 205)",
+          "oklch(0.95 0.011 205)"
+        ]
+      },
+      "paper-3": {
+        "role": "neutral",
+        "displayName": "Paper 3",
+        "canonical": "oklch(0.932 0.009 205)",
+        "dark": "oklch(0.27 0.016 220)",
+        "tonalRamp": [
+          "oklch(0.15 0.011 205)",
+          "oklch(0.27 0.013 205)",
+          "oklch(0.38 0.016 205)",
+          "oklch(0.5 0.019 205)",
+          "oklch(0.62 0.018 205)",
+          "oklch(0.74 0.016 205)",
+          "oklch(0.86 0.013 205)",
+          "oklch(0.95 0.011 205)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "oklch(0.89 0.01 205)",
+        "dark": "oklch(0.31 0.016 220)",
+        "tonalRamp": [
+          "oklch(0.15 0.012 205)",
+          "oklch(0.27 0.015 205)",
+          "oklch(0.38 0.018 205)",
+          "oklch(0.5 0.021 205)",
+          "oklch(0.62 0.02 205)",
+          "oklch(0.74 0.017 205)",
+          "oklch(0.86 0.014 205)",
+          "oklch(0.95 0.012 205)"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Rule Strong",
+        "canonical": "oklch(0.76 0.014 205)",
+        "dark": "oklch(0.44 0.018 220)",
+        "tonalRamp": [
+          "oklch(0.15 0.011 205)",
+          "oklch(0.27 0.013 205)",
+          "oklch(0.38 0.016 205)",
+          "oklch(0.5 0.019 205)",
+          "oklch(0.62 0.018 205)",
+          "oklch(0.74 0.016 205)",
+          "oklch(0.86 0.013 205)",
+          "oklch(0.95 0.011 205)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "oklch(0.23 0.02 225)",
+        "dark": "oklch(0.93 0.008 205)",
+        "tonalRamp": [
+          "oklch(0.15 0.023 225)",
+          "oklch(0.27 0.029 225)",
+          "oklch(0.38 0.035 225)",
+          "oklch(0.5 0.041 225)",
+          "oklch(0.62 0.04 225)",
+          "oklch(0.74 0.034 225)",
+          "oklch(0.86 0.028 225)",
+          "oklch(0.95 0.023 225)"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "oklch(0.4 0.02 220)",
+        "dark": "oklch(0.8 0.014 210)",
+        "tonalRamp": [
+          "oklch(0.15 0.011 220)",
+          "oklch(0.27 0.013 220)",
+          "oklch(0.38 0.016 220)",
+          "oklch(0.5 0.019 220)",
+          "oklch(0.62 0.018 220)",
+          "oklch(0.74 0.016 220)",
+          "oklch(0.86 0.013 220)",
+          "oklch(0.95 0.011 220)"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "oklch(0.5 0.018 220)",
+        "dark": "oklch(0.7 0.016 212)",
+        "tonalRamp": [
+          "oklch(0.15 0.011 220)",
+          "oklch(0.27 0.013 220)",
+          "oklch(0.38 0.016 220)",
+          "oklch(0.5 0.019 220)",
+          "oklch(0.62 0.018 220)",
+          "oklch(0.74 0.016 220)",
+          "oklch(0.86 0.013 220)",
+          "oklch(0.95 0.011 220)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The heading of the new-session view; at most once per view."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Empty-state headings and the top heading level inside model output."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The user's message as a run heading, dialog titles, the wordmark; run numbers at 700."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "The model's prose and the composer, held to a 72ch measure."
+      },
+      "ui": {
+        "displayName": "UI",
+        "purpose": "The base size: header title, setting headings, tables, the approval question."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons and inputs at 500; session rows, tool rows, harness notes and header facts at 400."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Timings, tags, run footer facts, hints, sizes, the timeline key; word spacing opened by 0.08em."
+      },
+      "section-number": {
+        "displayName": "Section number",
+        "purpose": "Step numbers in the margin, tabular numerals, Ink 3; the current one is petrol at 700."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Go Mono for literal strings: paths, commands, arguments, output, code, diffs, file names, the server host."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-overlay",
+        "value": "0 12px 32px -8px oklch(0.2 0.04 220 / 0.28), 0 2px 8px -2px oklch(0.2 0.04 220 / 0.18)",
+        "purpose": "Only for things above the page: dialogs, the rail as a drawer, the workspace panel as an overlay, the Jump to latest button."
+      },
+      {
+        "name": "scrim",
+        "value": "oklch(0.2 0.03 220 / 0.45)",
+        "purpose": "The veil behind dialogs and the open drawer (a background, not a box-shadow)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The one easing curve for every state transition."
+      },
+      {
+        "name": "t-fast",
+        "value": "130ms",
+        "purpose": "Colour and border changes on hover, press and selection; the chevron turn; the switch knob."
+      },
+      {
+        "name": "t-med",
+        "value": "200ms",
+        "purpose": "The rail drawer sliding in on narrow screens."
+      },
+      {
+        "name": "pulse",
+        "value": "opacity 0.35 to 1, 1.1s ease-in-out infinite alternate (0.9s on loading placeholders)",
+        "purpose": "The running mark, the connecting dot and skeleton bars."
+      },
+      {
+        "name": "caret",
+        "value": "opacity 1 to 0.25, 1s steps(2, jump-none) infinite",
+        "purpose": "The petrol block after the last streamed line."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "t-fast 0ms, t-med 0ms, pulse none, caret none",
+        "purpose": "prefers-reduced-motion switches every transition and keyframe off from the tokens."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "panel-overlay",
+        "value": "1180px",
+        "purpose": "At and below, the workspace panel becomes a fixed overlay on the right."
+      },
+      {
+        "name": "narrow",
+        "value": "860px",
+        "purpose": "At and below, the rail becomes a drawer, the margin narrows to 44px and the padding to 12px."
+      },
+      {
+        "name": "coarse-pointer",
+        "value": "(pointer: coarse)",
+        "purpose": "Controls grow from 30px to 38px; segments to 36px."
+      }
+    ],
+    "layout": {
+      "rail-width": "264px",
+      "panel-width": "440px",
+      "head-height": "48px",
+      "column": "800px",
+      "new-session-column": "720px",
+      "prose-measure": "72ch"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one filled petrol action on a view: Send, Allow once, Create, Back to latest.",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2\"/></svg>Send</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); font-family: var(--font-ui); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out); } .ds-btn:hover { background: var(--paper-2); border-color: var(--ink-3); } .ds-btn:active { background: var(--paper-3); } .ds-btn:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; } .ds-btn-primary { background: var(--spot-fill); border-color: var(--spot-fill); color: var(--on-spot); } .ds-btn-primary:hover, .ds-btn-primary:active { background: var(--spot-fill-hover); border-color: var(--spot-fill-hover); }"
+    },
+    {
+      "name": "Default and Danger Buttons",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "The outlined working button, its pressed toggle state, the quiet form and the red-text danger form.",
+      "html": "<div class=\"ds-btn-row\"><button class=\"ds-btn\">Allow for this session</button><button class=\"ds-btn\" aria-pressed=\"true\">Timeline</button><button class=\"ds-btn ds-btn-quiet\">Checks</button><button class=\"ds-btn ds-btn-danger\">Deny</button></div>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); font-family: var(--font-ui); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out); } .ds-btn:hover { background: var(--paper-2); border-color: var(--ink-3); } .ds-btn:active { background: var(--paper-3); } .ds-btn:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; } .ds-btn-row { display: flex; flex-wrap: wrap; gap: 8px; } .ds-btn[aria-pressed=\"true\"] { background: var(--spot-tint); border-color: var(--spot-rule); color: var(--spot); } .ds-btn-quiet { border-color: transparent; background: none; color: var(--ink-2); } .ds-btn-quiet:hover { border-color: transparent; color: var(--ink); } .ds-btn-danger { color: var(--red); } .ds-btn-danger:hover { background: var(--red-tint); border-color: var(--red-rule); }"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "A labelled input with a hint; the mono variant is used when the value is a URL or a command.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Server URL</span><input class=\"ds-input\" value=\"http://127.0.0.1:24173\"><span class=\"ds-field-hint\">The address the Singletree server listens on.</span></label>",
+      "css": ".ds-field { display: grid; gap: 6px; max-width: 320px; font-family: var(--font-ui); color: var(--ink); } .ds-field-label { font-size: var(--text-sm); font-weight: 500; } .ds-field-hint { font-size: var(--text-xs); color: var(--ink-3); word-spacing: 0.08em; } .ds-input { height: 30px; padding: 0 8px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-code); } .ds-input:hover { border-color: var(--ink-3); } .ds-input:focus-visible { outline: 2px solid var(--spot); outline-offset: -1px; }"
+    },
+    {
+      "name": "Segmented Control and Switch",
+      "kind": "input",
+      "refersTo": "segmented-selected",
+      "description": "The delivery mode in the composer, and the on/off switch from new-session settings.",
+      "html": "<div class=\"ds-seg-row\"><div class=\"ds-seg\"><label><input type=\"radio\" name=\"ds-d\" checked><span>After this turn</span></label><label><input type=\"radio\" name=\"ds-d\"><span>At the next step</span></label><label><input type=\"radio\" name=\"ds-d\"><span>Interrupt now</span></label></div><input class=\"ds-switch\" type=\"checkbox\" checked aria-label=\"Repair tool calls\"></div>",
+      "css": ".ds-seg-row { display: flex; align-items: center; gap: 16px; } .ds-seg { display: inline-flex; border: 1px solid var(--rule-strong); border-radius: var(--radius); overflow: hidden; font-family: var(--font-ui); } .ds-seg label { display: block; cursor: pointer; } .ds-seg label + label { border-left: 1px solid var(--rule-strong); } .ds-seg input { position: absolute; opacity: 0; pointer-events: none; } .ds-seg span { display: block; padding: 0 10px; line-height: 28px; font-size: var(--text-sm); color: var(--ink-2); white-space: nowrap; } .ds-seg label:hover span { background: var(--paper-2); } .ds-seg input:checked + span { background: var(--spot-tint); color: var(--spot); font-weight: 500; } .ds-seg input:focus-visible + span { outline: 2px solid var(--spot); outline-offset: -2px; } .ds-switch { appearance: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 9px; background: var(--rule-strong); cursor: pointer; transition: background-color var(--t-fast) var(--ease-out); } .ds-switch::before { content: \"\"; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--paper); transition: transform var(--t-fast) var(--ease-out); } .ds-switch:checked { background: var(--spot-fill); } .ds-switch:checked::before { transform: translateX(14px); background: var(--on-spot); } .ds-switch:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; }"
+    },
+    {
+      "name": "Tags and Status Marks",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "Plain, harness and failure tags, and the three status marks: queued ring, running dot, waiting diamond.",
+      "html": "<div class=\"ds-tag-row\"><span class=\"ds-tag\">Sending…</span><span class=\"ds-tag ds-tag-spot\">harness</span><span class=\"ds-tag ds-tag-fail\">model timeout</span><span class=\"ds-mark ds-mark-queued\"></span><span class=\"ds-mark ds-mark-running\"></span><span class=\"ds-mark ds-mark-waiting\"></span></div>",
+      "css": ".ds-tag-row { display: flex; align-items: center; gap: 10px; } .ds-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 3px; font-family: var(--font-ui); font-size: var(--text-xs); line-height: 1; color: var(--ink-2); white-space: nowrap; word-spacing: 0.08em; } .ds-tag-spot { border-color: var(--spot-rule); background: var(--spot-tint); color: var(--spot); } .ds-tag-fail { border-color: var(--red-rule); background: var(--red-tint); color: var(--red); } .ds-mark { display: inline-block; width: 8px; height: 8px; border-radius: 50%; } .ds-mark-queued { border: 1.5px solid var(--ink-3); } .ds-mark-running { background: var(--spot); animation: ds-pulse 1.1s ease-in-out infinite alternate; } .ds-mark-waiting { border-radius: 1px; background: var(--amber-mark); transform: rotate(45deg) scale(0.9); } @keyframes ds-pulse { from { opacity: 0.35; } to { opacity: 1; } } @media (prefers-reduced-motion: reduce) { .ds-mark-running { animation: none; } }"
+    },
+    {
+      "name": "Session Rail",
+      "kind": "nav",
+      "refersTo": "rail",
+      "description": "The solid petrol rail: New session, then session rows with a status mark, a title and a relative time.",
+      "html": "<nav class=\"ds-rail\"><button class=\"ds-rail-new\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 3v10M3 8h10\"/></svg>New session</button><ul><li><button class=\"ds-session ds-session-current\"><span class=\"ds-slot\"></span><span class=\"ds-session-title\">Fix the failing date parser test</span><span class=\"ds-session-time\">4 min</span></button></li><li><button class=\"ds-session\"><span class=\"ds-slot ds-slot-waiting\"></span><span class=\"ds-session-title\">Add a --json flag to the CLI</span><span class=\"ds-session-time\">40 min</span></button></li><li><button class=\"ds-session\"><span class=\"ds-slot\"></span><span class=\"ds-session-title\">Summarise the repo layout</span><span class=\"ds-session-time\">3 h</span></button></li></ul></nav>",
+      "css": ".ds-rail { display: grid; gap: 12px; width: 264px; padding: 14px 8px 12px; background: var(--rail); color: var(--rail-ink); font-family: var(--font-ui); font-size: var(--text-sm); } .ds-rail ul { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; } .ds-rail button { border: 0; font: inherit; cursor: pointer; } .ds-rail-new { display: flex; align-items: center; justify-content: center; gap: 6px; height: 32px; margin-inline: 4px; border-radius: var(--radius); background: var(--rail-ink); color: var(--rail); font-weight: 500; } .ds-session { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 8px 0 10px; border-radius: var(--radius); background: none; color: inherit; text-align: left; transition: background-color var(--t-fast) var(--ease-out); } .ds-session:hover { background: var(--rail-2); } .ds-session-current, .ds-session-current:hover { background: var(--rail-3); font-weight: 500; } .ds-rail button:focus-visible { outline: 2px solid var(--rail-ink); outline-offset: 2px; } .ds-slot { flex: none; width: 8px; height: 8px; } .ds-slot-waiting { border-radius: 1px; background: var(--amber-mark); transform: rotate(45deg) scale(0.9); } .ds-session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-session-time { flex: none; font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--rail-ink-2); }"
+    },
+    {
+      "name": "Transcript Rows",
+      "kind": "custom",
+      "refersTo": "tool-row",
+      "description": "The numbered margin with a run heading, a step, a tool row whose chevron hangs in the margin, a harness note and the run footer.",
+      "html": "<div class=\"ds-tr\"><div class=\"ds-row ds-row-user\"><span class=\"ds-section ds-section-run\">1</span><div><p class=\"ds-msg\">Fix the failing date parser test.</p></div></div><div class=\"ds-row\"><span class=\"ds-section\">1.1</span><p class=\"ds-prose\">The day-first branch passes the day where the month belongs.</p></div><div class=\"ds-row\"><span></span><button class=\"ds-tool\"><span class=\"ds-chev\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3.5 10.5 8 6 12.5\"/></svg></span><span class=\"ds-verb\">Edit</span><span class=\"ds-target\">src/dates.py</span><span class=\"ds-status\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3 8.5 3.2 3.2L13 4.8\"/></svg>12 ms</span></button></div><div class=\"ds-row\"><span></span><p class=\"ds-note\"><span class=\"ds-chev\"></span>Context compacted: 2 older tool outputs replaced by a one-line stub</p></div><div class=\"ds-row ds-row-foot\"><span></span><div><p class=\"ds-foot-status\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3 8.5 3.2 3.2L13 4.8\"/></svg>Completed, checks passed</p><dl class=\"ds-facts\"><div><dt>Steps</dt><dd>9</dd></div><div><dt>Tokens</dt><dd>11.8k</dd></div><div><dt>Time</dt><dd>48 s</dd></div></dl></div></div></div>",
+      "css": ".ds-tr { max-width: 640px; font-family: var(--font-ui); color: var(--ink); } .ds-tr p, .ds-tr dl, .ds-tr dd { margin: 0; } .ds-row { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); padding-block: 2px; } .ds-row-user { padding-block: 4px 6px; } .ds-row-foot { padding-block: 10px 6px; } .ds-section { font-size: var(--text-sm); font-variant-numeric: tabular-nums; line-height: 24px; color: var(--ink-3); } .ds-section-run { font-size: var(--text-lg); font-weight: 700; color: var(--ink); } .ds-msg { font-size: var(--text-lg); font-weight: 500; line-height: 24px; } .ds-prose { font-size: var(--text-lg); line-height: 1.6; } .ds-tool, .ds-note { display: flex; align-items: center; gap: 8px; width: calc(100% + 22px); margin-inline-start: -22px; padding-inline: 4px 8px; border-radius: var(--radius); font-size: var(--text-sm); } .ds-tool { height: 30px; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out); } .ds-tool:hover { background: var(--paper-2); } .ds-tool:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; } .ds-chev { display: grid; place-items: center; flex: none; width: 12px; color: var(--ink-3); } .ds-verb { font-weight: 500; } .ds-target { font-family: var(--font-mono); font-size: var(--text-code); color: var(--ink-2); } .ds-status { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; font-size: var(--text-xs); color: var(--ink-3); } .ds-note { min-height: 26px; color: var(--spot); } .ds-foot-status { display: flex; align-items: center; gap: 8px; margin-inline-start: -22px; font-size: var(--text-sm); font-weight: 500; color: var(--green); } .ds-facts { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 6px; font-size: var(--text-xs); word-spacing: 0.08em; } .ds-facts div { display: flex; gap: 6px; } .ds-facts dt { color: var(--ink-3); }"
+    },
+    {
+      "name": "Approval Block",
+      "kind": "card",
+      "refersTo": "approval",
+      "description": "The amber block under a tool row that waits for the person: the question, then Allow once, Allow for this session, Deny.",
+      "html": "<div class=\"ds-approval\"><p class=\"ds-approval-ask\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 2.5 14 13H2zM8 6.5v3M8 11.2h.01\"/></svg><span><strong>Waiting for your approval.</strong> This call runs only if you allow it: <code>edit_file src/cli.py</code></span></p><div class=\"ds-approval-actions\"><button class=\"ds-ap-btn ds-ap-primary\">Allow once</button><button class=\"ds-ap-btn\">Allow for this session</button><button class=\"ds-ap-btn ds-ap-danger\">Deny</button></div></div>",
+      "css": ".ds-approval { display: grid; gap: 10px; max-width: 640px; padding: 12px 14px; border: 1px solid var(--amber-rule); border-radius: var(--radius); background: var(--amber-tint); color: var(--ink); font-family: var(--font-ui); } .ds-approval-ask { display: flex; gap: 10px; margin: 0; font-size: var(--text-md); line-height: 1.5; } .ds-approval-ask svg { flex: none; margin-top: 2px; color: var(--amber); } .ds-approval-ask strong { font-weight: 500; } .ds-approval-ask code { font-family: var(--font-mono); font-size: var(--text-code); } .ds-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-inline-start: 26px; } .ds-ap-btn { height: 30px; padding: 0 11px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--paper); color: var(--ink); font-family: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer; transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out); } .ds-ap-btn:hover { background: var(--paper-2); border-color: var(--ink-3); } .ds-ap-btn:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; } .ds-ap-primary { background: var(--spot-fill); border-color: var(--spot-fill); color: var(--on-spot); } .ds-ap-primary:hover { background: var(--spot-fill-hover); border-color: var(--spot-fill-hover); } .ds-ap-danger { color: var(--red); } .ds-ap-danger:hover { background: var(--red-tint); border-color: var(--red-rule); }"
+    },
+    {
+      "name": "Diff",
+      "kind": "custom",
+      "refersTo": "tool-detail",
+      "description": "A mono diff with two line-number columns; added and removed lines sit on the green and red tints (one of the three stated colour exceptions).",
+      "html": "<div class=\"ds-diff\"><div class=\"ds-dl\"><span class=\"ds-no\">1</span><span class=\"ds-no\">1</span><span class=\"ds-sign\"></span><span>parts = text.split(\"-\")</span></div><div class=\"ds-dl ds-del\"><span class=\"ds-no\">2</span><span class=\"ds-no\"></span><span class=\"ds-sign\">-</span><span>print(report.as_text())</span></div><div class=\"ds-dl ds-add\"><span class=\"ds-no\"></span><span class=\"ds-no\">2</span><span class=\"ds-sign\">+</span><span>print(json.dumps(report.as_dict()))</span></div></div>",
+      "css": ".ds-diff { max-width: 520px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 3px; font-family: var(--font-mono); font-size: var(--text-code); line-height: 1.55; color: var(--ink); } .ds-dl { display: grid; grid-template-columns: 38px 38px 18px minmax(0, 1fr); white-space: pre; } .ds-no { padding-inline-end: 8px; text-align: end; color: var(--ink-3); font-variant-numeric: tabular-nums; } .ds-sign { text-align: center; color: var(--ink-3); } .ds-add { background: var(--green-tint); } .ds-add .ds-sign { color: var(--green); } .ds-del { background: var(--red-tint); } .ds-del .ds-sign { color: var(--red); }"
+    },
+    {
+      "name": "Composer",
+      "kind": "input",
+      "refersTo": "composer",
+      "description": "The message box pinned under the transcript: a borderless textarea over a bar with Checks on the left and the primary action on the right.",
+      "html": "<div class=\"ds-composer\"><textarea rows=\"1\" placeholder=\"Message the agent\"></textarea><div class=\"ds-composer-bar\"><button class=\"ds-c-quiet\">Checks</button><span class=\"ds-c-fill\"></span><button class=\"ds-c-send\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2\"/></svg>Send</button></div></div>",
+      "css": ".ds-composer { max-width: 640px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--paper); font-family: var(--font-ui); transition: border-color var(--t-fast) var(--ease-out); } .ds-composer:focus-within { border-color: var(--spot); outline: 1px solid var(--spot); } .ds-composer textarea { display: block; width: 100%; min-height: 44px; padding: 11px 12px 4px; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font-family: inherit; font-size: var(--text-lg); line-height: 1.5; } .ds-composer textarea::placeholder { color: var(--ink-3); opacity: 1; } .ds-composer-bar { display: flex; align-items: center; gap: 8px; padding: 6px; } .ds-c-fill { flex: 1; } .ds-composer button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid transparent; border-radius: var(--radius); background: none; font-family: inherit; font-size: var(--text-sm); font-weight: 500; cursor: pointer; } .ds-composer button:focus-visible { outline: 2px solid var(--spot); outline-offset: 2px; } .ds-c-quiet { color: var(--ink-2); } .ds-c-quiet:hover { color: var(--ink); background: var(--paper-2); } .ds-composer .ds-c-send { background: var(--spot-fill); border-color: var(--spot-fill); color: var(--on-spot); transition: background-color var(--t-fast) var(--ease-out); } .ds-composer .ds-c-send:hover { background: var(--spot-fill-hover); border-color: var(--spot-fill-hover); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Numbered Handbook",
+    "overview": "A session is a document of record, set like a technical handbook from the minicomputer years. Every run and every step carries a section number (1, 1.1, 1.2, 2) in a fixed margin on the left. That number is an address: the timeline reads it out, and \"Fork from here\" uses it. The page is printed in two inks. Near-black ink on paper white is the user and the model. Petrol, the spot colour, is Singletree itself: the solid session rail, selection, focus, harness notes, repair tags, the running mark.\n\nThe interface is dense and quiet. A tool call is one 30 px line until the reader opens it. Boxes are drawn with one hairline and 4 px corners; nothing floats unless it really sits above the page. State changes take 130 to 200 ms and nothing animates on entry. The system was built against two things: the centred column of rounded chat bubbles over a grey sidebar, and its opposite, the terminal costume.\n\nThe colour values in the frontmatter are the light theme. Every colour token is a `light-dark()` pair in `src/styles/tokens.css`; the dark values are carried in the sidecar. Dark is the same printing reversed: paper goes to a deep blue-black, the spot colour lightens, and the rail stays petrol but drops in lightness.",
+    "keyCharacteristics": [
+      "A numbered margin beside every run and step; the numbers never move.",
+      "Two inks: ink for people and the model, petrol for the harness.",
+      "Amber, red and green appear only with a meaning attached.",
+      "Go for everything read as language, Go Mono for everything that is literally a string on the machine.",
+      "One hairline, 4 px corners, no shadow on the page.",
+      "Light and dark from one set of tokens; works from 390 px up."
+    ],
+    "rules": [
+      {
+        "name": "The Two-Ink Rule",
+        "body": "Ink is the user and the model. Petrol is Singletree. If the harness did it, wrote it or owns it, it is petrol; if a person or the model said it, it is ink. Never use petrol to decorate what the model said.",
+        "section": "colors"
+      },
+      {
+        "name": "The Signal Rule",
+        "body": "Amber means a person must act, red means something failed, green means a check passed. A plain successful tool call is not green: its tick and timing stay in Ink 3. Three exceptions follow convention and no others exist: added and removed lines in a diff sit on the green and red tints, the A and D letters in the change list use the same pair, and the dot beside the server name is green while connected.",
+        "section": "colors"
+      },
+      {
+        "name": "The Shape-With-Colour Rule",
+        "body": "A status never rests on colour alone. Queued is a hollow ring, running is a filled pulsing dot, waiting is a diamond, idle is an empty slot of the same width. Signal text always carries an icon or a word beside it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Literal String Rule",
+        "body": "Go Mono is for text that is literally a string on the machine: paths, commands, argument values, tool output, code, diffs, file names in the workspace, the server host, repair lists, key caps, and the A, M and D change letters. Labels, numbers, timings and status words are Go. Margin numbers are Go with tabular numerals, never mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The No-Capitals Rule",
+        "body": "No uppercase labels and no tracked-out small type. Sentence case everywhere; the only letter-spacing in the system is -0.01em on the display heading.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hanging Margin Rule",
+        "body": "Every line of text in the transcript starts on the same edge. Section numbers sit in the margin. Chevrons, note icons, the run-footer mark and the fork mark hang 22 px to the left of the text edge, inside the margin, so they never push text sideways.",
+        "section": "layout"
+      },
+      {
+        "name": "The Fixed Address Rule",
+        "body": "A section number is an address and does not change. Scrubbing the timeline folds the transcript at an event; the numbers above the fold stay exactly where they were.",
+        "section": "layout"
+      },
+      {
+        "name": "The Overlay-Only Rule",
+        "body": "A shadow means \"this is above the page and will go away\". Nothing that lives in the layout has one: no shadow on boxes, rows, buttons, the composer or the rail in its docked position.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do give every run and step its section number in the margin, in Go with tabular numerals, and keep it fixed.",
+      "Do colour by author: ink for the user and the model, petrol for anything the harness did or owns.",
+      "Do hang chevrons, note icons and status marks 22 px into the margin so text keeps one left edge.",
+      "Do show a tool call as one 30 px line and put arguments, diff and output behind the chevron.",
+      "Do pair every status colour with a shape, an icon or a word.",
+      "Do use Rule Strong for borders of things that can be operated and Rule for things that are only shown.",
+      "Do use 4 px corners on boxes and 3 px on boxes nested inside them.",
+      "Do keep one filled petrol button per view.",
+      "Do define every new colour as a `light-dark()` pair and check both themes."
+    ],
+    "donts": [
+      "Don't set messages as rounded chat bubbles in a centred column over a grey sidebar.",
+      "Don't dress the interface as a terminal: no all-mono pages, no green-on-black, no prompt characters as decoration.",
+      "Don't use amber, red or green for emphasis or decoration; a passed tool call is not green.",
+      "Don't put a shadow on anything that lives in the layout.",
+      "Don't set labels, numbers or timings in Go Mono.",
+      "Don't use uppercase labels or letter-spaced small type.",
+      "Don't let a marker or icon indent the text it belongs to.",
+      "Don't animate things in on entry, and don't add continuous motion beyond the running mark, the caret and loading placeholders.",
+      "Don't renumber or move section numbers when the timeline is scrubbed."
+    ]
+  }
+}

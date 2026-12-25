@@ -1,0 +1,1081 @@
+// A stand-in for the Singletree server, for developing and testing the web interface.
+// It serves the REST routes and the SSE stream of docs/ARCHITECTURE.md from in-memory sessions and
+// drives them with a scripted "model" that follows the engine's decision order.
+//
+//   PORT        port to listen on (127.0.0.1 only), default 8787
+//   MOCK_SPEED  divides every simulated wait, default 1
+//   MOCK_KEY    when set, /v1 needs `Authorization: Bearer <MOCK_KEY>` and meta reports auth "key"
+//
+// Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
+// the call), `!say <text>` (the final answer), `!slow` (a final answer that streams for about
+// 25 s), `!fail` (the model server fails). Without a directive the model reads README.md and
+// answers in Markdown. Test helpers: POST /__mock/drop-streams, POST /__mock/reset.
+
+import http from "node:http";
+import { STARTER_FILES, seedSessions } from "./fixtures.mjs";
+import {
+  diffWorkspaces,
+  dirEntries,
+  E,
+  errorInfo,
+  MUTATING,
+  mergeConfig,
+  planCommand,
+  runTool,
+  tokens,
+  validateCall,
+  zeroUsage,
+} from "./harness.mjs";
+
+const PORT = Number(process.env.PORT ?? 8787);
+const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
+const KEY = process.env.MOCK_KEY ?? "";
+const TENANT = "tenant_local";
+const MAX_MESSAGE_CHARS = 100_000;
+const CHUNK_MS = 25;
+
+const MODELS = [
+  {
+    name: "default",
+    model: "qwen2.5-coder-7b-instruct-q4_k_m",
+    backend: "llamacpp",
+    context_window: 16_384,
+    slots: 4,
+  },
+  {
+    name: "fast",
+    model: "qwen2.5-coder-1.5b-instruct-q8_0",
+    backend: "llamacpp",
+    context_window: 8192,
+    slots: 8,
+  },
+];
+
+const META = {
+  version: "0.1.0-mock",
+  models: MODELS,
+  auth: KEY ? "key" : "none",
+  default_config: mergeConfig(),
+  limits: { max_message_chars: MAX_MESSAGE_CHARS, max_active_sessions: 8, events_page_size: 500 },
+};
+
+/** @type {Map<string, any>} */
+let sessions = new Map();
+let counter = 0;
+const nextId = (prefix) => `${prefix}_${(++counter).toString(36).padStart(5, "0")}`;
+
+// ---------------------------------------------------------------------------- sessions and the log
+
+function newSession({ id, title, config, workspace, parent_id = null, forked_at_seq = null }) {
+  const now = new Date().toISOString();
+  return {
+    id,
+    title,
+    config,
+    parent_id,
+    forked_at_seq,
+    created_at: now,
+    updated_at: now,
+    events: [],
+    workspace,
+    initial: new Map(workspace),
+    snapshots: new Map(),
+    lastSnapshot: null,
+    streams: new Set(),
+    inflight: new Map(),
+    queue: [],
+    messageSeqs: new Map(),
+    grants: new Set(),
+    wakers: new Set(),
+    run: null,
+    driving: false,
+    waiting: false,
+    cancelRequested: false,
+    briefed: false,
+    dead: false,
+    context: 412,
+    lastPrompt: 0,
+    modelCalls: 0,
+  };
+}
+
+/** Rebuild the worker's view of a session from its log, the way a stateless worker folds it. */
+function fold(session, pending = [], script = []) {
+  const delivered = new Set();
+  const toolNames = new Map();
+  const started = new Set();
+  let open = null;
+  for (const { seq, data } of session.events) {
+    switch (data.type) {
+      case "user.message":
+        session.messageSeqs.set(data.message_id, seq);
+        break;
+      case "message.delivered":
+        delivered.add(data.message_id);
+        break;
+      case "run.started":
+        open = { id: data.run_id, steps: 0, usage: zeroUsage(), checks: [] };
+        break;
+      case "run.completed":
+        open = null;
+        break;
+      case "model.requested":
+        session.briefed = true;
+        break;
+      case "model.completed":
+        session.lastPrompt = data.usage.prompt_tokens;
+        session.context = data.usage.prompt_tokens + data.usage.completion_tokens;
+        if (open) {
+          open.steps += 1;
+          for (const key of Object.keys(open.usage)) open.usage[key] += data.usage[key];
+        }
+        break;
+      case "tool.requested":
+        toolNames.set(data.call.call_id, data.call.name);
+        if (data.origin === "harness") session.briefed = true;
+        break;
+      case "tool.started":
+        started.add(data.call_id);
+        break;
+      case "tool.completed":
+        started.delete(data.call_id);
+        break;
+      case "approval.resolved":
+        if (data.decision === "allow" && data.scope === "session")
+          session.grants.add(toolNames.get(data.call_id));
+        break;
+      case "workspace.snapshotted":
+        session.lastSnapshot = data.snapshot_id;
+        break;
+    }
+  }
+  session.queue = session.events
+    .map((event) => event.data)
+    .filter((data) => data.type === "user.message" && !delivered.has(data.message_id));
+  if (open) {
+    session.run = {
+      ...open,
+      started: Date.now(),
+      rounds: 0,
+      faults: 0,
+      answered: false,
+      finalText: "",
+      pending: pending.map((p) => ({ repairs: [], invalid: null, resolution: null, ...p })),
+      script: [...script],
+    };
+  }
+  return [...started];
+}
+
+function seed() {
+  for (const session of sessions.values()) retire(session);
+  sessions = new Map();
+  counter = 0;
+  for (const fixture of seedSessions(Date.now())) {
+    const session = newSession({ ...fixture, workspace: new Map(fixture.workspace) });
+    session.initial = new Map(fixture.initial);
+    session.snapshots = new Map([...fixture.snapshots].map(([id, files]) => [id, new Map(files)]));
+    session.events = fixture.events.map((event) => ({ ...event }));
+    session.created_at = session.events[0].ts;
+    session.updated_at = session.events.at(-1).ts;
+    fold(session, fixture.resume?.pending, fixture.resume?.script);
+    sessions.set(session.id, session);
+    if (session.run) drive(session);
+  }
+}
+
+function retire(session) {
+  session.dead = true;
+  signal(session);
+  for (const res of session.streams) res.end();
+  session.streams.clear();
+}
+
+const statusOf = (session) => {
+  if (session.waiting) return "waiting";
+  if (session.driving) return "running";
+  return session.queue.length > 0 ? "queued" : "idle";
+};
+
+const record = (session) => ({
+  id: session.id,
+  tenant_id: TENANT,
+  title: session.title,
+  status: statusOf(session),
+  config: session.config,
+  head_seq: session.events.length,
+  created_at: session.created_at,
+  updated_at: session.updated_at,
+  parent_id: session.parent_id,
+  forked_at_seq: session.forked_at_seq,
+});
+
+const frame = (event) => `id: ${event.seq}\nevent: event\ndata: ${JSON.stringify(event)}\n\n`;
+const deltaFrame = (delta) => `event: delta\ndata: ${JSON.stringify(delta)}\n\n`;
+
+function append(session, datas) {
+  const stored = [];
+  for (const data of datas) {
+    const event = {
+      session_id: session.id,
+      seq: session.events.length + 1,
+      ts: new Date().toISOString(),
+      data,
+    };
+    session.events.push(event);
+    session.updated_at = event.ts;
+    stored.push(event);
+    for (const res of session.streams) res.write(frame(event));
+  }
+  return stored;
+}
+
+/** Send live output to the open streams and keep it merged for readers that join mid-call. */
+function publish(session, kind, call_id, text) {
+  const delta = { type: "delta", kind, call_id, text };
+  if (kind !== "status") {
+    const key = `${call_id}:${kind}`;
+    const merged = session.inflight.get(key);
+    if (merged) merged.text += text;
+    else session.inflight.set(key, { ...delta });
+  }
+  for (const res of session.streams) res.write(deltaFrame(delta));
+}
+
+function settle(session, call_id) {
+  for (const key of [...session.inflight.keys()]) {
+    if (key.startsWith(`${call_id}:`)) session.inflight.delete(key);
+  }
+}
+
+// ---------------------------------------------------------------------------- waiting
+
+/** Wait `ms` of simulated time, or less when the session is signalled (cancel, interrupt, approval). */
+function pause(session, ms) {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      session.wakers.delete(done);
+      resolve();
+    };
+    const timer = Number.isFinite(ms) ? setTimeout(done, ms / SPEED) : undefined;
+    session.wakers.add(done);
+  });
+}
+
+function signal(session) {
+  for (const wake of [...session.wakers]) wake();
+}
+
+const elapsed = (since) => Math.round((Date.now() - since) * SPEED);
+const interrupted = (session) => session.queue.some((message) => message.delivery === "interrupt");
+
+// ---------------------------------------------------------------------------- the scripted model
+
+const DEFAULT_ANSWER = `## What I found
+
+The workspace is a small Python project. \`README.md\` describes it as **a scratch project**, and the code lives in \`src/app.py\` with one test beside it. The [pytest documentation](https://docs.pytest.org/) covers how the test is collected.
+
+- \`src/app.py\` defines \`greet(name)\`.
+- \`tests/test_app.py\` checks the greeting for one name.
+- Nothing else is in the listing, so there is no build step.
+
+\`\`\`python
+def greet(name: str) -> str:
+    return f"Hello, {name}!"
+\`\`\`
+
+| File | Lines | Purpose |
+|------|-------|---------|
+| \`src/app.py\` | 2 | the function |
+| \`tests/test_app.py\` | 5 | its test |
+
+Tell me what you want changed and I will start with a failing test.`;
+
+const SLOW_ANSWER = Array.from(
+  { length: 37 },
+  (_, i) =>
+    `${i + 1}. This is paragraph ${i + 1} of a deliberately long answer. It exists so that stopping a run can be tried while text is still arriving.`,
+).join("\n\n");
+
+/** What the model will do for a user message: a list of steps, each one model call. */
+function plan(text) {
+  const steps = [];
+  let final = null;
+  for (const line of text.split("\n")) {
+    const tool = /^\s*!tool\s+(\S+)\s*(.*)$/.exec(line);
+    if (tool) {
+      let args = tool[2];
+      try {
+        args = tool[2].trim() === "" ? {} : JSON.parse(tool[2]);
+      } catch {
+        // Kept as text: validation reports it the way a model's broken JSON would be reported.
+      }
+      steps.push({
+        reasoning: `The next action is a call to ${tool[1]}.`,
+        calls: [{ name: tool[1], args }],
+      });
+      continue;
+    }
+    const say = /^\s*!say\s+(.*)$/.exec(line);
+    if (say) final = { text: say[1] };
+    else if (/^\s*!slow\b/.test(line)) final = { text: SLOW_ANSWER };
+    else if (/^\s*!fail\b/.test(line)) steps.push({ fail: true });
+  }
+  if (steps.length === 0 && final === null) {
+    return [
+      {
+        reasoning:
+          "The request is about this workspace. The README is the quickest way to see what the project is, so I will read it before answering.",
+        text: "I'll read the README to get my bearings.",
+        calls: [{ name: "read_file", args: { path: "README.md" } }],
+      },
+      { reasoning: "The README and the listing are enough to answer.", text: DEFAULT_ANSWER },
+    ];
+  }
+  return [...steps, final ?? { text: "Done." }];
+}
+
+function decide(session, name, args) {
+  if (!MUTATING.has(name)) return { decision: "allow", rule: "read_only_tool" };
+  if (typeof args.path === "string" && args.path.replace(/^\.\//, "").startsWith(".singletree/")) {
+    return { decision: "deny", rule: "protected_path" };
+  }
+  const mode = session.config.permission_mode;
+  if (mode === "readonly") return { decision: "deny", rule: "mode:readonly" };
+  if (mode === "ask" && !session.grants.has(name)) return { decision: "ask", rule: "mode:ask" };
+  return { decision: "allow", rule: mode === "ask" ? "grant:session" : "mode:auto" };
+}
+
+const summarize = ({ name, args }) => `${name} ${args.path ?? args.command ?? ""}`.trim();
+
+// ---------------------------------------------------------------------------- the worker
+
+async function drive(session) {
+  if (session.driving) return;
+  session.driving = true;
+  try {
+    while (!session.dead) {
+      const run = session.run;
+      if (!run) {
+        session.cancelRequested = false;
+        if (session.queue.length === 0) break;
+        startRun(session);
+      } else if (session.cancelRequested) {
+        completeRun(session, "cancelled");
+      } else if (overBudget(session)) {
+        const error = errorInfo(
+          "budget_exhausted",
+          "The run used up its step, token or time budget.",
+        );
+        completeRun(session, "budget_exhausted", { error });
+      } else if (run.pending.length > 0) {
+        await handleCall(session, run.pending[0]);
+      } else if (run.answered) {
+        await finish(session);
+      } else {
+        await modelStep(session);
+      }
+    }
+  } catch (err) {
+    console.error(`mock worker failed on ${session.id}:`, err);
+  } finally {
+    session.driving = false;
+    session.waiting = false;
+  }
+}
+
+function overBudget(session) {
+  const { run, config } = session;
+  const used = run.usage.prompt_tokens + run.usage.completion_tokens;
+  return (
+    run.steps >= config.budgets.max_steps ||
+    used >= config.budgets.max_tokens ||
+    elapsed(run.started) >= config.budgets.max_seconds * 1000
+  );
+}
+
+function deliver(session, messages) {
+  const run = session.run;
+  for (const message of messages) {
+    session.context += tokens(message.text);
+    for (const check of message.checks) {
+      if (!run.checks.some((known) => known.name === check.name)) run.checks.push(check);
+    }
+  }
+  run.script = plan(messages.at(-1).text);
+  run.answered = false;
+  return messages.map((message) => E.messageDelivered(message.message_id));
+}
+
+function startRun(session) {
+  session.run = {
+    id: nextId("run"),
+    steps: 0,
+    usage: zeroUsage(),
+    started: Date.now(),
+    checks: [],
+    rounds: 0,
+    faults: 0,
+    answered: false,
+    finalText: "",
+    pending: [],
+    script: [],
+  };
+  const run = session.run;
+  append(session, [E.runStarted(run.id), ...deliver(session, session.queue.splice(0))]);
+}
+
+function completeRun(session, status, { verified = null, error = null } = {}) {
+  const run = session.run;
+  append(session, [
+    E.runCompleted({
+      run_id: run.id,
+      status,
+      final_text: status === "completed" ? run.finalText : "",
+      verified,
+      steps: run.steps,
+      usage: run.usage,
+      duration_ms: elapsed(run.started),
+      error,
+    }),
+  ]);
+  session.run = null;
+  session.cancelRequested = false;
+}
+
+/** Stream `text` as deltas. Returns why it stopped early, or null when all of it was sent. */
+async function stream(session, call_id, kind, text) {
+  for (const chunk of text.match(/[\s\S]{1,5}/g) ?? []) {
+    publish(session, kind, call_id, chunk);
+    await pause(session, CHUNK_MS);
+    if (session.dead || session.cancelRequested) return "cancelled";
+    if (interrupted(session)) return "interrupted";
+  }
+  return null;
+}
+
+async function modelStep(session) {
+  const run = session.run;
+  if (!session.briefed) {
+    session.briefed = true;
+    if (session.config.features.env_brief) {
+      const call = { call_id: nextId("tc"), name: "list_files", args: { path: ".", depth: 2 } };
+      append(session, [E.toolRequested({ call, origin: "harness", rule: "harness" })]);
+      await execute(session, call);
+      if (session.cancelRequested) return;
+    }
+  }
+  const midRun = session.queue.filter((message) => message.delivery !== "after_turn");
+  if (midRun.length > 0) {
+    session.queue = session.queue.filter((message) => message.delivery === "after_turn");
+    append(session, deliver(session, midRun));
+  }
+
+  const step = run.script.shift() ?? { text: "Done." };
+  const call_id = nextId("mc");
+  const model = MODELS.find((m) => m.name === session.config.model) ?? MODELS[0];
+  const prompt = Math.round(session.context);
+  const enforced = session.config.features.protocol !== "native";
+  append(session, [
+    E.modelRequested({
+      call_id,
+      run_id: run.id,
+      step: run.steps + 1,
+      endpoint: model.name,
+      model: model.model,
+      protocol: enforced ? "json" : "native",
+      enforced,
+      est_prompt_tokens: Math.round(prompt * 1.04),
+      grounded_params: enforced && session.config.features.grounding === "constrain" ? 2 : 0,
+    }),
+  ]);
+
+  const began = Date.now();
+  session.modelCalls += 1;
+  const queue_ms = session.modelCalls % 3 === 1 ? 700 : 0;
+  await pause(session, queue_ms);
+  let stopped = session.cancelRequested ? "cancelled" : interrupted(session) ? "interrupted" : null;
+  if (!stopped && step.fail) {
+    await pause(session, 400);
+    run.faults += 1;
+    const error = errorInfo(
+      "model_unavailable",
+      "The model server answered 503 Service Unavailable.",
+      true,
+    );
+    append(session, [E.modelFailed(call_id, error)]);
+    if (run.faults > 3) {
+      completeRun(session, "failed", { error });
+    } else {
+      run.script.unshift(step);
+      await pause(session, 400 * 2 ** run.faults);
+    }
+    return;
+  }
+  const ttft_ms = 260;
+  if (!stopped) await pause(session, ttft_ms);
+  stopped ??= await stream(session, call_id, "reasoning", step.reasoning ?? "");
+  stopped ??= await stream(session, call_id, "text", step.text ?? "");
+  settle(session, call_id);
+  if (session.dead) return;
+  if (stopped) {
+    const error =
+      stopped === "interrupted"
+        ? errorInfo("interrupted", "A new message interrupted this model call.")
+        : errorInfo("cancelled", "The run was cancelled during this model call.");
+    append(session, [E.modelFailed(call_id, error)]);
+    if (stopped === "interrupted") run.script.unshift(step);
+    return;
+  }
+  publish(session, "status", call_id, "done");
+
+  const calls = (step.calls ?? []).map((raw) => {
+    const checked = validateCall(session.workspace, raw.name, raw.args);
+    const call = { call_id: nextId("tc"), name: checked.name, args: checked.args };
+    return { call, repairs: checked.repairs, invalid: checked.invalid };
+  });
+  const reasoning = step.reasoning ?? "";
+  const text = step.text ?? "";
+  const usage = {
+    prompt_tokens: prompt,
+    completion_tokens: tokens(reasoning + text + JSON.stringify(calls.map((c) => c.call.args))),
+    cached_tokens: session.lastPrompt,
+  };
+  const cache = session.lastPrompt === 0 ? "miss" : run.steps === 0 ? "restored" : "hit";
+  const pending = calls.map((proposed) => ({
+    ...proposed,
+    ...(proposed.invalid
+      ? { decision: "allow", rule: "" }
+      : decide(session, proposed.call.name, proposed.call.args)),
+    resolution: null,
+    asked: false,
+  }));
+  append(session, [
+    E.modelCompleted({
+      call_id,
+      text,
+      reasoning,
+      calls,
+      usage,
+      timing: { queue_ms, ttft_ms, total_ms: elapsed(began) },
+      slot: [...session.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % (model.slots ?? 1),
+      cache,
+    }),
+    ...pending.map((p) =>
+      E.toolRequested({
+        call: p.call,
+        model_call_id: call_id,
+        repairs: p.repairs,
+        invalid: p.invalid,
+        decision: p.decision,
+        rule: p.rule,
+      }),
+    ),
+  ]);
+  session.lastPrompt = prompt;
+  session.context += usage.completion_tokens;
+  run.steps += 1;
+  run.faults = 0;
+  for (const key of Object.keys(usage)) run.usage[key] += usage[key];
+  run.pending.push(...pending);
+  run.answered = calls.length === 0;
+  run.finalText = text;
+}
+
+async function handleCall(session, pending) {
+  const run = session.run;
+  const { call } = pending;
+  const close = (error) => {
+    run.pending.shift();
+    session.context += tokens(error.message);
+    append(session, [
+      E.toolCompleted({ call_id: call.call_id, ok: false, output: error.message, error }),
+    ]);
+  };
+  if (pending.invalid) return close(pending.invalid);
+  if (pending.decision === "deny") {
+    const why =
+      pending.rule === "protected_path"
+        ? "writes under .singletree/ are never allowed"
+        : "this session is read-only";
+    return close(errorInfo("denied", `${call.name} is not allowed: ${why}.`));
+  }
+  if (pending.decision === "ask" && !pending.resolution) {
+    const fresh = run.pending.filter((p) => p.decision === "ask" && !p.resolution && !p.asked);
+    append(
+      session,
+      fresh.map((p) => {
+        p.asked = true;
+        return E.approvalRequested(p.call.call_id, summarize(p.call));
+      }),
+    );
+    session.waiting = true;
+    const since = Date.now();
+    await pause(session, Number.POSITIVE_INFINITY);
+    session.waiting = false;
+    run.started += Date.now() - since; // time spent waiting for a person is not the run's time
+    return;
+  }
+  if (pending.resolution?.decision === "deny") {
+    const note = pending.resolution.note ? ` Note: ${pending.resolution.note}` : "";
+    close(errorInfo("denied", `The user denied this ${call.name} call.${note}`));
+    run.script = [
+      {
+        text: "I did not make the change because the call was denied. Tell me if you want a different approach.",
+      },
+    ];
+    return;
+  }
+  run.pending.shift();
+  await execute(session, call);
+}
+
+/** tool.started, the tool itself, tool.completed, and a snapshot after a mutating tool. */
+async function execute(session, call) {
+  append(session, [E.toolStarted(call.call_id, 1)]);
+  const began = Date.now();
+  let result;
+  if (call.name === "run") {
+    result = await shell(session, call);
+  } else {
+    await pause(session, 60);
+    result = session.cancelRequested ? null : runTool(session.workspace, call.name, call.args);
+  }
+  settle(session, call.call_id);
+  if (session.dead) return;
+  if (session.cancelRequested) {
+    const error = errorInfo("cancelled", "The run was cancelled while this tool was running.");
+    append(session, [
+      E.toolCompleted({
+        call_id: call.call_id,
+        ok: false,
+        output: result?.output ?? "",
+        error,
+        duration_ms: elapsed(began),
+      }),
+    ]);
+    return;
+  }
+  const clipped = clip(session, call.call_id, result.output);
+  session.context += tokens(clipped.output);
+  append(session, [
+    E.toolCompleted({ call_id: call.call_id, ...result, ...clipped, duration_ms: elapsed(began) }),
+  ]);
+  if (MUTATING.has(call.name) && session.config.features.snapshots) snapshot(session, call.call_id);
+}
+
+async function shell(session, call) {
+  const { chunks, exit_code } = planCommand(call.args.command);
+  const limit = (call.args.timeout_s ?? session.config.budgets.tool_timeout_s) * 1000;
+  let output = "";
+  let spent = 0;
+  for (const chunk of chunks) {
+    if (chunk.text) publish(session, "tool_output", call.call_id, chunk.text);
+    output += chunk.text;
+    await pause(session, chunk.ms);
+    spent += chunk.ms;
+    if (session.dead || session.cancelRequested)
+      return { ok: false, output, error: null, refs: [] };
+    if (spent >= limit) {
+      const error = errorInfo("timeout", `The command was stopped after ${limit / 1000} s.`);
+      return { ok: false, output, error, refs: [] };
+    }
+  }
+  if (exit_code === 0) return { ok: true, output, error: null, refs: [] };
+  return {
+    ok: false,
+    output,
+    error: errorInfo("exit_code", `The command exited with code ${exit_code}.`),
+    refs: [],
+  };
+}
+
+/** Long outputs keep their head and tail; the full text goes to a workspace file. */
+function clip(session, call_id, output) {
+  const max = session.config.budgets.max_tool_output_chars;
+  if (output.length <= max) return { output, truncated: false, full_output_path: null };
+  const full_output_path = `.singletree/outputs/${call_id}.txt`;
+  session.workspace.set(full_output_path, output);
+  const half = Math.floor(max / 2);
+  const cut = output.length - 2 * half;
+  const note = `\n[... ${cut} characters cut; the full output is in ${full_output_path} ...]\n`;
+  return {
+    output: output.slice(0, half) + note + output.slice(-half),
+    truncated: true,
+    full_output_path,
+  };
+}
+
+function snapshot(session, call_id) {
+  const id = `snap_${session.id.slice(4)}_${String(session.snapshots.size + 1).padStart(2, "0")}`;
+  const frozen = new Map(session.workspace);
+  const previous = session.lastSnapshot ? session.snapshots.get(session.lastSnapshot) : null;
+  session.snapshots.set(id, frozen);
+  session.lastSnapshot = id;
+  append(session, [E.workspaceSnapshotted(id, call_id, diffWorkspaces(previous, frozen).length)]);
+}
+
+/** Rule 5: the model asked for nothing, so run the completion checks or accept the answer. */
+async function finish(session) {
+  const run = session.run;
+  if (run.checks.length === 0 || !session.config.features.verify_completion) {
+    return completeRun(session, "completed");
+  }
+  const failures = [];
+  for (const check of run.checks) {
+    await pause(session, 500);
+    if (session.dead || session.cancelRequested) return;
+    const ok = !/\bfail/i.test(check.command);
+    const output = ok
+      ? `$ ${check.command}\nok\n`
+      : `$ ${check.command}\nFAILED: the check exited with code 1\n`;
+    append(session, [
+      E.checkCompleted({ name: check.name, ok, exit_code: ok ? 0 : 1, output, duration_ms: 500 }),
+    ]);
+    if (!ok) failures.push({ check, output });
+  }
+  if (failures.length === 0) return completeRun(session, "completed", { verified: true });
+  if (run.rounds >= session.config.budgets.max_check_rounds) {
+    return completeRun(session, "completed", { verified: false });
+  }
+  run.rounds += 1;
+  const [{ check, output }] = failures;
+  const note = `The completion check \`${check.name}\` failed (exit code 1), so the task is not finished:\n\n${output}\nFix the cause and finish again.`;
+  append(session, [
+    E.guardIntervened("check_failed", note, {
+      check: check.name,
+      round: run.rounds,
+      max_rounds: session.config.budgets.max_check_rounds,
+    }),
+  ]);
+  session.context += tokens(note);
+  run.script = [
+    {
+      reasoning: `The check ${check.name} failed, so my answer was wrong. Looking again.`,
+      text: `I looked at the failing check \`${check.name}\` again and I believe the cause is addressed now.`,
+    },
+  ];
+  run.answered = false;
+}
+
+// ---------------------------------------------------------------------------- HTTP
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "Authorization, Content-Type, Last-Event-ID",
+  "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "access-control-max-age": "600",
+};
+
+class HttpError extends Error {
+  constructor(status, kind, message) {
+    super(message);
+    this.status = status;
+    this.kind = kind;
+  }
+}
+
+const invalid = (message) => new HttpError(422, "invalid_request", message);
+
+function send(res, status, body, headers = {}) {
+  if (body === undefined) {
+    res.writeHead(status, { ...CORS, ...headers });
+    res.end();
+    return;
+  }
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const type = typeof body === "string" ? "text/plain; charset=utf-8" : "application/json";
+  res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...CORS, ...headers });
+  res.end(text);
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 2_000_000) throw new HttpError(413, "too_large", "The request body is too large.");
+    chunks.push(chunk);
+  }
+  if (size === 0) return {};
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      throw new Error("not an object");
+    return body;
+  } catch {
+    throw invalid("The request body must be a JSON object.");
+  }
+}
+
+function find(id) {
+  const session = sessions.get(id);
+  if (!session) throw new HttpError(404, "not_found", `There is no session ${id}.`);
+  return session;
+}
+
+function filesAt(session, snapshotId) {
+  if (!snapshotId) return session.workspace;
+  const files = session.snapshots.get(snapshotId);
+  if (!files)
+    throw new HttpError(404, "not_found", `There is no snapshot ${snapshotId} in this session.`);
+  return files;
+}
+
+function listSessions(query) {
+  const limit = Math.min(Math.max(Number(query.get("limit") ?? 50) || 50, 1), 200);
+  const all = [...sessions.values()].sort(
+    (a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+  );
+  const before = query.get("before");
+  const from = before ? all.findIndex((session) => session.id === before) + 1 : 0;
+  const page = all.slice(from, from + limit);
+  const more = from + limit < all.length;
+  return { sessions: page.map(record), next_before: more ? page.at(-1).id : null };
+}
+
+async function createSession(req) {
+  const body = await readJson(req);
+  const config = mergeConfig(body.config ?? {});
+  if (!MODELS.some((model) => model.name === config.model))
+    throw invalid(`There is no model named ${config.model}.`);
+  const session = newSession({
+    id: nextId("ses"),
+    title: typeof body.title === "string" ? body.title : "",
+    config,
+    workspace: new Map(Object.entries(STARTER_FILES)),
+  });
+  append(session, [E.sessionCreated(config)]);
+  sessions.set(session.id, session);
+  return record(session);
+}
+
+async function postMessage(session, req) {
+  const body = await readJson(req);
+  if (typeof body.text !== "string" || body.text.trim() === "")
+    throw invalid("text must be a non-empty string.");
+  if (body.text.length > MAX_MESSAGE_CHARS) {
+    throw new HttpError(
+      413,
+      "message_too_large",
+      `A message can be at most ${MAX_MESSAGE_CHARS} characters.`,
+    );
+  }
+  const delivery = body.delivery ?? "after_turn";
+  if (!["after_turn", "next_step", "interrupt"].includes(delivery))
+    throw invalid("delivery is not a known mode.");
+  const checks = body.checks ?? [];
+  if (
+    !Array.isArray(checks) ||
+    checks.some((c) => typeof c?.name !== "string" || typeof c?.command !== "string")
+  ) {
+    throw invalid("checks must be a list of {name, command}.");
+  }
+  const message_id =
+    typeof body.message_id === "string" && body.message_id ? body.message_id : nextId("msg");
+  const known = session.messageSeqs.get(message_id);
+  if (known !== undefined) return { message_id, seq: known };
+  const [event] = append(session, [E.userMessage(message_id, body.text, delivery, checks)]);
+  session.messageSeqs.set(message_id, event.seq);
+  session.queue.push(event.data);
+  if (session.driving) signal(session);
+  else setTimeout(() => drive(session), 150 / SPEED);
+  return { message_id, seq: event.seq };
+}
+
+async function postApproval(session, req) {
+  const body = await readJson(req);
+  if (body.decision !== "allow" && body.decision !== "deny")
+    throw invalid("decision must be allow or deny.");
+  const scope = body.scope ?? "once";
+  if (scope !== "once" && scope !== "session") throw invalid("scope must be once or session.");
+  const pending = session.run?.pending.find(
+    (p) => p.call.call_id === body.call_id && p.asked && !p.resolution,
+  );
+  if (!pending)
+    throw new HttpError(409, "not_pending", `No approval is pending for call ${body.call_id}.`);
+  const note = typeof body.note === "string" ? body.note : "";
+  pending.resolution = { decision: body.decision, note };
+  const [event] = append(session, [E.approvalResolved(body.call_id, body.decision, scope, note)]);
+  if (body.decision === "allow" && scope === "session") {
+    session.grants.add(pending.call.name);
+    for (const other of session.run.pending) {
+      if (other.call.name === pending.call.name && other.decision === "ask" && !other.resolution) {
+        other.resolution = { decision: "allow", note: "" };
+      }
+    }
+  }
+  signal(session);
+  return { seq: event.seq };
+}
+
+function postCancel(session) {
+  const [event] = append(session, [E.cancelRequested("user")]);
+  if (session.run) {
+    session.cancelRequested = true;
+    signal(session);
+  }
+  return { seq: event.seq };
+}
+
+async function postFork(parent, req) {
+  const { at_seq } = await readJson(req);
+  if (!Number.isInteger(at_seq) || at_seq < 1 || at_seq > parent.events.length) {
+    throw invalid(`at_seq must be between 1 and ${parent.events.length}.`);
+  }
+  const copied = parent.events.slice(1, at_seq);
+  const snapshots = copied
+    .filter((event) => event.data.type === "workspace.snapshotted")
+    .map((e) => e.data.snapshot_id);
+  const base = snapshots.length > 0 ? parent.snapshots.get(snapshots.at(-1)) : parent.initial;
+  const session = newSession({
+    id: nextId("ses"),
+    title: `${parent.title || "Untitled session"} (fork)`,
+    config: parent.config,
+    workspace: new Map(base),
+    parent_id: parent.id,
+    forked_at_seq: at_seq,
+  });
+  // Snapshot ids in the copied log keep working in the fork, so its history can still be scrubbed.
+  for (const id of snapshots) session.snapshots.set(id, new Map(parent.snapshots.get(id)));
+  append(session, [E.sessionCreated(parent.config, parent.id, at_seq)]);
+  for (const event of copied) session.events.push({ ...event, session_id: session.id });
+  const startedCalls = fold(session);
+  if (session.run) {
+    const error = errorInfo("cancelled", "The session was forked while this tool was running.");
+    append(session, [
+      E.cancelRequested("fork"),
+      ...startedCalls.map((call_id) => E.toolCompleted({ call_id, ok: false, error })),
+    ]);
+    session.cancelRequested = true;
+  }
+  sessions.set(session.id, session);
+  drive(session);
+  return record(session);
+}
+
+function openStream(session, req, res, query) {
+  const cursor = Number(req.headers["last-event-id"] ?? query.get("after") ?? 0) || 0;
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+    ...CORS,
+  });
+  for (const event of session.events) {
+    if (event.seq > cursor) res.write(frame(event));
+  }
+  for (const delta of session.inflight.values()) res.write(deltaFrame(delta));
+  session.streams.add(res);
+  const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+  res.on("close", () => {
+    clearInterval(ping);
+    session.streams.delete(res);
+  });
+}
+
+const SESSION_ROUTE = /^\/v1\/sessions\/([^/]+)(?:\/(.+))?$/;
+
+async function route(req, res) {
+  const url = new URL(req.url, "http://mock");
+  const { pathname: path, searchParams: query } = url;
+  const method = req.method;
+  if (method === "OPTIONS") return send(res, 204);
+  if (path === "/healthz" || path === "/readyz") return send(res, 200, "ok\n");
+  if (path === "/metrics") return send(res, 200, `singletree_sessions ${sessions.size}\n`);
+  if (method === "POST" && path === "/__mock/drop-streams") {
+    let dropped = 0;
+    for (const session of sessions.values()) {
+      for (const stream of session.streams) {
+        stream.destroy();
+        dropped += 1;
+      }
+    }
+    return send(res, 200, { dropped });
+  }
+  if (method === "POST" && path === "/__mock/reset") {
+    seed();
+    return send(res, 200, { sessions: sessions.size });
+  }
+  if (!path.startsWith("/v1/"))
+    throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  if (KEY && req.headers.authorization !== `Bearer ${KEY}`) {
+    throw new HttpError(401, "unauthorized", "A valid API key is required.");
+  }
+  if (method === "GET" && path === "/v1/meta") return send(res, 200, META);
+  if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
+  if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
+
+  const match = SESSION_ROUTE.exec(path);
+  if (!match || match[1] === "import")
+    throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  const session = find(decodeURIComponent(match[1]));
+  const action = `${method} ${match[2] ?? ""}`;
+  switch (action) {
+    case "GET ":
+      return send(res, 200, record(session));
+    case "PATCH ": {
+      const { title } = await readJson(req);
+      if (typeof title !== "string") throw invalid("title must be a string.");
+      session.title = title;
+      session.updated_at = new Date().toISOString();
+      return send(res, 200, record(session));
+    }
+    case "DELETE ":
+      retire(session);
+      sessions.delete(session.id);
+      return send(res, 204);
+    case "POST messages":
+      return send(res, 202, await postMessage(session, req));
+    case "GET events": {
+      const after = Number(query.get("after") ?? 0) || 0;
+      const limit = Math.min(Math.max(Number(query.get("limit") ?? 500) || 500, 1), 5000);
+      const events = session.events.slice(after, after + limit);
+      return send(res, 200, { events, head_seq: session.events.length });
+    }
+    case "GET stream":
+      return openStream(session, req, res, query);
+    case "POST approvals":
+      return send(res, 202, await postApproval(session, req));
+    case "POST cancel":
+      return send(res, 202, postCancel(session));
+    case "POST fork":
+      return send(res, 201, await postFork(session, req));
+    case "GET files":
+      return send(res, 200, { entries: dirEntries(filesAt(session, query.get("snapshot"))) });
+    case "GET files/content": {
+      const content = filesAt(session, query.get("snapshot")).get(query.get("path") ?? "");
+      if (content === undefined)
+        throw new HttpError(404, "not_found", `There is no file ${query.get("path")}.`);
+      return send(res, 200, content, { "content-type": "application/octet-stream" });
+    }
+    case "GET diff": {
+      if (!query.get("to")) throw invalid("to is required.");
+      const from = query.get("from") ? filesAt(session, query.get("from")) : null;
+      return send(res, 200, { changes: diffWorkspaces(from, filesAt(session, query.get("to"))) });
+    }
+    case "GET export":
+      return send(res, 200, session.events.map((event) => `${JSON.stringify(event)}\n`).join(""), {
+        "content-type": "application/x-ndjson",
+      });
+    default:
+      throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  }
+}
+
+const server = http.createServer((req, res) => {
+  route(req, res).catch((err) => {
+    const known = err instanceof HttpError;
+    if (!known) console.error(err);
+    if (res.headersSent) return res.end();
+    const kind = known ? err.kind : "internal";
+    send(res, known ? err.status : 500, { error: { kind, message: err.message } });
+  });
+});
+
+seed();
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`singletree mock on http://127.0.0.1:${PORT} (speed ${SPEED}, auth ${META.auth})`);
+});
