@@ -130,13 +130,28 @@ def test_the_base_prompt_is_small_and_says_what_it_must() -> None:
 
 
 def test_the_system_text_keeps_the_fixed_part_first(tools: tuple[ToolSpec, ...]) -> None:
-    native = system_text("Answer in French.", "native", tools)
-    as_json = system_text("Answer in French.", "json", tools)
+    native = system_text("Answer in French.", "native", tools, enforced=False)
 
     assert native == f"{BASE_PROMPT}\n\nAnswer in French."
-    assert system_text("", "native", tools) == BASE_PROMPT
-    assert as_json.startswith(BASE_PROMPT + "\n\nReply with exactly one JSON object")
-    assert as_json.endswith("\n\nAnswer in French.")
-    for spec in tools:
-        assert f'{{"name": "{spec.name}", "description": "The {spec.name} tool."' in as_json
-    assert system_text("", "json", ()).endswith("Tools:\n(none)")
+    assert system_text("", "native", tools, enforced=False) == BASE_PROMPT
+    for enforced in (True, False):
+        as_json = system_text("Answer in French.", "json", tools, enforced=enforced)
+
+        assert as_json.startswith(BASE_PROMPT + "\n\nReply with exactly one JSON object")
+        assert as_json.endswith("\n\nAnswer in French.")
+        assert '{"thought": "<' in as_json
+        assert '"final": "<your answer to the user>"}' in as_json
+        for spec in tools:
+            assert f'{{"name": "{spec.name}", "description": "The {spec.name} tool."' in as_json
+        assert system_text("", "json", (), enforced=enforced).endswith("Tools:\n(none)")
+
+
+def test_the_json_instructions_differ_by_whether_the_schema_is_enforced(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    enforced = system_text("", "json", tools, enforced=True)
+    requested = system_text("", "json", tools, enforced=False)
+
+    assert "only a tool call reads, writes or runs" in enforced
+    assert "To use a tool:" in requested
+    assert enforced != requested

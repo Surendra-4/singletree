@@ -115,7 +115,7 @@ def test_enforced_json_request(tools: tuple[ToolSpec, ...]) -> None:
     assert (request.temperature, request.seed, request.max_tokens) == (0.2, 3, 512)
     assert request.slot_id is None
     assert request.messages == (
-        ChatMessage(role="system", content=system_text("Be brief.", "json", tools)),
+        ChatMessage(role="system", content=system_text("Be brief.", "json", tools, enforced=True)),
         ChatMessage(role="user", content="What does the app print?"),
         ChatMessage(
             role="assistant",
@@ -133,7 +133,7 @@ def test_native_request(tools: tuple[ToolSpec, ...]) -> None:
     assert request.tools == tools
     assert request.response_schema is None
     assert [message.role for message in request.messages] == ["system", "user", "assistant", "tool"]
-    assert request.messages[0].content == system_text("", "native", tools)
+    assert request.messages[0].content == system_text("", "native", tools, enforced=False)
 
 
 def test_json_without_enforcement_sends_no_schema_and_grounds_nothing(
@@ -210,7 +210,9 @@ def test_the_token_estimate_is_prompt_characters_over_the_ratio(
         chars_per_token=4.0,
     )
 
-    assert empty.est_prompt_tokens == math.ceil(len(system_text("", "native", ())) / 3.5)
+    assert empty.est_prompt_tokens == math.ceil(
+        len(system_text("", "native", (), enforced=False)) / 3.5
+    )
     assert fine.est_prompt_tokens in (rough.est_prompt_tokens * 2, rough.est_prompt_tokens * 2 - 1)
     assert longer.est_prompt_tokens - rough.est_prompt_tokens in (100, 101)
     assert prepare(tools[:1], GENERIC).est_prompt_tokens < prepare(tools, GENERIC).est_prompt_tokens

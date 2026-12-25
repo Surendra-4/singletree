@@ -45,7 +45,7 @@ class DefaultStepRunner:
     ) -> PreparedStep:
         protocol = choose_protocol(config.features.protocol, capabilities)
         enforced = protocol == "json" and capabilities.json_schema
-        system = system_text(config.system_prompt, protocol, tools)
+        system = system_text(config.system_prompt, protocol, tools, enforced=enforced)
         history = render_messages(transcript, protocol)
         schema: dict[str, JsonValue] | None = None
         grounded = 0
