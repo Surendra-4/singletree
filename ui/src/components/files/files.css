@@ -1,0 +1,308 @@
+/* The files panel. Its slot in the shell gives it a width and a height; under 760 px the slot is
+   the whole screen and the close control becomes a back arrow on the left. */
+
+.files-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+.files-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--bar);
+  padding: 0 10px 0 12px;
+}
+.files-panel .tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+.files-panel .tab {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  color: var(--ink-3);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.files-panel .tab:hover {
+  color: var(--ink);
+}
+.files-panel .tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--ink);
+}
+.files-close {
+  margin-left: auto;
+}
+.files-close .icon:last-child {
+  display: none;
+}
+
+.files-point {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 0 16px 12px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.files-point .link {
+  white-space: nowrap;
+}
+
+.files-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---------- The list of files ---------- */
+
+.files-panel .file-list {
+  flex: 0 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  min-height: 0;
+  max-height: 38%;
+  padding: 2px 8px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-y: auto;
+}
+/* With no file open under it, the list has the panel to itself. */
+.files-panel .file-list:last-child {
+  flex: 1;
+  max-height: none;
+  border-bottom: 0;
+}
+.files-panel .file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  color: var(--ink-2);
+  font: 400 13px / 18px var(--mono);
+  font-variant-ligatures: none;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  outline-offset: -2px;
+}
+.files-panel .file:hover,
+.files-panel .file[aria-current="true"],
+.files-panel .file[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--ink);
+}
+.files-panel .file[role="treeitem"] {
+  gap: 6px;
+}
+.files-panel .twist {
+  flex: none;
+  width: 14px;
+  color: var(--ink-3);
+  transition: transform 0.2s var(--ease);
+}
+.files-panel [aria-expanded="true"] > .twist {
+  transform: rotate(90deg);
+}
+
+/* The folders of a path give way before its name does. */
+.files-panel .path {
+  display: flex;
+  min-width: 0;
+}
+.files-panel .path-dir,
+.files-panel .path-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.files-panel .path-dir {
+  flex-shrink: 1000;
+}
+
+.files-panel .kind {
+  flex: none;
+  color: var(--ink-3);
+  font: 400 12.5px / 18px var(--sans);
+}
+.files-panel .st {
+  flex: none;
+  margin-left: auto;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.files-panel .plus {
+  color: var(--ok);
+}
+.files-panel .minus {
+  color: var(--bad);
+}
+
+.file-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 16px;
+  color: var(--ink-2);
+  font: 400 13px / 18px var(--mono);
+  font-variant-ligatures: none;
+}
+.file-head .icon-btn {
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+}
+
+/* ---------- Lines: a diff or a file ---------- */
+
+.lines {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font: 400 12.5px / 20px var(--mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+  outline-offset: -2px;
+}
+.lines-body {
+  --no: max(40px, calc(var(--digits) * 1ch + 16px));
+  width: max-content;
+  min-width: max(100%, calc(var(--numbers) * var(--no) + 18px + var(--columns) * 1ch + 16px));
+}
+.lines .hunk {
+  position: sticky;
+  left: 0;
+  width: max-content;
+  height: 30px;
+  padding: 4px 16px 6px;
+  color: var(--ink-3);
+  white-space: pre;
+}
+.lines .ln {
+  display: flex;
+  height: 20px;
+  background: var(--bg);
+}
+.lines .ln.add {
+  background: var(--add-bg);
+}
+.lines .ln.del {
+  background: var(--del-bg);
+}
+/* The numbers stay in place while a long line is scrolled sideways. */
+.lines .gut {
+  position: sticky;
+  left: 0;
+  flex: none;
+  display: flex;
+  background: inherit;
+  user-select: none;
+}
+.lines .no {
+  width: var(--no);
+  padding-right: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: right;
+}
+.lines .no:only-child {
+  margin-right: 18px;
+}
+.lines .sg {
+  width: 18px;
+  text-align: center;
+}
+.lines .add .sg {
+  color: var(--ok);
+}
+.lines .del .sg {
+  color: var(--bad);
+}
+.lines .tx {
+  flex: 1 0 auto;
+  padding-right: 16px;
+  white-space: pre;
+}
+
+/* ---------- In place of content ---------- */
+
+.files-note {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 62ch;
+  padding: 12px 16px 16px;
+  color: var(--ink-2);
+}
+
+.files-loading {
+  display: grid;
+  align-content: start;
+  padding: 2px 16px 10px;
+}
+.files-loading span {
+  height: 10px;
+  margin: 11px 0;
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  animation: files-loading 1.2s ease-in-out infinite alternate;
+}
+.files-loading-lines {
+  padding-top: 12px;
+}
+.files-loading-lines span {
+  margin: 5px 0;
+}
+@keyframes files-loading {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* ---------- The full-screen sheet ---------- */
+
+@media (max-width: 760px) {
+  .files-head {
+    padding: 0 12px 0 8px;
+  }
+  .files-close {
+    order: -1;
+    margin: 0 4px 0 0;
+  }
+  .files-close .icon:first-child {
+    display: none;
+  }
+  .files-close .icon:last-child {
+    display: block;
+    transform: rotate(180deg);
+  }
+  .files-panel .tab {
+    height: 36px;
+  }
+  .files-panel .file {
+    height: 40px;
+  }
+}

@@ -121,7 +121,7 @@ interface AppState {
   /**
    * Open the files panel on the files as they were at event `at`, or as they are now for null.
    * A `path` is a changed file to open, so it brings the changes tab forward. Without one the
-   * open file stays open as long as the point does not move.
+   * open file stays the open one: the panel goes on showing it at every point that has it.
    */
   showFiles: (at: number | null, path?: string) => void;
   closeFiles: () => void;
@@ -583,7 +583,7 @@ export const useApp = create<AppState>()((set, get) => {
           open: true,
           at,
           tab: path === undefined ? files.tab : "changes",
-          path: path ?? (at === files.at ? files.path : null),
+          path: path ?? files.path,
         },
       });
     },
