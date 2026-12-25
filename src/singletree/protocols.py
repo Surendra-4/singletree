@@ -65,6 +65,15 @@ class SandboxError(SingletreeError):
     """A sandbox operation failed for a reason the model can be told about."""
 
 
+class ModelError(SingletreeError):
+    """A model call failed. `retryable` says whether the same call may succeed if sent again."""
+
+    def __init__(self, kind: str, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.retryable = retryable
+
+
 # ---------------------------------------------------------------------------- store
 
 SessionStatus = Literal["idle", "queued", "running", "waiting"]
@@ -474,6 +483,8 @@ class ToolOutput(Frozen):
     output: str
     error: ErrorInfo | None = None
     refs: tuple[Ref, ...] = ()
+    truncated: bool = False  # `output` is the head and tail of a longer text
+    full_output_path: str | None = None  # workspace file holding the uncut output
 
 
 class Tool(Protocol):
