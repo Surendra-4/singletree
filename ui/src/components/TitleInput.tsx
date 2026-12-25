@@ -1,21 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
-
-/**
- * When the title field goes away it takes the focus with it. This gives the focus to `target`,
- * the control the field stood in for, unless the user has put it somewhere else.
- */
-export function useFocusAfterRename(
-  renaming: boolean,
-  target: RefObject<HTMLElement | null>,
-): void {
-  const wasRenaming = useRef(false);
-  useEffect(() => {
-    if (wasRenaming.current && !renaming && document.activeElement === document.body) {
-      target.current?.focus();
-    }
-    wasRenaming.current = renaming;
-  }, [renaming, target]);
-}
+import { useEffect, useRef, useState } from "react";
 
 /**
  * A session's title, edited in place. Enter or leaving the field gives the new title, Escape

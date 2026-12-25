@@ -150,7 +150,8 @@ export function ApprovalCard({
           after={text(item, "new_text")}
         />
       ) : (
-        <pre>{item.approval?.summary || item.name}</pre>
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
+        <pre tabIndex={0}>{item.approval?.summary || item.name}</pre>
       )}
       <div className="btns">
         <button

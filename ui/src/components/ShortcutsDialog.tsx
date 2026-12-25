@@ -10,6 +10,7 @@ const SHORTCUTS: { keys: string[]; does: string; single?: true }[] = [
   { keys: ["Enter"], does: "Send the message" },
   { keys: ["Shift", "Enter"], does: "New line in the message" },
   { keys: [MOD, "."], does: "Stop the run" },
+  { keys: ["Esc"], does: "Close what is open: a menu, the files panel, the sidebar" },
   { keys: ["Enter"], does: "Allow the call that waits for you, unless you are typing" },
   { keys: ["Esc"], does: "Deny the call that waits for you, unless you are typing" },
 ];

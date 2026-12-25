@@ -10,6 +10,7 @@ import type {
   Delta,
   Meta,
   PartialSessionConfig,
+  RunStatus,
   SessionEvent,
   SessionRecord,
 } from "../api/types";
@@ -21,6 +22,7 @@ import {
   saveConnection,
   takeSettingsNotice,
 } from "./settings";
+import { callLabel } from "./thread";
 import {
   applyDeltas,
   applyEvents,
@@ -49,8 +51,12 @@ export interface OpenSession {
   /** Messages posted from this tab that the log has not shown yet. */
   outbox: OutboxMessage[];
   checks: Check[];
-  /** Events up to here were history when the session was opened and are not announced. */
-  announceAfter: number;
+  /**
+   * The head of the log when the session was opened. What the stream replays up to there is
+   * history: it is not announced, and the thread waits for all of it before it draws. Until
+   * the server has said where the log ended, everything counts as history.
+   */
+  historyEnd: number;
 }
 
 export type FilesTab = "changes" | "all";
@@ -155,20 +161,44 @@ function titleFrom(text: string): string {
   return line.length > 64 ? `${line.slice(0, 61).trimEnd()}…` : line;
 }
 
-function announce(events: readonly SessionEvent[], after: number): string | null {
+const RUN_ENDED: Record<RunStatus, string> = {
+  completed: "The run completed.",
+  failed: "The run failed.",
+  cancelled: "The run was stopped.",
+  stalled: "The run stalled.",
+  budget_exhausted: "The run used up its budget.",
+};
+
+/** A call that waits, as the status line says it: "the agent wants to run pytest -q". */
+function waitingCall(transcript: Transcript, callId: string): string {
+  const at = transcript.index.get(`tool:${callId}`);
+  const item = at === undefined ? undefined : transcript.items[at];
+  if (item?.kind !== "tool") return "a call waits";
+  const words = callLabel(item)
+    .map((part) => part.text)
+    .join("");
+  return `the agent ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+}
+
+/**
+ * What the polite status line says for the events that are new in `transcript`: the newest of
+ * a run's start, an approval that waits, a run's end.
+ */
+function announce(
+  events: readonly SessionEvent[],
+  after: number,
+  transcript: Transcript,
+): string | null {
   let text: string | null = null;
   for (const { seq, data } of events) {
     if (seq <= after) continue;
-    if (data.type === "run.started") text = "Run started.";
-    else if (data.type === "approval.requested") text = `Approval needed: ${data.summary}.`;
-    else if (data.type === "run.completed") {
-      const verified =
-        data.verified === true
-          ? ", checks passed"
-          : data.verified === false
-            ? ", checks failed"
-            : "";
-      text = `Run ${data.status.replace("_", " ")}${verified}.`;
+    if (data.type === "run.started") text = "The run started.";
+    else if (data.type === "approval.requested") {
+      text = `Approval needed: ${waitingCall(transcript, data.call_id)}.`;
+    } else if (data.type === "run.completed") {
+      if (data.status !== "completed" || data.verified === null) text = RUN_ENDED[data.status];
+      else if (data.verified) text = "The run completed. Its completion checks passed.";
+      else text = "The run completed, but a completion check still fails.";
     }
   }
   return text;
@@ -242,7 +272,7 @@ export const useApp = create<AppState>()((set, get) => {
       }
       at = end;
     }
-    const said = announce(fresh, open.announceAfter);
+    const said = announce(fresh, open.historyEnd, transcript);
     set({
       open: { ...open, transcript },
       ...(said ? { announcement: said } : {}),
@@ -289,16 +319,19 @@ export const useApp = create<AppState>()((set, get) => {
         stream: CONNECTING,
         outbox: [],
         checks: loadChecks(id),
-        announceAfter: known?.head_seq ?? Number.MAX_SAFE_INTEGER,
+        historyEnd: known?.head_seq ?? Number.MAX_SAFE_INTEGER,
       },
     });
     api
       .getSession(id)
-      .then((record) => patchOpen(id, () => ({ record, announceAfter: record.head_seq })))
+      .then((record) => patchOpen(id, () => ({ record, historyEnd: record.head_seq })))
       .catch((error: unknown) => {
         // A missing session or a refused key is reported by the stream, in its own state.
-        const reported = error instanceof ApiError && [401, 404].includes(error.status);
-        if (!reported && get().open?.id === id) fail(error);
+        const reported = error instanceof ApiError && (error.refused || error.status === 404);
+        if (reported || get().open?.id !== id) return;
+        fail(error);
+        // Where the log ended stays unknown: what the stream has brought by now is the history.
+        patchOpen(id, (open) => ({ historyEnd: open.transcript.lastSeq }));
       });
     stream = openEventStream({
       url: api.streamUrl(id),
@@ -435,10 +468,12 @@ export const useApp = create<AppState>()((set, get) => {
         const listed = new Set(page.sessions.map((s) => s.id));
         older = older.filter((s) => !listed.has(s.id));
         const sessions = [...page.sessions, ...older];
+        // The server answered, so it accepts the key: the poll that a refusal stopped goes on.
         set({
           sessions,
           sessionsLoad: { state: "ready" },
           olderCursor: older.length > 0 ? get().olderCursor : page.next_before,
+          keyRefused: false,
         });
         const open = get().open;
         const record = open && sessions.find((s) => s.id === open.id);

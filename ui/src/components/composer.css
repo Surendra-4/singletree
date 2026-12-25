@@ -38,9 +38,6 @@
   width: 30px;
   height: 30px;
 }
-.composer-row .spacer {
-  flex: 1;
-}
 .composer-set {
   display: flex;
   align-items: center;

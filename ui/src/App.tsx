@@ -45,6 +45,9 @@ export function App() {
   // render again for every event of a run.
   const sessionId = useApp((s) => (s.route.view === "session" ? (s.open?.id ?? null) : null));
   const title = useApp((s) => (s.open?.record ? titleOf(s.open.record) : null));
+  const status = useApp((s) =>
+    s.route.view === "session" && s.open ? statusOf(s.open.transcript) : "idle",
+  );
   const filesOpen = useApp((s) => s.files.open);
   const keyRefused = useApp((s) => s.keyRefused);
   const announcement = useApp((s) => s.announcement);
@@ -76,9 +79,15 @@ export function App() {
     setDialog({ kind: "connection" });
   }, [keyRefused]);
 
+  // The tab says how the session is doing, for whoever has gone to another one meanwhile. The
+  // mark turns amber, and is filled like the ring, while the session waits for the user.
   useEffect(() => {
-    document.title = sessionId !== null && title ? `${title} · Singletree` : "Singletree";
-  }, [sessionId, title]);
+    const name = sessionId === null ? "New session" : (title ?? "Session");
+    const state = status === "waiting" ? "Needs you" : status === "idle" ? null : "Working";
+    document.title = state ? `${state} · ${name}` : `${name} · Singletree`;
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) icon.href = status === "waiting" ? "/favicon-waiting.svg" : "/favicon.svg";
+  }, [sessionId, title, status]);
 
   // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
   const drawerWasOpen = useRef(false);
@@ -127,6 +136,7 @@ export function App() {
       } else if (singleKeys && !isTyping(event.target) && !mod && !event.altKey) {
         if (event.key === "n" || event.key === "N") {
           event.preventDefault();
+          setDrawerOpen(false);
           app.navigate({ view: "new" });
           requestAnimationFrame(() => input.current?.focus());
         } else if (event.key === "/") {
@@ -165,7 +175,7 @@ export function App() {
         <Rail
           searchRef={search}
           singleKeys={singleKeys}
-          hideLabel={drawer ? "Close the session list" : "Hide the sidebar"}
+          hideLabel={drawer ? "Close the sidebar" : "Hide the sidebar"}
           onHide={() => showRail(false)}
           onNavigate={() => setDrawerOpen(false)}
           onConnection={() => openDialog({ kind: "connection" })}
@@ -188,10 +198,12 @@ export function App() {
         />
       </aside>
       {drawer && drawerOpen && (
+        // For the pointer. The keyboard has the button beside the brand, and Escape.
         <button
           type="button"
           className="scrim"
-          aria-label="Close the session list"
+          aria-label="Close the sidebar"
+          tabIndex={-1}
           onClick={() => setDrawerOpen(false)}
         />
       )}
@@ -220,6 +232,7 @@ export function App() {
       </main>
 
       {files !== "closed" && (
+        // The panel is the landmark: a second one around it would name the same thing twice.
         <div className="files" inert={drawer && drawerOpen}>
           <FilesPanel />
         </div>

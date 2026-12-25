@@ -15,7 +15,7 @@ export function Notice({
     <div className="notice" role="alert">
       <Icon name="alert" />
       <p>{children}</p>
-      {actions}
+      {actions && <div className="notice-actions">{actions}</div>}
       {onDismiss && (
         <button type="button" className="icon-btn" aria-label="Dismiss" onClick={onDismiss}>
           <Icon name="close" />

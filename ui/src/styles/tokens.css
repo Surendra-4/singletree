@@ -45,7 +45,8 @@
 
   --ok: light-dark(#1a7f37, #4cc26b);
   --bad: light-dark(#c62828, #ff6b62);
-  --warn: light-dark(#b25e00, #f0b24a);
+  /* The light amber is a step darker than the mockup's, to read at 4.5:1 on --surface too. */
+  --warn: light-dark(#a85900, #f0b24a);
   --add-bg: light-dark(#e8f6ec, #0f2718);
   --del-bg: light-dark(#fdeceb, #2c1314);
 

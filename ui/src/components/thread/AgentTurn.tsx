@@ -13,7 +13,7 @@ import { CopyButton } from "./CopyButton";
 import { useNow } from "./clock";
 import { useThread } from "./context";
 import { Entries } from "./Entries";
-import { Words } from "./Words";
+import { Worded } from "./Worded";
 import { factsLine, statusParts, statusRing } from "./words";
 
 /** What the run is doing now, its step, and how long it has been at it. */
@@ -28,7 +28,7 @@ function StatusWords({ status }: { status: Status }) {
     <>
       <Ring state={statusRing(status)} />
       <span>
-        <Words parts={statusParts(status)} />
+        <Worded parts={statusParts(status)} />
       </span>
       <span className="t">{meta.join(" · ")}</span>
     </>
@@ -88,7 +88,7 @@ export const AgentTurn = memo(function AgentTurn({
     <>
       <Icon name="chevron" size={14} />
       <span>
-        {summary ? <Words parts={summary.parts} /> : "Details"}
+        {summary ? <Worded parts={summary.parts} /> : "Details"}
         {block.elapsedMs !== null && (
           <span className="t"> · {formatDuration(block.elapsedMs)}</span>
         )}

@@ -152,12 +152,6 @@
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-.files-panel .plus {
-  color: var(--ok);
-}
-.files-panel .minus {
-  color: var(--bad);
-}
 
 .file-head {
   flex: none;
