@@ -214,11 +214,6 @@
     background: var(--surface);
     color: var(--ink);
   }
-  .session:hover .ring,
-  .session:has(:focus-visible) .ring,
-  .session:has([aria-expanded="true"]) .ring {
-    display: none;
-  }
 }
 
 .title-input {
@@ -386,13 +381,13 @@
 }
 
 /* The dock lies in the flow under the stage and reaches --dock-rise up over its end, where it
-  /* One column no wider than the pane, whatever a card in it holds. */
-  grid-template-columns: minmax(0, 1fr);
    fades out. What scrolls in the stage keeps its last line clear of that. */
 .dock {
   position: relative;
   display: grid;
   flex: none;
+  /* One column no wider than the pane, whatever a card in it holds. */
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 10px;
   margin-top: calc(-1 * var(--dock-rise));
