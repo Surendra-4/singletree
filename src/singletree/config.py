@@ -62,6 +62,9 @@ class ServerConfig(Frozen):
     sandbox: SandboxConfig = SandboxConfig()
     limits: Limits = Limits()
     auth: Literal["api_key", "none"] = "api_key"  # "none" serves one local tenant without keys
+    # Host names a request may be addressed to. Unset, a server without keys answers to this
+    # machine's own names and a server with keys to any; an empty list allows any name.
+    allowed_hosts: tuple[str, ...] | None = None
     cors_origins: tuple[str, ...] = ()
     # serve the generated API reference at /docs, /redoc and /openapi.json, to anyone
     api_docs: bool = False

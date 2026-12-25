@@ -18,6 +18,7 @@ from singletree.runtime import Runtime
 from singletree.scheduler import Worker
 from singletree.server import files, sessions, stream, system, transfer
 from singletree.server.errors import install_error_handlers
+from singletree.server.hostcheck import HostCheck, allowed_hosts
 from singletree.server.middleware import BodyLimit, RequestMetrics, SecurityHeaders
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.state import LOCAL_TENANT_NAME, AppState
@@ -92,6 +93,14 @@ def create_app(runtime: Runtime) -> FastAPI:
         default=config.limits.max_message_chars * _BYTES_PER_MESSAGE_CHAR + _BODY_OVERHEAD_BYTES,
         by_path={transfer.IMPORT_PATH: transfer.MAX_IMPORT_BYTES},
     )
+    hosts = allowed_hosts(config)
+    if hosts or config.auth == "none":
+        app.add_middleware(
+            HostCheck,
+            hosts=hosts,
+            same_origin=config.auth == "none",
+            cors_origins=config.cors_origins,
+        )
     app.add_middleware(SecurityHeaders)
     app.add_middleware(RequestMetrics, metrics=state.metrics)
     if config.cors_origins:
