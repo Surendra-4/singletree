@@ -1,7 +1,8 @@
 import { Dialog } from "./Dialog";
 
-const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
-const ALT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt";
+const APPLE = /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD = APPLE ? "⌘" : "Ctrl";
+const ALT = APPLE ? "⌥" : "Alt";
 
 const SHORTCUTS: { keys: string[]; does: string }[] = [
   { keys: [ALT, "N"], does: "New session" },

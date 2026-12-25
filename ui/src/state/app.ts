@@ -141,10 +141,8 @@ function announce(events: readonly SessionEvent[], after: number): string | null
 
 const isEvent = (item: SessionEvent | Delta): item is SessionEvent => "seq" in item;
 
-// The connection lives here as well as in the store so the API client can read it without
-// depending on the store that is built from it.
-let connection: Connection = loadConnection();
-export const api: Api = createApi(() => connection);
+// Declared before the store it reads from: the getter only runs when a request is made.
+export const api: Api = createApi(() => useApp.getState().connection);
 
 export const useApp = create<AppState>()((set, get) => {
   let stream: StreamHandle | null = null;
@@ -300,7 +298,7 @@ export const useApp = create<AppState>()((set, get) => {
   };
 
   return {
-    connection,
+    connection: loadConnection(),
     meta: null,
     metaLoad: { state: "loading" },
     sessions: [],
@@ -332,7 +330,6 @@ export const useApp = create<AppState>()((set, get) => {
     },
 
     setConnection: (next) => {
-      connection = next;
       saveConnection(next);
       closeStream();
       older = [];
@@ -386,7 +383,7 @@ export const useApp = create<AppState>()((set, get) => {
       const cursor = get().olderCursor;
       if (cursor === null) return;
       try {
-        const page = await api.listSessions(100, cursor);
+        const page = await api.listSessions(cursor);
         const listed = new Set(get().sessions.map((s) => s.id));
         const fresh = page.sessions.filter((s) => !listed.has(s.id));
         older = [...older, ...fresh];

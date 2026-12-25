@@ -21,15 +21,13 @@ export interface Connection {
 
 export class ApiError extends Error {
   readonly status: number;
-  readonly kind: string;
   /** Seconds the server asked the client to wait (429), when it said. */
   readonly retryAfter: number | null;
 
-  constructor(status: number, kind: string, message: string, retryAfter: number | null = null) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
-    this.kind = kind;
     this.retryAfter = retryAfter;
   }
 }
@@ -58,8 +56,7 @@ export interface MessageInput {
 export interface ApprovalInput {
   call_id: string;
   decision: "allow" | "deny";
-  scope?: "once" | "session";
-  note?: string;
+  scope: "once" | "session";
 }
 
 export type Api = ReturnType<typeof createApi>;
@@ -88,19 +85,15 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (response.ok) return response;
-    let kind = "http_error";
     let message = "";
     try {
-      const parsed = (await response.json()) as Partial<ApiErrorBody>;
-      kind = parsed.error?.kind ?? kind;
-      message = parsed.error?.message ?? "";
+      message = ((await response.json()) as Partial<ApiErrorBody>).error?.message ?? "";
     } catch {
       // Not our error body (a proxy page, an empty reply): the status has to speak for itself.
     }
     const retryAfter = Number(response.headers.get("Retry-After"));
     throw new ApiError(
       response.status,
-      kind,
       message,
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
     );
@@ -117,10 +110,10 @@ export function createApi(connection: () => Connection, fetchImpl: typeof fetch 
 
     meta: () => json<Meta>("GET", url("/v1/meta")),
 
-    listSessions: (limit = 100, before?: string) =>
+    listSessions: (before?: string) =>
       json<{ sessions: SessionRecord[]; next_before: string | null }>(
         "GET",
-        url("/v1/sessions", { limit, before }),
+        url("/v1/sessions", { limit: 100, before }),
       ),
     createSession: (title: string, config: PartialSessionConfig) =>
       json<SessionRecord>("POST", url("/v1/sessions"), { title, config }),

@@ -20,6 +20,10 @@ const HEIGHT: Record<TickKind, number> = {
   snapshot: 0,
   minor: 4,
 };
+/** Where event `seq` of `head` sits along a track `width` px wide. */
+const position = (seq: number, head: number, width: number) =>
+  PAD + (head <= 1 ? 0 : ((seq - 1) / (head - 1)) * Math.max(0, width - 2 * PAD));
+
 const DRAWN: TickKind[] = ["minor", "tool", "step", "user", "run", "harness", "wait", "fail"];
 
 export function Timeline({
@@ -52,13 +56,11 @@ export function Timeline({
     return () => observer.disconnect();
   }, []);
 
-  const x = (seq: number) =>
-    PAD + (head <= 1 ? 0 : ((seq - 1) / (head - 1)) * Math.max(0, width - 2 * PAD));
+  const x = (seq: number) => position(seq, head, width);
 
   const drawing = useMemo(() => {
-    const span = Math.max(0, width - 2 * PAD);
-    const place = (seq: number) =>
-      Math.round(PAD + (head <= 1 ? 0 : ((seq - 1) / (head - 1)) * span)) + 0.5;
+    // Half a pixel past a whole one, so a 1 px stroke lands on one row of pixels.
+    const place = (seq: number) => Math.round(position(seq, head, width)) + 0.5;
     const paths = new Map<TickKind, string>();
     const snapshots: number[] = [];
     const runs: { x: number; label: string }[] = [];

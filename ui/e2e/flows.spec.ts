@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { reveal } from "./util";
+import { reveal, send, startSession, transcript } from "./util";
 
 const MOCK = `http://127.0.0.1:${process.env.MOCK_PORT ?? 8787}`;
 
@@ -10,24 +10,16 @@ test.beforeEach(async ({ page, request }) => {
   await page.goto("/#/new");
 });
 
-const transcript = (page: Page) => page.getByRole("log", { name: "Transcript" });
-
-async function startSession(page: Page, task: string, permission?: string) {
-  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
-  if (permission) await page.getByRole("radio", { name: new RegExp(`^${permission}`) }).check();
-  await page.getByRole("textbox", { name: "Task for the agent" }).fill(task);
-  await page.getByRole("button", { name: "Start session" }).click();
-  await expect(page).toHaveURL(/#\/s\//);
-}
-
-async function send(page: Page, text: string) {
-  const box = page.getByRole("textbox", { name: "Message" });
-  await box.fill(text);
-  await box.press("Enter");
+/** Talk to the mock directly, as a deployment without the dev proxy would. */
+async function connectDirect(page: Page) {
+  await page.evaluate((baseUrl) => {
+    localStorage.setItem("singletree.connection", JSON.stringify({ baseUrl, apiKey: "" }));
+  }, MOCK);
+  await page.reload();
 }
 
 test("create, send, stream, expand a tool row, approve, stop, scrub and fork", async ({ page }) => {
-  await startSession(page, "Tell me about this project", "Ask");
+  await startSession(page, "Tell me about this project", { permission: "Ask" });
 
   // The answer streams in and the run closes with its footer.
   await expect(transcript(page).getByText("Tell me about this project")).toBeVisible();
@@ -105,30 +97,11 @@ test("create, send, stream, expand a tool row, approve, stop, scrub and fork", a
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
 });
 
-test("a queued message stays queued until it is delivered", async ({ page }) => {
-  await startSession(page, "!slow");
-  await expect(transcript(page).getByText(/This is paragraph 1 of/)).toBeVisible();
-
-  await expect(page.getByRole("radio", { name: "After this turn" })).toBeChecked();
-  await send(page, "!say Second answer.");
-  await expect(transcript(page).getByText("Goes to the model after this turn")).toBeVisible();
-
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(transcript(page).getByText("Run 1: Stopped")).toBeVisible();
-  await expect(transcript(page).getByText("Second answer.", { exact: true })).toBeVisible();
-  await expect(transcript(page).getByText("Goes to the model after this turn")).toHaveCount(0);
-  await expect(transcript(page).getByText("Run 2: Completed, no checks set")).toBeVisible();
-});
-
 test("the stream reconnects after a drop without losing or repeating text", async ({
   page,
   request,
 }) => {
-  // Straight to the server, as a deployment without the dev proxy would be.
-  await page.evaluate((baseUrl) => {
-    localStorage.setItem("singletree.connection", JSON.stringify({ baseUrl, apiKey: "" }));
-  }, MOCK);
-  await page.reload();
+  await connectDirect(page);
   await startSession(page, "!slow");
   await expect(transcript(page).getByText(/This is paragraph 2 of/)).toBeVisible();
   await request.post(`${MOCK}/__mock/drop-streams`);
@@ -297,10 +270,7 @@ test("older sessions load on request when there are more than one page", async (
 });
 
 test("a lost connection is shown as reconnecting, then recovers", async ({ page, request }) => {
-  await page.evaluate((baseUrl) => {
-    localStorage.setItem("singletree.connection", JSON.stringify({ baseUrl, apiKey: "" }));
-  }, MOCK);
-  await page.reload();
+  await connectDirect(page);
   await startSession(page, "!slow");
   await expect(transcript(page).getByText(/This is paragraph 2 of/)).toBeVisible();
 

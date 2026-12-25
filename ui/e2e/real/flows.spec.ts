@@ -2,7 +2,7 @@
 // The server needs two endpoints: "default" (fast) and "slow" (scripted:5tps).
 
 import { expect, test } from "@playwright/test";
-import { runEnded, send, startSession, transcript, words } from "./util";
+import { runEnded, send, startSession, transcript, words } from "../util";
 
 const DONE = "Completed, no checks set";
 
