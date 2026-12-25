@@ -21,7 +21,7 @@ from singletree.server.errors import install_error_handlers
 from singletree.server.hostcheck import HostCheck, allowed_hosts
 from singletree.server.middleware import BodyLimit, RequestMetrics, SecurityHeaders
 from singletree.server.ratelimit import RateLimiter
-from singletree.server.state import LOCAL_TENANT_NAME, AppState
+from singletree.server.state import FAILED_AUTH_PER_MINUTE, LOCAL_TENANT_NAME, AppState
 from singletree.server.static import add_root_routes
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,7 @@ def create_app(runtime: Runtime) -> FastAPI:
         runtime=runtime,
         metrics=Metrics(runtime.scheduler),
         limiter=RateLimiter(config.limits.requests_per_minute),
+        failed_auth=RateLimiter(FAILED_AUTH_PER_MINUTE),
     )
     serves_api = config.role != "worker"
 

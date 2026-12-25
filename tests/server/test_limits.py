@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
+import httpx
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from singletree.config import Limits
 from singletree.server.ratelimit import RateLimiter
+from singletree.server.state import FAILED_AUTH_PER_MINUTE
 
-from .harness import api_config, client_for, launch
+from .harness import Harness, api_config, client_for, launch
 
 
 class Clock:
@@ -110,6 +112,28 @@ async def test_requests_over_the_rate_get_429_with_retry_after() -> None:
     assert refused.json()["error"]["kind"] == "rate_limited"
     assert 1 <= int(refused.headers["retry-after"]) <= 20
     assert other_key.status_code == 200
+
+
+async def test_requests_without_a_valid_key_are_limited_per_client_address(
+    harness: Harness,
+) -> None:
+    def client_at(address: str, secret: str) -> httpx.AsyncClient:
+        transport = httpx.ASGITransport(app=harness.app, client=(address, 50_000))
+        headers = {"Authorization": f"Bearer {secret}"}
+        return httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers)
+
+    stuck = client_at("203.0.113.9", "st_a-key-that-was-revoked")
+    responses = [await stuck.get("/v1/sessions") for _ in range(FAILED_AUTH_PER_MINUTE + 2)]
+    behind_the_same_address = await client_at("203.0.113.9", harness.secret).get("/v1/sessions")
+    elsewhere = await client_at("203.0.113.10", "st_another-bad-key").get("/v1/sessions")
+
+    statuses = [response.status_code for response in responses]
+    assert statuses == [401] * FAILED_AUTH_PER_MINUTE + [429, 429]
+    refused = responses[-1]
+    assert refused.json()["error"]["kind"] == "auth_rate_limited"
+    assert 1 <= int(refused.headers["retry-after"]) <= 60 / FAILED_AUTH_PER_MINUTE
+    assert behind_the_same_address.status_code == 200
+    assert elsewhere.status_code == 401
 
 
 async def test_health_and_metrics_are_not_rate_limited() -> None:
