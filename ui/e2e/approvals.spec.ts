@@ -46,6 +46,7 @@ test("a call that waits shows what it would change, survives a reload, and Allow
   await expect(thread(page).getByRole("button", { name: /^Waiting for you step 2/ })).toBeVisible();
   await thread(page).hover();
   await expect(sessionRow(page, CLI)).toHaveAccessibleName(`${CLI} Waiting for you`);
+  await expect(page).toHaveTitle(`Needs you · ${CLI}`);
   await expect(stopButton(page)).toBeVisible();
 
   await page.reload();
@@ -56,6 +57,7 @@ test("a call that waits shows what it would change, survives a reload, and Allow
   await expect(thread(page).getByText(/^Added --json to src\/cli\.py\./)).toBeVisible();
   await runEnded(page);
   await expect(sessionRow(page, CLI)).toHaveAccessibleName(CLI);
+  await expect(page).toHaveTitle(`${CLI} · Singletree`);
   const work = thread(page).getByRole("button", {
     name: /^Read src\/cli\.py, edited src\/cli\.py/,
   });
@@ -221,9 +223,9 @@ test("Escape closes a menu and the files panel first, and only then denies the c
   // A menu that is open takes the key.
   await tabTo(page, page.getByRole("button", { name: "Session menu" }), "Shift+Tab");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("menu", { name: "Session" })).toBeVisible();
+  await expect(page.getByRole("menu", { name: "Session menu" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu", { name: "Session" })).toHaveCount(0);
+  await expect(page.getByRole("menu", { name: "Session menu" })).toHaveCount(0);
   await expect(edit).toBeVisible();
 
   // So does the files panel while the focus is in it.

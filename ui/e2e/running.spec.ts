@@ -98,7 +98,7 @@ test("a message that interrupts cuts the model off and is answered at once", asy
   await expect(forkButtons(page)).toHaveCount(1);
   // What was cut off is in the work of the block above the message, in words.
   await log
-    .getByRole("button", { name: /^(Answered|Details) · / })
+    .getByRole("button", { name: /^Details · / })
     .first()
     .click();
   const cut = log.getByRole("button", { name: /^Model call stopped by your message/ });
@@ -140,7 +140,7 @@ test("a message that could not be sent stays in the thread, to be discarded or s
   await send(page, "!say second try");
   await expect(failed).toBeVisible();
   await page.unroute("**/messages");
-  await failed.getByRole("button", { name: "Retry" }).click();
+  await failed.getByRole("button", { name: "Try again" }).click();
   await expect(failed).toHaveCount(0);
   await expect(log.getByText("second try", { exact: true })).toBeVisible();
   await runEnded(page);

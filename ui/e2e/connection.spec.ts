@@ -22,7 +22,7 @@ test.beforeEach(async ({ page, mock }) => {
 });
 
 test("the first load shows the new-session screen and the sessions by day", async ({ page }) => {
-  await expect(page).toHaveTitle("Singletree");
+  await expect(page).toHaveTitle("New session · Singletree");
   await expect(heading(page, "New session")).toBeVisible();
   await expect(page.getByRole("heading", { name: "What should the agent do?" })).toBeVisible();
   await expect(messageBox(page)).toBeFocused();
@@ -129,7 +129,7 @@ test("a server that asks for a key opens the connection dialog; a wrong key is r
   const refused = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
   await expect(refused).toBeVisible();
   await expect(
-    rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+    rail(page).getByRole("button", { name: /^Connection: API key refused, / }),
   ).toBeVisible();
   await messageBox(page).fill("!say never sent");
   await expect(sendButton(page)).toBeDisabled();
@@ -190,10 +190,7 @@ test("a key revoked while a session is open stops the session and opens the conn
   await expect(thread(page).getByText("back again", { exact: true })).toBeVisible();
 });
 
-test.fixme(
-  "once the server has refused the key, the rail no longer says that it is connected",
-  { annotation: { type: "bug", description: "After the key is revoked while a session is open, the rail goes on saying connected: it shows Not connected only when the list fails to load, and the list is no longer asked for." } },
-  async ({
+test("once the server has refused the key, the rail says so instead of connected", async ({
   page,
   request,
   mock,
@@ -205,8 +202,9 @@ test.fixme(
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(
-    rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+    rail(page).getByRole("button", { name: /^Connection: API key refused, / }),
   ).toBeVisible();
+  await expect(sessionRow(page, "Summarise the repo layout")).toBeVisible();
 });
 
 test("a session that is not on the server says so and leads to a new one", async ({ page }) => {
@@ -262,7 +260,7 @@ test("a message sent to a busy server is tried again quietly until it goes throu
   await messageBox(page).press("Enter");
   await expect(thread(page).getByText("The server is busy. Trying again.")).toBeVisible();
   await expect(
-    rail(page).getByRole("button", { name: /^Connection: Server busy, retrying/ }),
+    rail(page).getByRole("button", { name: /^Connection: The server is busy, trying again, / }),
   ).toBeVisible();
 
   await expect(thread(page).getByText("still here", { exact: true })).toBeVisible();

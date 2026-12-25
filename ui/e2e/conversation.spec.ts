@@ -55,6 +55,7 @@ test("a message streams to an answer, and the page says the run is going and whe
   await expect(thread(page).getByText(/This is paragraph 37 of/)).toHaveCount(0);
   await expect(stopButton(page)).toBeVisible();
   await expect(sessionRow(page, "!slow")).toHaveAccessibleName("!slow Running");
+  await expect(page).toHaveTitle("Working · !slow");
   await expect(messageBox(page)).toHaveAttribute(
     "placeholder",
     "Tell the agent something while it works",
@@ -65,7 +66,8 @@ test("a message streams to an answer, and the page says the run is going and whe
   await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
   await expect(thread(page).getByRole("button", { name: "Fork from here" })).toBeVisible();
   await expect(sessionRow(page, "!slow")).toHaveAccessibleName("!slow");
-  await expect(page.getByRole("status").filter({ hasText: "Run completed." })).toBeAttached();
+  await expect(page).toHaveTitle("!slow · Singletree");
+  await expect(page.getByRole("status").filter({ hasText: "The run completed." })).toBeAttached();
   await expect(messageBox(page)).toHaveAttribute("placeholder", "Message the agent");
 });
 
@@ -280,7 +282,7 @@ test("a completion check that failed sent the agent back to work, and the passin
 }) => {
   await openSession(page, DATES);
   const log = thread(page);
-  await expect(log.getByText("Check passed python -m pytest -q")).toBeVisible();
+  await expect(log.getByText("Verified by python -m pytest -q")).toBeVisible();
 
   await openWork(page, DATES_WORK);
   await openEntry(page, /^Check python -m pytest -q\s*failed/);
@@ -370,7 +372,7 @@ test("a stopped run says it was stopped and keeps what the agent had written", a
   await expect(thread(page).getByText(/This is paragraph 37 of/)).toHaveCount(0);
   await expect(sessionRow(page, "!slow")).toHaveAccessibleName("!slow");
 
-  await openWork(page, /^(Answered|Details) · /);
+  await openWork(page, /^Details · /);
   await expect(thread(page).getByText("You asked the run to stop.")).toBeVisible();
 });
 

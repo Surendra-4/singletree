@@ -31,7 +31,7 @@ test.beforeEach(async ({ page, request, mock }) => {
   await expect(heading(page, "New session")).toBeVisible();
 });
 
-const openDrawer = (page: Page) => page.getByRole("button", { name: "Open the session list" });
+const openDrawer = (page: Page) => page.getByRole("button", { name: "Open the sidebar" });
 
 async function openFromDrawer(page: Page, title: string) {
   await openDrawer(page).click();
@@ -74,7 +74,7 @@ test("the drawer closes from its own button, from the page behind it and with Es
   page,
 }) => {
   await openDrawer(page).click();
-  await rail(page).getByRole("button", { name: "Close the session list" }).click();
+  await rail(page).getByRole("button", { name: "Close the sidebar" }).click();
   await expectRailAway(page);
   await expect(openDrawer(page)).toBeFocused();
 

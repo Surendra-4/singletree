@@ -405,7 +405,7 @@ test.describe("a server with API keys", () => {
     const refused = page.getByRole("main").getByRole("alert").filter({ hasText: REFUSED });
     await expect(refused).toBeVisible();
     await expect(
-      rail(page).getByRole("button", { name: /^Connection: Not connected/ }),
+      rail(page).getByRole("button", { name: /^Connection: API key refused, / }),
     ).toBeVisible();
     await messageBox(page).fill("!say never sent");
     await expect(sendButton(page)).toBeDisabled();

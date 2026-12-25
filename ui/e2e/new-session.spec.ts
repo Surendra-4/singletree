@@ -78,7 +78,7 @@ test("a session is created with the permissions, model, settings and check chose
   await expect(heading(page, "Tidy the notes")).toBeVisible();
   await expect(sessionRow(page, "Tidy the notes")).toHaveAttribute("aria-current", "page");
   await expect(thread(page).getByRole("heading", { name: "What I found" })).toBeVisible();
-  await expect(thread(page).getByText("Check passed")).toBeVisible();
+  await expect(thread(page).getByText("Verified by python -m pytest -q")).toBeVisible();
   await runEnded(page);
   await expect(page.getByRole("button", { name: "1 check" })).toBeVisible();
 

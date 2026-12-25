@@ -56,7 +56,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
         await page.screenshot({ path: join(DIR ?? "", `${name}-${size}-${theme}.png`) });
       };
       const open = async (title: string) => {
-        if (phone) await page.getByRole("button", { name: "Open the session list" }).click();
+        if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();
         await sessionRow(page, title).first().click();
         await expect(heading(page, title)).toBeVisible();
       };
@@ -85,7 +85,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await newSession();
 
       if (phone) {
-        await page.getByRole("button", { name: "Open the session list" }).click();
+        await page.getByRole("button", { name: "Open the sidebar" }).click();
         await expect(sessionRow(page, "Review the auth module")).toBeVisible();
         await shot("06-drawer");
         await page.keyboard.press("Escape");
@@ -227,7 +227,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
 
       // Dialogs.
       const fromRail = async (name: string | RegExp) => {
-        if (phone) await page.getByRole("button", { name: "Open the session list" }).click();
+        if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();
         await rail(page).getByRole("button", { name }).click();
       };
       await page.getByRole("button", { name: "Session menu" }).click();
