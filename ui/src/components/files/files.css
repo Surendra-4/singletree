@@ -195,6 +195,10 @@
   color: var(--ink-3);
   white-space: pre;
 }
+/* "New file" is said in words, so it is set in the reading face. */
+.lines .hunk.whole {
+  font: 400 13px / 20px var(--sans);
+}
 .lines .ln {
   display: flex;
   height: 20px;
