@@ -7,8 +7,9 @@ import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
 import { useThread } from "./context";
+import { DetailBlock } from "./DetailBlock";
 import { callDetail } from "./detail";
-import { Words } from "./Words";
+import { Worded } from "./Worded";
 import { callMark, callProblem, noteWords, repairWords, stepProblem, stepTitle } from "./words";
 
 const SIGN = { same: " ", add: "+", del: "−" } as const;
@@ -70,7 +71,7 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
         </div>
       )}
       {problem && <p className="problem">{problem}</p>}
-      <div className="detail">
+      <DetailBlock>
         <div className="detail-body">
           <div>
             <b>{detail.head}</b>
@@ -89,7 +90,7 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
           )}
           {detail.output && <div>{detail.output}</div>}
         </div>
-      </div>
+      </DetailBlock>
       {item.truncated && (
         <p className="note">
           The output was shortened.
@@ -124,6 +125,7 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
 const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
   const mark = callMark(entry);
   const { durationMs, repairs } = entry.item;
+  // A call that never ran took no time, and so did one the run was ended before: no duration.
   const ran = entry.outcome !== "invalid" && entry.outcome !== "denied";
   return (
     <>
@@ -131,11 +133,11 @@ const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
         seq={entry.seq}
         words={
           <>
-            <Words parts={entry.label} />
+            <Worded parts={entry.label} />
             {mark && <span className={`mark ${mark.tone}`}>{mark.text}</span>}
           </>
         }
-        meta={ran && durationMs !== null ? formatDuration(durationMs) : null}
+        meta={ran && durationMs ? formatDuration(durationMs) : null}
       >
         {() => <ToolDetail entry={entry} />}
       </Row>
@@ -178,7 +180,7 @@ function NoteRow({ entry }: { entry: NoteEntry }) {
   const { text, detail } = noteWords(entry.note);
   return (
     <Row seq={entry.seq} quiet words={text}>
-      {detail === null ? undefined : () => <div className="detail">{detail}</div>}
+      {detail === null ? undefined : () => <DetailBlock wrap>{detail}</DetailBlock>}
     </Row>
   );
 }
@@ -196,7 +198,7 @@ function CheckRow({ entry }: { entry: CheckEntry }) {
       }
       meta={formatDuration(check.durationMs)}
     >
-      {check.output ? () => <div className="detail">{check.output}</div> : undefined}
+      {check.output ? () => <DetailBlock>{check.output}</DetailBlock> : undefined}
     </Row>
   );
 }

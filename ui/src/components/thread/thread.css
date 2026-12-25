@@ -51,6 +51,9 @@
   color: var(--ink-3);
   text-align: center;
 }
+.thread-empty.late {
+  animation: fade-in 0.2s 0.6s backwards;
+}
 
 /* ---------- The user's message ---------- */
 
@@ -88,7 +91,7 @@
   color: var(--ink-2);
 }
 .user-more {
-  margin: 6px 16px 0 0;
+  margin: 3px 16px -3px 0;
   font-size: 13px;
   line-height: 18px;
 }
@@ -322,6 +325,10 @@ button.step[aria-expanded="true"] {
   white-space: pre;
   overflow: auto;
 }
+.detail.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* As wide as its longest line, so the fill of a changed line reaches the end of the scroll. */
 .detail-body {
   width: max-content;
@@ -334,33 +341,31 @@ button.step[aria-expanded="true"] {
 .detail .aside {
   color: var(--ink-3);
 }
-.ln {
+.detail .ln {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
   margin: 0 -12px;
   padding: 0 12px;
 }
-.ln .sign {
+.detail .sign {
   user-select: none;
 }
-.ln.add {
+.detail .ln.add {
   background: var(--add-bg);
 }
-.ln.add .sign,
-.plus {
+.detail .ln.add .sign {
   color: var(--ok);
 }
-.ln.del {
+.detail .ln.del {
   background: var(--del-bg);
 }
-.ln.del .sign,
-.minus {
+.detail .ln.del .sign {
   color: var(--bad);
 }
 .detail-links {
   display: flex;
   gap: 16px;
-  margin: 0 0 8px;
+  margin: 3px 0 11px;
   font-size: 13px;
   line-height: 18px;
 }
@@ -395,19 +400,19 @@ button.step[aria-expanded="true"] {
 .md > :last-child {
   margin-bottom: 0;
 }
-.md :is(h3, h4, h5, h6) {
+.md :is(h2, h3, h4, h5, h6) {
   margin-top: 1.5em;
   font-weight: 600;
 }
 .md > :first-child {
   margin-top: 0;
 }
-.md h3 {
+.md h2 {
   font-size: 1.25em;
   line-height: 1.4;
   letter-spacing: -0.01em;
 }
-.md h4 {
+.md h3 {
   font-size: 1.125em;
 }
 .md strong {
@@ -479,6 +484,11 @@ button.step[aria-expanded="true"] {
 .md-table {
   overflow: auto;
 }
+.code pre:focus-visible,
+.md-table:focus-visible,
+.detail:focus-visible {
+  outline-offset: -2px;
+}
 .md-table table {
   border-collapse: collapse;
   font-size: 14px;
@@ -498,7 +508,7 @@ button.step[aria-expanded="true"] {
 }
 
 /* The caret sits at the end of whatever is being written. */
-[data-streaming] > .md > :is(p, h3, h4, h5, h6):last-child::after,
+[data-streaming] > .md > :is(p, h2, h3, h4, h5, h6):last-child::after,
 [data-streaming] > .md > :is(ul, ol):last-child > li:last-child::after,
 [data-streaming] > .md > blockquote:last-child > p:last-child::after,
 [data-streaming] > .md > .code:last-child code::after {
@@ -568,6 +578,9 @@ button.step[aria-expanded="true"] {
 }
 .check.failed .icon {
   color: var(--bad);
+}
+button.check {
+  min-height: 24px;
 }
 button.check:hover {
   color: var(--ink);

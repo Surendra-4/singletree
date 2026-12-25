@@ -226,7 +226,7 @@ export interface AgentBlock {
   entries: Entry[];
   /**
    * The work line. A block that only answered says so, which gives its run's facts a line to
-   * unfold from. Null when the agent called no tool, did no reasoning and gave no answer.
+   * unfold from. Null when the agent called no tool, did no reasoning and wrote no whole answer.
    */
   summary: Summary | null;
   /**
@@ -368,6 +368,10 @@ function writtenPath({ name, state, args }: ToolItem): string | null {
 const changesWorkspace = (item: ToolItem): boolean =>
   writtenPath(item) !== null || item.snapshotId !== null || item.notRecorded !== null;
 
+/** A call in words, in the tense of where it stands: "Read `a.py`", "Wants to run `pytest -q`". */
+export const callLabel = (item: ToolItem): Part[] =>
+  sentence(clause(item.name, tenseOf(item), [subjectOf(item)]));
+
 function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | null): ToolEntry {
   return {
     kind: "tool",
@@ -375,7 +379,7 @@ function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | nul
     seq: item.seq,
     item,
     outcome: outcomeOf(item),
-    label: sentence(clause(item.name, tenseOf(item), [subjectOf(item)])),
+    label: callLabel(item),
     byHarness: item.origin === "harness",
     stepNo: step?.stepNo ?? null,
     thought,
@@ -443,6 +447,9 @@ function answeringStep(items: readonly Item[]): StepItem | null {
   }
   return null;
 }
+
+/** The step's model call ran to its end: it is not still writing, and nothing cut it off. */
+const wroteItAll = (step: StepItem): boolean => !step.streaming && step.error === null;
 
 function stepEntry(item: StepItem, answers: boolean): StepEntry | null {
   const text = answers ? "" : item.text;
@@ -629,7 +636,7 @@ function agentBlock(
     seqStart: items[0]?.seq ?? null,
     seqEnd,
     entries: worked,
-    summary: summarize(stretches, reasoned, answerStep !== null && !answerStep.streaming),
+    summary: summarize(stretches, reasoned, answerStep !== null && wroteItAll(answerStep)),
     elapsedMs: elapsed(segment.startTs, segment.endTs),
     answer: answerStep && {
       key: answerStep.key,

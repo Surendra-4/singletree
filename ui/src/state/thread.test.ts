@@ -220,6 +220,8 @@ describe("a question and its answer", () => {
       { kind: "step", text: "", error: { kind: "cancelled" } },
       { kind: "note", note: { type: "cancel" } },
     ]);
+    // An answer that was cut off is not one the agent gave: the line does not say "Answered".
+    expect(block.summary).toBeNull();
   });
 
   it("says “Thought” when the agent reasoned and called no tool", () => {
