@@ -85,13 +85,7 @@ test("Files opens the changes of the session with the diff of a changed file", a
   await expect(filesButton(page)).toHaveAttribute("aria-pressed", "false");
 });
 
-test.fixme("a changed file in a folder is named by its path, as it is written", {
-  annotation: {
-    type: "bug",
-    description:
-      "The name of a changed file in a folder has a space inside its path: docs/guide/ intro.md new +3.",
-  },
-}, async ({ page }) => {
+test("a changed file in a folder is named by its path, as it is written", async ({ page }) => {
   await writeNotes(page);
   await filesButton(page).click();
   const intro = changedFile(page, /intro\.md/);

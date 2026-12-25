@@ -140,6 +140,10 @@
 .files-panel .path-dir {
   flex-shrink: 1000;
 }
+/* The path whole, for a screen reader. A selection takes the drawn parts only. */
+.files-panel .path .sr-only {
+  user-select: none;
+}
 
 .files-panel .kind {
   flex: none;
