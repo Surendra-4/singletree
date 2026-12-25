@@ -375,9 +375,7 @@ test("a point where the workspace was not recorded says so and cannot be forked"
   await expect(timeline.getByRole("button", { name: /^Fork from here/ })).toBeDisabled();
 });
 
-test("a fork the server refuses for an unrecorded workspace is explained beside the control", async ({
-  page,
-}) => {
+test("a fork the server refuses for an unrecorded workspace is explained", async ({ page }) => {
   const rail = page.getByRole("navigation", { name: "Sessions" });
   await rail
     .getByRole("button", { name: /Summarise the repo layout/ })
@@ -398,8 +396,10 @@ test("a fork the server refuses for an unrecorded workspace is explained beside 
   );
   const timeline = page.getByRole("region", { name: "Timeline" });
   await timeline.getByRole("button", { name: /^Fork from here/ }).click();
-  await expect(timeline.getByText("the workspace was not recorded at event 9")).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  const why =
+    "The workspace was not recorded at that point, so a fork cannot start there. Fork from another step.";
+  await expect(timeline.getByText(why)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText(why);
 });
 
 test("a busy server is waited for quietly and the message still goes through", async ({
