@@ -11,6 +11,7 @@ from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
 from singletree.events import SessionConfig
+from singletree.model import Models
 from singletree.protocols import (
     Capabilities,
     DeltaSink,
@@ -18,7 +19,6 @@ from singletree.protocols import (
     ModelClient,
     ModelRequest,
     ModelResult,
-    NotFound,
     PreparedStep,
     RefTable,
     SlotLease,
@@ -107,27 +107,15 @@ class NullModelClient:
         return None
 
 
-class StaticModels:
-    """A ModelRegistry holding fixed (endpoint, client) pairs."""
+class StaticModels(Models):
+    """The model registry with fixed (endpoint, client) pairs: unless given others, one
+    endpoint named `default` whose client answers nothing."""
 
     def __init__(
         self, entries: dict[str, tuple[EndpointConfig, ModelClient]] | None = None
     ) -> None:
         default = EndpointConfig(name="default", base_url="http://unused", model="test")
-        self._entries = entries or {"default": (default, NullModelClient())}
-
-    def get(self, name: str) -> tuple[EndpointConfig, ModelClient]:
-        try:
-            return self._entries[name]
-        except KeyError:
-            raise NotFound(f"endpoint {name}") from None
-
-    def names(self) -> list[str]:
-        return list(self._entries)
-
-    async def close(self) -> None:
-        for _, client in self._entries.values():
-            await client.close()
+        super().__init__(entries or {"default": (default, NullModelClient())})
 
 
 class ImmediateScheduler:

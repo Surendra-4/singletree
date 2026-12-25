@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
 
 from pydantic import JsonValue
 
@@ -17,7 +16,7 @@ from singletree.actions.grounding import ground_arguments
 from singletree.actions.jsonfix import read_object
 from singletree.actions.repair import fit_arguments, resolve_tool, unknown_tool
 from singletree.actions.textcalls import has_call_markup, recover_calls
-from singletree.events import ErrorInfo, Features, ProposedCall, ToolCall
+from singletree.events import ErrorInfo, Features, FinishReason, ProposedCall, ToolCall
 from singletree.protocols import ExistenceCheck, ModelResult, RefTable, Step, ToolSpec
 
 _ARGUMENT_KEYS = ("args", "arguments", "parameters")
@@ -208,7 +207,7 @@ def _step(
     raw: str | None = None,
     parse_error: ErrorInfo | None = None,
 ) -> Step:
-    finish: Literal["stop", "tool_calls", "length"] = "tool_calls" if calls else "stop"
+    finish: FinishReason = "tool_calls" if calls else "stop"
     return Step(
         text=text,
         reasoning=reasoning,

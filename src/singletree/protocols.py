@@ -16,6 +16,7 @@ from pydantic import Field, JsonValue
 
 from singletree.config import EndpointConfig
 from singletree.events import (
+    ActionProtocol,
     Budgets,
     BusItem,
     Delta,
@@ -289,7 +290,8 @@ class ModelResult(Frozen):
     total_ms: float = 0
 
 
-DeltaSink = Callable[[Literal["text", "reasoning"], str], Awaitable[None]]
+DeltaKind = Literal["text", "reasoning"]
+DeltaSink = Callable[[DeltaKind, str], Awaitable[None]]
 
 
 class ModelClient(Protocol):
@@ -367,7 +369,7 @@ class PreparedStep(Frozen):
     """A model request ready to send, with the facts the log records about it."""
 
     request: ModelRequest
-    protocol: Literal["native", "json"]
+    protocol: ActionProtocol
     enforced: bool
     system_digest: str
     tools_digest: str
@@ -382,7 +384,7 @@ class Step(Frozen):
     text: str = ""
     reasoning: str = ""
     calls: tuple[ProposedCall, ...] = ()
-    finish_reason: Literal["stop", "tool_calls", "length"] = "stop"
+    finish_reason: FinishReason = "stop"
     usage: Usage = Usage()
     ttft_ms: float | None = None
     total_ms: float = 0

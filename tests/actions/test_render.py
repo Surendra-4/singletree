@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 
 from singletree.actions.prompt import BASE_PROMPT, system_text
 from singletree.actions.render import render_messages
@@ -21,13 +22,14 @@ from singletree.protocols import (
 READ = ToolCall(call_id="c1", name="read_file", args={"path": "src/app.py"})
 RUN = ToolCall(call_id="c2", name="run", args={"command": "pytest -q"})
 NEVER_RAN = ToolCall(call_id="c3", name="run", args={"command": "rm -rf build"})
+ELIDED = "[output removed to save context: 8 chars. Run the tool again to see it.]"
 
 TRANSCRIPT: tuple[TranscriptItem, ...] = (
     Summary(text="Earlier you fixed the parser."),
     UserTurn(message_id="m1", text="Make the tests pass."),
     ToolOutcome(call_id="h1", name="list_files", ok=True, output="src/\n  app.py"),
     AssistantStep(call_id="s1", reasoning="Read the code first.", calls=(READ,)),
-    ToolOutcome(call_id="c1", name="read_file", ok=True, output="1: x = 1", elided=True),
+    ToolOutcome(call_id="c1", name="read_file", ok=True, output=ELIDED, elided=True),
     AssistantStep(call_id="s2", text="Running the tests.", calls=(RUN, NEVER_RAN)),
     ToolOutcome(call_id="c2", name="run", ok=False, output="exit code 1\nE assert 1 == 2"),
     HarnessNote(text="You repeated a failing call. Try something else."),
@@ -44,7 +46,6 @@ OPENING = (
 INTERRUPTION = (
     "[harness] You repeated a failing call. Try something else.\n\nAlso update the README."
 )
-ELIDED = "[output removed to save context; call the tool again if you need it]"
 
 
 def test_native_rendering() -> None:
@@ -142,7 +143,8 @@ def test_the_system_text_keeps_the_fixed_part_first(tools: tuple[ToolSpec, ...])
         assert '{"thought": "<' in as_json
         assert '"final": "<your answer to the user>"}' in as_json
         for spec in tools:
-            assert f'{{"name": "{spec.name}", "description": "The {spec.name} tool."' in as_json
+            described = json.dumps(spec.description, ensure_ascii=False)
+            assert f'{{"name": "{spec.name}", "description": {described}' in as_json
         assert system_text("", "json", (), enforced=enforced).endswith("Tools:\n(none)")
 
 

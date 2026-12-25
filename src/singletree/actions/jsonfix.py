@@ -18,7 +18,7 @@ from pydantic import JsonValue
 _FENCE = "```"
 _FENCE_LINE = re.compile(r"```[\w-]*")
 _NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?")
-_ESCAPES = {
+ESCAPES = {
     '"': '"',
     "'": "'",
     "\\": "\\",
@@ -222,8 +222,8 @@ class _Parser:
         if not char:
             raise ValueError("a string is not closed")
         self.pos += 1
-        if char in _ESCAPES:
-            return _ESCAPES[char]
+        if char in ESCAPES:
+            return ESCAPES[char]
         code = self.text[self.pos : self.pos + 4]
         if char == "u" and len(code) == 4 and all(digit in string.hexdigits for digit in code):
             self.pos += 4

@@ -29,6 +29,12 @@ def _path_schema(schema: dict[str, JsonValue], tool: str) -> dict[str, JsonValue
     raise AssertionError(f"no branch for {tool}")
 
 
+def _declared_path(tools: tuple[ToolSpec, ...], tool: str) -> dict[str, JsonValue]:
+    """What the tool's own spec says about its `path` parameter."""
+    spec = next(spec for spec in tools if spec.name == tool)
+    return _object(_object(spec.parameters["properties"])["path"])
+
+
 def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) -> None:
     schema, grounded = action_schema(tools, {})
     *tool_branches, final = _branches(schema)
@@ -92,11 +98,12 @@ def test_reference_parameters_get_an_enum_of_the_live_values(tools: tuple[ToolSp
     schema, grounded = action_schema(tools, refs)
 
     assert grounded == 2
-    assert _path_schema(schema, "read_file") == {"type": "string", "enum": ["a.py", "b.py"]}
-    assert _path_schema(schema, "edit_file") == {"type": "string", "enum": ["a.py", "b.py"]}
-    assert _path_schema(schema, "write_file") == {"type": "string"}
-    assert _path_schema(schema, "list_files") == {"type": "string", "default": "."}
-    assert _object(tools[1].parameters["properties"])["path"] == {"type": "string"}
+    for grounded_tool in ("read_file", "edit_file"):
+        declared = _declared_path(tools, grounded_tool)
+        assert _path_schema(schema, grounded_tool) == {**declared, "enum": ["a.py", "b.py"]}
+        assert "enum" not in declared
+    for free_tool in ("write_file", "list_files"):
+        assert _path_schema(schema, free_tool) == _declared_path(tools, free_tool)
 
 
 @pytest.mark.parametrize(
@@ -122,4 +129,4 @@ def test_a_reference_parameter_the_schema_does_not_declare_is_skipped(
     schema, grounded = action_schema((odd,), {"file": ("a.py",)})
 
     assert grounded == 0
-    assert _path_schema(schema, "read_file") == {"type": "string"}
+    assert _path_schema(schema, "read_file") == _declared_path((read_file,), "read_file")

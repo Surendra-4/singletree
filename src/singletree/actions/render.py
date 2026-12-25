@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import Literal
 
 from pydantic import JsonValue
 
+from singletree.events import ActionProtocol
 from singletree.protocols import (
     HARNESS_PREFIX,
     TOOL_RESULT_PREFIX,
@@ -25,11 +25,9 @@ from singletree.protocols import (
     UserTurn,
 )
 
-_ELIDED = "[output removed to save context; call the tool again if you need it]"
-
 
 def render_messages(
-    transcript: Sequence[TranscriptItem], protocol: Literal["native", "json"]
+    transcript: Sequence[TranscriptItem], protocol: ActionProtocol
 ) -> tuple[ChatMessage, ...]:
     """The messages after the system prompt."""
     messages: list[ChatMessage] = []
@@ -84,7 +82,7 @@ def _add_step(
     messages: list[ChatMessage],
     step: AssistantStep,
     outcomes: Sequence[ToolOutcome],
-    protocol: Literal["native", "json"],
+    protocol: ActionProtocol,
 ) -> None:
     by_call = {outcome.call_id: outcome for outcome in outcomes}
     answered = tuple(call for call in step.calls if call.call_id in by_call)
@@ -124,11 +122,8 @@ def _add_user(messages: list[ChatMessage], text: str) -> None:
 
 def _result_message(outcome: ToolOutcome) -> str:
     status = "" if outcome.ok else ", failed"
-    body = _ELIDED if outcome.elided else outcome.output
-    return f"{TOOL_RESULT_PREFIX} ({outcome.name}{status}):\n{body}"
+    return f"{TOOL_RESULT_PREFIX} ({outcome.name}{status}):\n{outcome.output}"
 
 
 def _result_text(outcome: ToolOutcome) -> str:
-    if outcome.elided:
-        return _ELIDED
     return outcome.output if outcome.ok else f"Tool call failed: {outcome.output}"

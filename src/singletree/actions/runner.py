@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Sequence
-from typing import Literal
 
 from pydantic import JsonValue
 
@@ -16,10 +15,11 @@ from singletree.actions.render import render_messages
 from singletree.actions.schema import action_schema
 from singletree.actions.stream import ActionStream
 from singletree.config import EndpointConfig
-from singletree.events import Protocol_, SessionConfig
+from singletree.events import ActionProtocol, Protocol_, SessionConfig
 from singletree.protocols import (
     Capabilities,
     ChatMessage,
+    DeltaKind,
     DeltaSink,
     ExistenceCheck,
     ModelClient,
@@ -94,7 +94,7 @@ class DefaultStepRunner:
         return await reader.read_json(await client.complete(request, on_delta=sink))
 
 
-def choose_protocol(wanted: Protocol_, capabilities: Capabilities) -> Literal["native", "json"]:
+def choose_protocol(wanted: Protocol_, capabilities: Capabilities) -> ActionProtocol:
     """`auto` takes the JSON action where the server enforces its schema, else native tool
     calls."""
     if wanted != "auto":
@@ -106,7 +106,7 @@ def _action_sink(on_delta: DeltaSink) -> DeltaSink:
     """A sink that shows a JSON action as it streams: `thought` as reasoning, `final` as text."""
     stream = ActionStream()
 
-    async def sink(kind: Literal["text", "reasoning"], piece: str) -> None:
+    async def sink(kind: DeltaKind, piece: str) -> None:
         if kind == "reasoning":
             await on_delta(kind, piece)
             return
