@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Check, SessionRecord } from "../api/types";
-import { useApp } from "./app";
-import { ev } from "./fixtures.test-util";
+import type { Check, Delta, SessionRecord } from "../api/types";
+import { liveStatus, useApp } from "./app";
+import { ev, foldEvents, log } from "./fixtures.test-util";
+import { applyDeltas, applyEvents, slotWait } from "./transcript";
 
 /**
  * The browser the store runs in, as far as it uses one: storage, the address, and a server
@@ -213,5 +214,104 @@ describe("a refused key", () => {
     expect(app().keyRefused).toBe(true);
     expect(server.requests.filter((request) => request.path === "/v1/sessions")).toHaveLength(1);
     useApp.setState({ keyRefused: false });
+  });
+});
+
+/** A session whose model call has been asked for and has not answered. */
+const calling = log(
+  ev.created(),
+  ev.user("m1", "go"),
+  ev.runStarted("r1"),
+  ev.delivered("m1"),
+  ev.modelRequested("c1", "r1", 1),
+);
+const queued: Delta = { type: "delta", kind: "status", call_id: "c1", text: "queued", ahead: 2 };
+const wrote = (text: string): Delta => ({ type: "delta", kind: "text", call_id: "c1", text });
+
+describe("the status of a session in the list", () => {
+  const running: SessionRecord = { ...record("ses_1"), status: "running" };
+  const status = (transcript: ReturnType<typeof foldEvents>) => {
+    const { open } = app();
+    if (!open) throw new Error("no session is open");
+    return liveStatus(running, { ...open, transcript });
+  };
+
+  it("is “queued” while the open session's model call waits for a slot", () => {
+    const waiting = applyDeltas(foldEvents(calling), [queued]);
+    expect(status(waiting)).toBe("queued");
+    expect(status(applyDeltas(waiting, [{ ...queued, text: "started" }]))).toBe("running");
+    expect(status(applyDeltas(waiting, [wrote("Hi")]))).toBe("running");
+  });
+
+  it("is “queued” after the model server's queue was full, until the harness calls again", () => {
+    const bodies = [...calling.map((event) => event.data), ev.modelFailed("c1", "queue_full")];
+    const refused = foldEvents(log(...bodies));
+    expect(status(refused)).toBe("queued");
+    const again = applyEvents(refused, log(...bodies, ev.modelRequested("c2", "r1", 1)));
+    expect(status(again)).toBe("running");
+  });
+
+  it("is the server's for a session that is not the open one, or not read yet", () => {
+    expect(liveStatus(running, null)).toBe("running");
+    expect(liveStatus({ ...running, id: "ses_2" }, app().open)).toBe("running");
+    expect(liveStatus({ ...running, status: "queued" }, app().open)).toBe("queued");
+  });
+});
+
+describe("a stream that comes back in a tab that is out of sight", () => {
+  /**
+   * The transcript once such a tab is looked at again. A browser runs no animation frame in it,
+   * so nothing that arrives is applied: neither `before` the connection dropped nor `after`.
+   */
+  async function lookedAt(before: Delta[], after: Delta[]) {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: () => void) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    const encoder = new TextEncoder();
+    const events = calling.map((event) => `event: event\ndata: ${JSON.stringify(event)}\n\n`);
+    const deltas = (list: Delta[]) =>
+      list.map((delta) => `event: delta\ndata: ${JSON.stringify(delta)}\n\n`);
+    let connections = 0;
+    server.answers.set("GET /v1/sessions/ses_9/stream", () => {
+      connections += 1;
+      const first = connections === 1;
+      const frame = first
+        ? [...events, ...deltas(before), "retry: 0\n\n"].join("")
+        : deltas(after).join("");
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(encoder.encode(frame));
+          if (first) controller.close();
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    app().navigate({ view: "session", id: "ses_9" });
+    await vi.waitFor(() => {
+      expect(connections).toBe(2);
+      expect(app().open?.stream.phase).toBe("open");
+    });
+    return () => {
+      for (const frame of frames.splice(0)) frame();
+      const transcript = app().open?.transcript;
+      const step = transcript?.items.at(-1);
+      if (!transcript || step?.kind !== "step") throw new Error("the log has not been applied");
+      return { text: step.text, wait: slotWait(transcript) };
+    };
+  }
+
+  it("does not show the live output twice", async () => {
+    const look = await lookedAt([wrote("Hel")], [wrote("Hello")]);
+    await vi.waitFor(() => expect(look()).toEqual({ text: "Hello", wait: null }));
+  });
+
+  it("does not go on waiting for a slot that the model call got meanwhile", async () => {
+    const look = await lookedAt([queued], []);
+    expect(look()).toEqual({ text: "", wait: null });
+  });
+
+  it("goes on waiting when the server says that the call still does", async () => {
+    const look = await lookedAt([queued], [queued]);
+    await vi.waitFor(() => expect(look()).toEqual({ text: "", wait: 2 }));
   });
 });

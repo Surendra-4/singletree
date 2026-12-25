@@ -57,6 +57,11 @@ export interface StepItem {
   reasoning: string;
   /** The model call is still in flight; `text` and `reasoning` hold the deltas so far. */
   streaming: boolean;
+  /**
+   * How many calls were ahead when this one began to wait for a slot of the model server. Null
+   * when it does not wait: it has its slot, it has ended, or the server never said.
+   */
+  queuedBehind: number | null;
   finishReason: "stop" | "tool_calls" | "length" | null;
   usage: Usage | null;
   timing: Timing | null;
@@ -360,6 +365,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
           text: "",
           reasoning: "",
           streaming: true,
+          queuedBehind: null,
           finishReason: null,
           usage: null,
           timing: null,
@@ -387,6 +393,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         text: data.text,
         reasoning: data.reasoning,
         streaming: false,
+        queuedBehind: null,
         finishReason: data.finish_reason,
         usage: data.usage,
         timing: data.timing,
@@ -399,7 +406,12 @@ function ingest(draft: Draft, event: SessionEvent): void {
     case "model.failed":
       draft.stale.delete(`${data.call_id}:text`);
       draft.stale.delete(`${data.call_id}:reasoning`);
-      patchStep(draft, data.call_id, (step) => ({ ...step, streaming: false, error: data.error }));
+      patchStep(draft, data.call_id, (step) => ({
+        ...step,
+        streaming: false,
+        queuedBehind: null,
+        error: data.error,
+      }));
       break;
 
     case "tool.requested":
@@ -591,18 +603,27 @@ export function applyEvents(state: Transcript, events: readonly SessionEvent[]):
 export function applyDeltas(state: Transcript, deltas: readonly Delta[]): Transcript {
   let draft: Draft | null = null;
   for (const delta of deltas) {
-    if (delta.kind === "status" || delta.text === "") continue;
+    if (delta.text === "") continue;
     const at = (draft?.index ?? state.index).get(`step:${delta.call_id}`);
     const item = at === undefined ? undefined : (draft?.items ?? state.items)[at];
     if (at === undefined || item?.kind !== "step" || !item.streaming) continue;
+    if (delta.kind === "status") {
+      const queuedBehind = delta.text === "queued" ? (delta.ahead ?? 0) : null;
+      if (queuedBehind === item.queuedBehind) continue;
+      draft ??= draftOf(state);
+      draft.items[at] = { ...item, queuedBehind };
+      continue;
+    }
     const staleKey = `${delta.call_id}:${delta.kind}`;
     const replace = (draft?.stale ?? state.stale).has(staleKey);
     const grow = (before: string) => (replace ? delta.text : before + delta.text);
     draft ??= draftOf(state);
+    // A call that writes has its slot, also when the word that it got one was lost.
+    const writing = { ...item, queuedBehind: null };
     draft.items[at] =
       delta.kind === "text"
-        ? { ...item, text: grow(item.text) }
-        : { ...item, reasoning: grow(item.reasoning) };
+        ? { ...writing, text: grow(item.text) }
+        : { ...writing, reasoning: grow(item.reasoning) };
     if (replace) draft.stale.delete(staleKey);
   }
   return draft ?? state;
@@ -610,18 +631,25 @@ export function applyDeltas(state: Transcript, deltas: readonly Delta[]): Transc
 
 /**
  * Call when the stream (re)connects. The server then sends the in-flight output merged per call,
- * so what is on screen is kept until that arrives and is replaced by it, not appended to.
+ * so what is on screen is kept until that arrives and is replaced by it, not appended to. That a
+ * call waits for a slot is not kept: the server says it again if it is still so, and says nothing
+ * if the call has got its slot in the meantime.
  */
 export function markLiveStale(state: Transcript): Transcript {
   const stale = new Set<string>();
-  for (const item of state.items) {
+  let items: Item[] | null = null;
+  for (const [at, item] of state.items.entries()) {
     if (item.kind === "step" && item.streaming) {
       if (item.text) stale.add(`${item.callId}:text`);
       if (item.reasoning) stale.add(`${item.callId}:reasoning`);
+      if (item.queuedBehind !== null) {
+        items ??= state.items.slice();
+        items[at] = { ...item, queuedBehind: null };
+      }
     }
   }
-  if (stale.size === 0 && state.stale.size === 0) return state;
-  return { ...state, stale };
+  if (items === null && stale.size === 0 && state.stale.size === 0) return state;
+  return { ...state, items: items ?? state.items, stale };
 }
 
 /** The session's status as the log implies it, for the open session (the list uses the record). */
@@ -630,6 +658,18 @@ export function statusOf(state: Transcript): SessionStatus {
   if (state.run) return "running";
   if (state.queued.length > 0) return "queued";
   return "idle";
+}
+
+/**
+ * How many calls were ahead when the open run's model call began to wait for a slot of the model
+ * server. Null when it does not wait for one. A call that the full queue turned away waits too,
+ * until the harness makes it again: nothing says how many are ahead of it, so that is 0.
+ */
+export function slotWait({ run, items }: Transcript): number | null {
+  const last = items.at(-1);
+  if (run === null || last?.kind !== "step") return null;
+  if (last.streaming) return last.queuedBehind;
+  return last.error?.kind === "queue_full" ? 0 : null;
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   isRecorded,
   markLiveStale,
   type StepItem,
+  slotWait,
   snapshotAt,
   statusOf,
   type ToolItem,
@@ -20,6 +21,11 @@ const delta = (kind: Delta["kind"], callId: string, text: string): Delta => ({
   kind,
   call_id: callId,
   text,
+});
+
+const queued = (callId: string, ahead?: number): Delta => ({
+  ...delta("status", callId, "queued"),
+  ahead,
 });
 
 const step = (state: Transcript, callId: string): StepItem => {
@@ -211,6 +217,86 @@ describe("live output", () => {
   it("marks nothing stale when nothing is streaming", () => {
     const done = foldEvents(finishedRun());
     expect(markLiveStale(done)).toBe(done);
+  });
+});
+
+describe("a model call that waits for a slot", () => {
+  const requested = log(
+    ev.created(),
+    ev.user("m1", "hi"),
+    ev.runStarted("r1"),
+    ev.delivered("m1"),
+    ev.modelRequested("c1", "r1", 1),
+  );
+  const open = foldEvents(requested);
+  /** The log goes on: `bodies` are the events after the request. */
+  const after = (state: Transcript, ...bodies: Parameters<typeof log>) =>
+    applyEvents(state, log(...requested.map((event) => event.data), ...bodies));
+
+  it("waits behind the calls that were ahead, until it has started, and then writes", () => {
+    const waiting = applyDeltas(open, [queued("c1", 2)]);
+    expect(step(waiting, "c1")).toMatchObject({ queuedBehind: 2, streaming: true, text: "" });
+    expect(slotWait(waiting)).toBe(2);
+    expect(slotWait(open)).toBeNull();
+
+    const started = applyDeltas(waiting, [delta("status", "c1", "started")]);
+    expect(slotWait(started)).toBeNull();
+    const writing = applyDeltas(started, [delta("text", "c1", "Hel"), delta("text", "c1", "lo")]);
+    expect(step(writing, "c1")).toMatchObject({ text: "Hello", queuedBehind: null });
+  });
+
+  it("waits with none ahead when the server says so, or does not say how many", () => {
+    expect(slotWait(applyDeltas(open, [queued("c1", 0)]))).toBe(0);
+    expect(slotWait(applyDeltas(open, [queued("c1")]))).toBe(0);
+  });
+
+  it("is the same for a reader who joins late and gets the wait right after the log", () => {
+    const joined = applyDeltas(foldEvents(requested), [queued("c1", 2)]);
+    expect(joined).toEqual(applyDeltas(open, [queued("c1", 2)]));
+    expect(slotWait(applyDeltas(joined, [delta("status", "c1", "started")]))).toBeNull();
+  });
+
+  it("has its slot once it writes, also when the word that it started was lost", () => {
+    const waiting = applyDeltas(open, [queued("c1", 1)]);
+    expect(slotWait(applyDeltas(waiting, [delta("reasoning", "c1", "Hm")]))).toBeNull();
+    expect(slotWait(applyDeltas(waiting, [delta("text", "c1", "Hi")]))).toBeNull();
+  });
+
+  it("no longer waits after a reconnect unless the server says it again", () => {
+    const waiting = applyDeltas(open, [queued("c1", 2)]);
+    const reconnected = markLiveStale(waiting);
+    expect(slotWait(reconnected)).toBeNull();
+    expect(slotWait(applyDeltas(reconnected, [queued("c1", 2)]))).toBe(2);
+    // It got its slot meanwhile: the text so far comes merged, and nothing is said of the wait.
+    const caughtUp = applyDeltas(reconnected, [
+      delta("text", "c1", "Hello"),
+      delta("text", "c1", "!"),
+    ]);
+    expect(step(caughtUp, "c1")).toMatchObject({ text: "Hello!", queuedBehind: null });
+    expect(slotWait(waiting)).toBe(2);
+  });
+
+  it("no longer waits when it has ended", () => {
+    const waiting = applyDeltas(open, [queued("c1", 2)]);
+    expect(slotWait(applyDeltas(waiting, [delta("status", "c1", "done")]))).toBeNull();
+    for (const end of [ev.modelCompleted("c1", "Hello."), ev.modelFailed("c1", "interrupted")]) {
+      expect(step(after(waiting, end), "c1").queuedBehind).toBeNull();
+      expect(slotWait(after(waiting, end))).toBeNull();
+    }
+    expect(slotWait(after(waiting, ev.cancel()))).toBeNull();
+  });
+
+  it("waits too when the full queue turned it away, until the harness calls again or gives up", () => {
+    const refused = [ev.modelFailed("c1", "queue_full")];
+    expect(slotWait(after(open, ...refused))).toBe(0);
+    expect(slotWait(after(open, ...refused, ev.modelRequested("c2", "r1", 1)))).toBeNull();
+    expect(slotWait(after(open, ...refused, ev.runCompleted("r1", "failed")))).toBeNull();
+  });
+
+  it("changes nothing for a call that did not wait, as with a server that never says so", () => {
+    expect(applyDeltas(open, [delta("status", "c1", "started")])).toBe(open);
+    expect(applyDeltas(open, [delta("status", "c1", "done")])).toBe(open);
+    expect(markLiveStale(open)).toBe(open);
   });
 });
 

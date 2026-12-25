@@ -92,9 +92,10 @@ const CHOICES: {
 };
 
 type Budget = "max_steps" | "max_tokens" | "max_seconds";
+type Bound = "max_steps" | "max_run_seconds";
 
 /** `bound` is the server's limit on the budget. Tokens have none: steps bound them. */
-const BUDGETS: { key: Budget; label: string; explain: string; bound: keyof Limits | null }[] = [
+const BUDGETS: { key: Budget; label: string; explain: string; bound: Bound | null }[] = [
   { key: "max_steps", label: "Steps", explain: "Model calls a run may make.", bound: "max_steps" },
   {
     key: "max_tokens",

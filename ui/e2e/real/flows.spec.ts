@@ -13,6 +13,7 @@ import {
   send,
   sendButton,
   sessionId,
+  sessionRow,
   startSession,
   stopButton,
   thread,
@@ -298,6 +299,38 @@ test.describe("a server without keys", () => {
     await runEnded(page);
     await expect(answer(page, /^w1 w2 w3 w4/)).toBeVisible();
     await expect(answer(page, words(300))).toHaveCount(0);
+  });
+
+  test("a model call that waits for the one slot of its model server says so until it gets it", async ({
+    page,
+    request,
+  }) => {
+    // The first session has the slot for as long as the test needs it to.
+    await startSession(page, `!say ${words(1000)}`, { model: "single" });
+    await expect(answer(page, /^w1 w2 w3/)).toBeVisible({ timeout: 30_000 });
+    const first = sessionId(page);
+
+    const log = thread(page);
+    await startSession(page, "!say second in line", { model: "single" });
+    await expect(
+      log.getByRole("button", { name: /^Waiting for a model slot step 1 · / }),
+    ).toBeVisible({ timeout: 30_000 });
+    await startSession(page, "!say third in line", { model: "single" });
+    const waiting = log.getByRole("button", {
+      name: /^Waiting for a model slot, 1 ahead step 1 · /,
+    });
+    await expect(waiting).toBeVisible({ timeout: 30_000 });
+    const row = sessionRow(page, "!say third in line");
+    await expect(row).toHaveAccessibleName("!say third in line Queued");
+    // The server says it again to a page that opens the session now.
+    await page.reload();
+    await expect(waiting).toBeVisible();
+
+    expect((await request.post(`/v1/sessions/${first}/cancel`)).status()).toBe(202);
+    await expect(answer(page, "third in line")).toBeVisible({ timeout: 30_000 });
+    await runEnded(page);
+    await expect(log.getByText(/^Waiting for a model slot/)).toHaveCount(0);
+    await expect(row).toHaveAccessibleName("!say third in line");
   });
 
   test("a message sent during a run is delivered after the turn, or cuts in when it interrupts", async ({

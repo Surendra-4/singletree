@@ -11,6 +11,7 @@ import {
   openSession,
   releaseAnswers,
   runEnded,
+  said,
   send,
   sendButton,
   sessionRow,
@@ -99,6 +100,26 @@ test("an answer is shown as Markdown: headings, links that open safely, code and
     "aria-expanded",
     "false",
   );
+});
+
+test("an answer that the output limit cut off says so under it, and the next one does not", async ({
+  page,
+}) => {
+  await startSession(page, "!cut The parser reads the first of the two");
+  const log = thread(page);
+  const line = log.getByText("The answer was cut off at the output limit.", { exact: true });
+  await expect(said(page, "The parser reads the first of the two")).toBeVisible();
+  await expect(line).toBeVisible();
+  await runEnded(page);
+
+  await send(page, "!say The parser reads both.");
+  await expect(said(page, "The parser reads both.")).toBeVisible();
+  await runEnded(page);
+  await expect(line).toHaveCount(1);
+  // It is in the log, so it is still said when the session is opened again.
+  await page.reload();
+  await expect(said(page, "The parser reads both.")).toBeVisible();
+  await expect(line).toHaveCount(1);
 });
 
 test("the work line unfolds to one entry per step and the facts of the run, and folds again", async ({

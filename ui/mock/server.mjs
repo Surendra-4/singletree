@@ -7,8 +7,10 @@
 //
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!and <name> <json>` (one more call in the step of the `!tool` line before it),
-// `!say <text>` (the final answer), `!slow` (a final answer that streams for about 25 s),
-// `!fail <text>` (the model call fails with that message and the run ends as failed). A few
+// `!say <text>` (the final answer), `!cut <text>` (a final answer that the output limit cuts off
+// after that text), `!slow` (a final answer that streams for about 25 s), `!fail <text>` (the
+// model call fails with that message and the run ends as failed), `!queue <ahead>` (the first
+// model call waits for a slot behind that many others until POST /__mock/free-slots). A few
 // plain messages have steps of their own: `SCRIPTS` in fixtures.mjs. To any other message the
 // model reads README.md and answers in Markdown.
 // A session starts with a few files, and its log records them as its first snapshot.
@@ -24,7 +26,8 @@
 // {turns, title} adds a finished session of that many short turns and answers with its record;
 // POST /__mock/hold-streams with {paragraphs} makes every streamed text wait once it has sent
 // that many paragraphs, until POST /__mock/release-streams or the next reset, so that a test
-// can act while an answer is still arriving however slow the machine is.
+// can act while an answer is still arriving however slow the machine is;
+// POST /__mock/free-slots gives every model call that `!queue` holds its slot.
 
 import http from "node:http";
 import { SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
@@ -46,6 +49,7 @@ const PORT = Number(process.env.PORT ?? 8787);
 const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
 const TENANT = "tenant_local";
 const MAX_MESSAGE_CHARS = 64_000;
+const MAX_CHECKS = 8;
 const CHUNK_MS = 25;
 const SNAPSHOT_MAX_CHARS = 50_000;
 const FILE_MAX_CHARS = 20_000;
@@ -85,6 +89,7 @@ const META = {
     max_tool_timeout_s: 1200,
     max_tool_output_chars: 120_000,
     max_check_timeout_s: 1200,
+    max_checks_per_message: MAX_CHECKS,
   },
 };
 
@@ -124,6 +129,7 @@ function newSession({ id, title, config, workspace, parent_id = null, forked_at_
     run: null,
     driving: false,
     waiting: false,
+    slotHeld: false,
     cancelRequested: false,
     briefed: false,
     dead: false,
@@ -263,15 +269,20 @@ function append(session, datas) {
   return stored;
 }
 
-/** Send live output to the open streams and keep it merged for readers that join mid-call. */
-function publish(session, kind, call_id, text) {
-  const delta = { type: "delta", kind, call_id, text };
+/**
+ * Send live output to the open streams and keep it for readers that join mid-call: the text
+ * merged, and of the statuses only that the call is queued, for as long as it is. `ahead` goes
+ * with that one.
+ */
+function publish(session, kind, call_id, text, ahead) {
+  const delta = { type: "delta", kind, call_id, text, ahead };
+  const key = `${call_id}:${kind}`;
   if (kind !== "status") {
-    const key = `${call_id}:${kind}`;
     const merged = session.inflight.get(key);
     if (merged) merged.text += text;
     else session.inflight.set(key, { ...delta });
-  }
+  } else if (text === "queued") session.inflight.set(key, delta);
+  else session.inflight.delete(key);
   for (const res of session.streams) res.write(deltaFrame(delta));
 }
 
@@ -337,6 +348,7 @@ function plan(text) {
   if (scripted) return [...scripted];
   const steps = [];
   let final = null;
+  let ahead;
   for (const line of text.split("\n")) {
     const tool = /^\s*!(tool|and)\s+(\S+)\s*(.*)$/.exec(line);
     if (tool) {
@@ -357,8 +369,10 @@ function plan(text) {
       steps.push({ fail: fail[1] });
       continue;
     }
-    const say = /^\s*!say\s+(.*)$/.exec(line);
-    if (say) final = { text: say[1] };
+    const say = /^\s*!(say|cut)\s+(.*)$/.exec(line);
+    const queue = /^\s*!queue\s+(\d+)\s*$/.exec(line);
+    if (say) final = { text: say[2], cut: say[1] === "cut" };
+    else if (queue) ahead = Number(queue[1]);
     else if (/^\s*!slow\b/.test(line)) final = { text: SLOW_ANSWER };
   }
   if (steps.length === 0 && final === null) {
@@ -372,7 +386,8 @@ function plan(text) {
       { reasoning: "The README and the listing are enough to answer.", text: DEFAULT_ANSWER },
     ];
   }
-  return [...steps, final ?? { text: "Done." }];
+  const [first, ...rest] = [...steps, final ?? { text: "Done." }];
+  return [{ ...first, ahead }, ...rest];
 }
 
 /** The decision and the rule name, in the order of the server's `engine/permissions.py`. */
@@ -507,6 +522,26 @@ function releaseStreams() {
   for (const session of sessions.values()) signal(session);
 }
 
+/**
+ * The model call's wait for a slot, in ms. Every third call waits for a moment, and one that
+ * `!queue` holds until POST /__mock/free-slots, or until it is stopped.
+ */
+async function waitForSlot(session, call_id, ahead) {
+  if (ahead === undefined && session.modelCalls % 3 !== 1) return 0;
+  publish(session, "status", call_id, "queued", ahead ?? 0);
+  if (ahead === undefined) {
+    await pause(session, 700);
+    return 700;
+  }
+  const began = Date.now();
+  session.slotHeld = true;
+  while (session.slotHeld && !session.dead && !session.cancelRequested && !interrupted(session)) {
+    await pause(session, Number.POSITIVE_INFINITY);
+  }
+  session.slotHeld = false;
+  return elapsed(began);
+}
+
 async function modelStep(session) {
   const run = session.run;
   if (!session.briefed) {
@@ -545,9 +580,9 @@ async function modelStep(session) {
 
   const began = Date.now();
   session.modelCalls += 1;
-  const queue_ms = session.modelCalls % 3 === 1 ? 700 : 0;
-  await pause(session, queue_ms);
+  const queue_ms = await waitForSlot(session, call_id, step.ahead);
   let stopped = session.cancelRequested ? "cancelled" : interrupted(session) ? "interrupted" : null;
+  if (queue_ms > 0 && !stopped) publish(session, "status", call_id, "started");
   const ttft_ms = 260;
   if (!stopped) await pause(session, ttft_ms);
   stopped ??= await stream(session, call_id, "reasoning", step.reasoning ?? "");
@@ -596,6 +631,7 @@ async function modelStep(session) {
       text,
       reasoning,
       calls,
+      finish_reason: step.cut ? "length" : undefined,
       usage,
       timing: { queue_ms, ttft_ms, total_ms: elapsed(began) },
       slot: [...session.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % (model.slots ?? 1),
@@ -928,6 +964,11 @@ async function postMessage(session, req) {
   ) {
     throw invalid("checks must be a list of {name, command}.");
   }
+  if (checks.length > MAX_CHECKS) {
+    throw invalid(
+      `body.checks: ${checks.length} checks are over this server's limit of ${MAX_CHECKS}`,
+    );
+  }
   const message_id =
     typeof body.message_id === "string" && body.message_id ? body.message_id : nextId("msg");
   const known = session.messageSeqs.get(message_id);
@@ -1175,6 +1216,14 @@ async function route(req, res) {
     if (!Number.isInteger(turns) || turns < 1 || turns > 2000)
       throw invalid("turns must be a whole number from 1 to 2000.");
     return send(res, 201, record(longSession(turns, title || `A session of ${turns} turns`)));
+  }
+  if (method === "POST" && path === "/__mock/free-slots") {
+    const held = [...sessions.values()].filter((session) => session.slotHeld);
+    for (const session of held) {
+      session.slotHeld = false;
+      signal(session);
+    }
+    return send(res, 200, { freed: held.length });
   }
   if (method === "POST" && path === "/__mock/revoke-key") {
     keyRevoked = true;

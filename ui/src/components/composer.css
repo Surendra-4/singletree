@@ -148,6 +148,10 @@
   justify-self: start;
   margin-left: 0;
 }
+/* Brought into view, the line about the limit keeps clear of the panel's edge. */
+.checks .field-hint {
+  scroll-margin-bottom: 8px;
+}
 
 .settings-panel {
   width: min(400px, 100vw - 48px);
