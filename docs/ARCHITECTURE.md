@@ -433,7 +433,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | 413 `too_many_events` | an import of more events than `limits.max_session_events` |
 | 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
-| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
+| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_tokens`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
 | 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
 | 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
 | 429 `auth_rate_limited` | a request without a valid key from an address that sent more than 30 of them in a minute |
@@ -441,8 +441,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 
 Budgets a request leaves out are the defaults of `Budgets`, lowered to the deployment's limit
 where the operator set that below the default; only a value the client wrote is refused.
-`max_tokens` and `max_check_rounds` have no limit of their own, since every token and every
-check round costs a model step. A request without a valid key is refused, never one with a
+`max_check_rounds` has no limit of its own, since every check round costs a model step. A request without a valid key is refused, never one with a
 valid key, whatever else its address sent.
 
 Configuration options behind the above, with their defaults:
@@ -502,6 +501,7 @@ and the log of its parent, so four more fields say what sets it apart:
 - `first_message`: the first 200 characters of the first user message after `forked_at_seq`, or
   null when there is none yet. For a session that is not a fork it is the first message.
 - `first_message_seq`: the seq of that message in the session's own log, or null without one.
+| `limits.max_tokens` | 4000000 | the most `budgets.max_tokens` may be (default budget 400000) |
   When it is `forked_at_seq` + 1 the fork went on with a message of its own right where it left
   its parent. In a fork from the middle of a run `cancel.requested` always comes in between.
 - `first_run`: `{status, verified}`, how the run ended that answered `first_message`.

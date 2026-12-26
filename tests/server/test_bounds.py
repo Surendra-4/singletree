@@ -14,6 +14,7 @@ NDJSON = {"Content-Type": "application/x-ndjson"}
 TIGHT = Limits(
     requests_per_minute=10_000,
     max_steps=10,
+    max_tokens=50_000,
     max_run_seconds=60,
     max_tool_timeout_s=5,
     max_tool_output_chars=1_000,
@@ -25,6 +26,7 @@ def test_the_default_bounds_are_about_ten_times_the_default_budgets() -> None:
     limits, budgets = Limits(), Budgets()
 
     assert limits.max_steps == 10 * budgets.max_steps
+    assert limits.max_tokens == 10 * budgets.max_tokens
     assert limits.max_run_seconds == 10 * budgets.max_seconds
     assert limits.max_tool_timeout_s == 10 * budgets.tool_timeout_s
     assert limits.max_tool_output_chars == 10 * budgets.max_tool_output_chars
@@ -35,6 +37,7 @@ def test_the_default_bounds_are_about_ten_times_the_default_budgets() -> None:
     ("field", "bound"),
     [
         ("max_steps", 400),
+        ("max_tokens", 4_000_000),
         ("max_seconds", 18_000),
         ("tool_timeout_s", 1200),
         ("max_tool_output_chars", 120_000),
@@ -72,10 +75,9 @@ async def test_every_budget_over_its_bound_is_named_at_once(harness: Harness) ->
     assert "config.budgets.tool_timeout_s: 5000.5 is over this server's limit of 1200" in message
 
 
-async def test_tokens_and_check_rounds_are_bounded_by_the_steps_alone(harness: Harness) -> None:
+async def test_check_rounds_are_bounded_by_the_steps_alone(harness: Harness) -> None:
     response = await harness.client.post(
-        "/v1/sessions",
-        json={"config": {"budgets": {"max_tokens": 10**12, "max_check_rounds": 10**6}}},
+        "/v1/sessions", json={"config": {"budgets": {"max_check_rounds": 10**6}}}
     )
 
     assert response.status_code == 201
@@ -95,6 +97,7 @@ async def test_a_bound_below_a_default_lowers_the_default_and_refuses_what_was_a
     lowered = {
         **Budgets().model_dump(),
         "max_steps": 10,
+        "max_tokens": 50_000,
         "max_seconds": 60,
         "tool_timeout_s": 5.0,
         "max_tool_output_chars": 1_000,
