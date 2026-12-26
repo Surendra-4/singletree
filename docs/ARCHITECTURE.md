@@ -613,6 +613,58 @@ Nothing but `/readyz` and `/metrics` waits for a check. The log has a line when 
 answering and one when it answers again. `/healthz` is about the process alone: it is 503 only
 when its worker loop has died.
 
+## Backup and restore (`backup/`)
+
+A deployment's state is in two places: the database, and `sandbox.root` with the workspaces and
+their snapshots. `singletree backup DIR` copies both into a new directory while the server runs,
+and `singletree restore DIR` puts them back while it does not.
+
+```
+DIR/backup.json    time, version, kind of store, schema version, rows per table, files; written
+                   last, so a directory without it is not a finished backup
+DIR/database/      SQLite: singletree.db. PostgreSQL: <table>.copy for each table
+DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<session>/
+```
+
+- **The database first, then the files.** The database is copied as it is at one moment. A
+  snapshot is on disk before the log names it and is deleted only with its session, so every
+  snapshot the copied log names is still there when the files are copied. The live files of a
+  session that is at work may be a few steps newer than its log, as after a crash, and one that
+  is being written may be caught half-written; its snapshots are whole. Two kinds of session
+  can miss files. One that is deleted while the backup is made is named in `deleted_meanwhile`,
+  and a restore leaves it out. A fork made in the instant before the database was copied can
+  lack snapshots it was still being given.
+- **SQLite** is copied with `VACUUM INTO`, one read transaction on a connection of its own: the
+  server goes on writing, and pages freed by a deletion stay out of the backup.
+- **PostgreSQL** is copied table by table with `COPY` in one `REPEATABLE READ` transaction, over
+  the connection library the server already has. `pg_dump` would have to be installed wherever
+  Singletree runs, in a version no older than the database server. The list of tables is read
+  from the migrations, so a new table needs no change here. Sequences are not copied: a
+  migration that adds one must add that, and a test fails until it does.
+- **Files** are copied from directory descriptor to directory descriptor, never through a link.
+  What cannot be copied (special files, unreadable ones, more than 128 levels) is counted per
+  session in `left_out`; it never fails the backup, or one tenant could keep every other from
+  being backed up. Holes in files stay holes. Snapshot files that forks share stay hard links.
+- **A restore changes nothing until it can finish.** It refuses a backup of the other kind of
+  store or of a newer schema, and a target that holds data unless `--replace` is given, which in
+  turn is refused while a server has the database open. It copies the files into
+  `sandbox.root` beside those that are there, loads the database in one step (a new file moved
+  into place, or one transaction), and then moves the files in. An older schema is loaded as it
+  was and then goes through the migrations. With the `docker` driver it first stops the
+  containers of this `sandbox.root`: one that outlived a crashed server would go on working in
+  the deleted directory.
+- **What was going on goes on.** Leases, queued sessions and open runs are in the backup. When
+  the server starts, a run that was open is resumed by the crash rule.
+- **A restored copy needs a Docker host of its own.** Containers are named after their session,
+  so a copy that runs beside the original on one host would take its containers away.
+
+Migrations only go forward, and run when a process opens the store. A build that finds a schema
+version it does not know refuses to start (`SchemaTooNew`), so a rollback cannot write to a
+database it does not understand. The way back is the backup made before the upgrade: on SQLite
+with `restore --replace`, on PostgreSQL into a new, empty database, because the older build
+cannot tell the tables the newer one added from someone else's (`--replace` is then for the
+files, when `sandbox.root` stays the same).
+
 ## Replay and bench (`replay/`, `bench/`)
 
 - `singletree export SESSION_ID` writes a session's log to stdout as JSON lines.

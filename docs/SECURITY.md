@@ -37,6 +37,8 @@ This page says what protects whom, and what does not.
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
 | The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
 | The access log tells what people work on, and where from | It has one line per request with the method, the route template, the status, the duration and the request id. It has no path, no query string (which can name a workspace file), no key and no client address. |
+| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, the UI's files, and the API reference when it is switched on. |
+| A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, the others are still backed up. |
 | The generated API reference is open to everyone | `/docs`, `/redoc` and `/openapi.json` are served only with `api_docs = true`. |
 
 ## What is not protected
@@ -52,6 +54,10 @@ Read this list before exposing a deployment to people you do not know.
 - **No disk quota.** Nothing limits the disk a tenant's workspaces and snapshots use, and a
   session can fill the disk that holds them. Snapshot blobs of deleted sessions are removed
   with the session, but old snapshots of a live session are kept.
+- **Backups are not encrypted.** A backup holds every tenant's logs and files and the hashes of
+  the API keys. `singletree backup` creates the directory for its owner alone; where it is
+  copied to is up to the operator. A restore brings back what was deleted since the backup: a
+  key that was revoked works again until it is revoked again.
 - **Large logs in memory.** The number of events in a session is limited. Their size is
   limited only by the limits on request bodies, so a log can be as large as an import may be
   (32 MiB). A fork holds the log it copies in memory, and a worker holds the transcript of

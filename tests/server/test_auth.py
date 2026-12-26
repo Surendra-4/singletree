@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
+from fastapi import APIRouter, FastAPI
+from fastapi.routing import iter_route_contexts
 
 from singletree.events import UserMessage, WorkspaceSnapshotted
+from singletree.server import static
 from singletree.store.memory import MemoryStore
 
 from .harness import Harness, api_config, client_for, launch, local_client
@@ -32,6 +38,41 @@ OTHER_ROUTES: list[tuple[str, str]] = [
     ("POST", "/v1/sessions"),
     ("POST", "/v1/sessions/import"),
 ]
+
+
+# The routes anyone may call. One more needs a reason, and a line in docs/SECURITY.md.
+OPEN_ROUTES = {
+    "/healthz",
+    "/readyz",
+    "/metrics",
+    "/",  # where the API is, when no UI is built
+    "/{path:path}",  # the files of the UI
+}
+API_DOCS_ROUTES = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+
+
+def routes_of(app: FastAPI) -> set[tuple[str, str]]:
+    """Every method and path the app answers. A route of a kind that has no methods, such as a
+    mounted app or a WebSocket, is listed as a GET, so it cannot be overlooked either."""
+    return {
+        (method, str(route.path))
+        for route in iter_route_contexts(app.routes)
+        for method in route.methods or {"GET"}
+    }
+
+
+async def unguarded_routes(app: FastAPI, is_open: set[str]) -> set[tuple[str, str]]:
+    """The routes outside the list that do not refuse a request without a key."""
+    anonymous = client_for(app, None)
+    unguarded = set()
+    for method, path in routes_of(app):
+        if path in is_open:
+            continue
+        answer = await anonymous.request(method, re.sub(r"{[^}]*}", "x", path))
+        # Past 30 requests without a key in a minute the refusal is a 429.
+        if answer.status_code not in (401, 429):
+            unguarded.add((method, path))
+    return unguarded
 
 
 async def session_with_files(harness: Harness) -> str:
@@ -114,6 +155,40 @@ async def test_every_api_route_needs_a_valid_key(
     assert response.status_code == 401
     assert response.json()["error"]["kind"] == "unauthorized"
     assert response.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize("api_docs", [False, True])
+@pytest.mark.parametrize("ui_is_built", [False, True])
+async def test_a_route_without_a_key_is_on_the_list_of_open_routes(
+    api_docs: bool, ui_is_built: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asks the app itself which routes it has, so that a new one cannot be forgotten here."""
+    if ui_is_built:
+        (tmp_path / "index.html").write_text("<!doctype html>")
+    monkeypatch.setattr(static, "STATIC_DIR", tmp_path)
+    is_open = OPEN_ROUTES | (API_DOCS_ROUTES if api_docs else set())
+    async with launch(config=api_config(api_docs=api_docs)) as harness:
+        routes = routes_of(harness.app)
+        assert await unguarded_routes(harness.app, is_open) == set()
+
+    # The walk found the routes that the tests above list by hand.
+    listed = {(m, "/v1/sessions/{session_id}" + p.partition("?")[0]) for m, p, _ in SESSION_ROUTES}
+    assert listed | set(OTHER_ROUTES) <= routes
+
+
+async def test_a_new_route_without_a_key_is_noticed(harness: Harness) -> None:
+    """Also when it comes with a router, which the app does not list route by route."""
+    router = APIRouter(prefix="/v1")
+
+    @router.get("/sessions/{session_id}/notes")
+    async def notes(session_id: str) -> str:
+        return "for anyone"
+
+    harness.app.include_router(router)
+
+    assert await unguarded_routes(harness.app, OPEN_ROUTES) == {
+        ("GET", "/v1/sessions/{session_id}/notes")
+    }
 
 
 async def test_a_revoked_key_stops_working(harness: Harness) -> None:
