@@ -12,7 +12,7 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from singletree.events import ApprovalRequested, Event, RunCompleted, WorkspaceSnapshotted
+from singletree.events import ApprovalRequested, RunCompleted, WorkspaceSnapshotted
 
 from .stack import Client, config_for, seq_of, serving, tool
 
@@ -90,26 +90,21 @@ SESSIONS: dict[str, Callable[[Client], Awaitable[str]]] = {
 }
 
 
-async def record(names: list[str]) -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        async with (
-            serving(config_for(Path(directory))) as server,
-            Client(server.url) as client,
-        ):
-            for name in names:
-                events = await client.replays(await SESSIONS[name](client))
-                await asyncio.to_thread(write, GOLDEN / f"{name}.jsonl", events)
+async def record(name: str, directory: Path) -> Path:
+    """Play the session on a server of its own and write its log to `directory`."""
+    with tempfile.TemporaryDirectory() as data:
+        async with serving(config_for(Path(data))) as server, Client(server.url) as client:
+            events = await client.replays(await SESSIONS[name](client))
+    file = directory / f"{name}.jsonl"
+    lines = "".join(event.model_dump_json() + "\n" for event in events)
+    await asyncio.to_thread(file.write_text, lines)
+    return file
 
 
-def as_lines(events: list[Event]) -> str:
-    """The log as `singletree export` writes it."""
-    return "".join(event.model_dump_json() + "\n" for event in events)
-
-
-def write(file: Path, events: list[Event]) -> None:
-    file.write_text(as_lines(events))
-    print(f"{file}: {len(events)} events")
+async def main(names: list[str]) -> None:
+    for name in names:
+        print(await record(name, GOLDEN))
 
 
 if __name__ == "__main__":
-    asyncio.run(record(sys.argv[1:] or list(SESSIONS)))
+    asyncio.run(main(sys.argv[1:] or list(SESSIONS)))
