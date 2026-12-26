@@ -64,21 +64,21 @@ COUNT_ACTIVE = (
 # leases; its first condition is that of the index `sessions_active`. `place` is the number
 # of live leases the session's tenant would hold if this session and every one of its sessions
 # that has waited longer were leased. Every write runs alone, so the count cannot be stale.
-# Parameters: ?1 the worker, ?2 when the lease ends, ?3 now, ?4 the cap, ?5 how many at most.
+# Parameters: the worker, when the lease ends, now, the cap, and how many at most.
 CLAIM = """
 WITH leased AS (
     SELECT tenant_id, count(*) AS leases FROM sessions
-    WHERE (pending = 1 OR lease_owner IS NOT NULL) AND lease_until > ?3
+    WHERE (pending = 1 OR lease_owner IS NOT NULL) AND lease_until > :now
     GROUP BY tenant_id
 ), queued AS (
     SELECT s.id, s.updated_at,
            row_number() OVER (PARTITION BY s.tenant_id ORDER BY s.updated_at, s.id)
                + coalesce(leased.leases, 0) AS place
     FROM sessions AS s LEFT JOIN leased ON leased.tenant_id = s.tenant_id
-    WHERE s.pending = 1 AND (s.lease_until IS NULL OR s.lease_until <= ?3)
+    WHERE s.pending = 1 AND (s.lease_until IS NULL OR s.lease_until <= :now)
 )
-UPDATE sessions SET lease_owner = ?1, lease_until = ?2 WHERE id IN (
-    SELECT id FROM queued WHERE ?4 IS NULL OR place <= ?4 ORDER BY updated_at, id LIMIT ?5
+UPDATE sessions SET lease_owner = :worker, lease_until = :until WHERE id IN (
+    SELECT id FROM queued WHERE :cap IS NULL OR place <= :cap ORDER BY updated_at, id LIMIT :limit
 ) RETURNING id, updated_at
 """
 # Answered from the index `sessions_by_tenant` alone, without reading a session.
@@ -95,14 +95,14 @@ COUNT_SESSIONS = "SELECT count(*) FROM sessions WHERE tenant_id = ?"
 # `events_deliveries` and `events_run_ends`, word for word, and each leads to the one event that
 # is wanted. A U+0000 in a message ends what `substr` returns of it.
 #
-# Parameters: ?1 the tenant, ?2 the session, ?3 how many at most, ?4 FIRST_MESSAGE_CHARS.
+# Parameters: the tenant, the session, how many at most, and FIRST_MESSAGE_CHARS.
 LIST_FAMILY = """
 WITH RECURSIVE ancestor (id, parent_id, height) AS (
-    SELECT id, parent_id, 0 FROM sessions WHERE id = ?2 AND tenant_id = ?1
+    SELECT id, parent_id, 0 FROM sessions WHERE id = :session AND tenant_id = :tenant
     UNION ALL
     SELECT parent.id, parent.parent_id, height + 1
     FROM ancestor CROSS JOIN sessions AS parent ON parent.id = ancestor.parent_id
-    WHERE parent.tenant_id = ?1
+    WHERE parent.tenant_id = :tenant
 ), member (depth, forked_at, created_at, id) AS MATERIALIZED (
     SELECT * FROM (
         SELECT 0, coalesce(s.forked_at_seq, 0), s.created_at, s.id
@@ -111,17 +111,18 @@ WITH RECURSIVE ancestor (id, parent_id, height) AS (
     )
     UNION ALL
     SELECT depth + 1, coalesce(fork.forked_at_seq, 0), fork.created_at, fork.id
-    FROM member CROSS JOIN sessions AS fork ON fork.tenant_id = ?1 AND fork.parent_id = member.id
-    ORDER BY 1, 2, 3, 4 LIMIT ?3
+    FROM member CROSS JOIN sessions AS fork
+      ON fork.tenant_id = :tenant AND fork.parent_id = member.id
+    ORDER BY 1, 2, 3, 4 LIMIT :limit
 ), asked (id, own, log_id, forked_at) AS (
     SELECT id, 1, id, forked_at FROM member
     UNION ALL
     SELECT member.id, 0, parent.id, member.forked_at
     FROM member CROSS JOIN sessions AS s ON s.id = member.id
-    CROSS JOIN sessions AS parent ON parent.id = s.parent_id AND parent.tenant_id = ?1
+    CROSS JOIN sessions AS parent ON parent.id = s.parent_id AND parent.tenant_id = :tenant
 ), told (id, own, seq, text, run) AS MATERIALIZED (
     SELECT asked.id, asked.own, message.seq,
-        substr(json_extract(message.data, '$.text'), 1, ?4),
+        substr(json_extract(message.data, '$.text'), 1, :chars),
         (
             SELECT json_extract(data, '$.status', '$.verified') FROM events
             WHERE session_id = asked.log_id AND json_extract(data, '$.type') = 'run.completed'
@@ -406,12 +407,13 @@ class SqliteStore:
         """Run `work` on the writer's thread as one transaction."""
         return await self._on_writer(lambda db: _transaction(db, work))
 
-    async def _write(self, sql: str, *parameters: object) -> list[sqlite3.Row]:
-        """Run one writing statement, which is a transaction by itself."""
-        return await self._on_writer(lambda db: db.execute(sql, parameters).fetchall())
+    async def _write(self, sql: str, *parameters: object, **named: object) -> list[sqlite3.Row]:
+        """Run one writing statement, which is a transaction by itself. Its placeholders are
+        either all `?`, bound in order, or all `:name`."""
+        return await self._on_writer(lambda db: db.execute(sql, named or parameters).fetchall())
 
-    async def _read(self, sql: str, *parameters: object) -> list[sqlite3.Row]:
-        return list(await self._reader.execute_fetchall(sql, parameters))
+    async def _read(self, sql: str, *parameters: object, **named: object) -> list[sqlite3.Row]:
+        return list(await self._reader.execute_fetchall(sql, named or parameters))
 
     async def migrate(self) -> None:
         migrations = await asyncio.to_thread(load_migrations, "sqlite")
@@ -611,7 +613,11 @@ class SqliteStore:
         self, tenant_id: str, session_id: str, *, limit: int
     ) -> list[FamilyMember]:
         rows = await self._read(
-            LIST_FAMILY, tenant_id, session_id, max(limit, 0), FIRST_MESSAGE_CHARS
+            LIST_FAMILY,
+            tenant=tenant_id,
+            session=session_id,
+            limit=max(limit, 0),
+            chars=FIRST_MESSAGE_CHARS,
         )
         now = _micros(self._now())
         return [_member(row, now) for row in rows]
@@ -721,11 +727,11 @@ class SqliteStore:
         now = self._now()
         rows = await self._write(
             CLAIM,
-            worker_id,
-            _micros(now + timedelta(seconds=lease_s)),
-            _micros(now),
-            self._max_leased_per_tenant,
-            max(limit, 0),
+            worker=worker_id,
+            until=_micros(now + timedelta(seconds=lease_s)),
+            now=_micros(now),
+            cap=self._max_leased_per_tenant,
+            limit=max(limit, 0),
         )
         return [row["id"] for row in sorted(rows, key=lambda r: (r["updated_at"], r["id"]))]
 
