@@ -19,6 +19,7 @@ import type {
 import { reread, withFork, withList } from "./family";
 import { groupSessions } from "./groups";
 import { createLoader } from "./loader";
+import { hashOf, type Place, type Route, routeOf } from "./route";
 import {
   loadChecks,
   loadConnection,
@@ -36,8 +37,6 @@ import {
   type Transcript,
 } from "./transcript";
 import { workspaceOf } from "./workspace";
-
-type Route = { view: "new" } | { view: "session"; id: string };
 
 export interface OutboxMessage {
   messageId: string;
@@ -128,7 +127,7 @@ interface AppState {
   /** Load what the server says about itself and the session list. */
   connect: () => void;
   setConnection: (connection: Connection) => void;
-  navigate: (route: Route) => void;
+  navigate: (place: Place) => void;
   /** Open the current session's stream again after it failed for good. */
   reopen: () => void;
   /**
@@ -190,13 +189,10 @@ interface AppState {
 
 const CONNECTING: StreamState = { phase: "connecting", attempt: 0, reason: null };
 
-function routeFromHash(): Route {
-  const match = /^#\/s\/(.+)$/.exec(globalThis.location?.hash ?? "");
-  return match?.[1] ? { view: "session", id: decodeURIComponent(match[1]) } : { view: "new" };
-}
-
-function hashOf(route: Route): string {
-  return route.view === "session" ? `#/s/${encodeURIComponent(route.id)}` : "#/new";
+/** Works on a plain http address too, where the browser has no `crypto.randomUUID`. */
+function newMessageId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `msg_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function titleFrom(text: string): string {
@@ -496,7 +492,7 @@ export const useApp = create<AppState>()((set, get) => {
 
   const sendIn = (id: string, text: string, delivery: Delivery) => {
     const message: OutboxMessage = {
-      messageId: `msg_${crypto.randomUUID().replaceAll("-", "")}`,
+      messageId: newMessageId(),
       text,
       delivery,
       failed: null,
@@ -563,15 +559,20 @@ export const useApp = create<AppState>()((set, get) => {
 
     boot: () => {
       if (pollTimer !== undefined) return;
-      globalThis.addEventListener("hashchange", () => applyRoute(routeFromHash()));
-      applyRoute(routeFromHash());
+      const follow = () => applyRoute(routeOf(globalThis.location.hash));
+      globalThis.addEventListener("hashchange", follow);
+      follow();
       get().connect();
       const reset = takeSettingsNotice();
       if (reset) set({ notice: reset });
-      pollTimer = setInterval(() => {
-        if (document.visibilityState === "visible" && !get().keyRefused) {
-          void get().refreshSessions();
-        }
+      let polling = false;
+      pollTimer = setInterval(async () => {
+        // On a slow network an answer can take longer than the time to the next poll. Another
+        // request would not bring it sooner, and would take the line from what the user does.
+        if (polling || document.visibilityState !== "visible" || get().keyRefused) return;
+        polling = true;
+        await get().refreshSessions();
+        polling = false;
       }, 5000);
     },
 
@@ -606,9 +607,9 @@ export const useApp = create<AppState>()((set, get) => {
 
     // The route is applied at once, not on the hashchange that follows, so a caller can act on
     // the opened session in the same tick.
-    navigate: (route) => {
-      applyRoute(route);
-      const hash = hashOf(route);
+    navigate: (place) => {
+      applyRoute(place);
+      const hash = hashOf(place);
       if (globalThis.location.hash !== hash) globalThis.location.hash = hash;
     },
 

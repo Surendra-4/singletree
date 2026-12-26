@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { favicon } from "./favicon";
 
@@ -38,5 +39,10 @@ describe("the tab's icon", () => {
     const all = [favicon("idle"), favicon("working"), favicon("waiting")];
     expect(new Set(all).size).toBe(3);
     expect(favicon("working")).toBe(all[1]);
+  });
+
+  it("is the same mark as the file that shows before the scripts run", () => {
+    const file = readFileSync(new URL("../public/favicon.svg", import.meta.url), "utf8");
+    expect(file.trim()).toBe(svgOf(favicon("idle")));
   });
 });

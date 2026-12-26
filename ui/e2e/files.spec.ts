@@ -40,7 +40,9 @@ async function writeNotes(page: Page) {
 const changedFile = (page: Page, name: RegExp) =>
   filesPanel(page).getByRole("list", { name: "Changed files" }).getByRole("button", { name });
 
-test("Files opens the changes of the session with the diff of a changed file", async ({ page }) => {
+test("Files opens the changes of the session with the diff of a changed file @core", async ({
+  page,
+}) => {
   await writeNotes(page);
   const panel = filesPanel(page);
   await expect(panel).toHaveCount(0);
@@ -113,7 +115,7 @@ test("the files changed under an answer open the panel on the first of them", as
   await expect(panel.getByRole("region", { name: /^Changes in notes\.txt: / })).toBeVisible();
 });
 
-test("All files lists the workspace as a tree, and a file opens and closes under it", async ({
+test("All files lists the workspace as a tree, and a file opens and closes under it @core", async ({
   page,
 }) => {
   await writeNotes(page);

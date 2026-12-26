@@ -21,6 +21,8 @@ export function statusParts(status: Status): Part[] {
           `Waiting for a model slot${status.ahead > 0 ? `, ${status.ahead} ahead when it joined` : ""}`,
         ),
       ];
+    case "waiting_for_server":
+      return [plain("Waiting for the model server")];
     case "thinking":
       return [plain("Thinking")];
     case "writing":
@@ -37,9 +39,17 @@ export function statusParts(status: Status): Part[] {
 }
 
 export function statusRing(status: Status): RingState {
-  if (status.kind === "waiting_for_approval") return "waiting";
-  // Nothing works on a run that stops, or on one whose model call waits for a slot.
-  return status.kind === "stopping" || status.kind === "waiting_for_slot" ? "idle" : "live";
+  switch (status.kind) {
+    case "waiting_for_approval":
+      return "waiting";
+    // Nothing works on the run meanwhile.
+    case "stopping":
+    case "waiting_for_slot":
+    case "waiting_for_server":
+      return "idle";
+    default:
+      return "live";
+  }
 }
 
 /** When a message the server holds will reach the agent. */

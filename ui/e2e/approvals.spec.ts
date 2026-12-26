@@ -27,7 +27,7 @@ test.beforeEach(async ({ page, mock }) => {
   await openApp(page, mock);
 });
 
-test("a call that waits shows what it would change, survives a reload, and Allow lets the run go on", async ({
+test("a call that waits shows what it would change, survives a reload, and Allow lets the run go on @core", async ({
   page,
 }) => {
   await openSession(page, CLI);

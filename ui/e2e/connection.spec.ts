@@ -21,7 +21,9 @@ test.beforeEach(async ({ page, mock }) => {
   await openApp(page, mock);
 });
 
-test("the first load shows the new-session screen and the sessions by day", async ({ page }) => {
+test("the first load shows the new-session screen and the sessions by day @core @desk", async ({
+  page,
+}) => {
   await expect(page).toHaveTitle("New session · Singletree");
   await expect(heading(page, "New session")).toBeVisible();
   await expect(page.getByRole("heading", { name: "What should the agent do?" })).toBeVisible();
@@ -101,7 +103,7 @@ test("a wrong server URL is reported in the dialog and on the page, and the righ
   ).toBeVisible();
 });
 
-test("a server that asks for a key opens the connection dialog; a wrong key is refused, the right one works", async ({
+test("a server that asks for a key opens the connection dialog; a wrong key is refused, the right one works @core", async ({
   page,
   request,
   mock,

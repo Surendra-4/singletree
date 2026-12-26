@@ -1,4 +1,4 @@
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 // The flows in e2e/ run against the app, built and served by `vite preview`, with the mock as
 // its API. A test resets the mock it uses, so every worker gets a mock of its own and a preview
@@ -9,14 +9,18 @@ import { defineConfig } from "@playwright/test";
 //   UI_PORT      the first preview server's port (default 4173)
 //   MOCK_PORT    the first mock's port (default 8787)
 //   MOCK_SPEED   divides the mock's simulated waits (default 6)
+//
+// `--project=chromium` runs every flow in Chromium. The tests with @core in their title also run in
+// the engines of Firefox and Safari and on a tablet, and those of the phone layout in Safari's.
 const workers = Number(process.env.E2E_WORKERS ?? 4);
 const uiPort = Number(process.env.UI_PORT ?? 4173);
 const apiPort = Number(process.env.MOCK_PORT ?? 8787);
 const each = Array.from({ length: workers }, (_, n) => n);
+const CORE = /@core/;
 
 export default defineConfig({
   testDir: "e2e",
-  testIgnore: "real/**",
+  snapshotPathTemplate: "{testDir}/{testFilePath}-snapshots/{arg}{ext}",
   // Generous, because the suite also runs on shared machines under load. A passing test never
   // waits for either.
   timeout: 180_000,
@@ -29,8 +33,27 @@ export default defineConfig({
     trace: "retain-on-failure",
     // Nothing waits for a transition to end: the tests see the page as it will be.
     contextOptions: { reducedMotion: "reduce" },
-    permissions: ["clipboard-read", "clipboard-write"],
   },
+  projects: [
+    {
+      name: "chromium",
+      testIgnore: ["real/**", "pictures.spec.ts"],
+      use: { permissions: ["clipboard-read", "clipboard-write"] },
+    },
+    { name: "firefox", grep: CORE, testIgnore: "real/**", use: devices["Desktop Firefox"] },
+    { name: "webkit", grep: CORE, testIgnore: "real/**", use: devices["Desktop Safari"] },
+    {
+      name: "tablet",
+      grep: CORE,
+      // These need a mouse, a keyboard that is there from the start, or a wide window.
+      grepInvert: /@desk/,
+      testIgnore: "real/**",
+      use: devices["iPad Pro 11"],
+    },
+    { name: "phone", testMatch: "phone.spec.ts", use: devices["iPhone 15"] },
+    // Apart from the flows, because a machine that draws letters differently fails it: see the file.
+    { name: "pictures", testMatch: "pictures.spec.ts" },
+  ],
   // Started one after the other, so the build is there before the first preview server.
   webServer: [
     ...each.map((n) => ({

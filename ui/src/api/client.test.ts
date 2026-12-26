@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApi, describeError } from "./client";
 
 /** An API client whose fetch is `respond`, with every request it made. */
@@ -201,6 +201,18 @@ describe("failures, in words for the user", () => {
     expect(busy).toEqual([]);
   });
 
+  it("says at once that the quota of the day is used, in the server's own words", async () => {
+    const used =
+      "this tenant has used 5,000 tokens today and may use 5,000 a day; it can send messages again from 2026-12-27 00:00 UTC";
+    const { api, requests, busy } = client(() =>
+      json(429, { error: { kind: "daily_quota_used", message: used } }, { "Retry-After": "9000" }),
+    );
+    const message = { text: "hi", message_id: "m1", delivery: "after_turn" as const };
+    expect(await failure(() => api.postMessage("s", message))).toBe(`T${used.slice(1)}.`);
+    expect(requests).toHaveLength(1);
+    expect(busy).toEqual([]);
+  });
+
   it("falls back to the status when the body is not the API's error format", async () => {
     const { api } = client(() => new Response("<html>Bad Gateway</html>", { status: 502 }));
     expect(await failure(() => api.meta())).toBe("The server answered 502.");
@@ -290,20 +302,54 @@ describe("a busy server", () => {
   });
 });
 
-describe("a read the caller stops", () => {
-  it("passes the signal on and keeps the abort as it is", async () => {
-    const signals: (AbortSignal | null | undefined)[] = [];
-    const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) => {
-      signals.push(init?.signal);
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-      });
-    }) as typeof fetch;
-    const api = createApi(() => ({ baseUrl: "", apiKey: "" }), { fetchImpl });
+describe("a request that is given up", () => {
+  /** An API client whose server takes every request and answers none, as `fetch` reports that. */
+  const silent = () => {
+    const signals: AbortSignal[] = [];
+    const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        const { signal } = init ?? {};
+        if (!signal) return;
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      })) as typeof fetch;
+    return { api: createApi(() => ({ baseUrl: "", apiKey: "" }), { fetchImpl }), signals };
+  };
+
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("is stopped by its caller, who gets the abort as it is", async () => {
+    const { api, signals } = silent();
     const stop = new AbortController();
     const pending = api.diff("s", "snap_2", "snap_1", stop.signal);
     stop.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(signals).toEqual([stop.signal]);
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it("ends after 30 seconds without an answer, in words that say so", async () => {
+    for (const ask of ["read", "write"] as const) {
+      const { api, signals } = silent();
+      const said = failure(() => (ask === "read" ? api.meta() : api.cancel("s")));
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(signals[0]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await said).toBe(
+        "The server did not answer within 30 seconds. It may be busy, or the network slow.",
+      );
+    }
+  });
+
+  it("is not given up any more once the answer has begun", async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Response("a large file");
+    }) as typeof fetch;
+    const api = createApi(() => ({ baseUrl: "", apiKey: "" }), { fetchImpl });
+    await api.fileContent("s", "big.log");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(signals[0]?.aborted).toBe(false);
   });
 });

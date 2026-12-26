@@ -467,7 +467,7 @@
 .empty:has(.send:enabled) .origin .ring {
   color: var(--accent-mark);
 }
-.empty h2 {
+.empty :is(h1, h2) {
   margin-bottom: 22px;
   font-size: 28px;
   font-weight: 600;
@@ -487,6 +487,36 @@
 .empty .notice {
   margin-bottom: 12px;
   box-shadow: none;
+}
+
+/* The same screen without a composer: an address that names nothing, and a page that failed. */
+.empty .reason {
+  margin: -10px 0 22px;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 22px;
+}
+.empty .ways {
+  display: flex;
+  gap: 8px;
+}
+.empty details {
+  margin-top: 28px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.empty summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.empty details pre {
+  max-height: 30dvh;
+  margin-top: 8px;
+  overflow: auto;
+  color: var(--ink-2);
+  font: 400 12.5px / 20px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- Files panel slot ---------- */
@@ -538,7 +568,7 @@
   .dock {
     padding-bottom: 12px;
   }
-  .empty h2 {
+  .empty :is(h1, h2) {
     font-size: 24px;
     line-height: 30px;
   }

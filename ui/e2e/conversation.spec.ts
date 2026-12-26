@@ -47,7 +47,7 @@ async function openEntry(page: Page, name: RegExp, nth = 0) {
   return entry;
 }
 
-test("a message streams to an answer, and the page says the run is going and when it is over", async ({
+test("a message streams to an answer, and the page says the run is going and when it is over @core", async ({
   page,
   mock,
 }) => {
@@ -79,7 +79,7 @@ test("a message streams to an answer, and the page says the run is going and whe
   await expect(messageBox(page)).toHaveAttribute("placeholder", "Message the agent");
 });
 
-test("an answer is shown as Markdown: headings, links that open safely, code and tables", async ({
+test("an answer is shown as Markdown: headings, links that open safely, code and tables @core", async ({
   page,
 }) => {
   await startSession(page, "Tell me about this project");
@@ -122,7 +122,7 @@ test("an answer that the output limit cut off says so under it, and the next one
   await expect(line).toHaveCount(1);
 });
 
-test("the work line unfolds to one entry per step and the facts of the run, and folds again", async ({
+test("the work line unfolds to one entry per step and the facts of the run, and folds again @core", async ({
   page,
 }) => {
   await openSession(page, DATES);

@@ -279,7 +279,8 @@ export interface SessionEvent {
 /**
  * A piece of in-flight output. Never stored: a reader that missed it still gets the final event.
  * A `status` says where a model call stands: `queued` when it has to wait for a slot of the model
- * server, `started` when it then gets one, `done` when it has ended.
+ * server, `retrying` when it waits because the server failed the call before it, `started` when it
+ * goes through, `done` when it has ended.
  */
 export interface Delta {
   type: "delta";

@@ -59,7 +59,7 @@ async function expectPips(page: Page, names: string[], current: number) {
 
 const topOf = async (target: Locator) => (await target.boundingBox())?.y ?? Number.NaN;
 
-test("Try again sends the message once more from the same files, and the first attempt stays", async ({
+test("Try again sends the message once more from the same files, and the first attempt stays @core", async ({
   page,
 }) => {
   await startSession(
@@ -146,7 +146,7 @@ test("an attempt that is still at work says so from the other one", async ({ pag
   await expectPips(page, ["stopped", "stopped"], 2);
 });
 
-test("stepping between attempts keeps the message in its place and the conversation on screen", async ({
+test("stepping between attempts keeps the message in its place and the conversation on screen @core", async ({
   page,
   mock,
 }) => {
@@ -185,7 +185,8 @@ test("stepping between attempts keeps the message in its place and the conversat
   await previous(page).click();
   await expect(attempts(page)).toContainText("Attempt 1 of 3");
   await expect(page).toHaveURL(ATTEMPTS.first);
-  expect(Math.abs((await topOf(bubble)) - place)).toBeLessThanOrEqual(1);
+  // Firefox scrolls by whole pixels, so each of the four steps may have been off by half of one.
+  expect(Math.abs((await topOf(bubble)) - place)).toBeLessThanOrEqual(2);
   await expect(page).toHaveTitle(`${ATTEMPTS.title} · Singletree`);
   await expect(previous(page)).toBeFocused();
 
@@ -365,7 +366,7 @@ test("the tree has a row for every session with its message and how it ended, an
   await expect(thread(page).getByText(/^Added CHANGELOG\.md/)).toBeVisible();
 });
 
-test("the tree with the keyboard alone", async ({ page, mock }) => {
+test("the tree with the keyboard alone @core @desk", async ({ page, mock }) => {
   await openAttempt(page, mock, "second");
   await tabTo(page, forksButton(page), "Shift+Tab");
   await page.keyboard.press("Enter");
