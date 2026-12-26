@@ -397,8 +397,17 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
 | `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key |
-| `GET /` | | the bundled UI, or a JSON pointer to the API when no UI is built; no key |
+| `GET /`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
+| `GET /robots.txt` | | text that asks every search engine to stay away; no key |
 | `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates, only when `api_docs = true`; no key |
+
+**The UI's files and caches.** The UI keeps its own routes after the `#` of the address, so `/`
+(or `/index.html`) is its only page and every path that names no file of the build is a 404. A
+file goes out with an `ETag` made from its content, and a request whose `If-None-Match` holds it
+gets 304. Files under `/assets/` have the hash of their content in their name and are cached for
+good (`immutable`); the page and all others are asked about on every load (`no-cache`). The page
+also carries the content security policy and `X-Robots-Tag: noindex`. Every answer under `/v1` is
+`Cache-Control: no-store`, errors and event streams included.
 
 SSE frames: durable events are `id: <seq>` / `event: event` / `data: <Event JSON>`; live output is
 `event: delta` / `data: <Delta JSON>` with no id; a `: ping` comment every 15 seconds. On connect
@@ -596,6 +605,32 @@ stop, a cancel must not be what starts one.
 - **Speed.** The report gives each configuration's median tokens per second and median time to
   the first token, so that a reader can see whether the conditions were comparable. They
   decide nothing.
+
+## Deploying and releasing (`deploy/`, `.github/`)
+
+- **Compose.** `deploy/docker-compose.yml` runs the server, PostgreSQL and a llama.cpp server.
+  `deploy/.env.example` lists what a deployment sets: the image tag, the port, the names it
+  answers to, the workspace directory and the model. A second instance on the same host is
+  another env file with another `COMPOSE_PROJECT_NAME`, `HTTP_PORT` and `WORKSPACES_DIR`.
+  `deploy/docker-compose.scripted.yml` on top runs the stack without a model server.
+- **Reverse proxy.** `deploy/Caddyfile.example` and `deploy/nginx.example.conf` end TLS, keep
+  `/metrics` inside, take an import of 32 MiB, and neither buffer nor compress event streams.
+- **Smoke check.** `singletree smoke --url URL [--key KEY] [--timeout-s N]` sends one message
+  through a running deployment as a client would: health, readiness, create a session, post a
+  message, follow the event stream to `run.completed`, read the log back, delete the session. It
+  prints a line for each step, stops at the first that fails, deletes the session all the same,
+  and exits with 1. The key can come from the environment variable `SMOKE_KEY`. Any model will
+  do: it asks for a run that completes and not for an answer.
+- **Version.** `src/singletree/__init__.py` holds the version, and nothing else does.
+- **Release.** Change the version, push to `main`, wait for CI, then push the tag `v<version>`.
+  `.github/workflows/release.yml` refuses a tag that is not the version and a commit that CI has
+  not passed. It pushes `ghcr.io/<owner>/singletree:<version>` and
+  `ghcr.io/<owner>/singletree-sandbox:<version>` (linux/amd64) and makes a GitHub release.
+- **Checks.** `ci.yml` runs on every push that changes more than text: the Python and UI suites,
+  the browser suites, and the built image under the compose file with a smoke check. `audit.yml`
+  looks for known vulnerabilities in the locked dependencies and for secrets in the whole
+  history, on every push and once a week. The Dockerfiles pin their base images by digest, and
+  Dependabot (`dependabot.yml`) moves those and the other dependencies once a week.
 
 ## Engineering rules
 
