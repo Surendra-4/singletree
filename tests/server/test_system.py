@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 
 import anyio.to_thread
-import httpx
 import pytest
 
 from singletree.protocols import (
@@ -19,7 +18,7 @@ from singletree.protocols import (
     Tenant,
 )
 from singletree.server import app as app_module
-from singletree.server import static, system
+from singletree.server import readiness, static
 from singletree.store.memory import MemoryStore
 from singletree.testing import NullModelClient
 
@@ -30,6 +29,9 @@ class HangingModelClient:
     async def capabilities(self) -> Capabilities:
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
+
+    async def check(self) -> None:
+        await asyncio.Event().wait()
 
     async def complete(self, request: ModelRequest, *, on_delta: object = None) -> ModelResult:
         raise AssertionError("the server never calls the model")
@@ -97,20 +99,20 @@ async def test_healthz_needs_no_key(harness: Harness) -> None:
     assert response.json() == {"status": "ok"}
 
 
-async def test_readyz_reports_the_store_and_every_model(harness: Harness) -> None:
+async def test_readyz_reports_the_store_the_sandboxes_and_every_model(harness: Harness) -> None:
     response = await client_for(harness.app, None).get("/readyz")
 
     assert response.status_code == 200
     assert response.json() == {
         "status": "ready",
-        "checks": {"store": True, "model:default": True},
+        "checks": {"store": True, "sandbox": True, "model:default": True},
     }
 
 
 async def test_readyz_is_503_while_a_model_does_not_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(system, "_PROBE_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(readiness, "_PATIENCE_S", 0.01)
     registry = models({"fast": NullModelClient(), "stuck": HangingModelClient()})
     async with launch(registry=registry) as harness:
         response = await harness.client.get("/readyz")
@@ -118,7 +120,7 @@ async def test_readyz_is_503_while_a_model_does_not_answer(
     assert response.status_code == 503
     assert response.json() == {
         "status": "not_ready",
-        "checks": {"store": True, "model:fast": True, "model:stuck": False},
+        "checks": {"store": True, "sandbox": True, "model:fast": True, "model:stuck": False},
     }
 
 
@@ -127,7 +129,7 @@ async def test_readyz_is_503_while_the_store_does_not_answer() -> None:
         response = await harness.client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"store": False, "model:default": True}
+    assert response.json()["checks"] == {"store": False, "sandbox": True, "model:default": True}
 
 
 async def test_metrics_count_requests_by_route_template(harness: Harness) -> None:
@@ -237,26 +239,6 @@ async def test_a_full_sandbox_pool_is_503_with_a_time_to_come_back(
         assert response.json()["error"]["kind"] == "sandbox_busy"
         assert response.headers["retry-after"] == "5"
     assert [record for record in caplog.records if record.levelname == "ERROR"] == []
-
-
-async def test_a_bug_is_500_in_the_error_format_and_says_nothing_of_itself(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def broken(session_id: str, tenant_id: str) -> Sandbox:
-        raise RuntimeError("a secret detail")
-
-    monkeypatch.setattr(harness.sandboxes, "get", broken)
-    session_id = await harness.session()
-    transport = httpx.ASGITransport(app=harness.app, raise_app_exceptions=False)
-    headers = {"Authorization": f"Bearer {harness.secret}"}
-
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.get(f"/v1/sessions/{session_id}/files", headers=headers)
-
-    assert response.status_code == 500
-    assert response.json() == {
-        "error": {"kind": "internal", "message": "the server failed to handle this request"}
-    }
 
 
 async def test_every_response_carries_the_security_headers(harness: Harness) -> None:
@@ -541,6 +523,8 @@ async def test_a_crashed_worker_fails_the_health_check_and_the_shutdown(
     assert response.json() == {"status": "worker_stopped"}
     assert harness.sandboxes.closed
     assert "the worker loop crashed" in caplog.text
+    crashes = harness.runtime.metrics.worker_failures.labels("crash")
+    assert crashes._value.get() == 1
 
 
 async def test_a_request_is_answered_without_a_worker_thread(

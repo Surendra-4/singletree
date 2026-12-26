@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
 
@@ -32,6 +32,7 @@ from singletree.events import (
     ToolCall,
     Usage,
 )
+from singletree.metrics import Metrics
 
 # ---------------------------------------------------------------------------- errors
 
@@ -384,6 +385,11 @@ class ModelClient(Protocol):
         """Probe the server once and cache the answer."""
         ...
 
+    async def check(self) -> None:
+        """Ask the server now whether it is up, without a completion, and raise ModelError when
+        it is not. Unlike `capabilities` this never answers from memory."""
+        ...
+
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
     ) -> ModelResult:
@@ -598,6 +604,11 @@ class SandboxProvider(Protocol):
         ...
 
     async def destroy(self, session_id: str) -> None: ...
+    async def running(self) -> int:
+        """How many sandboxes run now, asked of what runs them. Raise SandboxUnavailable when
+        that does not answer."""
+        ...
+
     async def close(self) -> None: ...
 
 
@@ -691,3 +702,4 @@ class EngineDeps:
     new_id: Callable[[str], str]
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
+    metrics: Metrics = field(default_factory=Metrics)

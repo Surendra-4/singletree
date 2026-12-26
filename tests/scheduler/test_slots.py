@@ -793,7 +793,9 @@ async def test_the_metrics_of_a_busy_scheduler_name_no_tenant_and_no_session() -
     calls.start("behind", tenant="rival", session="charlie")
     await settle()
 
-    text = Metrics(scheduler).render().decode()
+    metrics = Metrics()
+    metrics.expose(scheduler)
+    text = metrics.render().decode()
 
     for name in ("acme", "rival", "alpha", "bravo", "charlie"):
         assert name not in text

@@ -20,6 +20,7 @@ from pathlib import Path
 from singletree import __version__
 from singletree.backup import describe, restore_backup, write_backup
 from singletree.bench.cli import add_bench_commands
+from singletree.logs import configure_logging
 from singletree.protocols import EventStore, NotFound, SingletreeError
 from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
@@ -40,9 +41,7 @@ _INTERRUPTED = 130
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    configure_logging()
     handler: Handler = args.func
     try:
         result = handler(args)
@@ -159,6 +158,7 @@ def _add_config_option(parser: argparse.ArgumentParser) -> None:
 
 async def _serve(args: argparse.Namespace) -> None:
     config = load_config(args.config)
+    configure_logging(config.log_level, config.log_format)
     if config.auth == "none" and config.host not in _LOOPBACK_HOSTS:
         logger.warning(
             "auth is 'none' and the server listens on %s: anyone who can reach it can run "

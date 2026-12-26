@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from singletree.config import EndpointConfig
+from singletree.metrics import Metrics
+from singletree.model.metered import MeteredClient
 from singletree.model.openai_compat import OpenAICompatClient
 from singletree.model.scripted import ScriptedClient
 from singletree.protocols import ModelClient, ModelRegistry, NotFound
@@ -32,8 +34,11 @@ class Models:
             await client.close()
 
 
-def open_models(endpoints: Sequence[EndpointConfig]) -> ModelRegistry:
+def open_models(
+    endpoints: Sequence[EndpointConfig], metrics: Metrics | None = None
+) -> ModelRegistry:
     """Build the client of every endpoint. Nothing is sent until a client is first used."""
+    metrics = metrics or Metrics()
     entries: dict[str, tuple[EndpointConfig, ModelClient]] = {}
     for endpoint in endpoints:
         client: ModelClient = (
@@ -41,5 +46,5 @@ def open_models(endpoints: Sequence[EndpointConfig]) -> ModelRegistry:
             if endpoint.backend == "scripted"
             else OpenAICompatClient(endpoint)
         )
-        entries[endpoint.name] = (endpoint, client)
+        entries[endpoint.name] = (endpoint, MeteredClient(client, endpoint.name, metrics))
     return Models(entries)

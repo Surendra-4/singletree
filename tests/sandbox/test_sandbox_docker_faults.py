@@ -12,6 +12,7 @@ import pytest
 from sandbox_support import FakeClock, eventually
 
 from singletree.config import SandboxConfig
+from singletree.logs import request_id
 from singletree.protocols import SandboxBusy, SandboxUnavailable
 from singletree.sandbox import docker as docker_driver
 from singletree.sandbox.docker import DockerSandbox, DockerSandboxProvider
@@ -100,6 +101,31 @@ async def test_an_outdated_container_that_cannot_be_removed_fails_with_dockers_r
         await sandbox.stat("a.txt")
 
     assert docker.subcommands() == ["inspect", "rm"]
+
+
+async def test_the_running_count_is_the_daemons_and_a_daemon_that_is_down_is_a_failure(
+    provider: DockerSandboxProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, {"ps": ok("st-ses_1\nst-ses_2\nst-!not-ours\n")})
+    assert await provider.running() == 2
+
+    use(monkeypatch, {"ps": failed("Cannot connect to the Docker daemon")})
+    with pytest.raises(SandboxUnavailable, match="Cannot connect to the Docker daemon"):
+        await provider.running()
+
+
+async def test_the_task_that_stops_idle_containers_is_not_part_of_the_request_that_started_it(
+    provider: DockerSandboxProvider,
+) -> None:
+    """It runs for as long as the server does, and its log lines must not name that request."""
+    token = request_id.set("req_1")
+    try:
+        await provider.get("ses_1", "tenant_1")
+    finally:
+        request_id.reset(token)
+
+    assert provider._reaper is not None
+    assert provider._reaper.get_context().get(request_id) is None
 
 
 # ---------------------------------------------------------------------------- running at once

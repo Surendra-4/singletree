@@ -111,6 +111,9 @@ class FakeSandboxes:
         self.destroyed.append(session_id)
         self.workspaces.pop(session_id, None)
 
+    async def running(self) -> int:
+        return len(self.workspaces)
+
     async def close(self) -> None:
         self.closed = True
 

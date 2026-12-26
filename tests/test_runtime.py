@@ -90,4 +90,4 @@ async def test_the_store_is_opened_with_the_configured_cap_on_a_tenants_sessions
     )
     await built.close()
 
-    assert options == {"max_leased_per_tenant": 3}
+    assert options["max_leased_per_tenant"] == 3

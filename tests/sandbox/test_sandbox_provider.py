@@ -155,6 +155,7 @@ async def test_no_more_sandboxes_run_at_once_than_the_limit(root: Path) -> None:
 
     with pytest.raises(SandboxBusy):
         await third.walk()
+    assert await provider.running() == 2
     assert await first.read_file("started") == b""  # a session that is running goes on
 
     await second.write_file("go", b"")

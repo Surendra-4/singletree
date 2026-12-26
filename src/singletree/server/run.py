@@ -38,5 +38,10 @@ def build_server(runtime: Runtime) -> uvicorn.Server:
         host=runtime.config.host,
         port=runtime.config.port,
         timeout_graceful_shutdown=_GRACEFUL_SHUTDOWN_S,
+        log_config=None,  # uvicorn logs the way the rest of the process does
+        # The app writes the access log. uvicorn's names client addresses and query strings, and
+        # so do its lines about WebSocket requests, which nothing here answers.
+        access_log=False,
+        ws="none",
     )
     return _Server(config, state_of(app).draining)

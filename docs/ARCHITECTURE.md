@@ -254,7 +254,10 @@ already repaired and validated. The engine never sees raw model output.
   count the prompt tokens taken from the cache and processed anew, which is where
   `Usage.cached_tokens` comes from. An endpoint configured as `llamacpp` whose `/props` cannot
   be read is a retryable fault. With `backend = "auto"` such a server is treated as a generic
-  OpenAI-compatible one, with a logged warning.
+  OpenAI-compatible one, with a logged warning. `check()` is for readiness: it asks the server
+  each time, llama.cpp for `/props` and any other for `/models`, and takes every answer below
+  500 for a sign of life. `open_models` wraps each client in a `MeteredClient`, which counts and
+  times every completion, whoever asks for it.
 - **Scripted backend.** `backend="scripted"` is a deterministic fake model for demos, end-to-end
   tests and load tests: it follows directives in the last user message (`!tool <name> <json>`,
   `!say <text>`), otherwise streams a short canned answer, at a rate given in the model id
@@ -396,7 +399,7 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
-| `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key |
+| `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key. The first two answer `HEAD` as well |
 | `GET /`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
 | `GET /robots.txt` | | text that asks every search engine to stay away; no key |
 | `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates, only when `api_docs = true`; no key |
@@ -559,6 +562,66 @@ new input arrives). An imported session is `idle` until its owner acts on it. A 
 run open is recorded when a message is still undelivered, and wakes nobody: with no run to
 stop, a cancel must not be what starts one.
 
+## Logs, metrics and readiness (`logs.py`, `metrics.py`, `server/middleware.py`, `server/readiness.py`)
+
+**Request ids.** Every request has an id: the `X-Request-ID` it came with when that is 1 to 128
+of the characters `A-Z a-z 0-9 . _ -`, else a new `req_...`. Every answer of the app carries it
+in `X-Request-ID`, errors and CORS preflights included, and every log line written while the
+request is handled has it as `request_id`. Only what never reaches the app has none: uvicorn's
+own 400 to bytes that are not HTTP.
+
+**Logs** go to stderr: `log_level` (`info`) and `log_format` (`text`, or `json` for one object
+per line with `time`, `level`, `logger`, `message`, the fields a call site passed in `extra`,
+`request_id` and `exception`). The level is for Singletree and uvicorn; other libraries only log
+warnings. One line per request comes from `singletree.access`, when the answer is complete:
+method, route template, status, `duration_ms`, request id. A stream's line comes when it ends.
+Successful requests for `/healthz`, `/readyz` and `/metrics` are at `debug`. uvicorn's own access
+log is off, and so is its WebSocket support, which nothing here uses and which logs addresses
+and query strings of its own.
+
+**Bugs.** An exception no handler knows is logged once as `unhandled error` with its traceback
+and request id, counted in `singletree_unhandled_errors_total`, and answered with 500 `internal`,
+whose message names the request id. When the answer had already begun, the connection is closed
+in the middle of it. A client that leaves in the middle of its request body is no bug: that is a
+400 in the log.
+
+**Metrics.** `Metrics` is made once per process and handed to the store, the model clients, the
+engine (`EngineDeps.metrics`) and the worker. A metric is one line in its constructor and one
+line where the thing happens. `/metrics` serves, each with the prefix `singletree_`:
+
+| metric | labels | what |
+|---|---|---|
+| `http_requests_total` | method, route, status | requests answered |
+| `http_request_seconds` | method, route, status_class | histogram: until the answer began, so a stream counts as fast as it opens |
+| `unhandled_errors_total` | | requests that met a bug |
+| `stream_connections`, `sessions_created_total`, `messages_posted_total` | | |
+| `model_calls_total` | endpoint, outcome | `ok`, `cancelled`, `crashed` (a bug) or the kind of the `ModelError` |
+| `model_call_seconds`, `model_first_token_seconds` | endpoint | histograms of completed calls, without the wait for a slot |
+| `model_tokens_total` | endpoint, direction | `in` (cached ones included) and `out` |
+| `tool_call_seconds` | tool | histogram |
+| `tool_failures_total` | tool, kind | the `error.kind` of the result |
+| `runs_total` | status, verified | runs ended; `verified` is `true`, `false` or `none` |
+| `worker_failures_total` | kind | `drive`, `loop`, `heartbeat`, `settle`, `crash` |
+| `sessions_poisoned_total` | | sessions parked after five failed drives |
+| `sandboxes_running`, `sandboxes_max` | | the first is the driver's count: with Docker, the daemon's |
+| `store_overloaded_total` | | store operations given up for want of a connection |
+| `ready` | check | 1 or 0 for each part `/readyz` checks |
+| `scheduler_stat` | stat | the scheduler's `stats()` |
+
+`process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds` and their
+relatives come with them on Linux. A label takes its values from a fixed set or from the
+configuration, never from a caller. `deploy/prometheus/alerts.yml` has alert rules on these
+names, and a test runs a session and fails when a rule asks for a metric, a label or a
+scheduler number that `/metrics` does not have.
+
+**Readiness.** `/readyz` is 200 when every check passes and 503 otherwise: `store`, `sandbox`
+(with the `docker` driver, whether the daemon lists its containers) and `model:<endpoint>`. Each
+part is asked at most once every five seconds, however many monitors ask, and counts as down when
+it has not answered in two. So a part that dies shows within seconds, and so does its return.
+Nothing but `/readyz` and `/metrics` waits for a check. The log has a line when a part stops
+answering and one when it answers again. `/healthz` is about the process alone: it is 503 only
+when its worker loop has died.
+
 ## Backup and restore (`backup/`)
 
 A deployment's state is in two places: the database, and `sandbox.root` with the workspaces and
@@ -696,7 +759,8 @@ files, when `sandbox.root` stays the same).
   `asyncio.to_thread`. Every external wait has a timeout. Cleanup lives in `finally`.
 - Errors: raise the typed errors in `protocols.py`. Never swallow an exception silently. A
   failure the model can act on is a result (`ToolOutput(ok=False)`), not an exception.
-- Logging: `logging.getLogger(__name__)`, fields in `extra`, no `print`, never a secret.
+- Logging: `logging.getLogger(__name__)`, fields in `extra`, no `print`, never a secret. No metric
+  label takes a value from a caller.
 - Tests: pytest, deterministic (inject the clock and ids), no network, no sleeps over 50 ms.
   Every behaviour stated in this document has a test. Property tests where there is an invariant.
 - Security: validate external input at the boundary with pydantic, refuse path escapes, never

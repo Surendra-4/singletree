@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from singletree.metrics import Metrics
 from singletree.protocols import Bus, DriveResult, EventStore, SessionDriver
 
 _log = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class Worker:
         concurrency: int,
         lease_s: float,
         grace_s: float = 20.0,
+        metrics: Metrics | None = None,
     ) -> None:
         """`grace_s` is how long `run` lets drives finish after `stop` before cancelling them.
         The default fits inside the 30 s most process managers wait before they kill."""
@@ -41,6 +43,7 @@ class Worker:
         self._concurrency = concurrency
         self._lease_s = lease_s
         self._grace_s = grace_s
+        self._metrics = metrics or Metrics()
         self._tasks: set[asyncio.Task[None]] = set()  # one per claimed session, until settled
         self._driving: set[str] = set()  # sessions the engine is working on right now
         self._failures: dict[str, int] = {}  # session -> drives that raised in a row
@@ -67,6 +70,7 @@ class Worker:
                     # The store or the bus failed, e.g. the database restarted. Sessions
                     # stay queued in the store, so keep serving and try again shortly.
                     _log.exception("worker loop failed", extra={"worker_id": self._worker_id})
+                    self._metrics.worker_failures.labels("loop").inc()
                     await asyncio.wait({stopped}, timeout=_POLL_S)
         finally:
             stopped.cancel()
@@ -110,6 +114,7 @@ class Worker:
             raise
         except Exception:
             _log.exception("drive failed", extra=self._fields(session_id))
+            self._metrics.worker_failures.labels("drive").inc()
             await self._release_failed(session_id)
         else:
             if result is None:
@@ -152,6 +157,7 @@ class Worker:
                 # The lease may still be ours. If the store stays down it expires, and the
                 # drive's next append fails with LeaseLost.
                 _log.exception("heartbeat failed", extra=self._fields(session_id))
+                self._metrics.worker_failures.labels("heartbeat").inc()
                 continue
             if not held:
                 drive.cancel()
@@ -174,6 +180,7 @@ class Worker:
             _MAX_FAILURES,
             extra=self._fields(session_id),
         )
+        self._metrics.sessions_poisoned.inc()
         await self._release(session_id, seen_seq=record.head_seq, waiting=True)
 
     async def _release(self, session_id: str, *, seen_seq: int, waiting: bool = False) -> None:
@@ -189,6 +196,7 @@ class Worker:
                 exc_info=error,
                 extra={"task": task.get_name(), "worker_id": self._worker_id},
             )
+            self._metrics.worker_failures.labels("settle").inc()
 
     async def _drain(self, grace_s: float) -> None:
         if not self._tasks:

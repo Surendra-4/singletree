@@ -173,6 +173,7 @@ class OpenAICompatClient:
         self._endpoint = endpoint
         self._chat_url = f"{base}/chat/completions"
         self._props_url = f"{base.removesuffix('/v1')}/props"
+        self._models_url = f"{base}/models"
         self._http = httpx.AsyncClient(
             headers=headers,
             timeout=httpx.Timeout(endpoint.request_timeout_s, connect=_CONNECT_TIMEOUT_S),
@@ -184,6 +185,14 @@ class OpenAICompatClient:
 
     async def capabilities(self) -> Capabilities:
         return (await self._probed()).capabilities
+
+    async def check(self) -> None:
+        """Any answer that is not a server error will do: a key may be allowed to run the model
+        and not to list the models. llama.cpp is asked for `/props`, which it refuses while it
+        is still loading a model; its list of models it gives even then."""
+        probe = await self._probed()
+        llamacpp = probe.capabilities.backend == "llamacpp"
+        await self._get(self._props_url if llamacpp else self._models_url)
 
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
@@ -313,8 +322,20 @@ class OpenAICompatClient:
 
     async def _llamacpp_props(self) -> _Props | None:
         """What `/props` says, or None when it does not answer as llama.cpp does."""
+        response = await self._get(self._props_url)
+        if response.status_code != httpx.codes.OK:
+            return None
         try:
-            response = await self._http.get(self._props_url, timeout=_PROBE_TIMEOUT_S)
+            props = _Props.model_validate_json(response.content)
+        except ValidationError:
+            return None
+        return props if props.default_generation_settings is not None else None
+
+    async def _get(self, url: str) -> httpx.Response:
+        """The answer to a question that costs the server nothing. A server that is down, slow
+        or answers with a server error raises ModelError."""
+        try:
+            response = await self._http.get(url, timeout=_PROBE_TIMEOUT_S)
         except httpx.TimeoutException as exc:
             raise ModelError(
                 "timeout", f"{self._endpoint.name} did not answer the probe", retryable=True
@@ -325,13 +346,7 @@ class OpenAICompatClient:
             ) from exc
         if response.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
             raise self._http_error(response.status_code, response.content)
-        if response.status_code != httpx.codes.OK:
-            return None
-        try:
-            props = _Props.model_validate_json(response.content)
-        except ValidationError:
-            return None
-        return props if props.default_generation_settings is not None else None
+        return response
 
     def _http_error(self, status: int, body: bytes) -> ModelError:
         try:
