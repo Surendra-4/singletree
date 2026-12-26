@@ -371,7 +371,7 @@ test.describe("a server without keys", () => {
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toHaveAccessibleName(/^!tool write_file .+ completed$/);
     await expect(rows.first()).toHaveAttribute("aria-current", "page");
-    await expect(rows.last()).toHaveAccessibleName(/^!tool run .+ completed$/);
+    await expect(rows.last()).toHaveAccessibleName(/^!tool run .+ attempt 2, completed$/);
     await rows.last().click();
     await expect(page).toHaveURL(second);
     await expect(attempts(page)).toContainText("Attempt 2 of 2");
@@ -414,14 +414,14 @@ test.describe("a server without keys", () => {
     // The server has closed the run that the fork was cut from, as cancelled.
     const rows = forkTree(page).getByRole("treeitem");
     await forksButton(page).click();
-    await expect(rows.last()).toHaveAccessibleName(/ no run yet$/);
+    await expect(rows.last()).toHaveAccessibleName("No message yet");
     await expect(rows.last()).toHaveAttribute("aria-current", "page");
     await rows.first().click();
     await expect(page).toHaveURL(parent);
     await expect(attempts(page)).toHaveCount(0);
     await forksButton(page).click();
     await expect(rows.first()).toHaveAccessibleName(/ completed$/);
-    await expect(rows.last()).toHaveAccessibleName(/ no run yet$/);
+    await expect(rows.last()).toHaveAccessibleName("No message yet");
 
     await rows.last().click();
     await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();

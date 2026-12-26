@@ -3,6 +3,7 @@
 // the one row that a session and its forks have in the rail, deleting them, and the same on a phone.
 
 import type { Locator, Page } from "@playwright/test";
+import type { SessionFamily } from "../src/api/types";
 import {
   ATTEMPTS,
   attempts,
@@ -232,6 +233,71 @@ test("stepping into the middle of a long session lands on the message, and its e
   await expect(log.getByText("Answer 120 of 120.")).toBeInViewport();
 });
 
+test("an attempt keeps its mark when its session goes on: it is how that message was answered", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "first");
+  const marks = ["check failed", "verified", "stopped"];
+  await expectPips(page, marks, 1);
+  await send(page, "!say Never mind.");
+  await expect(said(page, "Never mind.")).toBeVisible();
+  await runEnded(page);
+  await expectPips(page, marks, 1);
+  await next(page).click();
+  await expectPips(page, marks, 2);
+});
+
+test("while the other attempt loads, everything stays and the switcher says what is on its way", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "first");
+  const answer = thread(page).getByText(/^parse_date now raises ValueError/);
+  await expect(answer).toBeVisible();
+  const place = await topOf(next(page));
+  let arrive = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route("**/ses_try07/stream**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await next(page).click();
+  await expect(attempts(page)).toContainText("Opening attempt 2");
+  await expect(attempts(page)).toHaveAttribute("aria-busy", "true");
+  await expect(pips(page)).toHaveCount(3);
+  await expect(next(page)).toBeFocused();
+  await expect(answer).toBeVisible();
+  expect(Math.abs((await topOf(next(page))) - place)).toBeLessThanOrEqual(1);
+
+  arrive();
+  await expect(attempts(page)).toContainText("Attempt 2 of 3");
+  await expect(attempts(page)).toHaveAttribute("aria-busy", "false");
+  await expect(answer).toHaveCount(0);
+  await expect(next(page)).toBeFocused();
+  expect(Math.abs((await topOf(next(page))) - place)).toBeLessThanOrEqual(1);
+});
+
+test("past eight attempts the switcher has the words and the steps alone", async ({
+  page,
+  mock,
+}) => {
+  await page.route("**/family", async (route) => {
+    const family = (await (await route.fetch()).json()) as SessionFamily;
+    const third = family.sessions.find(({ id }) => id === "ses_try08");
+    if (!third) throw new Error("the fixture changed");
+    const more = Array.from({ length: 6 }, (_, n) => ({ ...third, id: `ses_more${n}` }));
+    await route.fulfill({ json: { ...family, sessions: [...family.sessions, ...more] } });
+  });
+  await openAttempt(page, mock, "second");
+  await expect(attempts(page)).toContainText("Attempt 2 of 9");
+  await expect(pips(page)).toHaveCount(0);
+  await previous(page).click();
+  await expect(attempts(page)).toContainText("Attempt 1 of 9");
+});
+
 test("a message sent in other words is another attempt, and a fork with nothing said is none", async ({
   page,
   mock,
@@ -272,14 +338,12 @@ test("the tree has a row for every session with its message and how it ended, an
   const rows = forkTree(page).getByRole("treeitem");
   await expect(rows).toHaveCount(5);
   const wanted = [
-    [
-      "The date parser swaps day and month for 03/04/2024. Fix it and run the tests. check failed",
-      1,
-    ],
-    [`${ATTEMPTS.message} verified`, 2],
-    [`${ATTEMPTS.title} no run yet`, 3],
+    // How the message was answered that names the row: the session's last run failed its check.
+    ["The date parser swaps day and month for 03/04/2024. Fix it and run the tests. verified", 1],
+    [`${ATTEMPTS.message} attempt 2, verified`, 2],
+    ["No message yet", 3],
     ["Write a short changelog entry for these fixes. completed", 3],
-    [`${ATTEMPTS.message} stopped`, 2],
+    [`${ATTEMPTS.message} attempt 3, stopped`, 2],
   ] as const;
   for (const [at, [name, level]] of wanted.entries()) {
     await expect(rows.nth(at)).toHaveAccessibleName(name);
@@ -383,7 +447,7 @@ test("a fork from the middle of a run has no result until something is said in i
   // It is not an attempt itself. The message it came with is at the attempt it was cut from.
   await expectPips(page, ["check failed", "verified", "stopped"], 2);
   await forksButton(page).click();
-  await expect(rows.nth(2)).toHaveAccessibleName(`${ATTEMPTS.title} no run yet`);
+  await expect(rows.nth(2)).toHaveAccessibleName("No message yet");
   await expect(rows.nth(2)).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
 
@@ -584,10 +648,23 @@ test.describe("on a phone", () => {
     expect(box?.x).toBe(0);
     expect(box?.width).toBe(390);
     expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(844);
+    await expect(sheet.getByText("Forks", { exact: true })).toBeVisible();
     await expectNoSidewaysScroll(page);
-    // The page beside it closes it.
-    await page.touchscreen.tap(195, 200);
+    // A tap on the page beside it closes it, and does not press what is there.
+    const under = await previous(page).boundingBox();
+    if (!under) throw new Error("the switcher is not on the page");
+    const [x, y] = [under.x + under.width / 2, under.y + under.height / 2];
+    expect(y).toBeLessThan(box?.y ?? 0);
+    await page.touchscreen.tap(x, y);
     await expect(sheet).toHaveCount(0);
+    await expect(forksButton(page)).toBeFocused();
+    await expect(page).toHaveURL(ATTEMPTS.second);
+    await expect(attempts(page)).toContainText("Attempt 2 of 3");
+    // The step hears a finger that lands beside it.
+    await page.touchscreen.tap(x, y + 19);
+    await expect(attempts(page)).toContainText("Attempt 1 of 3");
+    await next(page).tap();
+    await expect(attempts(page)).toContainText("Attempt 2 of 3");
     await forksButton(page).tap();
     await forkTree(page).getByRole("treeitem").last().tap();
     await expect(page).toHaveURL(ATTEMPTS.third);

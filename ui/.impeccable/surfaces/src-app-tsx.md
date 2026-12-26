@@ -46,8 +46,8 @@ for the send button, live state, focus and selection only. Amber where a person 
 for failure, green for a verified check and added lines. Host Grotesk for everything read,
 JetBrains Mono for code, paths and commands. 20 px bubbles, a 22 px composer, 8 to 14 px
 controls, shadows on the composer and overlays only. The line and its marks are hairlines and
-small marks in the greys; of the layer only the ring and the running part of the line take the
-blue.
+small marks in the greys; of the layer only the ring, the running part of the line and the mark
+of a running attempt take the blue.
 
 STORY: The reader gives a task, sees in one line what is happening now, reads the answer, sees
 what changed and whether the check passed. When they want an earlier state they press a point

@@ -7,6 +7,7 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { RunStatus, SessionFamily, SessionStatus } from "../src/api/types";
 import {
   ATTEMPTS,
   attempts,
@@ -280,7 +281,59 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await shot("58-command");
       await commandField(page).fill("date");
       await shot("59-command-filtered");
+      await commandField(page).fill("zebra");
+      await shot("65-command-empty");
       await page.keyboard.press("Escape");
+      if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();
+      await rail(page).getByRole("button", { name: "Search" }).click();
+      await shot("66-command-search");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Session menu" }).click();
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+      const deletion = page.getByRole("dialog", { name: "Delete this session and its 4 forks?" });
+      await expect(deletion.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
+      await shot("67-delete-family");
+      await page.keyboard.press("Escape");
+
+      // Every way an attempt can stand, which no mock can be made to have all at once, in a family
+      // that is cut short and longer than the tree has room for.
+      await page.route("**/family", async (route) => {
+        const family = (await (await route.fetch()).json()) as SessionFamily;
+        const like = (id: string) => family.sessions.find((session) => session.id === id);
+        const [third, onwards] = [like("ses_try08"), like("ses_try09")];
+        if (!third || !onwards) throw new Error("the fixture changed");
+        const ended = (status: RunStatus) => ({ first_run: { status, verified: null } });
+        const doing = (status: SessionStatus) => ({ first_run: null, status });
+        const attempts = [
+          ended("failed"),
+          doing("queued"),
+          doing("running"),
+          doing("waiting"),
+          doing("idle"),
+        ];
+        const later = [ended("stalled"), ended("budget_exhausted"), ...Array(9).fill({})];
+        await route.fulfill({
+          json: {
+            ...family,
+            truncated: true,
+            sessions: [
+              ...family.sessions,
+              ...attempts.map((more, n) => ({ ...third, id: `ses_more${n}`, ...more })),
+              ...later.map((more, n) => ({ ...onwards, id: `ses_later${n}`, ...more })),
+            ],
+          },
+        });
+      });
+      await page.reload();
+      await expect(attempts(page)).toContainText("Attempt 2 of 8");
+      await page.mouse.move(0, 0);
+      await shot("68-attempts-every-mark");
+      await forksButton(page).click();
+      await shot("69-tree-long");
+      await page.keyboard.press("End");
+      await shot("70-tree-long-end");
+      await page.keyboard.press("Escape");
+      await page.unroute("**/family");
 
       // A workspace that was not recorded, and the fork the server refuses.
       await startSession(

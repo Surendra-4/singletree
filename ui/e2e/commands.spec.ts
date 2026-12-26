@@ -96,10 +96,10 @@ test("the arrow keys go through its groups while the focus stays in the field", 
   await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(options(page)).toHaveText([
-    "Try the last message again",
-    "Rewind to the start of the last run",
-    "Fork from here",
+    "Rewind to before the last message",
     "Show the files",
+    "Try the last message again",
+    "Fork this session",
     "Rename this session",
     "Delete this session",
     /^New session/,
@@ -110,18 +110,38 @@ test("the arrow keys go through its groups while the focus stays in the field", 
   for (const name of ["This session", "General"]) {
     await expect(commandBar(page).getByRole("group", { name, exact: true })).toBeVisible();
   }
-  await expectMarked(page, "Try the last message again");
+  // Enter by reflex starts nothing: what is marked first only changes the view.
+  await expectMarked(page, "Rewind to before the last message");
   await page.keyboard.press("ArrowUp");
+  await expectMarked(page, "Rewind to before the last message");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await expectMarked(page, "Try the last message again");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await expectMarked(page, "Fork from here");
+  await commandBar(page).getByText("General").click();
   await expect(commandField(page)).toBeFocused();
   // Typing starts from the first match again.
   await page.keyboard.type("the");
-  await expectMarked(page, "Try the last message again");
+  await expectMarked(page, "Rewind to before the last message");
   await page.keyboard.type("me");
   await expectMarked(page, /^Use the (dark|light) theme$/);
+});
+
+test("Search and its key start from the latest sessions, without the one that is open", async ({
+  page,
+}) => {
+  await openSession(page, LAYOUT);
+  const first = commandBar(page).getByRole("group").first();
+  const latest = first.getByRole("option");
+  await rail(page).getByRole("button", { name: "Search" }).click();
+  await expect(first).toHaveAccessibleName("Sessions");
+  await expect(latest).toHaveCount(4);
+  await expect(latest.filter({ hasText: LAYOUT })).toHaveCount(0);
+  await expect(latest.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("/");
+  await expect(first).toHaveAccessibleName("Sessions");
+  await page.keyboard.type("layout");
+  await expectMarked(page, LAYOUT);
 });
 
 test("a session is found by its title and opened", async ({ page }) => {
@@ -151,8 +171,11 @@ test("the last message is tried again, and the view rewound to its run and back"
   await expect(rewind).toContainText("Rewound to the end of the second run");
   // It is there already, and there is a way back.
   await page.keyboard.press("Control+k");
-  await expect(option(page, "Rewind to the start of the last run")).toHaveCount(0);
+  await expect(option(page, "Rewind to before the last message")).toHaveCount(0);
+  await expect(option(page, "Fork from this point")).toBeVisible();
+  await expect(option(page, "Fork this session")).toHaveCount(0);
   await expectMarked(page, /^Go back to now/);
+  await expect(option(page, /^Go back to now/)).toHaveAttribute("aria-keyshortcuts", "Escape");
   await page.keyboard.press("Enter");
   await expect(rewind).toHaveCount(0);
 
@@ -165,9 +188,11 @@ test("a run is stopped from it, and only then offered to be tried again", async 
   await startSession(page, tool("run", { command: "sleep 600" }));
   await expect(thread(page).getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
   await page.keyboard.press("Control+k");
-  await expectMarked(page, /^Stop the run/);
+  await expectMarked(page, "Rewind to before the last message");
   await expect(option(page, "Try the last message again")).toHaveCount(0);
-  await expect(option(page, "Fork from here")).toHaveCount(0);
+  await expect(option(page, "Fork this session")).toHaveCount(0);
+  await page.keyboard.type("stop");
+  await expectMarked(page, /^Stop the run/);
   await page.keyboard.press("Enter");
   await expect(thread(page).getByText("The run was stopped.")).toBeVisible();
   await runEnded(page);

@@ -34,7 +34,9 @@ test("Search finds the sessions whose titles contain the words, and says when no
 
   await commandField(page).fill("zebra");
   await expect(commandBar(page).getByRole("option")).toHaveCount(0);
-  await expect(commandBar(page).getByRole("status")).toHaveText("Nothing is called “zebra”.");
+  await expect(commandBar(page).getByRole("status")).toHaveText(
+    "No command or session matches “zebra”.",
+  );
 
   await commandField(page).fill("layout");
   await option(page, LAYOUT).click();
@@ -153,7 +155,7 @@ test("older sessions are loaded on request when the list is longer than a page",
   await page.keyboard.press("Control+k");
   await commandField(page).fill("auth");
   await expect(commandBar(page).getByRole("status")).toHaveText(
-    "Nothing is called “auth”. Older sessions can be loaded at the end of the list in the sidebar.",
+    "No command or session matches “auth”. Older sessions can be loaded at the end of the list in the sidebar.",
   );
   await page.keyboard.press("Escape");
 
