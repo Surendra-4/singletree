@@ -1,11 +1,11 @@
 # Singletree with PostgreSQL and a llama.cpp model server.
 #
 # Before the first start, on the host, from the repository root:
-#   export POSTGRES_PASSWORD=...                           # letters and digits; it goes in a URL
-#   export DOCKER_GID=$(getent group docker | cut -d: -f3) # lets Singletree use the Docker socket
+#   cp deploy/.env.example deploy/.env    # then edit it: a password and the docker group's id
 #   sudo install -d -o 10001 -g 10001 /var/lib/singletree/data/workspaces
 #   docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
-# The last line builds the image every session container runs; this file does not build it.
+# The last line builds the image every session container runs; this file does not build it. Give
+# it the IMAGE_TAG of deploy/.env.
 #
 # Start it, then create a tenant and an API key (the key is printed once):
 #   docker compose -f deploy/docker-compose.yml up -d --build
@@ -14,15 +14,21 @@
 #
 # The UI and the API are then at http://127.0.0.1:8642. Put a TLS-terminating reverse proxy in
 # front before exposing them to a network, and keep /metrics private: it needs no key.
+# Caddyfile.example and nginx.example.conf, next to this file, do both.
+#
+# Every variable below is explained in .env.example, with what a second instance on the same host
+# has to change. docker-compose.scripted.yml runs this without a model server.
 
-name: singletree
+name: singletree # COMPOSE_PROJECT_NAME wins over this
 
 services:
   singletree:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: singletree:latest
+      tags:
+        - ${IMAGE_PREFIX:-}singletree:latest
+    image: ${IMAGE_PREFIX:-}singletree:${IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -32,9 +38,12 @@ services:
     environment:
       SINGLETREE_DATABASE_URL: postgresql://singletree:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/singletree
       SINGLETREE_ENDPOINTS: '[{"name": "default", "base_url": "http://llama:8080/v1", "model": "default", "backend": "llamacpp"}]'
-      SINGLETREE_SANDBOX__ROOT: /var/lib/singletree/data/workspaces
+      SINGLETREE_SANDBOX__ROOT: ${WORKSPACES_DIR:-/var/lib/singletree/data/workspaces}
+      SINGLETREE_SANDBOX__IMAGE: ${IMAGE_PREFIX:-}singletree-sandbox:${IMAGE_TAG:-latest}
+      SINGLETREE_ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     ports:
-      - "127.0.0.1:8642:8642"
+      - "127.0.0.1:${HTTP_PORT:-8642}:8642"
     group_add:
       - "${DOCKER_GID:?set DOCKER_GID to the id of the host's docker group}"
     ulimits:
@@ -47,7 +56,7 @@ services:
       # Session workspaces. Sandbox containers are started by the host's Docker daemon, which
       # looks up bind-mount paths on the host, so this directory must have the same path on
       # the host and in this container.
-      - /var/lib/singletree/data/workspaces:/var/lib/singletree/data/workspaces
+      - ${WORKSPACES_DIR:-/var/lib/singletree/data/workspaces}:${WORKSPACES_DIR:-/var/lib/singletree/data/workspaces}
       # The docker sandbox driver starts one container per session through this socket.
       # Whoever can write to the Docker socket can start a container that mounts any host
       # path, which is root on the host. So this service is as trusted as root on this
