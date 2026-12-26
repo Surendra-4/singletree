@@ -151,6 +151,12 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 
 - Qwen3.5-4B on CPU passed 10 of 12 suite tasks in a first single-attempt run. The 0.8B model
   passed 3 of 30.
+- A paired ablation of the 0.8B model (30 tasks, 2 repeats) showed no difference for any of four
+  switches: every interval includes zero. The defaults passed 6 of 60 attempts, and the profile
+  it wrote changes nothing. The sample is small.
+- For three of the four switches (native tool calls, repair off, no workspace listing) that
+  ablation was not a fair test: more than half of their attempts were stopped by the time limit
+  on an overloaded box. They have to be run again.
 - 81 to 87% of prompt tokens came from the model server's cache.
 - With the JSON action enforced by the server, none of 437 tool calls needed repair. 13 of
   them, all from the 0.8B model, were well formed but invalid (`timeout_s: 0`); such a value
