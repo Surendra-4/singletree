@@ -122,6 +122,8 @@ spacing:
   bar: "52px"
   gutter: "44px"
   column: "736px"
+  column-start: "72px"
+  column-end: "28px"
   dock-rise: "28px"
 components:
   send:
@@ -312,6 +314,12 @@ components:
     height: "1.5px"
   tick-recorded:
     width: "11px"
+  mark-label:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.ink}"
+    typography: "{typography.meta}"
+    rounded: "{rounded.md}"
+    padding: "4px 8px"
   rewind-bar:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.ink-2}"
@@ -330,7 +338,7 @@ Singletree's interface is a chat on a plain ground: white, or near-black in the 
 
 Everything else is hierarchy by ink. Three inks and two hairlines do the work that colour and boxes do elsewhere. The user's message is a grey bubble on the right, the answer is plain text with no container, and the agent's work is one grey line that opens in place into steps, and a step into its command and output. Controls have no border and no fill until the pointer is on them. Depth is kept for the few things that float above the page: the composer, the approval card, popovers and dialogs.
 
-A second layer lies beside the chat and is drawn almost entirely in the greys. The session is a 1 px line down the left of the conversation: a node for each message, a tick for each call, and at its end the ring, which is now. Because every session is an append-only log, the ring can be taken back to an earlier point of the line: what follows is dimmed, the files panel shows the files as they were, and a message sent from there continues in a fork. Of this layer only the ring and the part of the line that is running take the blue.
+A second layer lies beside the chat and is drawn almost entirely in the greys. The session is a 1 px line down the left of the conversation: a node for each message, a tick for each call, and at its end the ring, which is now. Because every session is an append-only log, the ring can be taken back to an earlier point of the line: what follows is dimmed, the files panel shows the files as they were, and a message sent from there continues in a new session. Of this layer only the ring and the part of the line that is running take the blue.
 
 The system is dense and calm: a 14 px interface around 16 px reading text, controls 30 to 34 px high, and corners that get rounder as the thing gets bigger. Motion is short, 120 to 260 ms on one exponential ease-out, and marks a change of state. Only the live ring and the stream caret move continuously. The owner rejected an earlier build of this interface as cluttered and badly coloured, so no region of the layout is coloured and nothing is boxed that can stand as a line of text.
 
@@ -360,7 +368,7 @@ Ink on a plain ground, a five-step run of greys, one neon blue, and three state 
 ### State
 
 - **Asking Amber** (`warn`, #a85900; dark #f0b24a): a run that waits for the person: the filled ring, the words "needs your approval" on a step, the browser tab's icon.
-- **Failure Red** (`bad`, #c62828; dark #ff6b62): a failed or denied step, a failed check, an error notice's icon, the sign and count of removed lines, an invalid field's border.
+- **Failure Red** (`bad`, #c62828; dark #ff6b62): a failed or denied step and the tick beside it, a failed check, an error notice's icon, the sign and count of removed lines, an invalid field's border.
 - **Check Green** (`ok`, #1a7f37; dark #4cc26b): a verified check, a connected server's ring, the sign and count of added lines.
 - **Added Tint** (`add-bg`, #e8f6ec; dark #0f2718) and **Removed Tint** (`del-bg`, #fdeceb; dark #2c1314): the full-width fill behind a changed line in a diff. The code on it stays in ink.
 
@@ -382,7 +390,7 @@ Three more names in the stylesheet are roles, not new colours. Raised is the fil
 
 **The One Blue Rule.** Neon Blue fills the send button and nothing else. Deep Sky draws the live ring, the two carets, the focus ring and the running part of the line. Blue Wash is selected text. Links, the current row, tabs, switches, badges and confirm buttons are all ink and grey.
 
-**The Word Beside It Rule.** A state colour never stands alone. Amber comes with a filled ring or the words that ask; red and green come with a sign, an icon or a word ("failed", "Verified by").
+**The Word Beside It Rule.** A state colour never stands alone. Amber comes with a filled ring or the words that ask; red and green come with a sign, an icon or a word ("failed", "Verified by"). A tick on the line has no word of its own, so it is red only where its step stands beside it and says "failed", "not valid" or "denied". A call the harness repaired has no colour anywhere: nobody has to act on it, and the note under its step says what was repaired.
 
 **The Grey Code Rule.** Code is toned with the page's own greys: comments in Ink 3, strings and numbers in Ink 2, keywords in Ink at weight 600. The only hue in code is the tint and the sign of an added or removed line.
 
@@ -424,7 +432,7 @@ Three more names in the stylesheet are roles, not new colours. Raised is the fil
 
 A three-part shell on one ground: the rail (264 px), the main pane, and the files panel (460 px) when it is open. The rail and the files panel sit behind a single hairline, with no fill of their own. The shell is a grid whose columns animate over 260 ms when either side opens or closes.
 
-The main pane is a 52 px bar, the conversation, and a dock under it. The bar has no bottom line; the conversation fades out under it over 16 px. The conversation is one centred column, as wide as the pane less 44 px on each side and never wider than 736 px. The dock (approval card over composer, 10 px apart) has the same width and reaches 28 px up over the end of the conversation, where the ground fades in. The column keeps at least 44 px free on each side. The gutter on its left holds the line, 28 px from the column's edge, and nothing else: no mark on it comes nearer to the text than 10 px.
+The main pane is a 52 px bar, the conversation, and a dock under it. The bar has no bottom line; the conversation fades out under it over 16 px. The conversation is one column, never wider than 736 px, that stands in the middle of the pane while there is room to spare. In a pane that it fills it keeps 72 px free on the left and 28 px on the right, so that the line stands 44 px from the rail's hairline and the two do not read as one double rule. The dock (approval card over composer, 10 px apart) has the same width and the same left edge, and reaches 28 px up over the end of the conversation, where the ground fades in. The gutter, the 44 px on the column's left, holds the line, 28 px from the column's edge, and nothing else: no mark on it comes nearer to the text than 10 px.
 
 Rhythm inside the column: 36 px before a user message, 16 px before the agent's block, 4 px between two user messages in a row, 12 to 14 px between the parts of one answer. The user's bubble is at most 78% of the column and sits on the right; the agent's block starts at the column's left edge. Controls in a row sit 2 px apart, buttons 8 px apart, an icon and its label 6 to 10 px apart.
 
@@ -432,8 +440,8 @@ On a new session the heading and the composer sit together in the middle of the 
 
 Responsive behaviour is two widths and one input test:
 
-- **760 px and under:** there is no line, and the ring stays in the status line; a message and a step offer "Rewind to here" among their own actions. The rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column and the dock are the pane less 16 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Files button shows its icon and count only.
-- **1099 px and under, with the files panel open:** the rail becomes a drawer so the conversation keeps its width.
+- **760 px and under:** there is no line, and the ring stays in the status line; the way to a point is "Rewind to here" among the actions of a message and of an opened step. The rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column and the dock are the pane less 16 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Files button shows its icon and count only.
+- **1099 px and under, with the files panel open:** the rail becomes a drawer so the conversation keeps its width. At any width the files panel comes along with a view that is rewound only if it leaves the conversation a pane of 540 px.
 - **No hover:** the actions under a message and the menu button of a rail row are always visible. With hover they appear on hover and on keyboard focus.
 
 The interface holds down to a 390 px viewport.
@@ -498,11 +506,11 @@ Quiet at rest and exact when touched: a control is text or an icon until the poi
 - **Status line:** while a run is active, a large ring and one Ink 2 line take the work line's place.
 - **Answer:** plain 16px/26px text on the ground. Links are ink with a 1px grey underline. Inline code is a Surface chip; a code block is a Surface block with 12px corners, its language in 12px Ink 3 and a copy button. While streaming, a Deep Sky caret blinks at the end.
 - **After the answer:** for an answer that the output limit cut off, one 13px Ink 3 line that says so; then a 34px outlined chip that counts changed files, with the path in mono and the added and removed counts in green and red; then a check line with a green check or a red sign and the command in mono.
-- **Actions:** copy, edit and fork are 28px icon buttons that appear on hover or focus.
+- **Actions:** copy, edit, fork and, on a message, "Rewind to here" are 28px icon buttons that appear on hover or focus. An opened step that has its files recorded ends in three 13px links: "Files at this step", "Fork from this step" and "Rewind to here".
 
 ### Ring
 
-The presence mark. Small (8px, 2px stroke) in the rail and beside the server address; large (14px) on a line of the conversation. Idle is an Ink 3 ring. Live is Deep Sky: the small ring breathes, the large one is an arc that turns. Waiting is amber and filled, a ring around a dot when large, so it differs by shape as well as colour. Green and red rings close a run. With reduced motion the arc stays an arc and stands still. While a model call waits for a slot the large ring is idle, because nothing is working yet, and the words beside it say what is waited for.
+The presence mark. Small (8px, 2px stroke) in the rail and beside the server address; large (14px) on a line of the conversation. Idle is an Ink 3 ring. Live is Deep Sky: the small ring breathes, the large one is an arc that turns on a track of the same blue at 45%. Waiting is amber and filled, a ring around a dot when large, so it differs by shape as well as colour. Green and red rings close a run. With reduced motion the arc stays an arc and stands still. While a model call waits for a slot the large ring is idle, because nothing is working yet, and the words beside it say what is waited for.
 
 Where the line is drawn the ring sits on it. At rest it is an Ink ring at the end of the line, in the room under the last block. While a block is at work it is the ring of that block's status line, moved into the gutter; with the work unfolded it stands under the last step, and beside an answer that has no status line it is level with the line being written. In a rewound view it is an Ink ring at the point, and it travels there over 260 ms from where it was.
 
@@ -511,18 +519,20 @@ Where the line is drawn the ring sits on it. At rest it is an Ink ring at the en
 Drawn on screens wider than 760 px, in the gutter left of the column.
 
 - **Line:** 1 px, Hairline 2, from the first message's node to the ring. Each block draws its own part, so the line scrolls with the conversation and costs nothing off screen.
-- **Node:** a 10 px hollow ring in Ink 3 on the ground, level with the first line of a message. It is a 24 px button named "Rewind to before this message" with the message's first words; it grows by a third and turns Ink under the pointer. A message that was sent into a run has a node that is not a button.
-- **Tick:** one per call the log has closed, stacked 6 px apart beside the block, level with its first line and on down from there (4 px apart from the 21st call on). 6 px long and 1.5 px thick in Ink 3; 11 px where the workspace was recorded after the call. Amber where the harness repaired the call, red where it did not go through. Under the pointer, and at the point a view is rewound to, a tick is 18 px long; its title says the step. Only a recorded tick is a button, named "Rewind to step 3: edited parser.py"; what its colour says is in that name in words. When the work line is unfolded the stack steps aside and each tick stands level with its own step, on a target of 24 by 26 px.
+- **Node:** a 10 px hollow ring in Ink 3 on the ground, level with the first line of a message. It is a 24 px button named "Rewind to before this message" with the message's first words, which its label shows; it grows by a third and turns Ink under the pointer. A message that was sent into a run has a node that is not a button.
+- **Tick:** one per call the log has closed, stacked 6 px apart beside the block, level with its first line and on down from there (4 px apart from the 21st call on). 6 px long and 1.5 px thick in Ink 3; 11 px where the workspace was recorded after the call. Under the pointer, with the focus, and at the point a view is rewound to, a tick is 18 px long. Only a recorded tick is a button, named "Rewind to step 3: edited parser.py", with "(failed)" or "(the harness repaired the call)" after it where that is so. When the work line is unfolded the stack steps aside and each tick stands level with its own step, on a target of 24 by 26 px, and is red where the row says that the call did not go through. In a stack every tick is the same grey, and Deep Sky while the block is at work.
+- **Label:** what a mark stands for, drawn as soon as the pointer or the keyboard is on it: "Step 3: edited parser.py", or the first words of the message, in 13 px Ink, and "Rewind to here" in Ink 3 where a press does that. It is a small popover (8 px corners, 4 px by 8 px padding). It stands on the left of the line, level with its mark, where the pane has 160 px there, and otherwise above the message or the stack that its mark is in; it is never over the text the mark stands for, and never past the pane's edge. It goes with a press or Escape, and stays while the pointer is on it.
+- **Keyboard:** the ticks of a stack are one stop of the Tab key, and the arrow keys, Home and End go along them and on past the point of a rewound view. The ticks of an unfolded list are one stop too: each step is a stop of its own already, and its tick would double them.
 - **Running:** the line from the node of the message that started the run down to the ring is Deep Sky at half strength, and the block's four newest ticks stand on it just above the ring. With the work unfolded the line runs on beside the steps. While nothing works on the run, because its model call waits for a slot or it is stopping, that part is grey like the rest and its ring is Ink.
 
 ### Rewind
 
-Pressing a node or a recorded tick rewinds the view. Nothing in the session changes.
+Pressing a node or a recorded tick rewinds the view, and so does "Rewind to here" on a message or in an opened step. Nothing in the session changes.
 
-- **In the conversation:** a row marks the point: the ring, and beside it in 13px Ink 3 "You are here. What follows has not happened at this point." Everything after it is dimmed to 34% and its part of the line is dashed; a node there is dashed too. Whatever the keyboard is on comes back to full strength. A point inside a block puts the row under the block's work line, with the ticks done by then above it and the others below; when the work is unfolded the row stands among the steps, right after the one the view is rewound to. The jump button is not drawn: the bar is the way back to the end.
-- **Bar:** a raised, outlined strip with 12px corners in the dock above the composer, which rises in like the approval card: "Rewound to" and where in plain words, then a step back, a step forward, Replay (a pause sign while it plays) and a ghost button "Back to now" with its Esc cap. In a narrow pane the controls go under the words.
-- **Composer:** two lines high, with the placeholder "Continue from here. This starts a new branch and leaves the rest as it is."; the send circle carries the fork icon.
-- **Files panel:** opens at the point and follows it, with its own line of where that is, and closes again on the way back to now unless the user has closed or opened it since. The focus stays on the line.
+- **In the conversation:** a row marks the point: the ring, and beside it in 13px Ink 3 "You are here. What follows has not happened at this point." Everything after it is dimmed to 60%, which leaves a message at 4.5:1 or more in both themes, and its part of the line is dashed; a node there is dashed too. Whatever the pointer or the keyboard is on comes back to full strength. A point inside a block puts the row under the block's work line, with the ticks done by then above it and the others below; when the work is unfolded the row stands among the steps, right after the one the view is rewound to. The work line then sums up only what had happened by the point, without a time, and what the run is doing now stands after the row with the rest. The jump button is not drawn: the bar is the way back to the end.
+- **Bar:** a raised, outlined strip with 12px corners in the dock above the composer, which rises in like the approval card: "Rewound to" and where in plain words, then a step back, a step forward, Replay (a pause sign while it plays) and a ghost button "Back to now" with its Esc cap. A bar less than 516 px wide has no Esc cap, and in a narrow pane the controls go under the words.
+- **Composer:** two lines high, with the placeholder "Continue from here in a new session. This one stays as it is."; the send circle carries the fork icon.
+- **Files panel:** opens at the point where the conversation keeps 540 px, and follows it, with its own line of where that is and a "Back to now" that does what the bar's does; it closes again on the way back to now unless the user has closed or opened it since. The count on the Files button is the one of the point too. The focus stays on the line.
 - **Replay** shows each later point for 1.2 s until it arrives at now. That pace is for reading and is kept under reduced motion.
 
 ### Approval card

@@ -126,7 +126,8 @@ SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 | `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
 | `src/components/` | the sidebar, the bar, the composer, the approval card, dialogs and popups |
-| `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring |
+| `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, and `MarkLabel.tsx` the label a mark shows |
+| `src/layout.ts` | the widths the shell is laid out by, for what is decided in code |
 | `src/favicon.ts` | the browser tab's icon, drawn for the state of the open session |
 | `src/components/files/` | the files panel: changes, all files, a file or a diff |
 | `src/styles/` | the tokens, the base and the shell's layout; a component's own styles are beside it |
