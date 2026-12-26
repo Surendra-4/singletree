@@ -24,6 +24,7 @@ from singletree.events import (
     RunCompleted,
     RunStarted,
     SessionConfig,
+    Timing,
     ToolCall,
     Usage,
     UserMessage,
@@ -182,6 +183,10 @@ def always(task: Task, config: SessionConfig) -> bool:
     return True
 
 
+def never(task: Task, config: SessionConfig) -> bool:
+    return False
+
+
 def _call(call_id: str, args: dict[str, JsonValue]) -> ToolCall:
     return ToolCall(call_id=call_id, name="run", args=args)
 
@@ -201,13 +206,16 @@ def run_events(message_id: str, *, finish: bool) -> list[EventData]:
                 ProposedCall(call=_call("t3", {"command": "pwd"})),
             ),
             usage=Usage(prompt_tokens=100, completion_tokens=20, cached_tokens=60),
+            timing=Timing(ttft_ms=200, total_ms=1150),
         ),
         GuardIntervened(kind="stall", note="try something else"),
         GuardIntervened(kind="check_failed", note="the check failed"),
         GuardIntervened(kind="stall", note="try something else"),
         ContextCompacted(strategy="elide", tokens_before=900, tokens_after=400),
         ModelCompleted(
-            call_id="c2", usage=Usage(prompt_tokens=150, completion_tokens=10, cached_tokens=100)
+            call_id="c2",
+            usage=Usage(prompt_tokens=150, completion_tokens=10, cached_tokens=100),
+            timing=Timing(ttft_ms=400, total_ms=850),
         ),
     ]
     if finish:
@@ -224,12 +232,26 @@ EXPECTED_COUNTS: dict[str, JsonValue] = {
     "invalid_calls": 1,
     "guards": {"check_failed": 1, "stall": 2},
     "compactions": 1,
+    "ttft_ms": 300.0,
+    "tokens_per_s": 20.0,  # 19 tokens in 950 ms and 9 in 450
 }
+
+
+def stuck_events(message_id: str) -> list[EventData]:
+    """The log of a run whose model server never answered within the task's time."""
+    clock = ErrorInfo(kind="max_seconds", message="The run used all 600 seconds.")
+    return [
+        RunStarted(run_id="run_1"),
+        MessageDelivered(message_id=message_id),
+        RunCompleted(run_id="run_1", status="budget_exhausted", error=clock),
+    ]
 
 
 class ScriptedDriver:
     """Stands in for the engine: finds the task by its prompt, applies the reference solution
-    in the sandbox when `solves` says so, and appends the events of `run_events`."""
+    in the sandbox when `solves` says so, and appends the events of `run_events`. When `stuck`
+    says so, the machine was too busy for the run: nothing is solved, and the log is that of
+    `stuck_events`."""
 
     def __init__(
         self,
@@ -238,6 +260,7 @@ class ScriptedDriver:
         tasks: Sequence[Task],
         *,
         solves: Callable[[Task, SessionConfig], bool] = always,
+        stuck: Callable[[Task, SessionConfig], bool] = never,
         work_s: float = 0.0,
         finish: bool = True,
         before_end: Callable[[DirSandbox], Awaitable[None]] | None = None,
@@ -246,6 +269,7 @@ class ScriptedDriver:
         self._sandboxes = sandboxes
         self._by_prompt = {task.spec.prompt: task for task in tasks}
         self._solves = solves
+        self._stuck = stuck
         self._work_s = work_s
         self._finish = finish
         self._before_end = before_end
@@ -267,14 +291,17 @@ class ScriptedDriver:
             sandbox = await self._sandboxes.get(session_id, session.tenant_id)
             assert await sandbox.stat(GRADING_DIR) is None, "the grader was visible during the run"
             await asyncio.sleep(self._work_s)
-            if self._solves(task, session.config):
+            stuck = self._stuck(task, session.config)
+            if not stuck and self._solves(task, session.config):
                 solved = await sandbox.exec(f'sh "{task.root / "solution.sh"}"', timeout_s=30)
                 assert solved.exit_code == 0, solved.stderr
             if self._before_end is not None:
                 await self._before_end(sandbox)
             stored = await self._store.append(
                 session_id,
-                run_events(message.message_id, finish=self._finish),
+                stuck_events(message.message_id)
+                if stuck
+                else run_events(message.message_id, finish=self._finish),
                 expected_seq=len(events),
                 writer=worker_id,
             )
@@ -293,6 +320,7 @@ def fake_runtime(
     store: MemoryStore | None = None,
     lease_s: float = 30.0,
     solves: Callable[[Task, SessionConfig], bool] = always,
+    stuck: Callable[[Task, SessionConfig], bool] = never,
     work_s: float = 0.0,
     finish: bool = True,
     before_end: Callable[[DirSandbox], Awaitable[None]] | None = None,
@@ -300,7 +328,14 @@ def fake_runtime(
     store = store or MemoryStore()
     sandboxes = DirSandboxes(root / "sandboxes")
     driver = ScriptedDriver(
-        store, sandboxes, tasks, solves=solves, work_s=work_s, finish=finish, before_end=before_end
+        store,
+        sandboxes,
+        tasks,
+        solves=solves,
+        stuck=stuck,
+        work_s=work_s,
+        finish=finish,
+        before_end=before_end,
     )
     runtime = Runtime(
         config=ServerConfig(lease_s=lease_s),
