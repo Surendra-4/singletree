@@ -32,6 +32,8 @@ This page says what protects whom, and what does not.
 | An imported log starts work by itself | Import never starts work, whatever the log holds: the session is created idle and no worker is woken, so a message in it that no run picked up is not delivered and its completion checks do not run. It stays idle until its owner acts on it: a message, or an approval or a cancel for a run the log left open. |
 | One tenant fills the store with sessions or holds the server's connections | A tenant keeps at most `limits.max_sessions_per_tenant` sessions (default 500): create, fork and import answer 429 `too_many_sessions` beyond that. It has at most `limits.max_streams_per_tenant` event streams open (default 64, per server process): one more answers 429 `too_many_streams`, and a stream gives its place back however it ends. |
 | One key starts containers without end | At most `sandbox.max_running` containers run at once (default 64), counted from the Docker daemon's list. One more is started only after the one unused longest, in which no command runs, has been stopped. When all are in use, a file request answers 503 `sandbox_busy`, and a tool call waits for up to a minute before it fails as for any sandbox outage. |
+| One tenant runs up the cost of the model server | An operator can bound what a tenant uses per day (UTC): `limits.max_daily_tokens_per_tenant` and `limits.max_daily_runs_per_tenant`, both off by default. Once either is used up its messages answer 429 `daily_quota_used` until the next day. Usage is counted as events are stored, so deleting sessions gives nothing back, and `singletree usage` shows it. |
+| Data is kept for longer than it is needed | `retention_days` (off by default) deletes sessions, with their files, that nobody has used for that long. `singletree tenants delete` deletes everything of a tenant: keys, sessions, containers, workspaces, snapshots and usage. |
 | A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The token budget and the number of check rounds have no bound of their own: every token and every round costs a model step. |
 | A client keeps sending requests without a valid key | After 30 such requests in a minute from one client address, the rest get 429 `auth_rate_limited` with `Retry-After` instead of 401. Each is still looked up first (see below). A key carries 256 random bits, so guessing one needs no limit. |
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
@@ -50,7 +52,12 @@ Read this list before exposing a deployment to people you do not know.
   daemon.
 - **No disk quota.** Nothing limits the disk a tenant's workspaces and snapshots use, and a
   session can fill the disk that holds them. Snapshot blobs of deleted sessions are removed
-  with the session, but old snapshots of a live session are kept.
+  with the session, but old snapshots of a live session are kept. `retention_days` frees the
+  disk of sessions nobody uses any more.
+- **The daily quota can be passed.** It is checked when a message is accepted. The runs in
+  progress then, and messages already queued, go on: at most
+  `limits.max_active_sessions_per_tenant` sessions at a time, each run within its own budgets.
+  The token budget of a run is the client's to choose, bounded by `limits.max_steps`.
 - **Large logs in memory.** The number of events in a session is limited. Their size is
   limited only by the limits on request bodies, so a log can be as large as an import may be
   (32 MiB). A fork holds the log it copies in memory, and a worker holds the transcript of
