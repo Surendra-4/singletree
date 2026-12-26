@@ -1,148 +1,69 @@
-# Temporary: the commands of docs/OPERATIONS.md, run once on a runner.
+# Temporary: what docs/OPERATIONS.md says about a stop, a rollback and options, tried once on a runner.
 set -uo pipefail
 say() { echo; echo "=================== $*"; }
 api() { curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' "$@"; }
+ends() { api "http://127.0.0.1:8642/v1/sessions/$S/events?after=0&limit=1000" | python3 -c '
+import json, sys
+for e in json.load(sys.stdin)["events"][-5:]:
+    d = e["data"]
+    print(e["ts"], d["type"], d.get("ok"), d.get("status"), (d.get("error") or {}).get("message"))'; }
 
-say "first start"
 cp deploy/.env.example deploy/.env
 gid=$(getent group docker | cut -d: -f3)
-sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=firstpassword/; s/^DOCKER_GID=.*/DOCKER_GID=$gid/; s/^#IMAGE_TAG=.*/IMAGE_TAG=v1/" deploy/.env
+sed -i "s/^DOCKER_GID=.*/DOCKER_GID=$gid/; s/^#IMAGE_TAG=.*/IMAGE_TAG=v1/" deploy/.env
 sudo install -d -o 10001 -g 10001 /var/lib/singletree/data/workspaces
 docker build -q -t singletree-sandbox:v1 -f deploy/sandbox.Dockerfile deploy
-export COMPOSE_FILE=deploy/docker-compose.yml:deploy/docker-compose.scripted.yml
-docker compose up -d --build --wait 2>&1 | tail -15
-docker compose ps
-docker image ls | grep singletree
-docker compose exec singletree singletree tenants create acme < /dev/null | cat -A || true
-TENANT=$(docker compose exec -T singletree singletree tenants create me)
-echo "tenant: $TENANT"
-KEY=$(docker compose exec -T singletree singletree keys create --tenant "$TENANT" --label laptop)
-docker compose exec -T singletree singletree keys create --tenant "$TENANT" --label "second one" 2>&1 | sed 's/st_.*/st_REDACTED/'
-docker compose exec -T singletree singletree keys list --tenant "$TENANT"
-
-say "health"
-for p in healthz readyz; do curl -sS -i "http://127.0.0.1:8642/$p"; echo; curl -sS -I "http://127.0.0.1:8642/$p" | head -3; done
-SMOKE_KEY=$KEY uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $?"
-SMOKE_KEY=$KEY docker compose exec -T -e SMOKE_KEY singletree singletree smoke --url http://127.0.0.1:8642; echo "exit $? (smoke from inside the container)"
-uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $? (no key)"
-
-say "a session with a file"
-S=$(api -X POST http://127.0.0.1:8642/v1/sessions -d '{"title":"kept"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-api -X POST "http://127.0.0.1:8642/v1/sessions/$S/messages" -d '{"text":"!tool write_file {\"path\": \"hello.txt\", \"content\": \"hello\"}"}'; echo
-sleep 8
-api "http://127.0.0.1:8642/v1/sessions/$S/files/content?path=hello.txt"; echo
-docker ps --format '{{.Names}} {{.Status}}'
-
-say "logs"
-docker compose logs singletree | tail -12
-
-say "a file of one's own with more options"
 cat > deploy/local.yml <<'YML'
 services:
   singletree:
     environment:
       SINGLETREE_LOG_FORMAT: json
+    logging:
+      options: { max-size: 50m, max-file: "5" }
 YML
-export COMPOSE_FILE=$COMPOSE_FILE:deploy/local.yml
-docker compose up -d --no-build --wait 2>&1 | tail -4
-docker compose logs singletree | tail -4
+export COMPOSE_FILE=deploy/docker-compose.yml:deploy/docker-compose.scripted.yml:deploy/local.yml
+docker compose up -d --build --wait 2>&1 | tail -2
+docker inspect --format '{{json .HostConfig.LogConfig}}' singletree-singletree-1
+TENANT=$(docker compose exec -T singletree singletree tenants create me)
+KEY=$(docker compose exec -T singletree singletree keys create --tenant "$TENANT" --label laptop)
+S=$(api -X POST http://127.0.0.1:8642/v1/sessions -d '{"title":"kept"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 
-say "backup"
-sudo install -d -o 10001 -g 10001 -m 700 /srv/backups
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree backup /backups/one; echo "exit $?"
-sudo ls -la /srv/backups /srv/backups/one /srv/backups/one/files
-sudo cat /srv/backups/one/backup.json
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree backup /backups/one; echo "exit $? (not empty)"
+say "stop -t 60, a command that ends within the grace"
+api -X POST "http://127.0.0.1:8642/v1/sessions/$S/messages" -d '{"text":"!tool run {\"command\": \"sleep 12; echo done\"}"}'; echo
+sleep 4; time docker compose stop -t 60 singletree 2>&1 | tail -1
+docker inspect --format '{{.State.ExitCode}}' singletree-singletree-1
+docker compose up -d --no-build --wait 2>&1 | tail -1; sleep 3; ends
 
-say "a rehearsal on the same host, without serving"
-sed "s/^#COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=rehearsal/; s/^#HTTP_PORT=.*/HTTP_PORT=8700/; s#^\#WORKSPACES_DIR=.*#WORKSPACES_DIR=/var/lib/singletree-rehearsal/workspaces#" deploy/.env > deploy/rehearsal.env
-grep -v '^#' deploy/rehearsal.env | grep .
-sudo install -d -o 10001 -g 10001 /var/lib/singletree-rehearsal/workspaces
-docker compose --env-file deploy/rehearsal.env up -d --wait postgres 2>&1 | tail -3
-docker compose --env-file deploy/rehearsal.env run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/one; echo "exit $?"
-docker compose --env-file deploy/rehearsal.env run --rm --no-deps singletree export "$S" | head -c 600; echo
-docker compose --env-file deploy/rehearsal.env run --rm --no-deps singletree keys list --tenant "$TENANT"
-docker ps --format '{{.Names}} {{.Status}}'
-sudo find /var/lib/singletree-rehearsal/workspaces -maxdepth 2
-docker compose --env-file deploy/rehearsal.env down -v 2>&1 | tail -4
-sudo rm -r /var/lib/singletree-rehearsal
+say "stop -t 60, a command that does not"
+api -X POST "http://127.0.0.1:8642/v1/sessions/$S/messages" -d '{"text":"!tool run {\"command\": \"sleep 100; echo done\"}"}'; echo
+sleep 4; time docker compose stop -t 60 singletree 2>&1 | tail -1
+docker inspect --format '{{.State.ExitCode}}' singletree-singletree-1
+docker compose up -d --no-build --wait 2>&1 | tail -1; sleep 4; ends
 
-say "restore over data"
-docker compose exec -T singletree singletree keys create --tenant "$TENANT" --label "after the backup" > /dev/null
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/one; echo "exit $? (no --replace)"
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/one --replace; echo "exit $? (server running)"
-docker compose stop singletree 2>&1 | tail -2
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/one --replace; echo "exit $?"
-docker compose up -d --no-build --wait 2>&1 | tail -3
-docker compose exec -T singletree singletree keys list --tenant "$TENANT"
-api "http://127.0.0.1:8642/v1/sessions/$S/files/content?path=hello.txt"; echo
-SMOKE_KEY=$KEY uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $?"
+say "a log and a session with something this build does not know"
+sql() { docker compose exec -T postgres psql -U singletree -c "$1"; }
+O=$(api -X POST http://127.0.0.1:8642/v1/sessions -d '{"title":"other"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+sql "UPDATE events SET data = data || '{\"newer\": 1}' WHERE session_id = '$S' AND seq = 2"
+for p in "sessions" "sessions/$S" "sessions/$S/events" "sessions/$O/events"; do api -o /dev/null -w "%{http_code} $p\n" "http://127.0.0.1:8642/v1/$p"; done
+sql "UPDATE sessions SET config = jsonb_set(config, '{features,newer}', 'true') WHERE id = '$S'"
+for p in "sessions" "sessions/$S" "sessions/$O"; do api -o /dev/null -w "%{http_code} $p\n" "http://127.0.0.1:8642/v1/$p"; done
+docker compose logs --no-log-prefix singletree | grep '"error"' | cut -c1-300 | tail -3
 
-say "a second instance"
-sed "s/^#COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=staging/; s/^#HTTP_PORT=.*/HTTP_PORT=8643/; s#^\#WORKSPACES_DIR=.*#WORKSPACES_DIR=/var/lib/singletree-staging/workspaces#" deploy/.env > deploy/staging.env
-sudo install -d -o 10001 -g 10001 /var/lib/singletree-staging/workspaces
-docker compose --env-file deploy/staging.env up -d --no-build --wait 2>&1 | tail -4
-t=$(docker compose --env-file deploy/staging.env exec -T singletree singletree tenants create staging)
-k=$(docker compose --env-file deploy/staging.env exec -T singletree singletree keys create --tenant "$t")
-SMOKE_KEY=$k uv run singletree smoke --url http://127.0.0.1:8643; echo "exit $?"
-SMOKE_KEY=$KEY uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $? (the first one)"
-docker compose --env-file deploy/staging.env down -v 2>&1 | tail -2
+say "an option this build does not know"
+docker compose run --rm --no-deps -e SINGLETREE_NEWER_OPTION=1 singletree; echo "exit $?"
 
-say "stopping during a command"
-api -X POST "http://127.0.0.1:8642/v1/sessions/$S/messages" -d '{"text":"!tool run {\"command\": \"sleep 60; echo done\"}"}'; echo
-sleep 6
-time docker compose stop singletree 2>&1 | tail -1
-docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps -aq singletree)"
-docker compose logs singletree | tail -5
-docker compose start singletree 2>&1 | tail -1
-for _ in $(seq 1 60); do
-  api "http://127.0.0.1:8642/v1/sessions/$S/events?after=0&limit=1000" | grep -o '"type":"run.completed"' | wc -l | grep -q 2 && break; sleep 1
-done
-echo "resumed after about $_ s"
-api "http://127.0.0.1:8642/v1/sessions/$S/events?after=0&limit=1000" | python3 -c '
-import json, sys
-for e in json.load(sys.stdin)["events"][-8:]:
-    d = e["data"]
-    print(e["ts"], d["type"], d.get("ok"), d.get("status"), (d.get("error") or {}).get("message"))'
-
-say "the database password"
-docker compose exec -T postgres psql -U singletree -c "ALTER USER singletree PASSWORD 'secondpassword'"
-sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=secondpassword/" deploy/.env
-docker compose up -d --no-build --wait 2>&1 | tail -4
-SMOKE_KEY=$KEY uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $?"
-
-say "going back: the image tag"
-docker tag singletree:v1 singletree:v0; docker tag singletree-sandbox:v1 singletree-sandbox:v0
-sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=v0/" deploy/.env
-docker compose up -d --no-build --wait 2>&1 | tail -4
-docker compose ps --format '{{.Image}} {{.Status}}'
-SMOKE_KEY=$KEY uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $?"
-
-say "going back: a schema this build does not know"
-docker compose exec -T postgres psql -U singletree -c "INSERT INTO schema_migrations (version, name) VALUES (999, 'future')"
-docker compose restart singletree 2>&1 | tail -1; sleep 8
-docker compose ps -a --format '{{.Service}} {{.Status}}'
-docker compose logs singletree --no-log-prefix | tail -2
-docker compose stop singletree 2>&1 | tail -1
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/one --replace; echo "exit $? (newer schema)"
-docker compose exec -T postgres psql -U singletree -d postgres -c 'ALTER DATABASE singletree RENAME TO singletree_newer' -c 'CREATE DATABASE singletree'
-docker compose run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/one --replace; echo "exit $?"
-docker compose up -d --no-build --wait 2>&1 | tail -3
-api "http://127.0.0.1:8642/v1/sessions/$S/files/content?path=hello.txt"; echo
-SMOKE_KEY=$KEY uv run singletree smoke --url http://127.0.0.1:8642; echo "exit $?"
-docker compose exec -T postgres psql -U singletree -d postgres -c 'DROP DATABASE singletree_newer'
-
-say "allowed hosts, forwarded addresses, metrics"
-sed -i "s/^#ALLOWED_HOSTS=\$/ALLOWED_HOSTS=singletree.example.com,127.0.0.1,singletree/; s/^#FORWARDED_ALLOW_IPS=.*/FORWARDED_ALLOW_IPS=*/" deploy/.env
-grep -E '^(ALLOWED|FORWARDED)' deploy/.env
-docker compose up -d --no-build --wait 2>&1 | tail -2
-curl -sS -H 'Host: other.example' http://127.0.0.1:8642/; echo
-curl -sS -H 'Host: other.example' http://127.0.0.1:8642/healthz; echo
-curl -sS http://127.0.0.1:8642/metrics | grep -c '^singletree_'
-curl -sS http://127.0.0.1:8642/metrics | grep '^singletree_ready'
-
-say "revoke"
-ID=$(docker compose exec -T singletree singletree keys list --tenant "$TENANT" | grep laptop | cut -f1)
-docker compose exec -T singletree singletree keys revoke "$ID"
-api -i http://127.0.0.1:8642/v1/sessions | tail -1; echo
-docker compose exec -T singletree singletree keys revoke "$ID"; echo "exit $?"
+say "a fallback in a file of one's own"
+cat > deploy/fallback.yml <<'YML'
+services:
+  singletree:
+    environment:
+      SINGLETREE_ENDPOINTS: '[{"name": "default", "base_url": "http://llama:8080/v1", "model": "default",
+        "backend": "llamacpp", "retry_window_s": 180, "fallback": "spare"},
+        {"name": "spare", "base_url": "http://10.0.0.5:8080/v1", "model": "default"}]'
+YML
+sql "UPDATE sessions SET config = config #- '{features,newer}' WHERE id = '$S'"
+COMPOSE_FILE=$COMPOSE_FILE:deploy/fallback.yml docker compose up -d --no-build 2>&1 | tail -1; sleep 6
+curl -sS -i http://127.0.0.1:8642/readyz | sed -n '1p;$p'; echo
+curl -sS -o /dev/null -w "%{http_code} healthz\n" http://127.0.0.1:8642/healthz
+SMOKE_KEY=$KEY docker compose exec -T -e SMOKE_KEY singletree singletree smoke --url http://127.0.0.1:8642; echo "exit $?"
+docker compose logs --no-log-prefix singletree | grep '"warning"' | cut -c1-260 | head -4
