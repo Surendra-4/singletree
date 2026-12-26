@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from singletree.metrics import Metrics
 from singletree.server.errors import ApiError, error_response
+from singletree.server.state import API_PREFIX
 
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 _SECURITY_HEADERS = {
@@ -64,6 +65,9 @@ class SecurityHeaders:
                 headers = MutableHeaders(scope=message)
                 for name, value in _SECURITY_HEADERS.items():
                     headers.setdefault(name, value)
+                if scope["path"].startswith(f"{API_PREFIX}/"):
+                    # What the API answers is one tenant's: no cache on the way keeps a copy.
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self._app(scope, receive, add_headers)

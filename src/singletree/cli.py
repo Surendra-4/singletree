@@ -26,6 +26,7 @@ from singletree.runtime import build_runtime
 from singletree.server import build_server
 from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
+from singletree.smoke import add_smoke_commands
 from singletree.store import open_store
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,7 @@ _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_backup_commands,
     add_replay_commands,
     add_bench_commands,
+    add_smoke_commands,
 )
 
 

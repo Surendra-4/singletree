@@ -36,8 +36,10 @@ This page says what protects whom, and what does not.
 | A client keeps sending requests without a valid key | After 30 such requests in a minute from one client address, the rest get 429 `auth_rate_limited` with `Retry-After` instead of 401. Each is still looked up first (see below). A key carries 256 random bits, so guessing one needs no limit. |
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
 | The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. |
-| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, the UI's files, and the API reference when it is switched on. |
+| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, and the API reference when it is switched on. |
 | A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, the others are still backed up. |
+| A cache on the way keeps a tenant's data | Every answer under `/v1` is `Cache-Control: no-store`. |
+| A search engine lists a deployment | `/robots.txt` disallows everything and the UI's page carries `X-Robots-Tag: noindex`. Neither keeps anyone out. |
 | The generated API reference is open to everyone | `/docs`, `/redoc` and `/openapi.json` are served only with `api_docs = true`. |
 
 ## What is not protected
@@ -122,7 +124,12 @@ Read this list before exposing a deployment to people you do not know.
 1. A dedicated VM for Singletree, its database and the model server.
 2. The `docker` driver with `network = "none"`.
 3. `permission_mode = "ask"` as the default for sessions that touch anything valuable.
-4. A reverse proxy with TLS in front of port 8642, and `/metrics` not routed publicly.
+4. A reverse proxy with TLS in front of port 8642, and `/metrics` not routed publicly:
+   `deploy/Caddyfile.example` or `deploy/nginx.example.conf`. For a server with a domain, set
+   `allowed_hosts` to that name and to the names it is reached by from inside, and set
+   `FORWARDED_ALLOW_IPS` so that the limit on requests without a key counts clients and not the
+   proxy (`deploy/.env.example` says how for the compose deployment). `cors_origins` stays empty:
+   the bundled UI comes from the same origin.
 5. One API key per person, revoked when they leave.
 6. `auth = "api_key"`. Use `auth = "none"` only on your own machine, and leave `allowed_hosts`
    unset there.
