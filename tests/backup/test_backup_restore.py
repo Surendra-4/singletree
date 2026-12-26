@@ -7,6 +7,7 @@ import asyncio
 import errno
 import json
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -481,44 +482,59 @@ def test_sqlite_what_was_deleted_is_not_in_a_backup(sqlite: Deployment, tmp_path
     assert SECRET_TEXT.encode() not in copy.read_bytes()
 
 
-def test_sqlite_what_was_deleted_during_the_backup_is_not_in_the_restored_file(
-    sqlite: Deployment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Of a log of many pages, which are free ones after the deletion, and of a short one, which
-    shares its page with what is kept."""
+def overwrite_nothing_unasked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some builds of SQLite overwrite what is deleted from the start. Make this one like most."""
+    connect = sqlite3.connect
 
-    async def write(store: EventStore) -> list[str]:
-        doomed = []
-        for text, length in ((SECRET_TEXT, 100), ("stays", 20), (SECRET_TEXT, 1)):
-            session = await store.create_session("ten_1", SessionConfig(), title=text)
-            events = [UserMessage(message_id=f"m{n}", text=text * 20) for n in range(length)]
-            await store.append(session.id, events)
-            if text == SECRET_TEXT:
-                doomed.append(session.id)
-        return doomed
-
-    connect, copy_sessions = sqlite3.connect, archive.copy_sessions
-
-    def connect_as_most_builds(*arguments: Any, **options: Any) -> sqlite3.Connection:
+    def as_most_builds(*arguments: Any, **options: Any) -> sqlite3.Connection:
         db = connect(*arguments, **options)
-        db.execute("PRAGMA secure_delete = OFF").fetchall()  # some have it on from the start
+        db.execute("PRAGMA secure_delete = OFF").fetchall()
         return db
 
+    monkeypatch.setattr(sqlite3, "connect", as_most_builds)
+
+
+def write_two_logs(deployment: Deployment, seed: int) -> str:
+    """Two sessions at work at the same time, so that their messages, of all sizes, share pages.
+    Returns the id of the one that says SECRET_TEXT; the other one says "stays"."""
+    sizes = random.Random(seed)
+
+    async def write(store: EventStore) -> str:
+        texts = {}
+        for text in (SECRET_TEXT, "stays"):
+            session = await store.create_session("ten_1", SessionConfig(), title=text)
+            texts[session.id] = text
+        for n in range(60):
+            for session_id, text in texts.items():
+                message = UserMessage(message_id=f"m{n}", text=text * sizes.randrange(1, 80))
+                await store.append(session_id, [message])
+        return min(texts)
+
+    return deployment.use(write)
+
+
+@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("when", ["during the backup", "after the restore"])
+def test_sqlite_a_deleted_session_is_not_left_in_the_restored_file(
+    sqlite: Deployment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str, seed: int
+) -> None:
+    overwrite_nothing_unasked(monkeypatch)
+    doomed = write_two_logs(sqlite, seed)
+    copy_sessions = archive.copy_sessions
+
     def delete_then_copy(*arguments: Any) -> object:
-        for session_id in doomed:
-            sqlite.use(lambda store, session_id=session_id: store.delete_session(session_id))
+        sqlite.use(lambda store: store.delete_session(doomed))
         return copy_sessions(*arguments)
 
-    monkeypatch.setattr(sqlite3, "connect", connect_as_most_builds)
-    doomed = sqlite.use(write)
     with monkeypatch.context() as patched:
-        patched.setattr(archive, "copy_sessions", delete_then_copy)
-        made = write_backup(sqlite.config, tmp_path / "backup")
+        if when == "during the backup":
+            patched.setattr(archive, "copy_sessions", delete_then_copy)
+        write_backup(sqlite.config, tmp_path / "backup")
     sqlite.wipe()
-
     restore_backup(sqlite.config, tmp_path / "backup")
+    if when == "after the restore":
+        sqlite.use(lambda store: store.delete_session(doomed))
 
-    assert made.deleted_meanwhile == tuple(sorted(doomed))
     restored = Path(sqlite.config.database_url.removeprefix("sqlite:///")).read_bytes()
     assert b"stays" in restored
     assert restored.count(SECRET_TEXT.encode()) == 0

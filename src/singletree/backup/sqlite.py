@@ -95,7 +95,12 @@ async def _migrate(path: Path) -> None:
 def _connect(path: Path, mode: Literal["ro", "rw"]) -> sqlite3.Connection:
     """Open an existing file; neither mode creates one."""
     uri = f"{path.resolve().as_uri()}?mode={mode}"
-    return sqlite3.connect(uri, uri=True, isolation_level=None)
+    db = sqlite3.connect(uri, uri=True, isolation_level=None)
+    # Overwrite what is deleted, as the server does. VACUUM INTO writes its file the same way:
+    # without this it leaves stale copies of rows where it split a page, and no deletion from the
+    # restored file would reach those.
+    db.execute("PRAGMA secure_delete = ON").fetchall()
+    return db
 
 
 def _leave_wal_mode(db: sqlite3.Connection) -> None:
@@ -138,6 +143,4 @@ def _require_whole(db: sqlite3.Connection, manifest: Manifest) -> None:
 
 def _delete_sessions(db: sqlite3.Connection, session_ids: Collection[str]) -> None:
     db.execute("PRAGMA foreign_keys = ON")
-    # As the server deletes: overwritten, and not left readable in the restored file.
-    db.execute("PRAGMA secure_delete = ON").fetchall()
     db.executemany("DELETE FROM sessions WHERE id = ?", [(sid,) for sid in session_ids])
