@@ -31,6 +31,28 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+const ORDINALS = [
+  "first",
+  "second",
+  "third",
+  "fourth",
+  "fifth",
+  "sixth",
+  "seventh",
+  "eighth",
+  "ninth",
+  "tenth",
+];
+
+/** "first", "second" and so on for a place counted from one. Null past the tenth. */
+export const ordinal = (place: number): string | null => ORDINALS[place - 1] ?? null;
+
+/** A run by its number: "the second run". */
+export function runWords(runNo: number): string {
+  const nth = ordinal(runNo);
+  return nth ? `the ${nth} run` : `run ${runNo}`;
+}
+
 export type Day = "today" | "yesterday" | "earlier";
 
 /** Which day `iso` falls on as seen from `now`, by the calendar of the place the user is in. */

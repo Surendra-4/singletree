@@ -185,6 +185,38 @@ export function callProblem(entry: ToolEntry): string | null {
   return null;
 }
 
+/**
+ * A call as the label of its tick on the line words it: "Step 3: edited `parser.py`". What went
+ * wrong with the call, or that the harness repaired it, follows in brackets.
+ */
+export function tickParts(entry: ToolEntry): Part[] {
+  const [verb, ...rest] = entry.label;
+  const which = entry.stepNo === null ? "A call by the harness" : `Step ${entry.stepNo}`;
+  const did = verb?.text ?? "";
+  const parts = [plain(`${which}: ${did.charAt(0).toLowerCase()}${did.slice(1)}`), ...rest];
+  const mark = callMark(entry);
+  if (mark) parts.push(plain(` (${mark.text})`));
+  else if (entry.item.repairs.length > 0) parts.push(plain(" (the harness repaired the call)"));
+  return parts;
+}
+
+/** The name of a tick that rewinds to its call: "Rewind to step 3: edited parser.py". */
+export function tickName(entry: ToolEntry): string {
+  const said = tickParts(entry)
+    .map((part) => part.text)
+    .join("");
+  return `Rewind to ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+}
+
+/** The start of a message, to tell it from the others in the name of a control. */
+export function firstWords(text: string): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  if (line.length <= 48) return line;
+  const cut = line.slice(0, 48);
+  const end = cut.lastIndexOf(" ");
+  return `${(end > 24 ? cut.slice(0, end) : cut).trimEnd()}…`;
+}
+
 export function filesChangedWords(files: number): string {
   return `${count(files, "file")} changed`;
 }

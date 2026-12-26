@@ -5,11 +5,13 @@
 import type { RefObject } from "react";
 import type { StreamState } from "../api/sse";
 import { useApp } from "../state/app";
+import { useRewind } from "../state/rewind";
 import { statusOf } from "../state/transcript";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
 import { ModelChip, PermissionChip } from "./ConfigChips";
 import { Notice } from "./Notice";
+import { RewindBar } from "./RewindBar";
 import { Ring } from "./Ring";
 import { Thread } from "./thread/Thread";
 
@@ -90,6 +92,8 @@ export function Session({
   const send = useApp((s) => s.send);
   const stop = useApp((s) => s.stop);
   const setChecks = useApp((s) => s.setChecks);
+  const forkAndSend = useApp((s) => s.forkAndSend);
+  const at = useRewind((s) => s.at);
 
   if (!open) return null;
   const { transcript, stream } = open;
@@ -98,6 +102,13 @@ export function Session({
   const [waiting, ...others] = transcript.pendingApprovals;
   const asked = waiting === undefined ? undefined : transcript.index.get(`tool:${waiting}`);
   const call = asked === undefined ? undefined : transcript.items[asked];
+
+  // From a rewound view a message goes on from that point in a new session. One the server
+  // refuses stays in the box, and the notice says why.
+  const continueFrom = async (seq: number, text: string) => {
+    const refused = await forkAndSend(seq, text, open.checks);
+    if (refused !== null) throw new Error(refused);
+  };
 
   return (
     <>
@@ -110,9 +121,10 @@ export function Session({
         {call?.kind === "tool" && (
           <ApprovalCard key={call.callId} item={call} others={others.length} inputRef={inputRef} />
         )}
+        {at !== null && <RewindBar at={at} transcript={transcript} inputRef={inputRef} />}
         <Composer
           inputRef={inputRef}
-          kind="message"
+          kind={at === null ? "message" : "fork"}
           maxChars={meta?.limits.max_message_chars ?? null}
           blocked={stream.cause === "gone"}
           checks={open.checks}
@@ -126,7 +138,7 @@ export function Session({
                 }
               : null
           }
-          onSend={send}
+          onSend={at === null ? send : (text) => continueFrom(at, text)}
         >
           {config && (
             <>

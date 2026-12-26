@@ -129,6 +129,8 @@ interface AppState {
    * open file stays the open one: the panel goes on showing it at every point that has it.
    */
   showFiles: (at: number | null, path?: string) => void;
+  /** Move the panel to the files of event `at`, open or not: it follows a view that is rewound. */
+  followFiles: (at: number | null) => void;
   closeFiles: () => void;
   selectFile: (path: string | null) => void;
   setFilesTab: (tab: FilesTab) => void;
@@ -611,6 +613,8 @@ export const useApp = create<AppState>()((set, get) => {
         },
       });
     },
+
+    followFiles: (at) => set({ files: { ...get().files, at } }),
 
     closeFiles: () => set({ files: { ...get().files, open: false } }),
 

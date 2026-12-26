@@ -7,6 +7,7 @@ import { useApp } from "../state/app";
 import { Composer } from "./Composer";
 import { ModelChip, PermissionChip } from "./ConfigChips";
 import { Notice } from "./Notice";
+import { Ring } from "./Ring";
 import { NO_SETTINGS, SessionSettings } from "./SessionSettings";
 
 export function NewSession({
@@ -32,6 +33,10 @@ export function NewSession({
   return (
     <div className="stage">
       <div className="empty">
+        {/* Where a session's line begins: the mark, with its line drawn across the pane. */}
+        <div className="origin">
+          <Ring state="idle" />
+        </div>
         <h2>What should the agent do?</h2>
         {metaLoad.state === "error" && (
           <Notice

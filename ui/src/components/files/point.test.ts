@@ -59,26 +59,35 @@ describe("where a point is, in words", () => {
 
 describe("what is said when there are no files to list", () => {
   it("gives the reason and the way back for a point that was not recorded", () => {
-    expect(noFiles("too_large").text).toContain("too large to record");
-    expect(noFiles("failed").text).toContain("Recording the workspace failed");
-    expect(noFiles("nothing_yet").text).toContain("had not been recorded yet");
+    expect(noFiles("too_large", "step").text).toContain("too large to record");
+    expect(noFiles("failed", "step").text).toContain("Recording the workspace failed");
+    expect(noFiles("nothing_yet", "step").text).toContain("had not been recorded yet");
     for (const state of ["too_large", "failed", "nothing_yet"] as const) {
-      expect(noFiles(state).text).toContain("Go back to the latest files");
+      expect(noFiles(state, "step").text).toContain("Go back to the latest files, or");
     }
-    expect(noChanges("failed", false, true)).toEqual(noFiles("failed"));
+    expect(noChanges("failed", "step", true)).toEqual(noFiles("failed", "step"));
+  });
+
+  it("calls the way back what the bar of a rewound view calls it", () => {
+    for (const state of ["too_large", "failed", "nothing_yet"] as const) {
+      expect(noFiles(state, "rewound").text).toContain("Go back to now, or");
+    }
+    expect(noChanges("failed", "rewound", true)).toEqual(noFiles("failed", "rewound"));
   });
 
   it("says that nothing changed where nothing is missing", () => {
-    expect(noChanges("nothing_yet", false, true).text).toBe("No file had changed at this point.");
-    expect(noChanges("unchanged", false, true).text).toBe("No file had changed at this point.");
-    expect(noChanges("unchanged", true, true).allFiles).toBe(false);
-    expect(noChanges("nothing_yet", true, true).allFiles).toBe(false);
+    for (const shows of ["step", "rewound"] as const) {
+      expect(noChanges("nothing_yet", shows, true).text).toBe("No file had changed at this point.");
+      expect(noChanges("unchanged", shows, true).text).toBe("No file had changed at this point.");
+    }
+    expect(noChanges("unchanged", "latest", true).allFiles).toBe(false);
+    expect(noChanges("nothing_yet", "latest", true).allFiles).toBe(false);
   });
 
   it("points to all files when the changes of the latest files cannot be listed", () => {
-    expect(noChanges("too_large", true, true).allFiles).toBe(true);
-    expect(noChanges("failed", true, true).allFiles).toBe(true);
-    const unrecorded = noChanges("nothing_yet", true, false);
+    expect(noChanges("too_large", "latest", true).allFiles).toBe(true);
+    expect(noChanges("failed", "latest", true).allFiles).toBe(true);
+    const unrecorded = noChanges("nothing_yet", "latest", false);
     expect(unrecorded.allFiles).toBe(true);
     expect(unrecorded.text).toContain("does not record the workspace");
   });

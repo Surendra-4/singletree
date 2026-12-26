@@ -8,10 +8,13 @@ import { diffTones } from "../../diff/lines";
 import { formatDuration, notRecordedWhy } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
+import { happenedBy, useRewind } from "../../state/rewind";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
+import { useFocusHandOver } from "../focus";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
 import { callDetail } from "./detail";
+import { Here, isClosedCall, Tick, useTickStop } from "./Line";
 import { Worded } from "./Worded";
 import { callMark, callProblem, noteWords, repairWords, stepProblem, stepTitle } from "./words";
 
@@ -20,12 +23,18 @@ const SIGN = { same: " ", add: "+", del: "−" } as const;
 /** A line of the work list that opens to `children`. Without any it is a plain line. */
 function Row({
   seq,
+  future,
+  tick,
   quiet,
   words,
   meta,
   children,
 }: {
   seq: number;
+  /** The view is rewound to a point before this line. */
+  future: boolean;
+  /** The line's mark on the line beside the conversation, for a call. */
+  tick?: ReactNode;
   /** A harness note: smaller and lighter than what the agent did. */
   quiet?: boolean;
   words: ReactNode;
@@ -38,7 +47,7 @@ function Row({
   const className = quiet ? "step note" : "step";
   if (!children) {
     return (
-      <div className={className} data-seq={seq}>
+      <div className={className} data-seq={seq} data-future={future || undefined}>
         <span>{words}</span>
       </div>
     );
@@ -48,7 +57,8 @@ function Row({
     setOpen(!open);
   };
   return (
-    <div ref={row} data-seq={seq}>
+    <div ref={row} data-seq={seq} data-future={future || undefined}>
+      {tick}
       <button type="button" className={className} aria-expanded={open} onClick={toggle}>
         <span>{words}</span>
         {meta && <span className="meta">{meta}</span>}
@@ -62,9 +72,12 @@ function Row({
   );
 }
 
-function ToolDetail({ entry }: { entry: ToolEntry }) {
+function ToolDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
   const showFiles = useApp((s) => s.showFiles);
   const forkAt = useApp((s) => s.forkAt);
+  const rewindTo = useRewind((s) => s.to);
+  const filesLink = useRef<HTMLButtonElement>(null);
+  const rewindLink = useFocusHandOver(filesLink);
   const { item, thought, afterSeq } = entry;
   const detail = callDetail(item);
   const problem = callProblem(entry);
@@ -116,12 +129,27 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
       )}
       {afterSeq !== null && (
         <div className="detail-links">
-          <button type="button" className="link" onClick={() => showFiles(afterSeq, path)}>
+          <button
+            ref={filesLink}
+            type="button"
+            className="link"
+            onClick={() => showFiles(afterSeq, path)}
+          >
             Files at this step
           </button>
           <button type="button" className="link" onClick={() => void forkAt(afterSeq)}>
             Fork from this step
           </button>
+          {entry.recorded && !here && (
+            <button
+              ref={rewindLink}
+              type="button"
+              className="link"
+              onClick={() => rewindTo(afterSeq)}
+            >
+              Rewind to here
+            </button>
+          )}
         </div>
       )}
       {item.notRecorded !== null && (
@@ -134,7 +162,21 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
   );
 }
 
-const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
+const ToolRow = memo(function ToolRow({
+  entry,
+  future,
+  here,
+  stop,
+  onFocused,
+}: {
+  entry: ToolEntry;
+  future: boolean;
+  /** The view is rewound to the end of this call. */
+  here: boolean;
+  /** The Tab key stops at this call's tick, and at no other of the list. */
+  stop: boolean;
+  onFocused: (key: string) => void;
+}) {
   const mark = callMark(entry);
   const { durationMs, repairs } = entry.item;
   // A call that never ran took no time, and so did one the run was ended before: no duration.
@@ -143,6 +185,12 @@ const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
     <>
       <Row
         seq={entry.seq}
+        future={future}
+        tick={
+          isClosedCall(entry) && (
+            <Tick entry={entry} here={here} stop={stop} onFocused={onFocused} />
+          )
+        }
         words={
           <>
             <Worded parts={entry.label} />
@@ -156,14 +204,18 @@ const ToolRow = memo(function ToolRow({ entry }: { entry: ToolEntry }) {
         }
         meta={ran && durationMs ? formatDuration(durationMs) : null}
       >
-        {() => <ToolDetail entry={entry} />}
+        {() => <ToolDetail entry={entry} here={here} />}
       </Row>
-      {repairs.length > 0 && <p className="note">{repairWords(repairs)}</p>}
+      {repairs.length > 0 && (
+        <p className="note" data-future={future || undefined}>
+          {repairWords(repairs)}
+        </p>
+      )}
     </>
   );
 });
 
-const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
+const StepRow = memo(function StepRow({ entry, future }: { entry: StepEntry; future: boolean }) {
   const problem = stepProblem(entry);
   const reasoning = entry.reasoning.trim();
   const text = entry.text.trim();
@@ -171,6 +223,7 @@ const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
   return (
     <Row
       seq={entry.seq}
+      future={future}
       words={
         <>
           {stepTitle(entry)}
@@ -198,20 +251,21 @@ const StepRow = memo(function StepRow({ entry }: { entry: StepEntry }) {
   );
 });
 
-function NoteRow({ entry }: { entry: NoteEntry }) {
+function NoteRow({ entry, future }: { entry: NoteEntry; future: boolean }) {
   const { text, detail } = noteWords(entry.note);
   return (
-    <Row seq={entry.seq} quiet words={text}>
+    <Row seq={entry.seq} future={future} quiet words={text}>
       {detail === null ? undefined : () => <DetailBlock wrap>{detail}</DetailBlock>}
     </Row>
   );
 }
 
-function CheckRow({ entry }: { entry: CheckEntry }) {
+function CheckRow({ entry, future }: { entry: CheckEntry; future: boolean }) {
   const { check } = entry;
   return (
     <Row
       seq={entry.seq}
+      future={future}
       words={
         <>
           Check <code>{check.command ?? check.name}</code>{" "}
@@ -225,19 +279,49 @@ function CheckRow({ entry }: { entry: CheckEntry }) {
   );
 }
 
-function row(entry: Entry): ReactElement {
+function row(
+  entry: Entry,
+  until: number | null,
+  { stop, onFocused }: ReturnType<typeof useTickStop>,
+): ReactElement {
+  const future = until !== null && !happenedBy(entry, until);
   switch (entry.kind) {
     case "tool":
-      return <ToolRow key={entry.key} entry={entry} />;
+      return (
+        <ToolRow
+          key={entry.key}
+          entry={entry}
+          future={future}
+          here={until !== null && entry.afterSeq === until}
+          stop={entry.key === stop}
+          onFocused={onFocused}
+        />
+      );
     case "step":
-      return <StepRow key={entry.key} entry={entry} />;
+      return <StepRow key={entry.key} entry={entry} future={future} />;
     case "note":
-      return <NoteRow key={entry.key} entry={entry} />;
+      return <NoteRow key={entry.key} entry={entry} future={future} />;
     case "check":
-      return <CheckRow key={entry.key} entry={entry} />;
+      return <CheckRow key={entry.key} entry={entry} future={future} />;
   }
 }
 
-export const Entries = memo(function Entries({ entries }: { entries: readonly Entry[] }) {
-  return <div className="steps">{entries.map(row)}</div>;
+export const Entries = memo(function Entries({
+  entries,
+  until,
+  marked,
+}: {
+  entries: readonly Entry[];
+  /** The event the view is rewound to, when it lies in this block: what follows it is dimmed. */
+  until: number | null;
+  /** The row that says where the view stands is drawn here, before what follows that event. */
+  marked: boolean;
+}) {
+  const ticks = useTickStop(entries, until);
+  const rows = entries.map((entry) => row(entry, until, ticks));
+  if (marked && until !== null) {
+    const after = entries.findIndex((entry) => !happenedBy(entry, until));
+    rows.splice(after === -1 ? rows.length : after, 0, <Here key="here" />);
+  }
+  return <div className="steps">{rows}</div>;
 });

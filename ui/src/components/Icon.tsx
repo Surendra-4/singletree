@@ -17,6 +17,16 @@ const PATHS = {
   close: <path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2" />,
   chevron: <path d="m6 4 4 4-4 4" />,
   chevronDown: <path d="m4.4 6.4 3.6 3.6 3.6-3.6" />,
+  chevronLeft: <path d="m10 4-4 4 4 4" />,
+  play: <path d="M5.6 4.2v7.6L12 8z" />,
+  pause: <path d="M6 4.4v7.2M10 4.4v7.2" />,
+  // Back to an earlier point: an arrow that turns against the clock, around its hands.
+  rewind: (
+    <>
+      <path d="M3.5 8a4.5 4.5 0 1 0 1.36-3.2M3.5 2.9v2.4h2.4" />
+      <path d="M8 5.8V8l1.6 1.1" />
+    </>
+  ),
   check: <path d="m3.6 8.4 2.8 2.8 6-6.4" strokeWidth={HEAVY} />,
   pencil: (
     <path d="m3.2 12.8.64-2.72 6.96-6.96a1.12 1.12 0 0 1 1.6 0l.48.48a1.12 1.12 0 0 1 0 1.6l-6.96 6.96z" />

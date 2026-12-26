@@ -106,7 +106,7 @@ files in `E2E_REAL_DIR` (default: a folder in the system's temporary directory).
 
 ### Screenshots
 
-One PNG for every base screen and state, in both themes, at 1440x900 and 390x844, from the mock.
+One PNG for every screen and state, in both themes, at 1440x900 and 390x844, from the mock.
 They are for looking at: nothing is asserted about them.
 
 ```sh
@@ -124,10 +124,13 @@ SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 | `src/state/thread.ts` | the thread's view model: bubbles and agent blocks from the transcript |
 | `src/state/points.ts`, `workspace.ts`, `loader.ts` | the files at a point of the log, what is loaded for them, and the cache that loads each thing once |
 | `src/state/app.ts` | the store: connection, session list, the open session and its stream |
+| `src/state/rewind.ts` | the view rewound to an earlier point: the points of a log, their names, and the store that steps and replays between them |
 | `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks, whether the sidebar is shown, single-key shortcuts |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
 | `src/components/` | the sidebar, the bar, the new-session screen, the composer, the approval card, dialogs and popups |
-| `src/components/thread/` | the conversation and how it words what the log says |
+| `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, and `MarkLabel.tsx` the label a mark shows |
+| `src/layout.ts` | the widths the shell is laid out by, for what is decided in code |
+| `src/favicon.ts` | the browser tab's icon, drawn for the state of the open session |
 | `src/components/files/` | the files panel: changes, all files, a file or a diff |
 | `src/styles/` | the tokens, the base and the shell's layout; a component's own styles are beside it |
 | `src/markdown/`, `src/diff/`, `src/code/` | the Markdown renderer for model output, the line diff, and syntax highlighting |

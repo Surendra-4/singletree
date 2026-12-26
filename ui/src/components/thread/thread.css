@@ -25,7 +25,7 @@
 }
 .thread {
   width: var(--column);
-  margin: 0 auto;
+  margin-left: var(--column-start);
   padding: 16px 0 calc(var(--dock-rise) + 64px);
 }
 
@@ -140,6 +140,9 @@
 }
 .agent > .acts {
   margin: 8px 0 0 -6px;
+  transition:
+    opacity 0.12s,
+    --later 0.26s var(--ease);
 }
 /* The actions stay in view for as long as what one of them opened does. */
 .acts:has([aria-expanded="true"]) {
@@ -147,16 +150,17 @@
 }
 /* Where a pointer hovers, the actions of an answer that a message follows take no room. They
    show in the gap before that message, which is as wide as between any two turns, and the block
-   is padded by the gap so that it still paints them. */
+   is padded by the gap so that it still paints them. The row that marks where a rewound view
+   stands (line.css) comes after an answer as a message does. */
 @media (hover: hover) {
-  .thread > .agent:has(+ .user) {
+  .thread > .agent:is([data-next="user"], [data-next="here"]) {
     margin-bottom: -36px;
     padding-bottom: 36px;
   }
-  .thread > .agent:has(+ .user) > .acts {
+  .thread > .agent:is([data-next="user"], [data-next="here"]) > .acts {
     margin: 4px 0 -32px -6px;
   }
-  .thread > .agent:has(+ .user) > .acts:has([aria-expanded="true"]) {
+  .thread > .agent:is([data-next="user"], [data-next="here"]) > .acts:has([aria-expanded="true"]) {
     margin-bottom: 0;
   }
 }
@@ -167,7 +171,10 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r-bubble);
   background: var(--raised);
-  transition: border-color 0.12s;
+  /* What follows the point of a rewound view fades by --later: see line.css. */
+  transition:
+    border-color 0.12s,
+    --later 0.26s var(--ease);
 }
 .edit:focus-within {
   border-color: var(--ink-3);
@@ -257,12 +264,14 @@ button.status:hover {
 .work[data-open="true"] .fold {
   grid-template-rows: 1fr;
 }
-/* Hidden overflow is what folds the list away. The room around it is for the focus ring of a
-   row, which reaches past the column. */
+/* What is clipped above and below is what folds the list away. To the sides nothing is: the
+   focus ring of a row reaches past the column, and a call's tick stands out on the line beside
+   the conversation (line.css). */
 .fold > div {
+  min-height: 0;
   margin: 0 -8px;
   padding: 0 8px 4px;
-  overflow: hidden;
+  overflow: visible clip;
 }
 /* When the reader opens the list, its lines settle in one after the other and the run's facts
    after them. A long list takes no longer than a short one: every line past the fifth comes
@@ -446,7 +455,8 @@ button.step[aria-expanded="true"] {
 }
 .detail-links {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin: 3px 0 11px;
   font-size: 13px;
   line-height: 18px;
@@ -726,7 +736,7 @@ button.check:hover {
 }
 .jump {
   position: absolute;
-  left: calc(50% - 16px);
+  left: calc(var(--column-start) + var(--column) / 2 - 16px);
   bottom: calc(var(--dock-rise) + 12px);
   display: grid;
   place-items: center;

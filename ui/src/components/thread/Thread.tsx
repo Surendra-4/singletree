@@ -1,16 +1,31 @@
 // The conversation of the open session: bubbles and agent blocks in one centered column that
 // follows new output for a reader who is at the end.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useApp } from "../../state/app";
+import { relationOf, useRewind } from "../../state/rewind";
 import { buildThread, type ForkBlock } from "../../state/thread";
-import { emptyTranscript } from "../../state/transcript";
+import { emptyTranscript, statusOf } from "../../state/transcript";
 import { Icon } from "../Icon";
+import { Ring } from "../Ring";
 import { AgentTurn } from "./AgentTurn";
 import { ThreadProvider } from "./context";
 import { useFollow } from "./follow";
+import { Here, type Next } from "./Line";
+import { MarkLabel } from "./MarkLabel";
 import { UserBubble } from "./UserBubble";
+import { statusRing } from "./words";
 import "./thread.css";
+// After the thread's own styles: where the line is drawn it moves the left edge of a block.
+import "./line.css";
 
 const NOTHING_SENT: never[] = [];
 
@@ -36,10 +51,70 @@ function useHeldBack(blocks: number): number {
   return held;
 }
 
-function ForkMark({ block }: { block: ForkBlock }) {
+/**
+ * The ring that marks where the view stands: at the end of the line, in the block that is at
+ * work, or at the point the view is rewound to. One of them is drawn at a time.
+ */
+const PLACE = ".now > .ring, .here > .ring, .agent[data-at-work] :is(.status, .pen) > .ring";
+
+/** Where the ring is on the screen. Null when it is not drawn, as at the end on a phone. */
+const topOf = (ring: Element | null | undefined) => ring?.getClientRects()[0]?.top ?? null;
+
+/**
+ * Keeps the reader with the view as it moves between now and an earlier point: the point is
+ * brought into view and the thread stops following the end, or goes back to the end and follows
+ * again. The ring travels to its new place from where it was, unless nothing may move.
+ */
+function usePlace(
+  scroller: RefObject<HTMLDivElement | null>,
+  at: number | null,
+  goTo: (row: HTMLElement | null) => void,
+  jump: () => void,
+) {
+  const shown = useRef(at);
+  const from = useRef<number | null>(null);
+
+  // Where the ring is before it moves: read as the store changes, ahead of the render.
+  useEffect(
+    () =>
+      useRewind.subscribe((state, before) => {
+        if (state.at === before.at) return;
+        from.current = topOf(scroller.current?.querySelector(PLACE));
+      }),
+    [scroller],
+  );
+
+  useLayoutEffect(() => {
+    const pane = scroller.current;
+    if (!pane || shown.current === at) return;
+    shown.current = at;
+    if (at === null) jump();
+    else goTo(pane.querySelector<HTMLElement>(".here"));
+    const ring = pane.querySelector(PLACE);
+    const start = from.current;
+    const end = topOf(ring);
+    from.current = null;
+    if (!ring || start === null || end === null) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const reach = pane.clientHeight;
+    const by = Math.max(-reach, Math.min(reach, start - end));
+    if (by === 0) return;
+    ring.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], {
+      duration: 260,
+      easing: getComputedStyle(pane).getPropertyValue("--ease").trim(),
+    });
+  }, [scroller, at, goTo, jump]);
+}
+
+function ForkMark({ block, future }: { block: ForkBlock; future: boolean }) {
   const title = useApp((s) => s.sessions.find((session) => session.id === block.parentId)?.title);
   return (
-    <p className="fork-mark" data-seq-start={block.atSeq} data-seq-end={block.atSeq}>
+    <p
+      className="fork-mark"
+      data-future={future || undefined}
+      data-seq-start={block.atSeq}
+      data-seq-end={block.atSeq}
+    >
       <Icon name="fork" size={14} />
       <span>
         Forked from{" "}
@@ -56,11 +131,76 @@ function Conversation({ sessionId }: { sessionId: string }) {
   const transcript = useApp((s) => s.open?.transcript ?? emptyTranscript);
   const outbox = useApp((s) => s.open?.outbox ?? NOTHING_SENT);
   const blocks = useMemo(() => buildThread(transcript, outbox), [transcript, outbox]);
-  const { scroller, content, away, onScroll, opened, jump } = useFollow(blocks);
+  const at = useRewind((s) => s.at);
+  const { scroller, content, away, onScroll, opened, goTo, jump } = useFollow(blocks, at === null);
   const context = useMemo(() => ({ sessionId, opened }), [sessionId, opened]);
   const runOpen = transcript.run !== null;
   const newest = blocks.findLast((block) => block.kind === "agent");
   const held = useHeldBack(blocks.length);
+
+  // The view may be rewound to an earlier point. A block lies before it, after it, or around
+  // it: the row that says "you are here" goes in front of the first block after the point,
+  // unless the point is inside a block, which then draws the row itself.
+  const relations = useMemo(
+    () => (at === null ? null : blocks.map((block) => relationOf(block, at))),
+    [blocks, at],
+  );
+  const firstAfter = relations?.indexOf("future") ?? -1;
+  const hereAt =
+    relations === null || relations.includes("split")
+      ? null
+      : firstAfter === -1
+        ? blocks.length
+        : firstAfter;
+  usePlace(scroller, at, goTo, jump);
+
+  // At the end of the line sits the ring. While a block is at work the ring is the one in its
+  // status line, so this one is drawn for every other state the session can be in.
+  const doing = newest?.kind === "agent" ? newest.status : null;
+  const status = statusOf(transcript);
+
+  // What the block at `index` is, to the row above it.
+  const nextAt = (index: number): Next | undefined => {
+    const block = blocks[index];
+    return block?.kind === "agent" && block.status !== null && at === null ? "work" : block?.kind;
+  };
+
+  const rows: ReactNode[] = [];
+  for (const [index, block] of blocks.entries()) {
+    if (index === hereAt) rows.push(<Here key="here" next={nextAt(index)} />);
+    const next = index + 1 === hereAt ? "here" : nextAt(index + 1);
+    const relation = relations?.[index] ?? "past";
+    const future = relation === "future";
+    if (index < held) rows.push(<div key={block.key} className="held" />);
+    else if (block.kind === "fork") {
+      rows.push(<ForkMark key={block.key} block={block} future={future} />);
+    } else if (block.kind === "agent") {
+      rows.push(
+        <AgentTurn
+          key={block.key}
+          block={block}
+          next={next}
+          last={block === newest}
+          atNow={at === null}
+          future={future}
+          hereSeq={relation === "split" ? at : null}
+        />,
+      );
+    } else {
+      const queued = block.state === "queued" && runOpen;
+      rows.push(
+        <UserBubble
+          key={block.key}
+          block={block}
+          next={next}
+          runOpen={queued}
+          future={future}
+          here={at !== null && block.editSeq === at}
+        />,
+      );
+    }
+  }
+  if (hereAt === blocks.length) rows.push(<Here key="here" />);
 
   return (
     <ThreadProvider value={context}>
@@ -75,22 +215,28 @@ function Conversation({ sessionId }: { sessionId: string }) {
           tabIndex={0}
           onScroll={onScroll}
         >
-          <div ref={content} className="thread">
-            {blocks.map((block, at) => {
-              if (at < held) return <div key={block.key} className="held" />;
-              if (block.kind === "fork") return <ForkMark key={block.key} block={block} />;
-              if (block.kind === "agent") {
-                return <AgentTurn key={block.key} block={block} last={block === newest} />;
-              }
-              const queued = block.state === "queued" && runOpen;
-              return <UserBubble key={block.key} block={block} runOpen={queued} />;
-            })}
+          <div
+            ref={content}
+            className="thread"
+            data-line={doing && at === null ? statusRing(doing) : undefined}
+          >
+            {rows}
             {blocks.length === 0 && transcript.lastSeq > 0 && (
               <p className="thread-empty">Nothing has been said in this session yet.</p>
             )}
+            {blocks.length > 0 && at === null && doing === null && (
+              <div className="now">
+                <Ring
+                  state={status === "idle" ? "idle" : status === "waiting" ? "waiting" : "live"}
+                  large
+                />
+              </div>
+            )}
           </div>
         </div>
-        {away && (
+        <MarkLabel scroller={scroller} content={content} />
+        {/* A view that is rewound has its own way back to the end: the bar in the dock. */}
+        {away && at === null && (
           <button
             type="button"
             className="jump"

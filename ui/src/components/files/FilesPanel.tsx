@@ -4,12 +4,13 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { type FilesTab, loader, useApp, workspace } from "../../state/app";
 import { type Changes, changesAt, type Files, filesAt, type Source } from "../../state/points";
+import { useRewind } from "../../state/rewind";
 import { Icon } from "../Icon";
 import { AllFiles } from "./AllFiles";
 import { ChangesView } from "./Changes";
 import { useDerived, usePanelFocus, useSettled } from "./hooks";
 import { Failed, Loading, Note } from "./parts";
-import { type Absence, describePoint, noChanges, noFiles } from "./point";
+import { type Absence, describePoint, noChanges, noFiles, type Shows } from "./point";
 import "./files.css";
 
 const TABS: { id: FilesTab; label: string }[] = [
@@ -29,6 +30,8 @@ function Panel({ sessionId }: { sessionId: string }) {
   const closeFiles = useApp((s) => s.closeFiles);
   const setFilesTab = useApp((s) => s.setFilesTab);
   const showFiles = useApp((s) => s.showFiles);
+  const rewound = useRewind((s) => s.at !== null);
+  const shows: Shows = at === null ? "latest" : rewound ? "rewound" : "step";
   const when = useApp((s) =>
     s.open && s.files.at !== null ? describePoint(s.open.transcript, s.files.at) : null,
   );
@@ -91,10 +94,10 @@ function Panel({ sessionId }: { sessionId: string }) {
   );
 
   const changesBody = (): ReactNode => {
-    if (changes.state !== "range") return absent(noChanges(changes.state, at === null, records));
+    if (changes.state !== "range") return absent(noChanges(changes.state, shows, records));
     if (shown !== null) {
       return shown.changes.length === 0 ? (
-        absent(noChanges("unchanged", at === null, records))
+        absent(noChanges("unchanged", shows, records))
       ) : (
         <ChangesView
           sessionId={sessionId}
@@ -148,8 +151,10 @@ function Panel({ sessionId }: { sessionId: string }) {
       {when !== null && (
         <p className="files-point">
           {files.state === "readable" ? "Files as they were" : "No files were recorded"} {when}.
+          {/* From a view that is rewound this takes the whole view back, as the bar in the dock
+              does. On a phone the panel covers that bar. */}
           <button type="button" className="link" onClick={() => showFiles(null)}>
-            Back to latest
+            {rewound ? "Back to now" : "Back to latest"}
           </button>
         </p>
       )}
@@ -165,13 +170,13 @@ function Panel({ sessionId }: { sessionId: string }) {
           <AllFilesTab
             sessionId={sessionId}
             source={files.source}
-            latest={at === null}
+            latest={shows === "latest"}
             path={path}
             opened={opened}
             onToggle={toggleFolder}
           />
         ) : (
-          absent(noFiles(files.state))
+          absent(noFiles(files.state, shows))
         )}
       </div>
     </aside>

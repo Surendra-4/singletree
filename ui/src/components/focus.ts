@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 /**
  * When a field that is edited in place goes away it takes the focus with it. This gives the
@@ -13,4 +13,17 @@ export function useFocusAfterEdit(editing: boolean, target: RefObject<HTMLElemen
     }
     wasEditing.current = editing;
   }, [editing, target]);
+}
+
+/**
+ * A ref for a control that its own press takes away. When it goes with the focus on it, `target`,
+ * a control beside it that stays, gets the focus.
+ */
+export function useFocusHandOver(target: RefObject<HTMLElement | null>) {
+  return useCallback(
+    (control: HTMLElement | null) => () => {
+      if (control === document.activeElement) target.current?.focus();
+    },
+    [target],
+  );
 }

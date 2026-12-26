@@ -45,6 +45,7 @@
   min-width: 0;
 }
 .composer-set .chip {
+  flex-shrink: 1;
   min-width: 0;
 }
 .composer-set .chip span {
@@ -189,7 +190,7 @@
     max-width: 124px;
   }
   /* While a message is timed into a run, its delivery takes the place of the session's facts. */
-  .composer-row:has(.send:not(.stop)):has(.stop) .composer-set {
+  .composer[data-kind="message"] .composer-row:has(.send:not(.stop)):has(.stop) .composer-set {
     display: none;
   }
 }

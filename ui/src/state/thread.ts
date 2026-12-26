@@ -404,10 +404,28 @@ interface Stretch {
 const MAX_CLAUSES = 3;
 
 /**
- * The work line. Past the third clause it says how many more steps there were: the steps that
- * proposed the calls it leaves out. An answer that took no call and no reasoning has no line.
+ * The work line over `entries`: all of a block's, or the ones up to a point of it. Past the third
+ * clause it says how many more steps there were: the steps that proposed the calls it leaves out.
+ * An answer that took no call and no reasoning has no line.
  */
-function summarize(stretches: readonly Stretch[], reasoned: boolean): Summary | null {
+export function summarize(entries: readonly Entry[]): Summary | null {
+  const stretches: Stretch[] = [];
+  let reasoned = false;
+  for (const entry of entries) {
+    const thought = entry.kind === "tool" ? entry.thought : entry.kind === "step" ? entry : null;
+    reasoned ||= thought !== null && thought.reasoning.trim() !== "";
+    if (entry.kind !== "tool" || entry.byHarness) continue;
+    const { item, stepNo } = entry;
+    const tense = tenseOf(item);
+    if (tense !== "did" && tense !== "tried") continue;
+    let stretch = stretches.at(-1);
+    if (stretch?.name !== item.name || stretch.tense !== tense) {
+      stretch = { name: item.name, tense, subjects: [], steps: [] };
+      stretches.push(stretch);
+    }
+    stretch.subjects.push(subjectOf(item));
+    if (stepNo !== null) stretch.steps.push(stepNo);
+  }
   if (stretches.length === 0 && !reasoned) return null;
   const parts: Part[] = stretches.length > 0 ? [] : [plain("Thought")];
   for (const stretch of stretches.slice(0, MAX_CLAUSES)) {
@@ -546,13 +564,11 @@ function agentBlock(
   const { items } = segment;
   const answerStep = answeringStep(items);
   const entries: Entry[] = [];
-  const stretches: Stretch[] = [];
   const files = new Map<string, ChangedFile["change"]>();
   let step: StepItem | null = null;
   /** The newest step, until its first tool call or whatever else follows it is seen. */
   let unplaced: StepItem | null = null;
   let afterLastStep = 0;
-  let reasoned = false;
   let lastChange: ToolItem | null = null;
   let run: RunItem | null = null;
   let seqEnd: number | null = null;
@@ -570,24 +586,12 @@ function agentBlock(
       step = item;
       unplaced = item;
       afterLastStep = entries.length;
-      reasoned ||= item.reasoning.trim() !== "";
     } else if (item.kind === "tool") {
       const proposer = item.origin === "model" ? step : null;
       const firstOfStep = proposer !== null && proposer === unplaced;
       if (!firstOfStep) placeStep();
       unplaced = null;
       entries.push(toolEntry(item, proposer, firstOfStep ? thoughtOf(proposer) : null));
-
-      const tense = tenseOf(item);
-      if (item.origin === "model" && (tense === "did" || tense === "tried")) {
-        let stretch = stretches.at(-1);
-        if (stretch?.name !== item.name || stretch.tense !== tense) {
-          stretch = { name: item.name, tense, subjects: [], steps: [] };
-          stretches.push(stretch);
-        }
-        stretch.subjects.push(subjectOf(item));
-        if (proposer) stretch.steps.push(proposer.stepNo);
-      }
 
       const path = writtenPath(item);
       if (path !== null && (item.name === "write_file" || !files.has(path))) {
@@ -631,7 +635,7 @@ function agentBlock(
     seqStart: items[0]?.seq ?? null,
     seqEnd,
     entries: worked,
-    summary: summarize(stretches, reasoned),
+    summary: summarize(worked),
     elapsedMs: elapsed(segment.startTs, segment.endTs),
     answer: answerStep && {
       key: answerStep.key,

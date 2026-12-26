@@ -50,8 +50,12 @@ export function Composer({
   children,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
-  /** `task` opens a new session, in the middle of the screen. `message` sits in the dock. */
-  kind: "task" | "message";
+  /**
+   * `task` opens a new session, in the middle of the screen. `message` sits in the dock.
+   * `fork` is the dock's box while the view is rewound: what it sends goes on from that point in
+   * a new session, so it is not timed into the run that may be open here.
+   */
+  kind: "task" | "message" | "fork";
   /** The server's limit on a message. Null while it is not known. */
   maxChars: number | null;
   /** Nothing can be sent right now, whatever the text. */
@@ -86,17 +90,19 @@ export function Composer({
   }, [inputRef]);
 
   // Grow with the text up to a third of the window, then scroll inside.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the height depends on the text
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the height depends on the text, and on the rows the kind starts with
   useLayoutEffect(() => {
     const area = inputRef.current;
     if (!area) return;
     area.style.height = "auto";
     area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight / 3))}px`;
-  }, [text, inputRef]);
+  }, [text, kind, inputRef]);
 
+  const forks = kind === "fork";
+  const timed = run !== null && !forks;
   const submit = () => {
     if (!ready) return;
-    const sent = onSend(message, run ? delivery : "after_turn");
+    const sent = onSend(message, timed ? delivery : "after_turn");
     setDelivery("after_turn");
     if (!sent) {
       setText("");
@@ -136,6 +142,7 @@ export function Composer({
   return (
     <form
       className="composer"
+      data-kind={kind}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -143,14 +150,16 @@ export function Composer({
     >
       <textarea
         ref={inputRef}
-        rows={kind === "task" ? 2 : 1}
+        rows={kind === "message" ? 1 : 2}
         aria-label="Message"
         placeholder={
           kind === "task"
             ? "Describe the task"
-            : run?.working
-              ? "Tell the agent something while it works"
-              : "Message the agent"
+            : forks
+              ? "Continue from here in a new session. This one stays as it is."
+              : run?.working
+                ? "Tell the agent something while it works"
+                : "Message the agent"
         }
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -201,7 +210,7 @@ export function Composer({
             {message.length.toLocaleString()} / {maxChars.toLocaleString()}
           </span>
         )}
-        {run && message !== "" && (
+        {timed && message !== "" && (
           <Popup
             kind="menu"
             label="When to deliver this message"
@@ -242,11 +251,22 @@ export function Composer({
             }
           </Popup>
         )}
-        {(!run || message !== "") && (
-          <button type="submit" className="send" aria-label="Send" disabled={!ready}>
-            <Icon name="send" size={18} />
-          </button>
-        )}
+        {(!timed || message !== "") &&
+          (forks ? (
+            <button
+              type="submit"
+              className="send"
+              aria-label="Continue from here in a new session"
+              title="Continue from here in a new session"
+              disabled={!ready}
+            >
+              <Icon name="fork" size={18} />
+            </button>
+          ) : (
+            <button type="submit" className="send" aria-label="Send" disabled={!ready}>
+              <Icon name="send" size={18} />
+            </button>
+          ))}
         {run && (
           <button
             type="button"

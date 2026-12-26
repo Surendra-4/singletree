@@ -17,6 +17,7 @@ import {
   buildThread,
   type Entry,
   type Part,
+  summarize,
   type ToolEntry,
 } from "./thread";
 import { applyDeltas, applyEvents } from "./transcript";
@@ -393,6 +394,16 @@ describe("the work line", () => {
     expect(workLine(...first, read("t4", "b.py"), edit("t5", "b.py"))).toBe(
       "Read `a.py`, edited `a.py`, ran `pytest -q` and 2 more steps",
     );
+  });
+
+  it("sums up the work up to a point of the block from the entries up to there", () => {
+    const calls = [read("t1", "a.py"), edit("t2", "a.py"), run("t3", "pytest -q")];
+    const steps = calls.flatMap((toolCall, index) => toolStep(index + 1, toolCall));
+    const { entries } = lastAgent(
+      thread(log(...opening(), ...steps, ...answer(4, "Done."), ended())),
+    );
+    expect(summarize(entries.slice(0, 2))?.text).toBe("Read a.py, edited a.py");
+    expect(summarize([])).toBeNull();
   });
 
   it("counts a left-out step once when it proposed several calls", () => {

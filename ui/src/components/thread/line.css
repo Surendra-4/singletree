@@ -1,0 +1,543 @@
+/* The line. On a screen wider than 760 px the session is drawn as a 1 px line down the gutter on
+   the left of the conversation: a node for each message, a tick for each call, and at its end
+   the ring, which is now. A view that is rewound has the ring at an earlier point, and what
+   follows it is dimmed, on a line that is dashed. Under 760 px there is no line; the row that
+   says where a rewound view stands and the dimming are there at every width. */
+
+/* ---------- A rewound view ---------- */
+
+.here {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 36px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 20px;
+  scroll-margin: 96px 0;
+}
+.thread > .here:first-child {
+  margin-top: 0;
+}
+/* Inside a block the row stands under the ticks of what was done by then, and in a work list
+   that is unfolded under the step itself. */
+.agent > .here {
+  clear: left;
+  margin-top: 14px;
+}
+.steps > .here {
+  margin: 6px 0 8px;
+}
+.here > .ring {
+  margin-top: 3px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+/* What had not happened at the point is there to be read, so it is dimmed by its colours and not
+   by how much of it shows through: all its text is Ink 3, whatever it says, its fills, hairlines
+   and tints are three fifths of what they were, and what is drawn and not written, which is Ink 3
+   already, still stands out at 3:1.
+
+   How far a part is dimmed is one number, 0 or 1, and the part mixes its colours by it. The number
+   is what fades. It is not part of a theme, so a switch of the theme fades nothing. Every part
+   states its own, also a step inside a dimmed block, so that all of them fade in step. Without
+   @property the colours are the same and change at once. */
+@property --later {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.thread {
+  --full-ink: var(--ink);
+  --full-ink-2: var(--ink-2);
+  --full-bad: var(--bad);
+  --full-ok: var(--ok);
+  --full-warn: var(--warn);
+  --full-accent-mark: var(--accent-mark);
+  --full-surface: var(--surface);
+  --full-line: var(--line);
+  --full-line-2: var(--line-2);
+  --full-add-bg: var(--add-bg);
+  --full-del-bg: var(--del-bg);
+}
+/* The parts. Declared with no weight, so that one with a colour or a transition of its own keeps
+   it. Such a transition names the number too. */
+:where(.user > *, .agent > *, .steps > *, .facts, .fork-mark) {
+  --later: 0;
+  --grey: calc(var(--later) * 100%);
+  --pale: calc(var(--later) * 40%);
+  --ink: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-ink));
+  --ink-2: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-ink-2));
+  --bad: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-bad));
+  --ok: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-ok));
+  --warn: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-warn));
+  --accent-mark: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-accent-mark));
+  --surface: color-mix(in srgb, var(--bg) var(--pale), var(--full-surface));
+  --line: color-mix(in srgb, var(--bg) var(--pale), var(--full-line));
+  --line-2: color-mix(in srgb, var(--bg) var(--pale), var(--full-line-2));
+  --add-bg: color-mix(in srgb, var(--bg) var(--pale), var(--full-add-bg));
+  --del-bg: color-mix(in srgb, var(--bg) var(--pale), var(--full-del-bg));
+  color: var(--ink);
+  transition: --later 0.26s var(--ease);
+}
+.thread :is(.icon, .ring, .tick) {
+  opacity: calc(1 - var(--later, 0) * 0.25);
+}
+/* A part is back at full strength under the pointer or with the focus in it, except that a press on
+   a message's node, which rewinds to before the message, leaves both there. The node itself is not
+   dimmed. In a block that is split by the point it is all that comes after the row, or after the
+   work list with the row in it. */
+.thread
+  > [data-future]:not(:has(:focus-visible:not(.node)))
+  :is(.user > :not(.node), .agent > *, .steps > *, .facts),
+.agent[data-split] > :not(.work, .here, .ticks:not([data-future]), :focus-within),
+.fork-mark[data-future]:not(:focus-within),
+.steps > [data-future]:not(:focus-within),
+.facts[data-future] {
+  --later: 1;
+}
+@media (hover: hover) {
+  .thread
+    > [data-future]:hover:not(:has(> .node:hover))
+    :is(.user > *, .agent > *, .steps > *, .facts),
+  .agent[data-split] > :not(.work):hover,
+  .fork-mark[data-future]:hover,
+  .steps > [data-future]:hover,
+  .facts[data-future]:hover {
+    --later: 0;
+  }
+}
+
+/* A block's stack of ticks is its first child, and what comes next starts the block as it does
+   without one. */
+.thread > .agent > .ticks:first-child + * {
+  margin-top: 0;
+}
+
+@media (max-width: 760px) {
+  .node,
+  .ticks,
+  .steps .tick,
+  .pen,
+  .now {
+    display: none;
+  }
+}
+
+@media (min-width: 761px) {
+  /* ---------- The line itself ---------- */
+
+  /* A block paints nothing outside its padding box (see thread.css), so each block reaches
+     over the gutter and draws its own part of the line, 28 px left of the column. */
+  .thread {
+    --line-x: calc(var(--gutter) - 28px);
+    /* The part of the line that is running, the accent at half strength, and the ticks on it.
+       It is the grey of the rest while the run waits for a model slot or stops, as its ring. */
+    --running: color-mix(in srgb, var(--accent-mark) 50%, transparent);
+    --running-tick: var(--accent-mark);
+    position: relative;
+    /* The marks stack among themselves, under the dock. */
+    isolation: isolate;
+  }
+  .thread[data-line="idle"] {
+    --running: var(--line-2);
+    --running-tick: var(--ink-3);
+  }
+  .thread > :is(.user, .agent, .fork-mark, .held) {
+    position: relative;
+    margin-left: calc(-1 * var(--gutter));
+    padding-left: var(--gutter);
+  }
+  .thread > :is(.user, .agent, .fork-mark, .held)::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--line-x);
+    width: 1px;
+    background: var(--full-line-2);
+  }
+  /* The line begins at the first message's node. */
+  .thread > .user:first-child::before {
+    top: 26px;
+  }
+  /* So that the parts meet, a block also reaches down over the gap to the block after it. The
+     gaps are the ones thread.css leaves: nothing moves. What comes after a block is in an
+     attribute: `:has(+ …)` over all the blocks of a long session is styled again in full with
+     every piece of an answer that arrives. */
+  .thread > .agent:is([data-next="user"], [data-next="here"]) {
+    margin-bottom: -36px;
+    padding-bottom: 36px;
+  }
+  .thread > :is(.user, .agent):is([data-next="agent"], [data-next="work"]) {
+    margin-bottom: -16px;
+    padding-bottom: 16px;
+  }
+  /* What is not a block is free to draw past its own box, and bridges the gaps around it. */
+  .thread > .fork-mark::before {
+    top: -32px;
+    bottom: -36px;
+  }
+  .thread > .held::before {
+    bottom: -36px;
+  }
+
+  /* ---------- Nodes ---------- */
+
+  /* A hollow ring on the line, level with the first line of the message. The button is larger
+     than the ring it draws. */
+  .node {
+    position: absolute;
+    top: 14px;
+    left: calc(var(--line-x) - 11.5px);
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+  }
+  .node::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid var(--ink-3);
+    border-radius: 50%;
+    background: var(--bg);
+    transition:
+      transform 0.15s var(--ease),
+      border-color 0.15s;
+  }
+  button.node:hover::before {
+    border-color: var(--ink);
+    transform: scale(1.35);
+  }
+  .node:focus-visible {
+    outline-offset: -4px;
+  }
+
+  /* ---------- Ticks ---------- */
+
+  /* The ticks of a block stand in a stack beside it, from its first line down. The stack floats
+     in the gutter and takes no width, so the block is as tall as its ticks at least and its
+     text is where it was. */
+  .ticks {
+    --pitch: 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    float: left;
+    width: 22px;
+    /* As high as the block's first line at least, so that a few ticks stand level with it. */
+    min-height: 24px;
+    margin: 0 6px 0 -28px;
+  }
+  .ticks[data-dense] {
+    --pitch: 4px;
+  }
+  .tick {
+    position: relative;
+    display: block;
+    flex: none;
+    width: 22px;
+    height: var(--pitch);
+    border-radius: 2px;
+  }
+  .tick::before {
+    content: "";
+    position: absolute;
+    top: calc(50% - 0.75px);
+    left: 0;
+    width: 6px;
+    height: 1.5px;
+    border-radius: 1px;
+    background: var(--ink-3);
+    transition:
+      width 0.15s var(--ease),
+      background-color 0.15s;
+  }
+  /* Longer where the workspace was recorded after the call: a point the files can go back to. */
+  .tick[data-recorded]::before {
+    width: 11px;
+  }
+  .tick:is(:hover, :focus-visible, [aria-current])::before {
+    width: 18px;
+  }
+  button.tick:is(:hover, [aria-current])::before {
+    background: var(--ink);
+  }
+  .tick:focus-visible {
+    outline-offset: 1px;
+  }
+  /* In a work list that is unfolded each tick stands level with its own step, and the stack
+     steps aside: it comes back when the list has folded away again. */
+  .steps > [data-seq] {
+    position: relative;
+  }
+  .steps .tick {
+    position: absolute;
+    top: 0;
+    left: -48px;
+    width: 24px;
+    height: 26px;
+  }
+  /* A colour never stands alone: only beside its step, where the row has the word for a call that
+     did not go through, is a tick red. In a stack it is as grey as the others. */
+  .steps > [data-seq] > .tick[data-failed]::before {
+    background: var(--bad);
+    /* It takes no other colour, and one that fades must not trail behind the row's. */
+    transition-property: width;
+  }
+  .agent > .ticks {
+    transition:
+      visibility 0s 0.2s,
+      --later 0.26s var(--ease);
+  }
+  .agent[data-unfolded] > .ticks {
+    visibility: hidden;
+    transition-delay: 0s;
+  }
+
+  /* ---------- The ring ---------- */
+
+  /* Now, at the end of the line, in the room the thread keeps under its last block. */
+  .now {
+    position: absolute;
+    bottom: calc(var(--dock-rise) + 20px);
+    left: -34.5px;
+    display: flex;
+  }
+  .now::before {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    left: 6.5px;
+    width: 1px;
+    height: 30px;
+    background: var(--line-2);
+  }
+  .now > .ring {
+    background: var(--bg);
+  }
+  .now > .ring[data-state="idle"],
+  .agent[data-at-work] :is(.status, .pen) > .ring[data-state="idle"] {
+    color: var(--ink);
+  }
+
+  /* While a block is at work the ring is the one of its status line, moved onto the line. The
+     line from the message's node down to it is the part that is running, and it ends there: the
+     block does not reach on to what comes next. Its ticks stand above its top edge, so it paints
+     past its box. */
+  .thread > .agent[data-at-work] {
+    margin-bottom: -4px;
+    padding-bottom: 4px;
+    content-visibility: visible;
+  }
+  .agent[data-at-work] :is(.status, .pen) {
+    position: relative;
+  }
+  .agent[data-at-work] :is(.status, .pen) > .ring {
+    position: absolute;
+    top: 3px;
+    left: -34.5px;
+    margin: 0;
+    background-color: var(--bg);
+  }
+  .thread > .agent[data-at-work]::before {
+    bottom: auto;
+    height: 7px;
+    background: var(--running);
+  }
+  /* In a rewound view the ring is at the point, and there is no second one. */
+  .agent:not([data-at-work]) .status > .ring {
+    display: none;
+  }
+  /* With the work unfolded the line runs on beside the steps, and the ring stands under the
+     last of them. */
+  .agent[data-at-work] > .work[data-open="true"] {
+    position: relative;
+  }
+  .agent[data-at-work] > .work[data-open="true"]::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    bottom: 2px;
+    left: -28px;
+    width: 1px;
+    background: var(--running);
+  }
+  .agent[data-at-work] > .work[data-open="true"] > .status {
+    position: static;
+  }
+  .agent[data-at-work] > .work[data-open="true"] > .status > .ring {
+    top: auto;
+    bottom: -12px;
+  }
+  /* An answer that stands where the status line did has the ring level with its last line, as
+     the line that names a check under it has. */
+  .thread > .agent[data-at-work="answer"]::before {
+    bottom: 21px;
+    height: auto;
+  }
+  .agent[data-at-work="answer"] > .pen > .ring {
+    top: auto;
+    bottom: 6px;
+  }
+  .thread > .user[data-next="work"]::before {
+    background: linear-gradient(to bottom, var(--line-2) 26px, var(--running) 26px);
+  }
+  .thread > .user[data-next="work"]:first-child::before {
+    background: var(--running);
+  }
+  /* What comes after it has not reached the agent yet: the line ends at the ring. */
+  .thread[data-line]
+    > .user:is([data-state="queued"], [data-state="sending"], [data-state="failed"])::before {
+    content: none;
+  }
+  /* Its newest calls stand on the running part, just above the ring. */
+  .thread > .agent[data-at-work="status"] > .ticks {
+    position: absolute;
+    bottom: calc(100% - 2px);
+    left: var(--line-x);
+    min-height: 0;
+    margin: 0;
+  }
+  .agent[data-at-work] .tick::before {
+    background: var(--running-tick);
+  }
+
+  /* ---------- The line of a rewound view ---------- */
+
+  .here {
+    position: relative;
+  }
+  /* The ring comes to the point from wherever it was, over the line and the marks on the way. It
+     may set out past the end of the block that has the point, or of its list of steps: neither
+     cuts it off. */
+  .here > .ring {
+    position: absolute;
+    top: 3px;
+    left: -34.5px;
+    z-index: 1;
+    margin: 0;
+  }
+  .thread > .agent[data-split] {
+    display: flow-root;
+    content-visibility: visible;
+  }
+  .work[data-here]:not([data-settling="true"]) > .fold > div {
+    overflow: visible;
+  }
+  /* The steps are set in from the column, and the ring stays on the line. */
+  .steps > .here > .ring {
+    left: -54.5px;
+  }
+  /* Between two blocks the row draws the line to the block before it, and the dashed line to
+     the one after it. */
+  .thread > .here::before,
+  .here::after {
+    content: "";
+    position: absolute;
+    left: -28px;
+    width: 1px;
+  }
+  .thread > .here::before {
+    bottom: calc(100% - 3px);
+    height: 39px;
+    background: var(--line-2);
+  }
+  .thread > .here::after {
+    top: 17px;
+    height: 39px;
+    background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
+  }
+  .thread > .here[data-next="agent"]::after {
+    height: 19px;
+  }
+  .thread > .here:first-child::before,
+  .thread > .here:last-child::after {
+    content: none;
+  }
+  /* Inside a block the line is the block's own. From the ring down the row covers it with
+     gaps, as far as the block reaches. A row among the steps reaches as far as the list does,
+     and the list takes over from there. */
+  .agent :is(.here, .work[data-here])::after {
+    height: 100000px;
+    background: repeating-linear-gradient(to bottom, transparent 0 3px, var(--bg) 3px 7px);
+  }
+  .agent .here::after {
+    top: 17px;
+  }
+  .steps > .here::after {
+    left: -48px;
+  }
+  .work[data-here] {
+    position: relative;
+  }
+  .work[data-here]::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: -28px;
+    width: 1px;
+  }
+  .thread > [data-future]::before {
+    background: repeating-linear-gradient(to bottom, var(--full-line-2) 0 3px, transparent 3px 7px);
+  }
+  [data-future] > .node::before {
+    border-style: dashed;
+  }
+  /* The ticks after the point start level with what follows the row. */
+  .agent > .ticks[data-future] {
+    padding-top: 14px;
+  }
+}
+
+/* The label of a mark, drawn over the pane as a small popup. MarkLabel.tsx gives it its place. On
+   the left of the line it is narrow and says what a press does on a line of its own. */
+.mark-label {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  gap: 0 8px;
+  width: max-content;
+  padding: 4px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  animation: fade-in 0.12s;
+}
+.mark-label .what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mark-label code {
+  font: 400 12.5px / 18px var(--mono);
+}
+.mark-label .act {
+  flex: none;
+  color: var(--ink-3);
+}
+.mark-label[data-side="left"] {
+  flex-direction: column;
+}
+.mark-label[data-side="left"] .what {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* A press on a node leaves the focus on it, which is no reason to show the message's actions. */
+@media (min-width: 761px) and (hover: hover) {
+  .user:not(:hover) > .node:focus + .user-line .acts {
+    opacity: 0;
+  }
+}

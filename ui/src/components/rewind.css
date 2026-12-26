@@ -1,0 +1,62 @@
+/* The bar of a rewound view. It floats in the dock above the composer, like the approval card. */
+
+.rewind {
+  --hover: var(--raised-2);
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 46px;
+  padding: 7px 8px 7px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xl);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  animation: rise-in 0.26s var(--ease);
+}
+/* The words keep the width that "Rewound to step 5 of the first run" has on one line: with the
+   files open the pane can be narrow, and the controls then go under them. Side by side, all of the
+   room between the two is the words'. */
+.rewind p {
+  flex: 999 1 16em;
+  min-width: 0;
+  text-wrap: balance;
+}
+.rewind-moves {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.rewind b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.rewind .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+.rewind .btn {
+  height: 30px;
+  margin-left: auto;
+  font-size: 13.5px;
+}
+/* Where the words and the controls just fit beside each other, the key cap gives its room up. */
+@container (width < 490px) {
+  .rewind .key-hint {
+    display: none;
+  }
+}
+/* The narrowest pane there is, with the files open, still has the controls in one row. */
+@container (width < 200px) {
+  .rewind .icon-btn {
+    width: 24px;
+  }
+  .rewind .btn {
+    padding: 0 8px;
+  }
+}

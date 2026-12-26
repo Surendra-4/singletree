@@ -237,6 +237,62 @@ test.describe("a server without keys", () => {
     await expect(answer(page, /^Done\. The tool returned: Wrote later\.txt/)).toBeVisible();
   });
 
+  test("a view rewound to a step shows the files as that step left them, and a message sent from it goes on from them", async ({
+    page,
+  }) => {
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    await send(page, tool("write_file", { path: "notes.txt", content: "v2 with more\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toHaveCount(2);
+    await runEnded(page);
+
+    // Each run wrote the file in its first step: the first of the two ticks is the first write.
+    const parent = page.url();
+    const log = thread(page);
+    const bar = page.getByRole("region", { name: "Rewind" });
+    await log
+      .getByRole("button", { name: "Rewind to step 1: wrote notes.txt", exact: true })
+      .first()
+      .click();
+    await expect(bar).toContainText("Rewound to step 1 of the first run");
+    await expect(
+      log.getByText("You are here. What follows has not happened at this point."),
+    ).toBeVisible();
+
+    // The panel opens on the files of that step, read from the snapshot the server took there.
+    const panel = filesPanel(page);
+    await expect(
+      panel.getByText(/^Files as they were after step 1 of the first run\./),
+    ).toBeVisible();
+    await panel.getByRole("tab", { name: "All files" }).click();
+    await panel.getByRole("treeitem", { name: "notes.txt" }).click();
+    const contents = panel.getByRole("region", { name: "Contents of notes.txt" });
+    await expect(contents).toContainText("v1");
+    await expect(contents).not.toContainText("v2 with more");
+
+    // The message goes on from there in a fork: its sandbox has the first version of the file.
+    await messageBox(page).fill(tool("run", { command: "cat notes.txt" }));
+    await page.getByRole("button", { name: "Continue from here in a new session" }).click();
+    await expect(page).not.toHaveURL(parent);
+    await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    await expect(bar).toHaveCount(0);
+    await log.getByRole("button", { name: /^Ran cat notes\.txt · / }).click();
+    await log.getByRole("button", { name: /^Ran cat notes\.txt \d/ }).click();
+    await expect(log.getByText(/^exit code 0\s+v1$/)).toBeVisible();
+    await panel.getByRole("treeitem", { name: "notes.txt" }).click();
+    await expect(contents).toContainText("v1");
+    await expect(contents).not.toContainText("v2 with more");
+
+    // The first session is as it was, at its own end.
+    await log.getByRole("link").first().click();
+    await expect(page).toHaveURL(parent);
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toHaveCount(2);
+    await expect(bar).toHaveCount(0);
+  });
+
   test("Edit message sends the new words in a new session, with the files as they were before it", async ({
     page,
   }) => {
