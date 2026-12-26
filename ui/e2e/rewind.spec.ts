@@ -202,7 +202,7 @@ test.describe("beside the conversation", () => {
     await openApp(page, mock);
   });
 
-  test("a message's node rewinds the view to before it: the rest is dimmed, the files are those of the point, and Back to now returns", async ({
+  test("a message's node rewinds the view to before it: the rest is dimmed, the files are those of the point, and Back to now returns @core", async ({
     page,
   }) => {
     await twoTurns(page);
@@ -244,7 +244,7 @@ test.describe("beside the conversation", () => {
     await expect(messageBox(page)).toBeFocused();
   });
 
-  test("a step's tick rewinds into its block, and the steps move between the points with the files following", async ({
+  test("a step's tick rewinds into its block, and the steps move between the points with the files following @core", async ({
     page,
   }) => {
     await twoTurns(page);
@@ -903,7 +903,7 @@ test.describe("beside the conversation", () => {
   test("the tab's icon is the mark in ink, in blue while the session works and in amber while it waits", async ({
     page,
   }) => {
-    const icon = page.locator('link[rel="icon"]');
+    const icon = page.locator('link[rel="icon"][type="image/svg+xml"]');
     await expect(icon).toHaveAttribute("href", favicon("idle"));
 
     await startSession(page, tool("run", { command: "sleep 600" }));

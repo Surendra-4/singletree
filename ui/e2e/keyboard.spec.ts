@@ -27,7 +27,7 @@ test.beforeEach(async ({ page, mock }) => {
   await openApp(page, mock);
 });
 
-test("the main flow with the keyboard alone: a task, a stop, the list, a message, a new session", async ({
+test("the main flow with the keyboard alone: a task, a stop, the list, a message, a new session @core", async ({
   page,
 }) => {
   // The task box has the focus on arrival: type and send.

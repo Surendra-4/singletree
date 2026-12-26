@@ -69,7 +69,7 @@ npm run lint        # Biome: lint and format
 npm run typecheck   # tsc --noEmit
 npm test            # vitest: the state, the API client, Markdown, diffs, the files panel, wording
 npm run build       # typecheck, then dist/
-npx playwright install chromium   # once, for the commands below
+npx playwright install chromium firefox webkit   # once, for the commands below
 npm run e2e         # Playwright: the flows in e2e/ against the mock
 npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 ```
@@ -79,8 +79,23 @@ npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 `npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, the
 new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
 attempts at a message and the tree of forks, the command bar, the sidebar, the phone layout at
-390 px and the keyboard. Each test resets the mock and runs alone
-and in any order.
+390 px, the keyboard, a page that fails, a slow network and a server that never answers, and the
+main screens against the WCAG 2.2 AA rules that axe can check. Each test resets the mock and runs
+alone and in any order.
+
+Playwright calls the browsers projects, and `npm run e2e -- --project=<name>` runs one:
+
+| project | what runs |
+|---|---|
+| `chromium` | every flow |
+| `firefox`, `webkit` | the tests with `@core` in their title, in the engines of Firefox and Safari |
+| `tablet` | the same tests in WebKit at the size of an iPad, with touch |
+| `phone` | the phone layout in WebKit as on an iPhone, with touch |
+| `pictures` | a few screens against the pictures of them in `e2e/pictures.spec.ts-snapshots/` |
+
+They are not a real phone, a real Safari or a screen reader: those have to be tried by hand. CI
+runs `chromium` on every change of the interface. The `Browsers` workflow, started by hand and once
+a week, runs all of them.
 
 Four tests run at once. A test resets the mock it uses, so every worker has a mock of its own
 and a `vite preview` server in front of it: worker n listens on 4173 + n, and its mock on
@@ -116,6 +131,21 @@ They are for looking at: nothing is asserted about them.
 SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 ```
 
+The `pictures` project compares: five screens at 1440x900 and two at 390x844, in both themes, with
+fixed data and a fixed clock, against the PNGs in `e2e/pictures.spec.ts-snapshots/`. They are
+recorded where they are compared, on GitHub's runner. After a change that is meant, record them
+again, look at them and commit them:
+
+```sh
+gh workflow run browsers.yml --ref <branch> -f args=--project=pictures -f update_snapshots=true
+gh run download <run-id> -n snapshots -D .
+```
+
+The page brings its own fonts, but the edges of the letters are smoothed by the machine: another
+system, another version of Playwright's Chromium or another font configuration can differ by a
+shade and fail the comparison with nothing wrong. That is why they are a project of their own.
+The same run draws the PNGs in `public/` again, with `scripts/images.mjs`.
+
 ## Where things are
 
 | path | what it is |
@@ -136,7 +166,9 @@ SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 | `src/components/` | the sidebar, the bar with the tree of forks, the new-session screen, the composer, the approval card, the command bar, dialogs and popups |
 | `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, `MarkLabel.tsx` the label a mark shows, and `AttemptSwitch.tsx` the switcher under a message that has more than one attempt |
 | `src/layout.ts` | the widths the shell is laid out by, for what is decided in code |
-| `src/favicon.ts` | the browser tab's icon, drawn for the state of the open session |
+| `src/state/route.ts` | what an address names |
+| `src/favicon.ts` | the browser tab: its title, and its icon, drawn for the state of the open session |
+| `scripts/images.mjs` | draws the icons and the link preview in `public/` that are PNGs, from `public/favicon.svg` |
 | `src/components/files/` | the files panel: changes, all files, a file or a diff |
 | `src/styles/` | the tokens, the base and the shell's layout; a component's own styles are beside it |
 | `src/markdown/`, `src/diff/`, `src/code/` | the Markdown renderer for model output, the line diff, and syntax highlighting |

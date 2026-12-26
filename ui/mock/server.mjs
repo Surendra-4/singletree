@@ -17,7 +17,8 @@
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
 // not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
 // one over 1 MB is not there. A fork follows the server's rule: see `forkPoint`.
-// Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
+// Test helpers: POST /__mock/reset, with {now} as if it were that time, in ms; POST
+// /__mock/drop-streams (with
 // `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
 // {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
 // 503 "overloaded"; POST /__mock/revoke-key ends every stream with the `error` frame of a
@@ -221,11 +222,15 @@ function load(fixture) {
   return session;
 }
 
-function seed() {
+/** The time the seeded sessions count back from. */
+let seededAt = 0;
+
+function seed(now = Date.now()) {
   for (const session of sessions.values()) retire(session);
   sessions = new Map();
   counter = 0;
-  for (const fixture of seedSessions(Date.now())) load(fixture);
+  seededAt = now;
+  for (const fixture of seedSessions(now)) load(fixture);
 }
 
 function retire(session) {
@@ -1267,8 +1272,9 @@ async function route(req, res) {
     return send(res, 200, {});
   }
   if (method === "POST" && path === "/__mock/reset") {
+    const { now } = await readJson(req);
     releaseStreams();
-    seed();
+    seed(now);
     overload.count = 0;
     keyRevoked = false;
     return send(res, 200, { sessions: sessions.size });
@@ -1280,7 +1286,7 @@ async function route(req, res) {
     return send(res, 201, record(longSession(turns, title || `A session of ${turns} turns`)));
   }
   if (method === "POST" && path === "/__mock/attempts") {
-    return send(res, 201, { sessions: attemptSessions(Date.now()).map(load).map(record) });
+    return send(res, 201, { sessions: attemptSessions(seededAt).map(load).map(record) });
   }
   if (method === "POST" && path === "/__mock/free-slots") {
     const held = [...sessions.values()].filter((session) => session.slotHeld);

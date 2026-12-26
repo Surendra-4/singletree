@@ -52,7 +52,7 @@ async function runThatWaits(page: Page) {
   return card;
 }
 
-test("a message sent during a run waits for the end of the turn and then starts the next run", async ({
+test("a message sent during a run waits for the end of the turn and then starts the next run @core", async ({
   page,
 }) => {
   const card = await runThatWaits(page);
@@ -218,7 +218,7 @@ test("a message that could not be sent stays in the thread, to be discarded or s
   await expect(log.getByText("You: !say second try")).toHaveCount(1);
 });
 
-test("the reader's place is kept while output streams, and Jump to latest returns to the end", async ({
+test("the reader's place is kept while output streams, and Jump to latest returns to the end @core", async ({
   page,
   mock,
 }) => {
@@ -269,7 +269,7 @@ test("the reader's place is kept while output streams, and Jump to latest return
   await expect(log.getByRole("button", { name: "Copy answer" })).toBeInViewport();
 });
 
-test("a stream that is cut resumes without losing or repeating output", async ({
+test("a stream that is cut resumes without losing or repeating output @core", async ({
   page,
   request,
   mock,

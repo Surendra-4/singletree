@@ -59,7 +59,7 @@ async function expectPips(page: Page, names: string[], current: number) {
 
 const topOf = async (target: Locator) => (await target.boundingBox())?.y ?? Number.NaN;
 
-test("Try again sends the message once more from the same files, and the first attempt stays", async ({
+test("Try again sends the message once more from the same files, and the first attempt stays @core", async ({
   page,
 }) => {
   await startSession(
@@ -146,7 +146,7 @@ test("an attempt that is still at work says so from the other one", async ({ pag
   await expectPips(page, ["stopped", "stopped"], 2);
 });
 
-test("stepping between attempts keeps the message in its place and the conversation on screen", async ({
+test("stepping between attempts keeps the message in its place and the conversation on screen @core", async ({
   page,
   mock,
 }) => {
@@ -365,7 +365,7 @@ test("the tree has a row for every session with its message and how it ended, an
   await expect(thread(page).getByText(/^Added CHANGELOG\.md/)).toBeVisible();
 });
 
-test("the tree with the keyboard alone", async ({ page, mock }) => {
+test("the tree with the keyboard alone @core", async ({ page, mock }) => {
   await openAttempt(page, mock, "second");
   await tabTo(page, forksButton(page), "Shift+Tab");
   await page.keyboard.press("Enter");

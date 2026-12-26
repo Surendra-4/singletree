@@ -7,6 +7,7 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import type { RunStatus, SessionFamily, SessionStatus } from "../src/api/types";
 import {
   ATTEMPTS,
@@ -43,25 +44,74 @@ const THEMES = ["light", "dark"] as const;
 test.skip(!DIR, "set SHOTS_DIR to the folder the screenshots go to");
 test.describe.configure({ timeout: 240_000 });
 
-for (const [size, viewport] of Object.entries(SIZES)) {
+/** The first screen at a size and in a theme, and what takes the screenshots there. */
+async function start(page: Page, mock: string, size: keyof typeof SIZES, theme: "light" | "dark") {
+  mkdirSync(DIR ?? "", { recursive: true });
+  await page.setViewportSize(SIZES[size]);
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+  await page.request.post(`${mock}/__mock/reset`);
+  await page.goto("/#/new");
+  await expect(heading(page, "New session")).toBeVisible();
+  return async (name: string) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: join(DIR ?? "", `${name}-${size}-${theme}.png`) });
+  };
+}
+
+for (const size of ["desktop", "phone"] as const) {
+  const viewport = SIZES[size];
   for (const theme of THEMES) {
+    test(`failures at ${viewport.width}x${viewport.height}, ${theme}`, async ({ page, mock }) => {
+      const shot = await start(page, mock, size, theme);
+      const silent = () => undefined;
+
+      await page.goto("/#/nowhere");
+      await expect(heading(page, "Not found")).toBeVisible();
+      await shot("80-not-found");
+
+      // Nothing answers, then the messages alone do not.
+      await page.clock.install();
+      await page.route("**/v1/**", silent);
+      await page.goto("/#/new");
+      await page.reload();
+      await expect(messageBox(page)).toBeVisible();
+      await shot("81-loading");
+      await page.clock.runFor(30_000);
+      const notice = page.getByRole("main").getByRole("alert");
+      await expect(notice).toContainText("did not answer");
+      await shot("82-no-answer");
+      await page.unroute("**/v1/**");
+      await notice.getByRole("button", { name: "Try again" }).click();
+      await page.goto("/#/new");
+      if (size === "phone") await page.getByRole("button", { name: "Open the sidebar" }).click();
+      await sessionRow(page, "Summarise the repo layout").click();
+      await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
+      await page.route("**/messages", silent);
+      await send(page, "Which file should I read first?");
+      await page.clock.runFor(30_000);
+      await expect(thread(page).getByRole("alert")).toContainText("did not answer");
+      await shot("83-message-no-answer");
+
+      await page.evaluate(() => void Promise.reject(new Error("nobody waited")));
+      await expect(notice.filter({ hasText: "Something in this page failed." })).toBeVisible();
+      await shot("84-something-failed");
+
+      await page.route("**/v1/meta", (route) => route.fulfill({ json: {} }));
+      await page.goto("/#/new");
+      await page.reload();
+      await expect(heading(page, "This page stopped working")).toBeVisible();
+      await shot("85-stopped");
+      await page.getByText("What failed").click();
+      await shot("86-stopped-details");
+    });
+
     test(`screens at ${viewport.width}x${viewport.height}, ${theme}`, async ({
       page,
       request,
       mock,
     }) => {
       const phone = size === "phone";
-      mkdirSync(DIR ?? "", { recursive: true });
-      await page.setViewportSize(viewport);
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await request.post(`${mock}/__mock/reset`);
-      await page.goto("/#/new");
-      await expect(heading(page, "New session")).toBeVisible();
-
-      const shot = async (name: string) => {
-        await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: join(DIR ?? "", `${name}-${size}-${theme}.png`) });
-      };
+      const shot = await start(page, mock, size, theme);
       const open = async (title: string) => {
         if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();
         await sessionRow(page, title).first().click();
@@ -381,3 +431,38 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     });
   }
 }
+
+test("the same in the user's own high contrast colours", async ({ page, mock }) => {
+  const shot = await start(page, mock, "desktop", "dark");
+  await page.emulateMedia({ forcedColors: "active" });
+  await messageBox(page).fill("Count the words in README.md");
+  await page.getByRole("button", { name: "Session settings" }).click();
+  await shot("90-forced-new-session");
+  await page.request.post(`${mock}/__mock/attempts`);
+  await page.goto(ATTEMPTS.second);
+  await page.reload();
+  await expect(attempts(page)).toContainText("Attempt 2 of 3");
+  await filesButton(page).click();
+  await filesPanel(page).getByRole("button", { name: /\.py/ }).first().click();
+  await shot("91-forced-files");
+  await filesButton(page).click();
+  await forksButton(page).click();
+  await shot("92-forced-tree");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await shot("93-forced-command");
+  await page.keyboard.press("Escape");
+  await sessionRow(page, "Fix the failing date parser test").click();
+  await thread(page)
+    .getByRole("button", { name: /^Rewind to before this message: Also/ })
+    .click();
+  await shot("94-forced-rewound");
+  await rail(page).getByRole("button", { name: "Settings" }).click();
+  await shot("95-forced-settings");
+  await page.keyboard.press("Escape");
+  await startSession(page, tool("run", { command: "sleep 600" }));
+  await expect(thread(page).getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
+  await shot("96-forced-running");
+  await stopButton(page).click();
+  await runEnded(page);
+});
