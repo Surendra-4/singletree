@@ -10,6 +10,7 @@ import { Settings } from "./components/Settings";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { TopBar } from "./components/TopBar";
 import { favicon } from "./favicon";
+import { TIGHT } from "./layout";
 import { useApp } from "./state/app";
 import { useRewind } from "./state/rewind";
 import {
@@ -69,7 +70,7 @@ export function App() {
   const input = useRef<HTMLTextAreaElement>(null);
 
   const narrow = useMedia("(max-width: 760px)");
-  const tight = useMedia("(max-width: 1099px)");
+  const tight = useMedia(`(max-width: ${TIGHT}px)`);
   const files = sessionId !== null && filesOpen ? (narrow ? "sheet" : "column") : "closed";
   // The rail is a column while there is room for it beside the conversation and the files.
   const drawer = narrow || (tight && files === "column");

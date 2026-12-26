@@ -6,7 +6,9 @@
 
 import { create } from "zustand";
 import { ordinal, runWords } from "../format";
+import { paneBesideFiles } from "../layout";
 import { useApp } from "./app";
+import { loadRailOpen } from "./settings";
 import type { Block, Entry } from "./thread";
 import type { StepItem, Transcript } from "./transcript";
 
@@ -133,6 +135,9 @@ export function happenedBy(entry: Entry, seq: number): boolean {
   return entry.item.endSeq !== null && entry.item.endSeq <= seq;
 }
 
+/** Rewinding opens the files only where the conversation keeps a pane at least this wide. */
+const PANE_MIN = 540;
+
 /** How long each point stays on screen while the session is played again. */
 const REPLAY_MS = 1200;
 
@@ -180,9 +185,10 @@ export const useRewind = create<RewindState>()((set, get) => {
       return;
     }
     set({ at });
-    // Beside the conversation the files open at the point. On a phone they are a sheet over
-    // it, so they only wait there for when they are asked for.
-    if (before === null && !app.files.open && !matchMedia("(max-width: 760px)").matches) {
+    // The files open beside the conversation at the point, if that leaves the conversation
+    // enough room. If not, they wait at the point for when they are asked for.
+    const room = paneBesideFiles(window.innerWidth, loadRailOpen());
+    if (before === null && !app.files.open && room >= PANE_MIN) {
       set({ broughtFiles: true });
       app.showFiles(at);
     } else app.followFiles(at);
