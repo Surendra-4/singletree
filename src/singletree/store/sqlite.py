@@ -280,6 +280,9 @@ def _open_writer(path: Path) -> sqlite3.Connection:
     try:
         db.row_factory = sqlite3.Row
         db.executescript(_PRAGMAS)
+        # What is deleted is overwritten with zeros. Without this, a deleted session stays
+        # readable in the file until its pages happen to be used again.
+        db.execute("PRAGMA secure_delete = ON").fetchall()
         _use_wal(db)
     except BaseException:
         db.close()

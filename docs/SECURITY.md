@@ -54,6 +54,11 @@ Read this list before exposing a deployment to people you do not know.
   session can fill the disk that holds them. Snapshot blobs of deleted sessions are removed
   with the session, but old snapshots of a live session are kept. `retention_days` frees the
   disk of sessions nobody uses any more.
+- **What deletion leaves behind.** SQLite overwrites what is deleted in the database file. The
+  `-wal` file next to it can hold a copy until it is written over or the server stops, and a
+  file that had deletions before this was so keeps them until `VACUUM` is run on it once.
+  PostgreSQL removes deleted rows when it vacuums, which by default it does by itself after a
+  while. Backups and archived write-ahead logs keep what they have.
 - **The daily quota can be passed.** It is checked when a message is accepted. The runs in
   progress then, and messages already queued, go on: at most
   `limits.max_active_sessions_per_tenant` sessions at a time, each run within its own budgets.
