@@ -89,8 +89,8 @@ other, and from the third on the model server was often too slow for a run to fi
 time limit (600 s, or 900 s for three of the tasks). In the first 120 attempts one model call got
 no answer within 600 s; in the other 180 it was 109. The likely reason is the other work on the
 box: the load average was 47 at 18:54 UTC and 77 at 19:12. So the fewer steps, the fewer tokens
-and the longer times that the report shows for these three are not effects of the switch either.
-They have to be run again on a quieter machine.
+and the longer times that the report shows for these three cannot be read as effects of the switch
+either. They have to be run again on a quieter machine.
 
 The sample is small as well. By the report's own estimate, a true difference under about 14.8
 points would probably go unseen with 2 repeats of 30 tasks. The baseline solved 5 tasks at least
