@@ -536,15 +536,20 @@ While an endpoint is down the alert `SingletreeNotReady` fires, with or without 
 **This has never been run.** There is no release yet; until there is, build the images yourself as
 above.
 
-A release is a tag on a commit of `main` that CI has passed:
+A release is a tag on a commit of `main` that CI has passed on `main`. A pass on a `w/` branch does
+not count, because the browser suites may not have run there:
 
 1. Change the version in `src/singletree/__init__.py`. It is written nowhere else.
-2. Push `main` and wait for CI.
+2. Push `main` and wait for CI. A push that changes only text starts none; start it by hand then:
+   `gh workflow run ci.yml --ref main`.
 3. `git tag v<version> && git push origin v<version>`
 
-`.github/workflows/release.yml` then checks that the tag is the version and that CI passed on the
-commit, pushes the images `ghcr.io/surendra-4/singletree:<version>` and
-`ghcr.io/surendra-4/singletree-sandbox:<version>` (linux/amd64 only), and makes a GitHub release.
+`.github/workflows/release.yml` then checks that the tag is the version, that the commit is on `main`
+and that a CI run on `main` passed on it. It pushes the images
+`ghcr.io/surendra-4/singletree:<version>` and `ghcr.io/surendra-4/singletree-sandbox:<version>`
+(linux/amd64 only), and makes a GitHub release. When a check fails it publishes nothing and says
+what to do. To run it again once CI has passed: `gh run rerun <run id>`. To move the tag to another
+commit, delete it first: `git push --delete origin v<version> && git tag -d v<version>`.
 
 To run a released version, set `IMAGE_PREFIX=ghcr.io/surendra-4/` and `IMAGE_TAG=<version>`, and
 fetch both images. The server never fetches the sandbox image itself:
