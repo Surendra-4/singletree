@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from singletree.config import SandboxConfig
 from singletree.events import UserMessage, WorkspaceSnapshotted
+from singletree.sandbox.process import ProcessSandboxProvider
 from singletree.server import history
 
 from .harness import CountingStore, Harness, launch
@@ -110,6 +114,25 @@ async def test_a_path_that_leaves_the_workspace_is_refused(
 
     assert response.status_code == 422
     assert response.json()["error"]["kind"] == "invalid_request"
+
+
+@pytest.mark.parametrize("path", ["n" * 300, "/".join(["d" * 200] * 30)])
+async def test_a_path_too_long_for_a_file_is_refused_and_no_fault(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
+    """With a real sandbox: a workspace that is a dict has no longest name."""
+    real = ProcessSandboxProvider(SandboxConfig(driver="unsafe-process", root=tmp_path))
+    monkeypatch.setattr(harness.sandboxes, "get", real.get)
+    session_id = await harness.session()
+
+    response = await harness.client.get(
+        f"/v1/sessions/{session_id}/files/content", params={"path": path}
+    )
+    await real.close()
+
+    assert response.status_code == 400
+    assert response.json()["error"]["kind"] == "sandbox_error"
+    assert "File name too long" in response.json()["error"]["message"]
 
 
 async def test_reading_a_file_needs_a_path(harness: Harness) -> None:

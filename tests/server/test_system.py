@@ -436,6 +436,20 @@ async def test_a_path_that_names_no_file_is_not_found(ui: Path, path: str) -> No
     assert response.json()["error"]["kind"] == "not_found"
 
 
+@pytest.mark.parametrize("path", ["n" * 300, "assets/" + "n" * 300, "/".join(["d" * 200] * 30)])
+async def test_a_path_too_long_for_a_file_is_not_found_and_no_fault(
+    ui: Path, path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with launch() as harness:
+        response = await client_for(harness.app, None).get(f"/{path}")
+        metrics = (await harness.client.get("/metrics")).text
+
+    assert response.status_code == 404
+    assert response.json()["error"]["kind"] == "not_found"
+    assert not [record for record in caplog.records if record.exc_info]
+    assert "singletree_unhandled_errors_total 0.0" in metrics.splitlines()
+
+
 async def test_the_ui_route_leaves_the_other_routes_alone(ui: Path) -> None:
     async with launch(config=api_config(api_docs=True)) as harness:
         session_id = await harness.session()

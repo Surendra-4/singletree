@@ -875,11 +875,13 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   do: it asks for a run that completes and not for an answer.
 - **Version.** `src/singletree/__init__.py` holds the version, and nothing else does.
 - **Release.** Change the version, push to `main`, wait for CI, then push the tag `v<version>`.
-  `.github/workflows/release.yml` refuses a tag that is not the version and a commit that CI has
-  not passed. It pushes `ghcr.io/<owner>/singletree:<version>` and
-  `ghcr.io/<owner>/singletree-sandbox:<version>` (linux/amd64) and makes a GitHub release.
+  `.github/workflows/release.yml` refuses a tag that is not the version, a commit that is not on
+  `main`, and one that CI has not passed on `main`. It pushes
+  `ghcr.io/<owner>/singletree:<version>` and `ghcr.io/<owner>/singletree-sandbox:<version>`
+  (linux/amd64) and makes a GitHub release.
 - **Checks.** `ci.yml` runs on every push that changes more than text: the Python and UI suites,
-  the built image under the compose file with a smoke check, and on `main` the browser suites.
+  the built image under the compose file with a smoke check, actionlint on the workflows, and on
+  `main` the browser suites.
   `audit.yml` looks for known vulnerabilities in the locked dependencies and for secrets in the
   whole history, on every push to `main` and once a week. The Dockerfiles pin their base images
   by digest, and Dependabot (`dependabot.yml`) moves those and the other dependencies once a
