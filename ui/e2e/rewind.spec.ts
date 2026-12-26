@@ -218,7 +218,7 @@ test.describe("beside the conversation", () => {
     await expect(bar(page)).toContainText("Rewound to step 1 of the first run");
     expect(await dimmed(said(page, "Turn one."))).toBe(true);
     await back.click();
-    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await expect(bar(page)).toContainText("Rewound to the start");
     await expect(tree.getByRole("treeitem", { name: "a.txt" })).toHaveCount(0);
     await expect(back).toBeDisabled();
 
@@ -283,11 +283,11 @@ test.describe("beside the conversation", () => {
     const replay = bar(page).getByRole("button", { name: "Replay from here" });
 
     await node(page, "!tool write_file").click();
-    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await expect(bar(page)).toContainText("Rewound to the start");
     await replay.click();
     await expect(bar(page).getByRole("button", { name: "Stop the replay" })).toBeVisible();
     await page.clock.runFor(paceMs - 1);
-    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await expect(bar(page)).toContainText("Rewound to the start");
     await page.clock.runFor(1);
     await expect(bar(page)).toContainText("Rewound to step 1 of the first run");
     await expect(
@@ -382,7 +382,7 @@ test.describe("beside the conversation", () => {
       .getByRole("button", { name: /^Rewind to before this message: / })
       .first()
       .click();
-    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await expect(bar(page)).toContainText("Rewound to the start");
 
     // From the empty message box Escape is the card's key, except that the view is rewound.
     await messageBox(page).click();
@@ -810,7 +810,7 @@ test.describe("on a phone", () => {
     await startSession(page, tool("run", { command: "sleep 600" }));
     await expect(thread(page).getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
     await thread(page).getByRole("button", { name: "Rewind to here" }).tap();
-    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await expect(bar(page)).toContainText("Rewound to the start");
     await expect(continueButton(page)).toBeVisible();
     await expect(stopButton(page)).toBeVisible();
     await expect(page.getByRole("button", { name: "Permissions: Auto" })).toBeVisible();

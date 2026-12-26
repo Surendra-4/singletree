@@ -49,11 +49,8 @@ function listPoints(transcript: Transcript): Point[] {
       // As for `editSeq` in thread.ts: a message sent into a run has no point before it.
       if (!item.sentDuringRun) {
         const nth = ordinal(messages);
-        put(
-          item.sentSeq - 1,
-          RANK.message,
-          nth ? `before your ${nth} message` : `before message ${messages}`,
-        );
+        const which = nth ? `your ${nth} message` : `message ${messages}`;
+        put(item.sentSeq - 1, RANK.message, messages === 1 ? "the start" : `before ${which}`);
       }
     } else if (item.kind === "step") {
       step = item;

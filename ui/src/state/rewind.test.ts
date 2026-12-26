@@ -33,9 +33,9 @@ const oneRun = foldEvents(log(ev.created(), ...run(1)));
 const twoRuns = foldEvents(log(ev.created(), ...run(1), ...run(2)));
 
 describe("the points a view can be rewound to", () => {
-  it("are before each message, after each recorded call and the end of each run", () => {
+  it("are the start, before each later message, after each recorded call and the end of each run", () => {
     expect(pointsOf(twoRuns)).toEqual([
-      { seq: 1, where: "before your first message" },
+      { seq: 1, where: "the start" },
       { seq: 15, where: "step 2 of the first run" },
       { seq: 18, where: "the end of the first run" },
       { seq: 32, where: "step 2 of the second run" },
@@ -105,7 +105,7 @@ describe("the points a view can be rewound to", () => {
         ev.modelRequested("c2", "r1", 2),
       ),
     );
-    expect(pointsOf(session)).toEqual([{ seq: 1, where: "before your first message" }]);
+    expect(pointsOf(session)).toEqual([{ seq: 1, where: "the start" }]);
   });
 
   it("say so when the harness made the call", () => {
@@ -149,7 +149,7 @@ describe("the points a view can be rewound to", () => {
       ),
     );
     expect(pointsOf(session)).toEqual([
-      { seq: 1, where: "before your first message" },
+      { seq: 1, where: "the start" },
       { seq: 2, where: "before your second message" },
     ]);
   });
