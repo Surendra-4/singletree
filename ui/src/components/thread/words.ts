@@ -186,21 +186,26 @@ export function callProblem(entry: ToolEntry): string | null {
 }
 
 /**
- * A call as its tick on the line names it, "Step 3: edited parser.py", and as the button that
- * rewinds to it does, "Rewind to step 3: edited parser.py". What went wrong with the call, or
- * that the harness repaired it, follows in brackets.
+ * A call as the label of its tick on the line words it: "Step 3: edited `parser.py`". What went
+ * wrong with the call, or that the harness repaired it, follows in brackets.
  */
-export function tickWords(entry: ToolEntry, rewinds: boolean): string {
-  const said = entry.label.map((part) => part.text).join("");
+export function tickParts(entry: ToolEntry): Part[] {
+  const [verb, ...rest] = entry.label;
+  const which = entry.stepNo === null ? "A call by the harness" : `Step ${entry.stepNo}`;
+  const did = verb?.text ?? "";
+  const parts = [plain(`${which}: ${did.charAt(0).toLowerCase()}${did.slice(1)}`), ...rest];
   const mark = callMark(entry);
-  const aside = mark
-    ? ` (${mark.text})`
-    : entry.item.repairs.length > 0
-      ? " (the harness repaired the call)"
-      : "";
-  const which = entry.stepNo === null ? "a call by the harness" : `step ${entry.stepNo}`;
-  const what = `${which}: ${said.charAt(0).toLowerCase()}${said.slice(1)}${aside}`;
-  return rewinds ? `Rewind to ${what}` : `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
+  if (mark) parts.push(plain(` (${mark.text})`));
+  else if (entry.item.repairs.length > 0) parts.push(plain(" (the harness repaired the call)"));
+  return parts;
+}
+
+/** The name of a tick that rewinds to its call: "Rewind to step 3: edited parser.py". */
+export function tickName(entry: ToolEntry): string {
+  const said = tickParts(entry)
+    .map((part) => part.text)
+    .join("");
+  return `Rewind to ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
 }
 
 /** The start of a message, to tell it from the others in the name of a control. */

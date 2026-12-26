@@ -13,7 +13,7 @@ import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../s
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
 import { callDetail } from "./detail";
-import { Here, isClosedCall, Tick } from "./Line";
+import { Here, isClosedCall, Tick, useTickStop } from "./Line";
 import { Worded } from "./Worded";
 import { callMark, callProblem, noteWords, repairWords, stepProblem, stepTitle } from "./words";
 
@@ -133,8 +133,7 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
             Fork from this step
           </button>
           {entry.recorded && (
-            // The step's tick on the line does this where there is a line: see line.css.
-            <button type="button" className="link rewind-here" onClick={() => rewindTo(afterSeq)}>
+            <button type="button" className="link" onClick={() => rewindTo(afterSeq)}>
               Rewind to here
             </button>
           )}
@@ -154,11 +153,16 @@ const ToolRow = memo(function ToolRow({
   entry,
   future,
   here,
+  stop,
+  onFocused,
 }: {
   entry: ToolEntry;
   future: boolean;
   /** The view is rewound to the end of this call. */
   here: boolean;
+  /** The Tab key stops at this call's tick, and at no other of the list. */
+  stop: boolean;
+  onFocused: (key: string) => void;
 }) {
   const mark = callMark(entry);
   const { durationMs, repairs } = entry.item;
@@ -169,7 +173,11 @@ const ToolRow = memo(function ToolRow({
       <Row
         seq={entry.seq}
         future={future}
-        tick={isClosedCall(entry) && <Tick entry={entry} here={here} />}
+        tick={
+          isClosedCall(entry) && (
+            <Tick entry={entry} here={here} stop={stop} onFocused={onFocused} />
+          )
+        }
         words={
           <>
             <Worded parts={entry.label} />
@@ -258,7 +266,11 @@ function CheckRow({ entry, future }: { entry: CheckEntry; future: boolean }) {
   );
 }
 
-function row(entry: Entry, until: number | null): ReactElement {
+function row(
+  entry: Entry,
+  until: number | null,
+  { stop, onFocused }: ReturnType<typeof useTickStop>,
+): ReactElement {
   const future = until !== null && !happenedBy(entry, until);
   switch (entry.kind) {
     case "tool":
@@ -268,6 +280,8 @@ function row(entry: Entry, until: number | null): ReactElement {
           entry={entry}
           future={future}
           here={until !== null && entry.afterSeq === until}
+          stop={entry.key === stop}
+          onFocused={onFocused}
         />
       );
     case "step":
@@ -290,7 +304,8 @@ export const Entries = memo(function Entries({
   /** The row that says where the view stands is drawn here, before what follows that event. */
   marked: boolean;
 }) {
-  const rows = entries.map((entry) => row(entry, until));
+  const ticks = useTickStop(entries, until);
+  const rows = entries.map((entry) => row(entry, until, ticks));
   if (marked && until !== null) {
     const after = entries.findIndex((entry) => !happenedBy(entry, until));
     rows.splice(after === -1 ? rows.length : after, 0, <Here key="here" />);

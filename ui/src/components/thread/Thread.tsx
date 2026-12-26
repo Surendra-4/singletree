@@ -21,6 +21,7 @@ import { AgentTurn } from "./AgentTurn";
 import { ThreadProvider } from "./context";
 import { useFollow } from "./follow";
 import { Here, type Next } from "./Line";
+import { MarkLabel } from "./MarkLabel";
 import { UserBubble } from "./UserBubble";
 import { statusRing } from "./words";
 import "./thread.css";
@@ -231,6 +232,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
             )}
           </div>
         </div>
+        <MarkLabel scroller={scroller} content={content} />
         {/* A view that is rewound has its own way back to the end: the bar in the dock. */}
         {away && at === null && (
           <button

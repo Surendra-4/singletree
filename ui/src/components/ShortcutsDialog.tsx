@@ -8,6 +8,7 @@ const SHORTCUTS: { keys: string[]; does: string; single?: true }[] = [
   { keys: ["?"], does: "Show this list", single: true },
   { keys: ["["], does: "Rewind the view one step", single: true },
   { keys: ["]"], does: "Go one step forward in a rewound view", single: true },
+  { keys: ["↑", "↓"], does: "Go from step to step on the line beside the conversation" },
   { keys: ["Shift", "Esc"], does: "Go to the message box" },
   { keys: ["Enter"], does: "Send the message" },
   { keys: ["Shift", "Enter"], does: "New line in the message" },

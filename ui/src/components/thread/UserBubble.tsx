@@ -173,10 +173,9 @@ export const UserBubble = memo(function UserBubble({
             )}
             <CopyButton text={block.text} label="Copy message" />
             {editSeq !== null && (
-              // Where there is no line to press, on a phone, this is the way to the point.
               <button
                 type="button"
-                className="icon-btn rewind-here"
+                className="icon-btn"
                 aria-label="Rewind to here"
                 title="Rewind to before this message"
                 onClick={() => rewindTo(editSeq)}

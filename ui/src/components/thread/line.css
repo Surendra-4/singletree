@@ -74,11 +74,6 @@
 }
 
 @media (min-width: 761px) {
-  /* The step's tick and the message's node rewind here: the same in words is for a phone. */
-  .rewind-here {
-    display: none;
-  }
-
   /* ---------- The line itself ---------- */
 
   /* A block paints nothing outside its padding box (see thread.css), so each block reaches
@@ -427,6 +422,48 @@
   .agent > .ticks[data-future] {
     padding-top: 14px;
   }
+}
+
+/* The label of a mark, drawn over the pane as a small popup. MarkLabel.tsx gives it its place. On
+   the left of the line it is narrow and says what a press does on a line of its own. */
+.mark-label {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  gap: 0 8px;
+  width: max-content;
+  padding: 4px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  animation: fade-in 0.12s;
+}
+.mark-label .what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mark-label code {
+  font: 400 12.5px / 18px var(--mono);
+}
+.mark-label .act {
+  flex: none;
+  color: var(--ink-3);
+}
+.mark-label[data-side="left"] {
+  flex-direction: column;
+}
+.mark-label[data-side="left"] .what {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* A press on a node leaves the focus on it, which is no reason to show the message's actions. */

@@ -21,7 +21,8 @@ import {
   statusRing,
   stepProblem,
   stepTitle,
-  tickWords,
+  tickName,
+  tickParts,
 } from "./words";
 
 const opening = [ev.created(), ev.user("m1", "go"), ev.runStarted("r1"), ev.delivered("m1")];
@@ -342,12 +343,18 @@ describe("a call's tick on the line", () => {
     rule: "",
   });
 
-  it("is named by its step and what the call did", () => {
-    expect(tickWords(tool(...edited), false)).toBe("Step 1: edited a.py");
+  /** The words of a tick's label, with what is set in the code font in backticks. */
+  const labelOf = (entry: ToolEntry) =>
+    tickParts(entry)
+      .map((part) => (part.code ? `\`${part.text}\`` : part.text))
+      .join("");
+
+  it("is labelled with its step and what the call did", () => {
+    expect(labelOf(tool(...edited))).toBe("Step 1: edited `a.py`");
   });
 
-  it("is named as the way back to the step when it rewinds there", () => {
-    expect(tickWords(tool(...edited, ev.snapshot("snap_1", "t1")), true)).toBe(
+  it("is named as the way back to the step", () => {
+    expect(tickName(tool(...edited, ev.snapshot("snap_1", "t1")))).toBe(
       "Rewind to step 1: edited a.py",
     );
   });
@@ -358,14 +365,14 @@ describe("a call's tick on the line", () => {
       ev.toolStarted("t1"),
       failed("t1", "not_found", "a.py does not exist"),
     );
-    expect(tickWords(broke, false)).toBe("Step 1: tried to read a.py (failed)");
+    expect(labelOf(broke)).toBe("Step 1: tried to read `a.py` (failed)");
 
     const repaired = tool(
       requestedWith(["tool name: Read_File -> read_file"]),
       ev.toolStarted("t1"),
       ev.toolCompleted("t1", true),
     );
-    expect(tickWords(repaired, false)).toBe("Step 1: read a.py (the harness repaired the call)");
+    expect(labelOf(repaired)).toBe("Step 1: read `a.py` (the harness repaired the call)");
   });
 
   it("says only that it failed for a repaired call that failed all the same", () => {
@@ -374,7 +381,7 @@ describe("a call's tick on the line", () => {
       ev.toolStarted("t1"),
       failed("t1", "not_found", "a.py does not exist"),
     );
-    expect(tickWords(both, false)).toBe("Step 1: tried to read a.py (failed)");
+    expect(labelOf(both)).toBe("Step 1: tried to read `a.py` (failed)");
   });
 
   it("says that the harness made the call when no step proposed it", () => {
@@ -393,7 +400,7 @@ describe("a call's tick on the line", () => {
       ev.toolCompleted("h1", true),
     ).entries[0];
     if (byHarness?.kind !== "tool") throw new Error("the block has no tool call");
-    expect(tickWords(byHarness, false)).toBe("A call by the harness: listed the workspace");
+    expect(labelOf(byHarness)).toBe("A call by the harness: listed the workspace");
   });
 });
 
