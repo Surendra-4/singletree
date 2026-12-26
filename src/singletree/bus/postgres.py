@@ -18,8 +18,8 @@ catch up from the log anyway.
 
 `inflight` reads a table that publishers fill from a buffer at most once per flush interval, so
 a reader that joins late can miss up to one interval of text until the final event arrives.
-The same table holds a row for a call that waits for an inference slot, until the call gets one
-or ends.
+The same table holds a row for a call that waits, for an inference slot or for a model server
+that failed, until the wait is over or the call ends.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ import asyncpg
 from asyncpg.pool import PoolAcquireContext, PoolConnectionProxy
 
 from singletree.bus.fanout import Fanout
-from singletree.events import Appended, BusItem, Delta
+from singletree.events import WAITING, Appended, BusItem, Delta
 from singletree.pgpool import ACQUIRE_TIMEOUT_S, CONNECT_TIMEOUT_S, close_pool, open_pool
 
 log = logging.getLogger(__name__)
@@ -99,8 +99,8 @@ class PostgresBus:
         self._work = asyncio.Event()
         self._listening = asyncio.Event()
         self._calls: dict[tuple[str, str], _Call] = {}  # (session id, call id) -> its output
-        # (session id, call id) -> the status of a call of this process that waits for a slot
-        self._queued: dict[tuple[str, str], Delta] = {}
+        # (session id, call id) -> the status of a call of this process that waits
+        self._waiting: dict[tuple[str, str], Delta] = {}
         self._unflushed: set[tuple[str, str]] = set()
         self._has_unflushed = asyncio.Event()
         self._inflight_lock = asyncio.Lock()  # keeps a flush from re-adding rows a delete removed
@@ -164,14 +164,14 @@ class PostgresBus:
             call.touched = time.monotonic()
             self._unflushed.add(key)
             self._has_unflushed.set()
-        elif item.text == "queued":
-            self._queued[key] = item
+        elif item.text in WAITING:
+            self._waiting[key] = item
             self._unflushed.add(key)
             self._has_unflushed.set()
         elif item.text == "done":
             await self._forget(session_id, item.call_id)
-        elif key in self._queued:
-            await self._forget(session_id, item.call_id, queued_only=True)
+        elif key in self._waiting:
+            await self._forget(session_id, item.call_id, waiting_only=True)
         for payload in _delta_payloads(session_id, item, self._delta_numbers):
             await self._notify(_DELTA, payload)
 
@@ -230,13 +230,13 @@ class PostgresBus:
             for row in rows
         ]
 
-    async def _forget(self, session_id: str, call_id: str, *, queued_only: bool = False) -> None:
+    async def _forget(self, session_id: str, call_id: str, *, waiting_only: bool = False) -> None:
         """Drop what readers who join late are told about a call: all of it when the call has
-        ended, or only that it waits for a slot when it has got one."""
+        ended, or only that it waits when the wait is over."""
         key = (session_id, call_id)
         async with self._inflight_lock:
-            self._queued.pop(key, None)
-            if not queued_only:
+            self._waiting.pop(key, None)
+            if not waiting_only:
                 self._calls.pop(key, None)
                 self._unflushed.discard(key)
             async with self._acquire() as conn:
@@ -245,7 +245,7 @@ class PostgresBus:
                     " AND ($3 OR kind = 'status')",
                     session_id,
                     call_id,
-                    not queued_only,
+                    not waiting_only,
                 )
 
     async def _flush_loop(self) -> None:
@@ -265,9 +265,9 @@ class PostgresBus:
                 failing = False
 
     async def _flush_due(self) -> None:
-        """Wait for output to write. While a call waits for a slot, wait no longer than one
+        """Wait for output to write. While a call waits, wait no longer than one
         purge interval: its row is then written again, as `_store` explains."""
-        if not self._queued:
+        if not self._waiting:
             await self._has_unflushed.wait()
             return
         with contextlib.suppress(TimeoutError):
@@ -290,10 +290,10 @@ class PostgresBus:
     async def _store(self, calls: set[tuple[str, str]]) -> None:
         purge = time.monotonic() - self._purged_at >= _PURGE_EVERY_S
         if purge:
-            # A call can wait for a slot for longer than the silence that marks the output
+            # A call can wait for longer than the silence that marks the output
             # of a dead worker. Its row is written again before each purge, so it lasts as
             # long as this process says that the call waits.
-            calls = calls | self._queued.keys()
+            calls = calls | self._waiting.keys()
         rows: list[tuple[str, str, str, str, int | None]] = [
             (session_id, call_id, kind, "".join(parts).replace("\x00", "\ufffd"), None)
             for session_id, call_id in calls
@@ -301,9 +301,9 @@ class PostgresBus:
             for kind, parts in call.parts.items()
         ]
         rows += [
-            (session_id, call_id, queued.kind, queued.text, queued.ahead)
+            (session_id, call_id, waiting.kind, waiting.text, waiting.ahead)
             for session_id, call_id in calls
-            if (queued := self._queued.get((session_id, call_id))) is not None
+            if (waiting := self._waiting.get((session_id, call_id))) is not None
         ]
         async with self._acquire() as conn:
             # Not for no rows (every call since the last flush has ended): asyncpg prepares

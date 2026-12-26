@@ -308,9 +308,9 @@ class Bus(Protocol):
     async def publish(self, session_id: str, item: BusItem) -> None: ...
     def subscribe(self, session_id: str) -> AbstractAsyncContextManager[AsyncIterator[BusItem]]: ...
     async def inflight(self, session_id: str) -> Sequence[Delta]:
-        """Where the model call in progress stands, for a reader that joins late: its `queued`
-        status while it waits for a slot, and its output so far, merged per kind. Any later
-        status of the call ends the wait, and `done` ends the call."""
+        """Where the model call in progress stands, for a reader that joins late: its status
+        while it waits (`queued` or `retrying`), and its output so far, merged per kind. Any
+        later status of the call ends the wait, and `done` ends the call."""
         ...
 
     async def notify_work(self) -> None: ...
@@ -415,6 +415,8 @@ class ModelRegistry(Protocol):
 # that start with these words.
 TOOL_RESULT_PREFIX = "Tool result"
 HARNESS_PREFIX = "[harness]"
+# Comes before what the user says where that is joined to text of another origin.
+USER_SAYS = f"{HARNESS_PREFIX} The user says:"
 
 
 class UserTurn(Frozen):

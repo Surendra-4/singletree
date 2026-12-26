@@ -15,13 +15,14 @@ from bench_fakes import fake_runtime, micro_suite
 
 from singletree.bench.runner import AttemptRecord, run_tasks
 from singletree.bench.tasks import GRADING_DIR, Task, load_suite
+from singletree.config import EndpointConfig
 from singletree.engine import Engine
 from singletree.events import Budgets, Features, ProposedCall, SessionConfig, ToolCall, Usage
 from singletree.ids import new_id
 from singletree.protocols import EngineDeps, ModelError, QueueFull, Step, TranscriptItem
 from singletree.runtime import Runtime
 from singletree.store.memory import MemoryStore
-from singletree.testing import ScriptedStepRunner
+from singletree.testing import NullModelClient, ScriptedStepRunner, StaticModels
 
 REAL_SUITE = Path(__file__).resolve().parents[2] / "bench"
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -34,10 +35,12 @@ async def no_sleep(seconds: float) -> None:
 
 def engine_runtime(root: Path, tasks: Sequence[Task], steps: ScriptedStepRunner) -> Runtime:
     runtime, _ = fake_runtime(root, tasks, store=MemoryStore(now=lambda: T0))
+    # On a clock that stands still only a window of no length ever passes.
+    endpoint = EndpointConfig(name="default", base_url="", model="test", retry_window_s=0)
     deps = EngineDeps(
         store=runtime.store,
         bus=runtime.bus,
-        models=runtime.models,
+        models=StaticModels({"default": (endpoint, NullModelClient())}),
         scheduler=runtime.scheduler,
         sandboxes=runtime.sandboxes,
         tools=runtime.tools,

@@ -115,9 +115,20 @@ class Action:
 
 
 @dataclass(frozen=True, slots=True)
+class Faults:
+    """Model calls that failed in a row, all of them to one endpoint."""
+
+    count: int
+    since: datetime  # when the first of them had failed
+    latest: datetime  # when the last of them had
+    error: ErrorInfo  # of the last one
+
+
+@dataclass(frozen=True, slots=True)
 class OpenRun:
     run_id: str
     started_at: datetime
+    endpoint: str  # where its last model call went; the session's own before the first
     messages: int = 0  # user messages delivered to this run
     steps: int = 0  # model steps that completed
     usage: Usage = field(default_factory=Usage)
@@ -131,8 +142,7 @@ class OpenRun:
     empty_streak: int = 0  # consecutive steps with no calls and no usable text
     invalid_streak: int = 0  # consecutive steps whose calls were all invalid
     repair_noted: bool = False  # the model was already told about the current invalid streak
-    fault_streak: int = 0  # consecutive failed model calls
-    last_fault: ErrorInfo | None = None
+    faults: Faults | None = None  # None once a model call has completed
     actions: tuple[Action, ...] = ()  # the last ACTION_WINDOW finished calls since a stall note
     stall_triggers: int = 0
     # The stall guard asked for the final answer: "due" while the next model step must give it
@@ -155,6 +165,7 @@ class SessionState:
     last_ts: datetime | None = None  # when the last event was stored
     chars_per_token: float = INITIAL_CHARS_PER_TOKEN
     briefed: bool = False  # the harness has listed the workspace for the model
+    answered_by: str | None = None  # the endpoint of the last model call that completed
 
     @property
     def transcript(self) -> tuple[TranscriptItem, ...]:
@@ -277,7 +288,9 @@ def _apply(state: _Fold, event: Event) -> None:
         case MessageDelivered():
             _deliver(state, event.seq, data.message_id)
         case RunStarted():
-            state.run = _Run(OpenRun(run_id=data.run_id, started_at=event.ts))
+            state.run = _Run(
+                OpenRun(run_id=data.run_id, started_at=event.ts, endpoint=state.config.model)
+            )
             state.runs += 1
             state.cancel_requested = False
         case RunCompleted():
@@ -292,17 +305,19 @@ def _apply(state: _Fold, event: Event) -> None:
             _compact(state, data)
         case _:
             if state.run is not None:
-                _apply_in_run(state, state.run, event.seq, data)
+                _apply_in_run(state, state.run, event, data)
 
 
-def _apply_in_run(state: _Fold, run: _Run, seq: int, data: _RunEvent) -> None:
+def _apply_in_run(state: _Fold, run: _Run, event: Event, data: _RunEvent) -> None:
+    seq = event.seq
     match data:
         case ModelRequested():
             run.model_call = data
+            _turn_to(run, data.endpoint)
         case ModelCompleted():
             _model_completed(state, run, seq, data)
         case ModelFailed():
-            _model_failed(run, data.error)
+            _model_failed(run, data, event.ts)
         case ToolRequested():
             _tool_requested(state, run, seq, data)
         case ApprovalRequested():
@@ -366,8 +381,8 @@ def _model_completed(state: _Fold, run: _Run, seq: int, data: ModelCompleted) ->
     run.empty_streak = run.empty_streak + 1 if empty else 0
     run.invalid_streak = run.invalid_streak + 1 if all_invalid else 0
     run.repair_noted = run.repair_noted and all_invalid
-    run.fault_streak = 0
-    run.last_fault = None
+    run.faults = None
+    state.answered_by = run.endpoint
     if data.calls or data.text.strip():
         step = AssistantStep(
             call_id=data.call_id,
@@ -390,12 +405,25 @@ def _corrected(
     return min(max(measured, _MIN_CHARS_PER_TOKEN), _MAX_CHARS_PER_TOKEN)
 
 
-def _model_failed(run: _Run, error: ErrorInfo) -> None:
+def _turn_to(run: _Run, endpoint: str) -> None:
+    """The run's model calls go to this endpoint now. The faults of another say nothing of it."""
+    if endpoint != run.endpoint:
+        run.endpoint, run.faults = endpoint, None
+
+
+def _model_failed(run: _Run, data: ModelFailed, now: datetime) -> None:
     run.model_call = None
-    if error.kind == "interrupted":  # the harness stopped the call; the model did not fail
+    if data.error.kind == "interrupted":  # the harness stopped the call; the model did not fail
         return
-    run.fault_streak += 1
-    run.last_fault = error
+    if data.endpoint is not None:
+        _turn_to(run, data.endpoint)
+    before = run.faults
+    run.faults = Faults(
+        count=1 if before is None else before.count + 1,
+        since=now if before is None else before.since,
+        latest=now,
+        error=data.error,
+    )
 
 
 def _tool_requested(state: _Fold, run: _Run, seq: int, data: ToolRequested) -> None:
@@ -491,6 +519,7 @@ class _Fold:
     __slots__ = (
         "_grants",
         "_new_grants",
+        "answered_by",
         "briefed",
         "cancel_requested",
         "chars_per_token",
@@ -520,6 +549,7 @@ class _Fold:
         self.last_ts = state.last_ts
         self.chars_per_token = state.chars_per_token
         self.briefed = state.briefed
+        self.answered_by = state.answered_by
 
     def granted(self, tool: str) -> bool:
         return tool in self._new_grants or tool in self._grants
@@ -542,6 +572,7 @@ class _Fold:
             last_ts=self.last_ts,
             chars_per_token=self.chars_per_token,
             briefed=self.briefed,
+            answered_by=self.answered_by,
         )
 
 
@@ -560,10 +591,10 @@ class _Run:
         "check_rounds",
         "completion_tokens",
         "empty_streak",
-        "fault_streak",
+        "endpoint",
+        "faults",
         "forced_answer",
         "invalid_streak",
-        "last_fault",
         "messages",
         "model_call",
         "prompt_tokens",
@@ -578,6 +609,7 @@ class _Run:
     def __init__(self, run: OpenRun) -> None:
         self.run_id = run.run_id
         self.started_at = run.started_at
+        self.endpoint = run.endpoint
         self.messages = run.messages
         self.steps = run.steps
         self._usage = run.usage
@@ -595,8 +627,7 @@ class _Run:
         self.empty_streak = run.empty_streak
         self.invalid_streak = run.invalid_streak
         self.repair_noted = run.repair_noted
-        self.fault_streak = run.fault_streak
-        self.last_fault = run.last_fault
+        self.faults = run.faults
         self.actions: list[Action | _Done] = list(run.actions)
         self.stall_triggers = run.stall_triggers
         self.forced_answer = run.forced_answer
@@ -629,6 +660,7 @@ class _Run:
         return OpenRun(
             run_id=self.run_id,
             started_at=self.started_at,
+            endpoint=self.endpoint,
             messages=self.messages,
             steps=self.steps,
             usage=usage,
@@ -642,8 +674,7 @@ class _Run:
             empty_streak=self.empty_streak,
             invalid_streak=self.invalid_streak,
             repair_noted=self.repair_noted,
-            fault_streak=self.fault_streak,
-            last_fault=self.last_fault,
+            faults=self.faults,
             actions=tuple(
                 done if isinstance(done, Action) else done.action() for done in self.actions
             ),

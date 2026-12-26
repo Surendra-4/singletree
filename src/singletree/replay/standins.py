@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
+from itertools import chain
 
 from pydantic import JsonValue
 
@@ -23,6 +24,7 @@ from singletree.events import (
     ModelCompleted,
     ModelFailed,
     ModelRequested,
+    RunCompleted,
     SessionConfig,
     ToolCompleted,
     ToolStarted,
@@ -56,7 +58,7 @@ from singletree.replay.report import Divergence
 
 _OVERFLOW = "context_overflow"
 _ROOM_IN_MESSAGE = re.compile(r"room for (-?\d+)")  # how the engine words an overflow
-_UNLIMITED = 1 << 40  # a prompt budget no transcript reaches
+_UNLIMITED = 1 << 40  # tokens no transcript reaches, and seconds no outage lasts
 
 
 class RecordedModel:
@@ -65,6 +67,9 @@ class RecordedModel:
     A log does not say how large the model's context window was, and the engine compacts by
     it. So before each model call the window is set to the largest one under which the engine
     compacts exactly where the recording did.
+
+    Nor does it say how long the endpoint's faults were put up with, or what its fallback was.
+    Both are read off what the run did next.
     """
 
     def __init__(self, log: ReplayLog) -> None:
@@ -116,9 +121,26 @@ class RecordedModel:
 
     def _endpoint(self, name: str) -> EndpointConfig:
         request = self._nearest_request()
+        following = self._called_next(name)
         return EndpointConfig(
-            name=name, base_url="replay:", model=request.model if request is not None else name
+            name=name,
+            base_url="replay:",
+            model=request.model if request is not None else name,
+            retry_window_s=_UNLIMITED if following == name else 0,
+            fallback=following if following != name else None,
         )
+
+    def _called_next(self, name: str) -> str | None:
+        """The endpoint of the run's next recorded model call, None when it makes no other.
+        `name` is where its calls go now, and a call that failed before it was requested says
+        its endpoint only where that is another."""
+        for position in range(self._log.head, len(self._log.recorded)):
+            data = self._log.recorded[position].data
+            if isinstance(data, RunCompleted):
+                break
+            if isinstance(data, ModelRequested | ModelFailed):
+                return data.endpoint or name
+        return None
 
     def _until_request(self) -> list[EventData]:
         """The recorded events from here up to the next model request, or up to the failure
@@ -132,9 +154,12 @@ class RecordedModel:
 
     def _nearest_request(self) -> ModelRequested | None:
         """The next recorded model request, else the last one: they went to the same server."""
-        head = self._log.head
-        nearest = (*self._log.recorded[head:], *reversed(self._log.recorded[:head]))
-        return next((e.data for e in nearest if isinstance(e.data, ModelRequested)), None)
+        head, recorded = self._log.head, self._log.recorded
+        for position in chain(range(head, len(recorded)), range(head - 1, -1, -1)):
+            data = recorded[position].data
+            if isinstance(data, ModelRequested):
+                return data
+        return None
 
 
 def _prompt_budget(coming: Sequence[EventData]) -> int:

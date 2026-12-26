@@ -41,8 +41,8 @@ class _Asked(NamedTuple):
 
 def bounded_budgets(budgets: Budgets, limits: Limits) -> Budgets:
     """`budgets` within the deployment's bounds, or 422 naming each field written over its
-    bound. Tokens and check rounds have no bound of their own: every token and every round
-    costs a model step, and steps are bounded."""
+    bound. Check rounds have no bound of their own: every round costs a model step, and steps
+    are bounded."""
     asked = _budget_fields(budgets, limits)
     _refuse(asked.values(), defaults_too=False)
     lowered = {name: each.bound for name, each in asked.items() if each.over}
@@ -78,6 +78,7 @@ def _budget_fields(budgets: Budgets, limits: Limits) -> dict[str, _Asked]:
     """By the name of the `Budgets` field."""
     bounds: dict[str, tuple[int | float, int | float]] = {
         "max_steps": (budgets.max_steps, limits.max_steps),
+        "max_tokens": (budgets.max_tokens, limits.max_tokens),
         "max_seconds": (budgets.max_seconds, limits.max_run_seconds),
         "tool_timeout_s": (budgets.tool_timeout_s, limits.max_tool_timeout_s),
         "max_tool_output_chars": (budgets.max_tool_output_chars, limits.max_tool_output_chars),

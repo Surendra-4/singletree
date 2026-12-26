@@ -101,7 +101,11 @@ async def _job(args: argparse.Namespace) -> AsyncIterator[_Job]:
     server = await asyncio.to_thread(load_config, args.config)
     files = _ResultFiles(args.out)
     measured = await asyncio.to_thread(files.prepare, resume=args.resume)
-    runtime = await build_runtime(server.model_copy(update={"database_url": "memory://"}))
+    # No fallbacks: an attempt that another model finished would count for the one measured.
+    alone = tuple(each.model_copy(update={"fallback": None}) for each in server.endpoints)
+    runtime = await build_runtime(
+        server.model_copy(update={"database_url": "memory://", "endpoints": alone})
+    )
     try:
         endpoint, _ = runtime.models.get(args.model)
         yield _Job(

@@ -272,6 +272,44 @@ def test_two_endpoints_cannot_share_a_name(tmp_path: Path) -> None:
         load_config(path)
 
 
+def endpoints(**fallbacks: str | None) -> str:
+    """One table per name, each with that fallback."""
+    return "".join(
+        f'[[endpoints]]\nname = "{name}"\nbase_url = "http://{name}"\nmodel = "m"\n'
+        + (f'fallback = "{fallback}"\n' if fallback else "")
+        for name, fallback in fallbacks.items()
+    )
+
+
+def test_an_endpoint_can_name_another_as_its_fallback(tmp_path: Path) -> None:
+    config = load_config(write(tmp_path, endpoints(a="b", b="c", c=None, d="b")))
+
+    assert [each.fallback for each in config.endpoints] == ["b", "c", None, "b"]
+
+
+def test_a_fallback_has_to_be_an_endpoint(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="the fallback of a is b, and no endpoint has that name"):
+        load_config(write(tmp_path, endpoints(a="b")))
+
+
+@pytest.mark.parametrize(
+    ("fallbacks", "circle"),
+    [
+        ({"a": "a"}, "a -> a"),
+        ({"b": "a", "a": "b"}, "a -> b -> a"),
+        ({"x": "c", "c": "b", "b": "a", "a": "c"}, "a -> c -> b -> a"),
+    ],
+)
+def test_fallbacks_that_go_in_a_circle_are_refused(
+    tmp_path: Path, fallbacks: dict[str, str], circle: str
+) -> None:
+    with pytest.raises(ConfigError) as raised:
+        load_config(write(tmp_path, endpoints(**fallbacks)))
+
+    assert str(raised.value).count("circle") == 1
+    assert f"endpoints: the fallbacks go in a circle: {circle}" in str(raised.value)
+
+
 @pytest.mark.parametrize("role", ["api", "worker"])
 @pytest.mark.parametrize("database_url", ["sqlite:///data/singletree.db", "memory://", None])
 def test_half_a_server_is_refused_on_a_store_that_serves_one_process(

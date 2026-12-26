@@ -24,6 +24,7 @@ This page says what protects whom, and what does not.
 | A command reads the server's secrets | Nothing from the server's environment enters the container. Model endpoint keys stay in the server process. |
 | A planted symlink makes a file tool read a host path | File tools run inside the container, so paths resolve there, not on the host. |
 | The sandbox is missing or broken | The server runs a self-test at startup and does not start if the driver cannot isolate. There is no fallback to running commands directly. |
+| Text the model reads poses as the harness or the user | The system prompt says to obey the user and lines that start with `[harness]`. What the user says during a run is joined to a tool result in the `json` protocol, and there the line `[harness] The user says:` comes before it. A line that starts so in a tool result, in what a completion check printed, in a summary or in the model's own earlier text is shown as `[quoted] [harness] ...`, in both action protocols, however it is disguised with letter case, wide forms, colour codes or characters that do not show. |
 | The model changes things without consent | Permission mode `ask` holds every mutating tool call for approval; `readonly` denies them. `auto` relies on the sandbox alone. |
 | Nobody can tell what happened | The session log records every model call, tool call, approval and decision, append-only. |
 | One tenant uses up the model server | Model calls are scheduled fairly across tenants. A request rate limit per key answers 429. The queue of model calls waiting for a slot is bounded; a call that finds it full is retried by the engine. |
@@ -32,7 +33,7 @@ This page says what protects whom, and what does not.
 | An imported log starts work by itself | Import never starts work, whatever the log holds: the session is created idle and no worker is woken, so a message in it that no run picked up is not delivered and its completion checks do not run. It stays idle until its owner acts on it: a message, or an approval or a cancel for a run the log left open. |
 | One tenant fills the store with sessions or holds the server's connections | A tenant keeps at most `limits.max_sessions_per_tenant` sessions (default 500): create, fork and import answer 429 `too_many_sessions` beyond that. It has at most `limits.max_streams_per_tenant` event streams open (default 64, per server process): one more answers 429 `too_many_streams`, and a stream gives its place back however it ends. |
 | One key starts containers without end | At most `sandbox.max_running` containers run at once (default 64), counted from the Docker daemon's list. One more is started only after the one unused longest, in which no command runs, has been stopped. When all are in use, a file request answers 503 `sandbox_busy`, and a tool call waits for up to a minute before it fails as for any sandbox outage. |
-| A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The token budget and the number of check rounds have no bound of their own: every token and every round costs a model step. |
+| A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_tokens` (4,000,000), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The number of check rounds has no bound of its own: every round costs a model step. |
 | A client keeps sending requests without a valid key | After 30 such requests in a minute from one client address, the rest get 429 `auth_rate_limited` with `Retry-After` instead of 401. Each is still looked up first (see below). A key carries 256 random bits, so guessing one needs no limit. |
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
 | The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
@@ -80,7 +81,13 @@ Read this list before exposing a deployment to people you do not know.
   or when the session is deleted).
 - **Prompt injection.** The system prompt tells the model that tool results are data. That is
   a request, not a control. The controls are the sandbox, the network setting and the
-  permission mode.
+  permission mode. `tests/e2e/test_injection.py` tests them with a model that obeys whatever it
+  reads in a file, a command's output, a search hit or a file name: text that poses as the
+  harness or as the user is not obeyed, an injected call waits for approval in `ask` and is
+  denied in `readonly`, a `write_file` under `.singletree/` is denied in every mode, and an
+  injected command finds no network and no secret of the server. Two things the harness does not prevent: in `auto` an
+  injected command runs, inside the sandbox; and a mark spelled with letters of another
+  alphabet that look the same is not recognised.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks
   of `auth = "none"` stop web pages, because a browser states both truthfully. Any other
   program that can connect sends what it likes and can do everything. With keys, the Host

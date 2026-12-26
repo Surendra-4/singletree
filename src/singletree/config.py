@@ -25,6 +25,10 @@ class EndpointConfig(Frozen):
     context_window: int | None = None  # None asks the server; set it when the server cannot say
     max_output_tokens: int = 1024
     request_timeout_s: float = 600
+    # how long calls that this server fails are made again before a run gives it up: longer
+    # than the server takes to restart
+    retry_window_s: float = Field(default=60, ge=0)
+    fallback: str | None = None  # the endpoint a run then turns to; None ends the run
 
 
 class SandboxConfig(Frozen):
@@ -54,6 +58,7 @@ class Limits(Frozen):
     # The most a session's budgets and a message's checks may ask for, each about ten times
     # the default in `events.Budgets` and `events.Check`.
     max_steps: int = Field(default=400, gt=0)
+    max_tokens: int = Field(default=4_000_000, gt=0)
     max_run_seconds: int = Field(default=18_000, gt=0)
     max_tool_timeout_s: float = Field(default=1200, gt=0)
     max_tool_output_chars: int = Field(default=120_000, gt=0)

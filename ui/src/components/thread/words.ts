@@ -136,6 +136,7 @@ export function stepTitle(entry: StepEntry): string {
     if (entry.error.kind === "interrupted") return "Model call stopped by your message";
     if (entry.error.kind === "cancelled") return "Model call stopped";
     if (entry.error.kind === "queue_full") return "Model server busy, called again";
+    if (entry.error.kind === "connection") return "Model server unreachable";
     return "Model call failed";
   }
   if (entry.parseError !== null) return "Output the harness could not use";
