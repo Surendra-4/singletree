@@ -52,10 +52,10 @@ export function Composer({
   inputRef: RefObject<HTMLTextAreaElement | null>;
   /**
    * `task` opens a new session, in the middle of the screen. `message` sits in the dock.
-   * `branch` is the dock's box while the view is rewound: what it sends goes on from that point
-   * in a fork, so it is not timed into the run that may be open here.
+   * `fork` is the dock's box while the view is rewound: what it sends goes on from that point in
+   * a new session, so it is not timed into the run that may be open here.
    */
-  kind: "task" | "message" | "branch";
+  kind: "task" | "message" | "fork";
   /** The server's limit on a message. Null while it is not known. */
   maxChars: number | null;
   /** Nothing can be sent right now, whatever the text. */
@@ -98,8 +98,8 @@ export function Composer({
     area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight / 3))}px`;
   }, [text, kind, inputRef]);
 
-  const branch = kind === "branch";
-  const timed = run !== null && !branch;
+  const forks = kind === "fork";
+  const timed = run !== null && !forks;
   const submit = () => {
     if (!ready) return;
     const sent = onSend(message, timed ? delivery : "after_turn");
@@ -154,8 +154,8 @@ export function Composer({
         placeholder={
           kind === "task"
             ? "Describe the task"
-            : branch
-              ? "Continue from here. This starts a new branch and leaves the rest as it is."
+            : forks
+              ? "Continue from here in a new session. This one stays as it is."
               : run?.working
                 ? "Tell the agent something while it works"
                 : "Message the agent"
@@ -251,12 +251,12 @@ export function Composer({
           </Popup>
         )}
         {(!timed || message !== "") &&
-          (branch ? (
+          (forks ? (
             <button
               type="submit"
               className="send"
-              aria-label="Continue from here in a new branch"
-              title="Continue from here in a new branch"
+              aria-label="Continue from here in a new session"
+              title="Continue from here in a new session"
               disabled={!ready}
             >
               <Icon name="fork" size={18} />

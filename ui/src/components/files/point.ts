@@ -47,11 +47,18 @@ export interface Absence {
   allFiles: boolean;
 }
 
+/**
+ * What the panel shows: the files as they are now, the files of one step, or the files of the
+ * point the whole view is rewound to.
+ */
+export type Shows = "latest" | "step" | "rewound";
+
 /** What the all-files tab says for a point whose files were not recorded. */
-export function noFiles(state: NotRecorded["state"]): Absence {
+export function noFiles(state: NotRecorded["state"], shows: Shows): Absence {
+  const back = shows === "rewound" ? "Go back to now" : "Go back to the latest files";
   if (state === "nothing_yet") {
     return {
-      text: "The workspace had not been recorded yet at this point: the agent had not changed a file. Go back to the latest files, or open the files of a later step.",
+      text: `The workspace had not been recorded yet at this point: the agent had not changed a file. ${back}, or open the files of a later step.`,
       allFiles: false,
     };
   }
@@ -60,23 +67,23 @@ export function noFiles(state: NotRecorded["state"]): Absence {
       ? "The workspace was too large to record at this point"
       : "Recording the workspace failed at this point";
   return {
-    text: `${why}, so there are no files to show for it. Go back to the latest files, or open the files of another step.`,
+    text: `${why}, so there are no files to show for it. ${back}, or open the files of another step.`,
     allFiles: false,
   };
 }
 
 /**
- * What the changes tab says when there is no list of changes. `latest`: the panel shows the
- * files as they are now. `records`: the session records its workspace.
+ * What the changes tab says when there is no list of changes. `records`: the session records its
+ * workspace.
  */
 export function noChanges(
   state: Exclude<Changes["state"], "range">,
-  latest: boolean,
+  shows: Shows,
   records: boolean,
 ): Absence {
-  if (!latest) {
+  if (shows !== "latest") {
     return state === "too_large" || state === "failed"
-      ? noFiles(state)
+      ? noFiles(state, shows)
       : { text: "No file had changed at this point.", allFiles: false };
   }
   if (state === "unchanged") {

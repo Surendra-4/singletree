@@ -29,7 +29,7 @@ code-led.
 The answer to that reservation is a second layer, mocked in the same mockup and shown to the
 owner. Its core is built on this branch: the line, the ring and rewind. The owner has not yet
 said yes to it, so it is not in the main branch. Not built: attempts, a race of attempts, a tree
-of branches, a command bar.
+of sessions, a command bar.
 
 ## Direction contract
 
@@ -66,7 +66,7 @@ FORM: The category standard, played straight, plus one signature of the product'
 none (pinned): "the frontend doesn't look like a chat interface at all, too cluttered and a
 color design is not good, we need a strong minimalistic design. take other harnesses as
 references, just do better than them." Signature interaction: rewinding along the line, with
-the files panel following the point, and continuing from it in a new branch; the work line
+the files panel following the point, and continuing from it in a new session; the work line
 still unfolds in place. Motion grammar: 120 to 260 ms state changes on an exponential ease-out;
 the ring travels along the line when rewinding; continuous motion only on the ring while the
 agent works and on the stream caret.
