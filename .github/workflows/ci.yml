@@ -37,6 +37,14 @@ jobs:
       # newer one than 3.12 where nothing says otherwise.
       - if: ${{ !cancelled() }}
         run: uv run --isolated --frozen --python 3.14 pytest -q -m "not postgres" tests/store
+      # The release workflow runs only when a tag is pushed, so this is where a mistake in it
+      # shows. SC2086: two scripts split a variable into several arguments, and mean to.
+      - name: Check the workflows
+        if: ${{ !cancelled() }}
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" -w /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -color -ignore SC2086
 
   integration:
     runs-on: ubuntu-24.04
