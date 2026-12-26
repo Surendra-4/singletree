@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import Field, JsonValue
 
 from singletree.config import Limits
 from singletree.events import Check, Delivery, Event, Frozen, SessionConfig
-from singletree.protocols import DirEntry, FileChange, SessionRecord
+from singletree.protocols import DirEntry, FileChange, LastRun, SessionRecord, SessionStatus
 
 _TITLE_CHARS = 200
 
@@ -26,6 +27,27 @@ class RenameSession(Frozen):
 class SessionList(Frozen):
     sessions: tuple[SessionRecord, ...]
     next_before: str | None  # pass as `before` for the next page; null on the last page
+
+
+class FamilySession(Frozen):
+    id: str
+    parent_id: str | None  # a session earlier in the list; null for the root, and only for it
+    # Set on a root whose parent was deleted, which is a fork like the others in all else.
+    forked_at_seq: int | None
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    status: SessionStatus
+    head_seq: int
+    # Of the events after `forked_at_seq`: what was copied from the parent is not counted.
+    first_message: str | None
+    last_run: LastRun | None
+
+
+class SessionFamily(Frozen):
+    root_id: str
+    truncated: bool  # the family has more sessions than one answer holds
+    sessions: tuple[FamilySession, ...]  # a parent comes before its forks
 
 
 class PostMessage(Frozen):
