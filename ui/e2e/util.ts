@@ -82,7 +82,11 @@ export const ATTEMPTS = {
 } as const;
 
 /** Add those sessions to the mock and open one of them. */
-export async function openAttempt(page: Page, mock: string, which: Exclude<keyof typeof ATTEMPTS, "title" | "message">) {
+export async function openAttempt(
+  page: Page,
+  mock: string,
+  which: Exclude<keyof typeof ATTEMPTS, "title" | "message">,
+) {
   await page.request.post(`${mock}/__mock/attempts`);
   await page.goto(ATTEMPTS[which]);
   await page.reload();

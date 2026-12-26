@@ -142,14 +142,14 @@ function Conversation({ sessionId }: { sessionId: string }) {
   const outbox = useApp((s) => s.open?.outbox ?? NOTHING_SENT);
   const family = useApp((s) => s.family);
   const attempts = useMemo(() => attemptsIn(family, sessionId), [family, sessionId]);
+  const built = useMemo(() => buildThread(transcript, outbox), [transcript, outbox]);
   const blocks = useMemo(() => {
-    const built = buildThread(transcript, outbox);
     // Where the first message of a fork has other attempts, the switcher under it leads to them,
     // and the mark that says where the session was forked would say it once more.
     const switched = (seq: number) =>
       attempts.has(seq) && built.some((block) => eventBefore(block, transcript) === seq);
     return built.filter((block) => block.kind !== "fork" || !switched(block.atSeq));
-  }, [transcript, outbox, attempts]);
+  }, [built, transcript, attempts]);
 
   const [landing] = useState(() => useApp.getState().open?.landing ?? null);
   const landedOn = landing
@@ -157,7 +157,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
     : -1;
   const at = useRewind((s) => s.at);
   const { scroller, content, away, onScroll, opened, goTo, jump } = useFollow(
-    blocks,
+    built,
     at === null,
     outbox.length,
     landing && landedOn !== -1
