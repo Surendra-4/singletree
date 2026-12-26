@@ -507,7 +507,7 @@ its tenant.
 session, with its files and snapshots, 90 days after its log last grew. It looks at its start and
 then every hour. Reading or renaming a session is not use. A session that is queued or running
 stays, and so does one that gets a message while the server is at it; one that waits for an approval
-does not count as running. The first start with this option can delete a lot, so make a backup first.
+does not count as running. The first start with this option can delete a lot: make a backup first.
 
 In compose, set these in your own compose file as `SINGLETREE_LIMITS__MAX_DAILY_TOKENS_PER_TENANT`,
 `SINGLETREE_LIMITS__MAX_DAILY_RUNS_PER_TENANT` and `SINGLETREE_RETENTION_DAYS`.
