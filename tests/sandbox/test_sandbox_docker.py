@@ -306,6 +306,31 @@ async def test_a_second_server_process_shares_the_container_and_its_idle_clock(
         await other.close()
 
 
+async def test_stop_all_stops_every_container_of_its_root_and_no_other(
+    docker_provider: DockerSandboxProvider,
+    docker_config: SandboxConfig,
+    session_id: str,
+    root: Path,
+    tmp_path: Path,
+) -> None:
+    other = docker_config.model_copy(update={"root": tmp_path / "other"})
+    others_id = f"t{secrets.token_hex(6)}"
+    try:
+        box = await docker_provider.get(session_id, "tenant_1")
+        working = asyncio.create_task(box.exec("touch started; sleep 60", timeout_s=60))
+        await (await DockerSandboxProvider(other).get(others_id, "tenant_1")).stat("a.txt")
+        await eventually((root / session_id / "started").exists)
+
+        await DockerSandboxProvider(docker_config).stop_all()
+
+        assert not running(session_id)
+        assert running(others_id)
+        with pytest.raises(SandboxUnavailable):
+            await working
+    finally:
+        remove_containers(other.root)
+
+
 async def test_no_more_containers_run_at_once_than_the_limit(
     docker_config: SandboxConfig, root: Path, clock: FakeClock
 ) -> None:
