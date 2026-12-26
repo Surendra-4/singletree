@@ -58,6 +58,13 @@ cors_origins = []
 # key, carries no content security policy and loads its script from a public CDN.
 api_docs = false
 
+# What the server logs, to stderr: debug, info, warning or error. At info there is one line for
+# each request answered; health, readiness and metrics requests that went well are debug.
+log_level = "info"
+# How a log line looks: text for a person to read, or json for a log pipeline, one object per
+# line. Both name the request a line belongs to, by the X-Request-ID its answer carries.
+log_format = "text"
+
 # How many sessions one worker process drives at the same time.
 worker_concurrency = 64
 
