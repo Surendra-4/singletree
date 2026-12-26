@@ -159,10 +159,10 @@ a replay reads both off what the run did next.
 The scheduler sees a call to a fallback as any other call to that endpoint: it takes one of its
 slots, waits in its queue and is fair to its other tenants. The request is made for the
 fallback's context window (the transcript is compacted when it is smaller) and, with
-`protocol = "auto"`, in the protocol it can enforce. The session's `features` stay as they are:
-a profile is applied when a session is created, and the log does not keep which fields the
-request had set, so the fallback's own profile cannot be put in their place. `bench` ignores
-fallbacks: a result must be of the model that is measured.
+`protocol = "auto"`, in the protocol it can enforce. The session keeps the `features` it was
+created with, which came from the profile of its own endpoint's model. The fallback's own
+profile is not applied. So a fallback should serve the same model, or one that works with the
+same profile. `bench` ignores fallbacks: a result must be of the model that is measured.
 
 **External input while working.** The driver subscribes to the bus. On `Appended` beyond its head
 it reloads. The bus may lose items, so while a model call, a tool or a check is in flight the

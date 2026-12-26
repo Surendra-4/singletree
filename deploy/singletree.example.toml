@@ -101,7 +101,9 @@ request_timeout_s = 600.0
 retry_window_s = 60.0
 # Name of another endpoint that a run turns to when this one has failed for that long. The run
 # stays there until it ends; the next one tries this endpoint once and returns to the fallback
-# if it still fails. The fallback is sent the whole conversation. Left out, the run fails.
+# if it still fails. A session keeps the features it was created with, so the fallback should
+# serve the same model or one that works with the same profile. It is sent the whole
+# conversation. Left out, the run fails.
 # fallback = "backup"
 
 [sandbox]
