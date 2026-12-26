@@ -36,9 +36,9 @@ session can be replayed with no model and no sandbox, which makes it a regressio
 costs nothing.
 
 **Fork from any step, files included.** The workspace is snapshotted after every tool call
-that can change it. Pick any point in a session's timeline and start a new session from it,
-with the conversation and the files as they were. A workspace over the snapshot size limit is
-not recorded, and a fork from such a point is refused.
+that can change it. Start a new session from a step of the agent's work or from the end of an
+answer, with the conversation and the files as they were. A workspace over the snapshot size
+limit is not recorded, and a fork from such a point is refused.
 
 **Local inference is shared fairly.** A llama.cpp server has a handful of slots. Model calls
 wait in a queue per tenant, the tenant with the fewest running calls goes next, and a session
@@ -53,11 +53,11 @@ cannot be set up the server refuses to start.
 the switches that help a given model. With `profiles_dir` set, the server applies that
 profile to new sessions.
 
-**A chat UI that shows what the agent did.** Each answer has one line that sums up its work
-and unfolds into the steps, each of which opens to its output and diff. The call that waits
-for approval sits above the message box. A message sent while a run is in progress is
-delivered in one of three modes. A files panel lists what the session changed and shows every
-file as it is now or as it was after any step.
+**A chat UI that shows what the agent did.** The work behind an answer is one line above it.
+The line unfolds into the steps, and each step opens to its command, output or change. The call
+that waits for approval sits above the message box. A message sent while a run is in progress
+is delivered in one of three modes. A files panel lists what the session changed and shows the
+files as they are now or as they were after any recorded step.
 
 ## Quick start
 
@@ -120,6 +120,17 @@ uv run singletree keys create --tenant <tenant id>
 `deploy/docker-compose.yml` runs Singletree with PostgreSQL and a llama.cpp server; its header
 lists the steps. `deploy/singletree.example.toml` documents every option.
 
+## The interface
+
+The server serves the interface at its own address: the sessions on the left, the conversation
+beside them, a light and a dark theme, and a layout for phones. The work behind an answer is one
+line that unfolds into its steps; while a run is in progress a status line says what the agent is
+doing, or that its model call waits for a slot. A message can be sent during a run, with a choice
+of when it is delivered, and a call that needs approval waits in a card above the message box. The
+files panel shows the changes, the diffs and all files, as they are now or as they were after any
+recorded step. A new session can be forked from a step or from the end of an answer, and "Edit
+message" sends an edited message again in a new session; both start with the files as they were.
+
 ## How it is built
 
 ```
@@ -151,6 +162,13 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 
 - Qwen3.5-4B on CPU passed 10 of 12 suite tasks in a first single-attempt run. The 0.8B model
   passed 3 of 30.
+- A paired ablation of the 0.8B model (30 tasks, 2 repeats) showed no difference for any of four
+  switches: every interval includes zero. The defaults passed 6 of 60 attempts, and the profile
+  it wrote changes nothing. The sample is small.
+- For three of the four switches (native tool calls, repair off, no workspace listing) that
+  ablation was not a fair test: more than half of their attempts were stopped by the time limit
+  on an overloaded box. The bench now marks such attempts as inconclusive, tries them again and
+  leaves them out of the comparison, and a new run is under way.
 - 81 to 87% of prompt tokens came from the model server's cache.
 - With the JSON action enforced by the server, none of 437 tool calls needed repair. 13 of
   them, all from the 0.8B model, were well formed but invalid (`timeout_s: 0`); such a value

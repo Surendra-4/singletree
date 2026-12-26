@@ -2,12 +2,8 @@
 
 Thirty small tasks for a model that has only the six harness tools. They measure tool use over
 several turns, so the workspaces are a few short files each. `singletree bench run` gives a
-pass rate for one configuration; `singletree bench ablate` compares each harness switch with
-the defaults on the same tasks and repeats and writes the model's profile. `--field NAME`
-tries every other value of one switch and `--variant NAME=VALUE` exactly one change; both
-repeat. The report and the profile are rewritten after every finished variant, so an ablation
-that is stopped early still leaves the comparisons it completed. `--resume` goes on with a run
-that was interrupted: the attempts already in `--out` are kept and only the missing ones run.
+pass rate for one configuration. `singletree bench ablate` compares harness switches with the
+defaults on the same tasks and repeats and writes the model's profile.
 
 | category | tasks | what the agent has to do |
 |---|---|---|
@@ -17,6 +13,90 @@ that was interrupted: the attempts already in `--out` are kept and only the miss
 | `shell_artifact` | 5 | produce a file or a script with shell tools |
 | `grounding` | 4 | act on the right one of several files or ids with near-identical names |
 | `second_approach` | 4 | recover when the first obvious command or edit fails |
+
+## Running it
+
+```
+singletree bench run    --config FILE [--set NAME=VALUE ...]
+singletree bench ablate --config FILE [--field NAME ...] [--variant NAME=VALUE ...]
+```
+
+`--field NAME` tries every other value of one switch and `--variant NAME=VALUE` exactly one
+change. Both can be repeated. With neither, every value of every switch is tried. For example:
+
+```
+singletree bench ablate --config server.toml --repeats 2 --out results/tiny-4b \
+  --variant grounding=off --variant protocol=native --variant repair=false \
+  --variant env_brief=false --variant final_on_stall=false
+```
+
+| option | default | meaning |
+|---|---|---|
+| `--repeats N` | 3 | attempts per task and configuration |
+| `--concurrency N` | 4 | attempts at once |
+| `--retries N` | 2 | how many times an inconclusive attempt is made again |
+| `--min-pairs SHARE` | 0.8 | the share of its pairs a comparison needs for a verdict (`ablate`) |
+| `--seed N` | 0 | seeds the sampling of the model and the order of the work |
+| `--out DIR` | `bench-results` | where the results go |
+| `--resume` | | go on with the run that left its results in `--out` |
+
+### Inconclusive attempts
+
+An attempt is inconclusive when the machine decided how it ended and not the model. Such an
+attempt counts as neither a pass nor a failure, whatever the grader said. The rule is
+`inconclusive_reason` in `src/singletree/bench/runner.py`:
+
+| reason | when |
+|---|---|
+| `sandbox` | a tool call, a check, the seeding or the grading found no sandbox to run in |
+| `no_model_step` | no model call completed, however the run ended |
+| `model_server` | the run failed on the model server after the engine's retries: unreachable, too slow, full, broken or not set up |
+| `wall_clock` | the run ended at `max_seconds`, or was abandoned past it |
+| `cancelled` | something outside the run stopped it |
+
+Every other end is the model's: a final answer, a stall, the step or token budget used up, no
+usable output, only invalid calls, a prompt that outgrew the context window, or a request the
+server refused as malformed. A command, a check or a grader that runs into its own
+timeout also counts as the model's doing, because the model's code may be what never ends.
+
+Steps and tokens bound the work of an attempt. Every task has a `max_steps`, a run has the
+default budget of 400,000 tokens, and one model call writes at most the endpoint's
+`max_output_tokens`. A model that never stops is ended by these without the clock. The
+wall-clock limit is there for a hang. On a shared machine time measures the neighbours, so a
+run that reaches the limit says nothing about the configuration.
+
+An inconclusive attempt is made again after all the others, up to `--retries` times, with a
+pause of ten minutes before each round. Each try is a line in `attempts.jsonl`, and the last
+one counts. `--resume` makes the attempts that are missing and those whose last try was
+inconclusive. The session log of the last try is `sessions/<configuration>/<task>.<repeat>.jsonl`;
+earlier tries are kept beside it as `<task>.<repeat>.try1.jsonl` and so on.
+
+### The order of the work
+
+An ablation takes hours, and the load of a shared machine drifts meanwhile. So the attempts
+that are compared run next to each other. The work is a list of blocks, one per repeat and
+task, and each block holds every configuration once. The order inside a block is shuffled with
+the seed. The same seed gives the same order, also after `--resume`. The report names the seed.
+
+### The report and the profile
+
+The comparisons are paired by task and repeat. A pair with an inconclusive side is left out.
+The report says how many attempts of each configuration were conclusive, which were not and
+why, and how many pairs each comparison used. Pass rates are over the conclusive attempts. A
+comparison that keeps less than `--min-pairs` of its pairs is marked "not enough conclusive
+pairs" and gets no verdict: the attempts that a busy machine cuts off are mostly the long ones,
+so what is left is not a fair sample.
+
+The report also gives each configuration's median generation speed and median time to the
+first token. They show whether the configurations ran under comparable conditions. They decide
+nothing.
+
+`report.md` and `report.json` are rewritten after every block, so an ablation that is stopped
+early leaves a report of what it had. The profile is written once, when the ablation ends. A
+switch is set in it only when its comparison had enough pairs and the whole interval of the
+difference is above zero. Comment lines in the file say when, with which version and on how
+many tasks it was measured, and for every variant the verdict, the pairs used, and whether the
+switch was set or left at its default.
 
 ## A task
 
@@ -28,7 +108,8 @@ tasks/<id>/
   solution.sh      a reference solution, run as `sh solution.sh` from the workspace root
 ```
 
-- `[budget]` holds `max_steps` and `max_seconds`; they replace the session's own budget.
+- `[budget]` holds `max_steps` and `max_seconds`; they replace the session's own budget. A run
+  that reaches `max_seconds` is inconclusive, so set it well above what the steps need.
 - `[[checks]]` (`name`, `command`, optional `timeout_s`) are completion checks the harness runs
   before it accepts a final answer, unless `verify_completion` is off. The agent sees a check's
   command and output only when it fails. They cover less than the grader.

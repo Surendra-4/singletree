@@ -19,7 +19,7 @@ from pathlib import Path
 from singletree.config import SandboxConfig
 from singletree.protocols import Sandbox, SandboxBusy, SandboxUnavailable
 from singletree.sandbox.link import GUEST_ARGS, GuestSandbox
-from singletree.sandbox.workspaces import WorkspaceProvider
+from singletree.sandbox.workspaces import COMMAND_ENV, WorkspaceProvider
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,7 @@ class ProcessSandbox(GuestSandbox):
             "PATH": os.environ.get("PATH", os.defpath),
             "HOME": str(self._workspace),
             "LANG": "C.UTF-8",
+            **COMMAND_ENV,
         }
 
 

@@ -285,6 +285,10 @@ Sandbox drivers implement `SandboxProvider`:
   so a symlink planted by a command cannot reach a host path.
 - `unsafe-process`: commands run as the server's user in the workspace directory with a timeout.
   For development and tests only; its name is the warning.
+- Both drivers run commands with `PYTHONDONTWRITEBYTECODE=1` and
+  `PYTEST_ADDOPTS=-p no:cacheprovider`, so running Python or pytest leaves no cache in the
+  workspace. A cache there would be recorded by every snapshot, shown as changed files and
+  carried into forks.
 - At most `sandbox.max_running` sandboxes (default 64) run at once, over all sessions and
   tenants. When the `docker` driver needs one more container, to create it or to start a
   stopped one, it first stops the running container that was unused longest and in which no
@@ -519,6 +523,34 @@ stop, a cancel must not be what starts one.
   sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running
   server whose model is the scripted backend, and reports throughput and latency per level.
+
+`bench run` and `bench ablate` are built for a machine that other people use too:
+
+- **Inconclusive attempts.** An attempt whose end was decided by the machine and not by the
+  model is neither a pass nor a failure. That is so when no model call completed, when the run
+  failed on the model server after the engine's retries, when a tool call, a check or the
+  grading found no sandbox, and when the run ended at `max_seconds`. `inconclusive_reason` in
+  `bench/runner.py` is the one definition. It goes by the session's log and not by the grader.
+  The verdict is a field of each line in `attempts.jsonl`; a line without it is judged when it
+  is read. Steps, tokens and the output limit of a call bound the work. The wall clock is only
+  there for a hang.
+- **Retries.** An inconclusive attempt is made again after all the others have been through, at
+  most `--retries` times (default 2), after a pause of ten minutes each time. Every try is
+  recorded and the last one counts. `--resume` makes the attempts that are missing and those
+  whose last try was inconclusive.
+- **Order.** `schedule` puts the work in blocks: for each repeat and task, every configuration
+  once, back to back, in an order shuffled per block from `--seed`. Slow changes in the load of
+  the machine then fall on all configurations alike.
+- **Pairs.** A comparison uses the tasks and repeats that are conclusive under both
+  configurations. When they are less than `--min-pairs` (default 0.8) of the planned ones, the
+  report says "not enough conclusive pairs" in place of a verdict.
+- **Profile.** It is written when the ablation ends. A switch is set only when its comparison
+  had enough pairs and its interval lies above zero. For every variant a comment line gives the
+  verdict, the pairs used and what became of the switch; further comments give the date, the
+  version, the commit when git knows it, and the size of the run. The loader ignores comments.
+- **Speed.** The report gives each configuration's median tokens per second and median time to
+  the first token, so that a reader can see whether the conditions were comparable. They
+  decide nothing.
 
 ## Engineering rules
 

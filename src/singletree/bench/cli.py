@@ -13,26 +13,30 @@ import asyncio
 import contextlib
 import re
 import signal
+import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
+from singletree import __version__
 from singletree.bench.ablate import (
     BASELINE,
+    MIN_PAIRS,
     AblationReport,
-    Variant,
     analyse,
+    configurations,
+    decisions,
     profile_from,
     render_markdown,
-    run_ablation,
     variant_of,
     variants,
 )
 from singletree.bench.load import add_load_command
 from singletree.bench.profiles import write_profile
-from singletree.bench.runner import AttemptRecord, run_tasks
-from singletree.bench.stats import pass_at_k, pass_hat_k, pass_rate
+from singletree.bench.results import configuration_result, describe, left_out, speed
+from singletree.bench.runner import AttemptRecord, read_attempt, run_tasks
 from singletree.bench.tasks import Task, load_suite
 from singletree.config import ServerConfig
 from singletree.events import Event, Features, SessionConfig
@@ -44,7 +48,8 @@ MIN_ABLATION_TASKS = 3  # fewer tasks cannot support an interval over tasks
 
 
 class _ResultFiles:
-    """Writes each attempt as it finishes: a line in `attempts.jsonl` and the session's log."""
+    """Writes each try of an attempt as it finishes: a line in `attempts.jsonl` and the
+    session's log. The log under an attempt's plain name is that of its last try."""
 
     def __init__(self, out: Path) -> None:
         self.out = out
@@ -52,8 +57,8 @@ class _ResultFiles:
         self._lock = asyncio.Lock()
 
     def prepare(self, *, resume: bool) -> list[AttemptRecord]:
-        """Make the folder and return the attempts an earlier run left in it. Without
-        `resume` there must be none: results of two runs are never mixed by accident."""
+        """Make the folder and return the records an earlier run left in it, oldest first.
+        Without `resume` there must be none: results of two runs are never mixed by accident."""
         self.out.mkdir(parents=True, exist_ok=True)
         if not self.attempts.exists():
             return []
@@ -63,7 +68,7 @@ class _ResultFiles:
                 "go on with the run that wrote them"
             )
         lines = self.attempts.read_text("utf-8").splitlines()
-        return [AttemptRecord.model_validate_json(line) for line in lines]
+        return [read_attempt(line) for line in lines]
 
     async def __call__(self, record: AttemptRecord, events: Sequence[Event]) -> None:
         async with self._lock:
@@ -72,6 +77,9 @@ class _ResultFiles:
     def _write(self, record: AttemptRecord, events: Sequence[Event]) -> None:
         log = self.out / "sessions" / record.config / f"{record.task}.{record.repeat}.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
+        if log.exists():
+            earlier = len(list(log.parent.glob(f"{log.stem}.try*.jsonl"))) + 1
+            log.rename(log.with_name(f"{log.stem}.try{earlier}.jsonl"))
         log.write_text("".join(event.model_dump_json() + "\n" for event in events), "utf-8")
         with self.attempts.open("a", encoding="utf-8") as lines:
             lines.write(record.model_dump_json(by_alias=True) + "\n")
@@ -84,7 +92,7 @@ class _Job:
     model: str  # the endpoint's model id, which names the profile
     tasks: list[Task]
     files: _ResultFiles
-    measured: list[AttemptRecord]  # what an interrupted run already recorded, with --resume
+    measured: list[AttemptRecord]  # what earlier runs recorded, with --resume
 
 
 @contextlib.asynccontextmanager
@@ -116,22 +124,24 @@ async def _run(args: argparse.Namespace) -> int:
         records = await run_tasks(
             job.runtime,
             job.tasks,
-            config,
-            label=label,
+            {label: config},
             repeats=args.repeats,
             concurrency=args.concurrency,
+            seed=args.seed,
+            retries=args.retries,
             on_attempt=job.files,
             measured=job.measured,
         )
-    passes: dict[str, list[bool]] = {}
-    for record in records:
-        passes.setdefault(record.task, []).append(record.passed)
-    rate, k = pass_rate(passes), args.repeats
-    sys.stdout.write(
-        f"{label} on {job.model}: {len(passes)} tasks x {k} repeats, pass rate {rate.value:.1%} "
-        f"(95% interval {rate.low:.1%} to {rate.high:.1%}), pass@{k} {pass_at_k(passes, k):.1%}, "
-        f"pass^{k} {pass_hat_k(passes, k):.1%}\nresults: {job.files.attempts}\n"
-    )
+    result = configuration_result(label, records, repeats=args.repeats)
+    tokens_per_s, first_token = speed(result)
+    lines = [
+        f"{label} on {job.model}: {len(job.tasks)} tasks x {args.repeats} repeats, "
+        + describe(result, repeats=args.repeats),
+        *(f"inconclusive, {line}" for line in left_out(result)),
+        f"median speed: {tokens_per_s} tokens/s, first token {first_token}",
+        f"results: {job.files.attempts}",
+    ]
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 
@@ -145,37 +155,69 @@ async def _ablate(args: argparse.Namespace) -> int:
         if len(job.tasks) < MIN_ABLATION_TASKS:
             raise ValueError(f"an ablation needs at least {MIN_ABLATION_TASKS} tasks")
         profiles = args.profiles or job.server.profiles_dir or Path("profiles")
-        published: list[tuple[AblationReport, Path]] = []
 
-        def publish(
-            records: Sequence[AttemptRecord], done: Sequence[Variant]
-        ) -> tuple[AblationReport, Path]:
+        def write_report(records: Sequence[AttemptRecord]) -> AblationReport:
             report = analyse(
-                records, done, model=job.model, seed=args.seed, pending=changed[len(done) :]
+                records,
+                changed,
+                model=job.model,
+                tasks=[task.id for task in job.tasks],
+                repeats=args.repeats,
+                min_pairs=args.min_pairs,
+                seed=args.seed,
             )
             (args.out / "report.md").write_text(render_markdown(report), "utf-8")
             (args.out / "report.json").write_text(report.model_dump_json(indent=2) + "\n", "utf-8")
-            return report, write_profile(profiles, profile_from(report))
+            return report
 
-        async def report_on(records: Sequence[AttemptRecord], done: Sequence[Variant]) -> None:
-            published.append(await asyncio.to_thread(publish, tuple(records), done))
+        async def report_so_far(records: Sequence[AttemptRecord]) -> None:
+            await asyncio.to_thread(write_report, records)
 
-        await run_ablation(
+        records = await run_tasks(
             job.runtime,
             job.tasks,
-            baseline,
-            changed,
+            configurations(baseline, changed),
             repeats=args.repeats,
             concurrency=args.concurrency,
+            seed=args.seed,
+            retries=args.retries,
             on_attempt=job.files,
-            on_variant=report_on,
+            on_block=report_so_far,
             measured=job.measured,
         )
-    report, profile = published[-1]
+        report = await asyncio.to_thread(write_report, records)
+        commit = await asyncio.to_thread(_commit, Path(__file__))
+        notes = [
+            f"Written by `singletree bench ablate` on {datetime.now(UTC):%Y-%m-%d}, singletree "
+            f"{__version__}, {f'commit {commit}' if commit else 'commit not known'}.",
+            f"Measured on {report.tasks} tasks x {report.repeats} repeats per configuration, "
+            f"seed {report.seed}. Against the defaults:",
+            *decisions(report),
+        ]
+        profile = await asyncio.to_thread(write_profile, profiles, profile_from(report), notes)
     sys.stdout.write(
         f"{render_markdown(report)}\nreport: {args.out / 'report.md'}\nprofile: {profile}\n"
     )
     return 0
+
+
+def _commit(source: Path) -> str | None:
+    """The commit `source` is checked out at, or None when git does not track it: the code was
+    installed as a package, or copied without its repository."""
+    git = ["git", "-C", str(source.parent)]
+    answer = ""
+    for question in (
+        ["ls-files", "--error-unmatch", source.name],  # a venv may lie in some other repository
+        ["describe", "--always", "--dirty", "--exclude=*"],
+    ):
+        try:
+            done = subprocess.run([*git, *question], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if done.returncode != 0:
+            return None
+        answer = done.stdout.strip()
+    return answer
 
 
 _Work = Callable[[argparse.Namespace], Coroutine[None, None, int]]
@@ -220,6 +262,20 @@ def _at_least_one(text: str) -> int:
     return value
 
 
+def _not_negative(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return value
+
+
+def _share(text: str) -> float:
+    value = float(text)
+    if not 0 < value <= 1:
+        raise argparse.ArgumentTypeError("must be above 0 and at most 1")
+    return value
+
+
 def _label(text: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._=,-]*", text):
         raise argparse.ArgumentTypeError("use letters, digits and . _ = , - only")
@@ -252,12 +308,25 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
     common.add_argument("--task", action="append", help="run only this task id (repeatable)")
     common.add_argument("--repeats", type=_at_least_one, default=3, help="attempts per task")
     common.add_argument("--concurrency", type=_at_least_one, default=4, help="attempts at once")
-    common.add_argument("--seed", type=int, default=0, help="repeat r samples with seed + r")
+    common.add_argument(
+        "--retries",
+        type=_not_negative,
+        default=2,
+        help="how many times an attempt that the machine ended, and not the model, is made "
+        "again after all the others (default 2)",
+    )
+    common.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="repeat r samples with seed + r; the seed also gives the order of the work",
+    )
     common.add_argument("--out", type=Path, default=Path("bench-results"), help="results folder")
     common.add_argument(
         "--resume",
         action="store_true",
-        help="go on with an interrupted run: attempts already in --out are kept, not run again",
+        help="go on with the run that left its results in --out: only the attempts that are "
+        "missing or inconclusive are made",
     )
 
     bench = subparsers.add_parser("bench", help="measure a model on the task suite")
@@ -287,6 +356,14 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         metavar="FIELD=VALUE",
         help="try exactly this change, for example grounding=off (repeatable); with neither "
         "--field nor --variant, every value of every switch is tried",
+    )
+    ablate.add_argument(
+        "--min-pairs",
+        type=_share,
+        default=MIN_PAIRS,
+        metavar="SHARE",
+        help="the share of its pairs that must be conclusive for a comparison to get a verdict "
+        f"and a place in the profile (default {MIN_PAIRS})",
     )
     ablate.add_argument(
         "--profiles",
