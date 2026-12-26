@@ -33,7 +33,7 @@ from singletree.sandbox import subproc
 from singletree.sandbox.guest import MOUNT
 from singletree.sandbox.link import GUEST_ARGS, GuestLost, GuestSandbox
 from singletree.sandbox.snapshots import remove_tree
-from singletree.sandbox.workspaces import WorkspaceProvider, is_session_id
+from singletree.sandbox.workspaces import COMMAND_ENV, WorkspaceProvider, is_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +138,7 @@ class DockerSandbox(GuestSandbox):
             *("--mount", f"type=bind,source={workspace},target={MOUNT}"),
             *("--workdir", MOUNT),
             *("--env", "HOME=/tmp"),
+            *(arg for name, value in COMMAND_ENV.items() for arg in ("--env", f"{name}={value}")),
             "--init",  # reaps the orphans a killed command leaves, which would use up the pid limit
             *("--pull", "never"),
             config.image,

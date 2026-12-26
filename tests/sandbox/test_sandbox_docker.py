@@ -50,6 +50,17 @@ async def test_commands_run_at_the_workspace_root_with_streams_and_no_input(box:
     assert (result.stdout, result.stderr, result.exit_code) == ("/workspace\n", "err\n", 4)
 
 
+async def test_running_python_leaves_no_cache_in_the_workspace(box: Sandbox) -> None:
+    """A cache would be recorded by every snapshot and shown as a changed file."""
+    result = await box.exec(
+        "echo 'X = 1' > mod.py; python3 -c 'import mod; print(mod.X)'; echo $PYTEST_ADDOPTS; ls -A",
+        timeout_s=30,
+    )
+
+    assert result.stdout.splitlines()[:2] == ["1", "-p no:cacheprovider"]
+    assert "__pycache__" not in result.stdout
+
+
 async def test_commands_run_as_the_harness_user_without_privileges(
     box: Sandbox, root: Path, session_id: str
 ) -> None:
