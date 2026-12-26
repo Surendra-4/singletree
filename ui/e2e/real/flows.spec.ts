@@ -273,7 +273,7 @@ test.describe("a server without keys", () => {
 
     // The message goes on from there in a fork: its sandbox has the first version of the file.
     await messageBox(page).fill(tool("run", { command: "cat notes.txt" }));
-    await page.getByRole("button", { name: "Continue from here in a new branch" }).click();
+    await page.getByRole("button", { name: "Continue from here in a new session" }).click();
     await expect(page).not.toHaveURL(parent);
     await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
     await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();

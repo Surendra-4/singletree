@@ -150,12 +150,14 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await panel.getByRole("button", { name: "Close files" }).click();
 
       // Rewound: to before a message, into a block at one of its steps, and with a message
-      // to go on with from there. A phone has no line, so it rewinds from the actions.
+      // to go on with from there. A phone has no line, so it rewinds from the actions. The
+      // pointer goes out of the way each time: what it is on is not dimmed.
       const rewind = page.getByRole("region", { name: "Rewind" });
       const here = log.getByRole("button", { name: "Rewind to here" });
       if (phone) await here.last().click();
       else await log.getByRole("button", { name: /^Rewind to before this message: Also/ }).click();
       await expect(rewind).toContainText("the end of the first run");
+      await page.mouse.move(0, 0);
       await shot("23-rewound");
       if (phone) await here.nth(1).click();
       else {
@@ -164,6 +166,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
           .click();
       }
       await expect(rewind).toContainText("step 5 of the first run");
+      await page.mouse.move(0, 0);
       await shot("24-rewound-into-a-block");
       await messageBox(page).fill("Keep the old error message instead.");
       await shot("25-rewound-continue");

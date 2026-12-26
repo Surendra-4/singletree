@@ -1,7 +1,8 @@
-// The line and rewind: going back to an earlier point from a message's node or a step's tick,
-// what the view shows there, moving between the points, playing the session again, the keys,
-// continuing from a point in a fork, the same on a phone, and the mark on the new-session
-// screen and in the browser's tab.
+// The line and rewind: going back to an earlier point from a message's node, a step's tick or the
+// action that says so in words, what the view shows there, what the marks look like and are
+// labelled with, moving between the points, playing the session again, the keys, the room the
+// files take, continuing from a point in a new session, the same on a phone, and the mark on the
+// new-session screen and in the browser's tab.
 
 import type { Locator, Page } from "@playwright/test";
 import { favicon } from "../src/favicon";
@@ -25,31 +26,56 @@ import {
   test,
   thread,
   tool,
+  words,
 } from "./util";
 
 const CLI = "Add a --json flag to the CLI";
+/** A finished session whose first run has eight steps, one repaired and two that failed. */
+const DATES = "Fix the failing date parser test";
 const NOTE = "You are here. What follows has not happened at this point.";
-const CONTINUE = "Continue from here. This starts a new branch and leaves the rest as it is.";
+const CONTINUE = "Continue from here in a new session. This one stays as it is.";
 
 const bar = (page: Page) => page.getByRole("region", { name: "Rewind" });
 const continueButton = (page: Page) =>
-  page.getByRole("button", { name: "Continue from here in a new branch" });
+  page.getByRole("button", { name: "Continue from here in a new session" });
 const node = (page: Page, firstWords: string) =>
   thread(page).getByRole("button", { name: `Rewind to before this message: ${firstWords}` });
 const tick = (page: Page, step: string) =>
   thread(page).getByRole("button", { name: `Rewind to ${step}`, exact: true });
+/** The label that is drawn beside the mark the pointer or the keyboard is on. */
+const label = (page: Page) => page.getByRole("tooltip");
 
 /**
  * Whether what `target` shows is dimmed. Dimming is a look and has no role or name, so it is
- * read from the styles of the element and of what it stands in.
+ * read from the styles of the element and of what it stands in. The pointer goes out of the way
+ * first: what it is on is not dimmed.
  */
-const dimmed = (target: Locator) =>
-  target.evaluate((element) => {
+const dimmed = async (target: Locator) => {
+  await target.page().mouse.move(0, 0);
+  return target.evaluate((element) => {
     for (let at: Element | null = element; at; at = at.parentElement) {
       if (getComputedStyle(at).filter !== "none") return true;
     }
     return false;
   });
+};
+
+/** What a colour token stands for in the theme that is on. */
+const token = (page: Page, name: string) =>
+  page.evaluate((colour) => {
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.color = `var(${colour})`;
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  }, name);
+
+/** The box of something that is on the screen. */
+async function boxOf(target: Locator) {
+  const box = await target.boundingBox();
+  if (box === null) throw new Error(`${target} is not on the screen`);
+  return { ...box, right: box.x + box.width, bottom: box.y + box.height };
+}
 
 /** Whether `first` comes before `second` in the page, which is the order they are read in. */
 const comesBefore = async (first: Locator, second: Locator) => {
@@ -100,6 +126,7 @@ test.describe("beside the conversation", () => {
   }) => {
     await twoTurns(page);
     await expect(bar(page)).toHaveCount(0);
+    await expect(filesButton(page)).toHaveAccessibleName("Files 2 changed");
     await node(page, "!tool edit_file").click();
 
     await expect(bar(page)).toContainText("Rewound to the end of the first run");
@@ -115,8 +142,11 @@ test.describe("beside the conversation", () => {
     const changed = panel.getByRole("list", { name: "Changed files" });
     await expect(changed.getByRole("button", { name: /^a\.txt new/ })).toBeVisible();
     await expect(changed.getByRole("button", { name: /^b\.txt/ })).toHaveCount(0);
+    // The top bar counts what had changed there, as the panel does.
+    await expect(panel.getByRole("tab", { name: "Changes 1" })).toBeVisible();
+    await expect(filesButton(page)).toHaveAccessibleName("Files 1 changed");
 
-    // The composer goes on from here, in a fork, once there is something to send.
+    // The composer goes on from here, in a new session, once there is something to send.
     await expect(messageBox(page)).toHaveAttribute("placeholder", CONTINUE);
     await expect(sendButton(page)).toHaveCount(0);
     await expect(continueButton(page)).toBeDisabled();
@@ -127,6 +157,7 @@ test.describe("beside the conversation", () => {
     expect(await dimmed(said(page, "Turn two."))).toBe(false);
     // The panel was opened by the rewind, and goes with it.
     await expect(panel).toHaveCount(0);
+    await expect(filesButton(page)).toHaveAccessibleName("Files 2 changed");
     await expect(messageBox(page)).toHaveAttribute("placeholder", "Message the agent");
     await expect(sendButton(page)).toBeVisible();
     await expect(messageBox(page)).toBeFocused();
@@ -198,6 +229,48 @@ test.describe("beside the conversation", () => {
     await expect(bar(page)).toHaveCount(0);
     await expect(panel.getByText(/^Files as they were/)).toHaveCount(0);
     expect(await dimmed(said(page, "Turn two."))).toBe(false);
+  });
+
+  test("with motion on, the ring arrives on the point and its row stays in view while the files open", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The answer above the point takes more lines in the narrower pane, and they push the row down.
+    // It is a long one, which streams for some seconds.
+    const long = words(900);
+    await startSession(
+      page,
+      `${tool("write_file", { path: "a.txt", content: "a\n" })}\n!say ${long}`,
+    );
+    await expect(said(page, long)).toBeVisible({ timeout: 60_000 });
+    await runEnded(page);
+    await send(page, "!say Turn two.");
+    await expect(said(page, "Turn two.")).toBeVisible();
+    await runEnded(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await node(page, "!say Turn two.").click();
+    await expect(filesPanel(page)).toBeVisible();
+    const moving = () =>
+      page.evaluate(() =>
+        document
+          .getAnimations()
+          .some((one) => one.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY),
+      );
+    await expect.poll(moving).toBe(false);
+
+    const log = thread(page);
+    const row = await boxOf(log.getByText(NOTE));
+    const ring = await boxOf(log.locator(".here > .ring"));
+    expect(ring.y + ring.height / 2).toBeCloseTo(row.y + 10, 0);
+    expect(row.y).toBeGreaterThan((await boxOf(log)).y);
+    expect(row.bottom).toBeLessThan((await boxOf(bar(page))).y);
+
+    // The panel selects a file while it is still coming in. That moves nothing sideways.
+    await expect(filesPanel(page).getByRole("button", { name: /^a\.txt new/ })).toBeVisible();
+    const sideways = await page.evaluate(() =>
+      [...document.querySelectorAll("html, .app, .files")].map((element) => element.scrollLeft),
+    );
+    expect(sideways).toEqual([0, 0, 0]);
   });
 
   test("Replay walks forward from the point to now, and stops at a key", async ({ page }) => {
@@ -321,6 +394,276 @@ test.describe("beside the conversation", () => {
     await expect(card).toHaveCount(0);
   });
 
+  test("what the run is doing now comes after the point, and the line above it sums up what had happened by then", async ({
+    page,
+  }) => {
+    await startSession(
+      page,
+      [
+        tool("write_file", { path: "a.txt", content: "a\n" }),
+        tool("write_file", { path: "b.txt", content: "b\n" }),
+        tool("run", { command: "sleep 600" }),
+      ].join("\n"),
+    );
+    const log = thread(page);
+    await expect(log.getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
+    await expect(filesButton(page)).toHaveAccessibleName("Files 2 changed");
+    await tick(page, "step 1: wrote a.txt").click();
+
+    await expect(bar(page)).toContainText("Rewound to step 1");
+    const note = log.getByText(NOTE);
+    const line = log.getByRole("button", { name: "Wrote a.txt", exact: true });
+    const running = log.getByText(/^Running sleep 600/);
+    expect(await comesBefore(line, note)).toBe(true);
+    expect(await comesBefore(note, running)).toBe(true);
+    expect(await dimmed(line)).toBe(false);
+    expect(await dimmed(running)).toBe(true);
+    await expect(filesPanel(page).getByRole("tab", { name: "Changes 1" })).toBeVisible();
+    await expect(filesButton(page)).toHaveAccessibleName("Files 1 changed");
+
+    // Unfolded, the point stands among the steps, and what the run is doing after them all.
+    await line.click();
+    expect(await comesBefore(note, log.getByRole("button", { name: /^Wrote b\.txt/ }))).toBe(true);
+    await expect(running.last()).toBeVisible();
+    expect(await dimmed(running.last())).toBe(true);
+
+    await bar(page).getByRole("button", { name: "Back to now" }).click();
+    await expect(log.getByRole("button", { name: /^Running sleep 600/ }).first()).toBeVisible();
+    await stopButton(page).click();
+    await runEnded(page);
+  });
+
+  test("a message and an opened step offer the way to the point in words", async ({ page }) => {
+    await twoTurns(page);
+    const log = thread(page);
+    await log.getByText(/^You: !tool edit_file/).hover();
+    await log.getByRole("button", { name: "Rewind to here" }).nth(1).click();
+    await expect(bar(page)).toContainText("Rewound to the end of the first run");
+    await bar(page).getByRole("button", { name: "Back to now" }).click();
+
+    await log.getByRole("button", { name: /^Edited a\.txt, wrote b\.txt · / }).click();
+    await log.getByRole("button", { name: /^Edited a\.txt \d/ }).click();
+    // After the two messages' own.
+    await log.getByRole("button", { name: "Rewind to here" }).nth(2).click();
+    await expect(bar(page)).toContainText("Rewound to step 1 of the second run");
+  });
+
+  test("a mark is labelled at once under the pointer and on the keyboard's focus, clear of what it stands for", async ({
+    page,
+  }) => {
+    await twoTurns(page);
+    const log = thread(page);
+    const step = tick(page, "step 1: edited a.txt");
+    const message = node(page, "!tool edit_file");
+    const line = log.getByRole("button", { name: /^Edited a\.txt, wrote b\.txt · / });
+    const bubble = log.getByText(/^You: !tool edit_file/);
+    await expect(step).not.toHaveAttribute("title");
+    await expect(message).not.toHaveAttribute("title");
+
+    // On the left of the line where the pane has the room, and above the marks where it has not.
+    for (const width of [1600, 1280, 1000]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const [mark, text, about] of [
+        [step, "Step 1: edited a.txt", line],
+        [message, '!tool edit_file {"path":"a.txt","old_text":"as…', bubble],
+      ] as const) {
+        await mark.hover();
+        await expect(label(page)).toHaveText(`${text}Rewind to here`);
+        const drawn = await boxOf(label(page));
+        const pane = await boxOf(page.getByRole("main"));
+        expect(drawn.x).toBeGreaterThanOrEqual(pane.x);
+        expect(drawn.right).toBeLessThanOrEqual(pane.right);
+        const described = await boxOf(about);
+        expect(drawn.right <= described.x || drawn.bottom <= described.y).toBe(true);
+        await page.mouse.move(0, 0);
+        await expect(label(page)).toHaveCount(0);
+      }
+    }
+
+    // The keyboard has it too, tick by tick, and Escape puts it away.
+    await tabTo(page, step);
+    await expect(label(page)).toContainText("Step 1: edited a.txt");
+    await page.keyboard.press("ArrowDown");
+    await expect(label(page)).toContainText("Step 2: wrote b.txt");
+    await page.keyboard.press("Escape");
+    await expect(label(page)).toHaveCount(0);
+
+    // Neither the point the view is at nor a call that is no point offers to go there.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await step.click();
+    await page.mouse.move(0, 0);
+    await step.hover();
+    await expect(label(page)).toHaveText("Step 1: edited a.txt");
+    await openSession(page, DATES);
+    await log.locator(".tick").nth(1).hover();
+    await expect(label(page)).toHaveText("Step 1: read tests/test_dates.py");
+  });
+
+  test("the ticks of a block are one stop of the Tab key, and the arrow keys go along them", async ({
+    page,
+  }) => {
+    await twoTurns(page);
+    const log = thread(page);
+    const first = tick(page, "step 1: edited a.txt");
+    const second = tick(page, "step 2: wrote b.txt");
+    const line = log.getByRole("button", { name: /^Edited a\.txt, wrote b\.txt/ });
+    await tabTo(page, first);
+    await page.keyboard.press("Tab");
+    await expect(line).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(first).toBeFocused();
+
+    // Rewound, the arrows go on past the point, and the focus goes along with the tick.
+    await page.keyboard.press("Enter");
+    await expect(bar(page)).toContainText("Rewound to step 1 of the second run");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(bar(page)).toContainText("Rewound to step 2 of the second run");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("[");
+    await expect(bar(page)).toContainText("Rewound to step 1 of the second run");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+
+    // Unfolded, they are one stop as well: each step is one of its own right after its tick.
+    await line.click();
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(log.getByRole("button", { name: /^Wrote b\.txt \d/ })).toBeFocused();
+  });
+
+  test("the ticks of a folded run are all grey, and an unfolded one is red only beside the word", async ({
+    page,
+  }) => {
+    await openSession(page, DATES);
+    const log = thread(page);
+    // What a tick looks like has no role or name: the ticks are found by their class.
+    const colours = (ticks: Locator) =>
+      ticks.evaluateAll((all) =>
+        all.map((one) => getComputedStyle(one, "::before").backgroundColor),
+      );
+    const grey = await token(page, "--ink-3");
+    const red = await token(page, "--bad");
+    const line = page.getByRole("button", { name: /^Read tests\/test_dates\.py, searched for/ });
+    const block = log.locator(".agent").filter({ has: line });
+    const folded = await colours(block.locator(".ticks > .tick"));
+    expect(folded.length).toBeGreaterThan(8);
+    expect(new Set(folded)).toEqual(new Set([grey]));
+
+    await line.click();
+    const steps = block.locator(".steps > [data-seq]").filter({ has: page.locator(".tick") });
+    const failed = steps.filter({ hasText: /not valid|failed/ });
+    await expect(failed).toHaveCount(2);
+    expect(await colours(failed.locator(".tick"))).toEqual([red, red]);
+    const well = steps.filter({ hasNotText: /not valid|failed/ });
+    expect(new Set(await colours(well.locator(".tick")))).toEqual(new Set([grey]));
+  });
+
+  test("what is dimmed can still be read, and is at full strength under the pointer", async ({
+    page,
+  }) => {
+    await twoTurns(page);
+    await node(page, "!tool edit_file").click();
+    await expect(bar(page)).toBeVisible();
+    const later = said(page, "Turn two.");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      expect(await dimmed(later)).toBe(true);
+      const contrast = await later.evaluate((element) => {
+        const block = element.closest(".answer");
+        const share = /opacity\(([\d.]+)\)/.exec(block ? getComputedStyle(block).filter : "")?.[1];
+        const channels = (colour: string) =>
+          (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        const ground = channels(getComputedStyle(document.body).backgroundColor);
+        const text = channels(getComputedStyle(element).color).map(
+          (channel, at) => channel * Number(share) + (ground[at] ?? 0) * (1 - Number(share)),
+        );
+        const light = (colour: number[]) =>
+          [0.2126, 0.7152, 0.0722].reduce((sum, weight, at) => {
+            const part = (colour[at] ?? 0) / 255;
+            return (
+              sum + weight * (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)
+            );
+          }, 0);
+        const [low = 0, high = 0] = [light(text), light(ground)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+      });
+      expect(contrast).toBeGreaterThan(4.5);
+    }
+    await later.hover();
+    await expect
+      .poll(() =>
+        later.evaluate((element) => {
+          const block = element.closest(".answer");
+          return block && getComputedStyle(block).filter;
+        }),
+      )
+      .toBe("none");
+  });
+
+  test("the files come along only where the conversation keeps its width, and the Files button has them at the point", async ({
+    page,
+  }) => {
+    await twoTurns(page);
+    const panel = filesPanel(page);
+    const back = bar(page).getByRole("button", { name: "Back to now" });
+    const rewind = () => node(page, "!tool edit_file").click();
+
+    await page.setViewportSize({ width: 1264, height: 800 });
+    await rewind();
+    await expect(panel).toBeVisible();
+    expect((await boxOf(page.getByRole("main"))).width).toBe(540);
+    await back.click();
+    await expect(panel).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1263, height: 800 });
+    await rewind();
+    await expect(bar(page)).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    await filesButton(page).click();
+    await expect(panel.getByText("Files as they were at the end of the first run.")).toBeVisible();
+    await panel.getByRole("button", { name: "Close files" }).click();
+    await back.click();
+
+    // Without the rail there is room again.
+    await page.getByRole("button", { name: "Hide the sidebar" }).click();
+    await rewind();
+    await expect(panel).toBeVisible();
+  });
+
+  test("the conversation and the dock are one column at every width, and the bar keeps its words on one line", async ({
+    page,
+  }) => {
+    await twoTurns(page);
+    await tick(page, "step 1: wrote a.txt").click();
+    await expect(filesPanel(page)).toBeVisible();
+    const column = thread(page).locator(".thread");
+    const where = bar(page).getByText(/^Rewound to/);
+    for (const width of [900, 1000, 1100, 1240, 1280, 1366, 1440, 1700]) {
+      await page.setViewportSize({ width, height: 800 });
+      const above = await boxOf(column);
+      const under = await boxOf(bar(page));
+      expect(under.x).toBeCloseTo(above.x, 0);
+      expect(under.width).toBeCloseTo(above.width, 0);
+      // The line runs 28 px to the left of the column, and stays well clear of the pane's edge.
+      expect(above.x - 28 - (await boxOf(page.getByRole("main"))).x).toBeGreaterThanOrEqual(44);
+      expect((await boxOf(where)).height).toBeLessThan(24);
+      await expect(bar(page).getByText("Esc")).toBeVisible({ visible: under.width >= 516 });
+    }
+  });
+
   test("a message sent from a rewound view continues in a new session with the files as they were there", async ({
     page,
   }) => {
@@ -375,13 +718,7 @@ test.describe("beside the conversation", () => {
     const colour = () => mark.evaluate((element) => getComputedStyle(element).color);
     await expect(mark).toBeVisible();
     const atRest = await colour();
-    const blue = await page.evaluate(() => {
-      const probe = document.body.appendChild(document.createElement("span"));
-      probe.style.color = "var(--accent-mark)";
-      const { color } = getComputedStyle(probe);
-      probe.remove();
-      return color;
-    });
+    const blue = await token(page, "--accent-mark");
     expect(atRest).not.toBe(blue);
 
     await messageBox(page).fill("Count the words in README.md");
@@ -444,7 +781,11 @@ test.describe("on a phone", () => {
     ).toBeVisible();
     await filesPanel(page).getByRole("button", { name: "Close files" }).tap();
     await expect(bar(page)).toBeVisible();
-    await bar(page).getByRole("button", { name: "Back to now" }).tap();
+    // The sheet covers the bar, so it has the way back to now too.
+    await filesButton(page).tap();
+    await filesPanel(page).getByRole("button", { name: "Back to now" }).tap();
+    await expect(filesPanel(page).getByText(/^Files as they were/)).toHaveCount(0);
+    await filesPanel(page).getByRole("button", { name: "Close files" }).tap();
     await expect(bar(page)).toHaveCount(0);
 
     // From a step: in what it opens to.
@@ -461,5 +802,21 @@ test.describe("on a phone", () => {
     await expect(said(page, "Went another way.")).toBeVisible();
     await expect(bar(page)).toHaveCount(0);
     await expect(said(page, "Turn two.")).toHaveCount(0);
+  });
+
+  test("while a run is open a rewound view still says what a new session from it would keep", async ({
+    page,
+  }) => {
+    await startSession(page, tool("run", { command: "sleep 600" }));
+    await expect(thread(page).getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
+    await thread(page).getByRole("button", { name: "Rewind to here" }).tap();
+    await expect(bar(page)).toContainText("Rewound to before your first message");
+    await expect(continueButton(page)).toBeVisible();
+    await expect(stopButton(page)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Permissions: Auto" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Model: default" })).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await stopButton(page).tap();
+    await expect(stopButton(page)).toHaveCount(0);
   });
 });
