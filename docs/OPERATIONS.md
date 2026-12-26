@@ -233,9 +233,9 @@ check.
 
 - `--replace` overwrites what is there. Leave it out on a new machine: the command then refuses to
   touch a database or a workspace directory that holds data.
-- It refuses to replace data while a server is connected. It refuses a backup that is unfinished or
-  damaged, one of the other kind of database, and one with a newer schema than this version knows.
-  An older schema is brought up to date.
+- It refuses to run while a server is connected, also when the database is still empty. It refuses
+  a backup that is unfinished or damaged, one of the other kind of database, and one with a newer
+  schema than this version knows. An older schema is brought up to date.
 - It needs room for a second copy of the files. A failure before the database changes over leaves
   everything as it was. If it fails while the files move in, run it again with `--replace`.
 - **A key that was revoked after the backup works again.** Revoke it again. Deleted sessions and
