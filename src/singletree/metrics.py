@@ -72,6 +72,11 @@ class Metrics:
             "sessions_created", "Sessions created, forks and imports included."
         )
         self.messages_posted = self._counter("messages_posted", "User messages accepted.")
+        self.quota_refusals = self._counter(
+            "quota_refusals",
+            "Messages sent after their tenant had used up its day, by what it used up.",
+            "quota",
+        )
 
         self.model_calls = self._counter(
             "model_calls",

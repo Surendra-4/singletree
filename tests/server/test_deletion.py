@@ -1,0 +1,209 @@
+"""Deleting tenants, and the sessions nobody has used for longer than the retention."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from singletree import deletion
+from singletree.events import SessionConfig, UserMessage
+from singletree.protocols import SandboxUnavailable
+from singletree.store.memory import MemoryStore
+
+from .fakes import FakeSandboxes
+from .harness import api_config, launch
+
+DAY = timedelta(days=1)
+LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+class DatedStore(MemoryStore):
+    """A store whose clock stands where a test puts it."""
+
+    def __init__(self) -> None:
+        self.at = LONG_AGO
+        super().__init__(now=lambda: self.at)
+
+    async def session(self, at: datetime, tenant_id: str = "tenant_1") -> str:
+        self.at = at
+        return (await self.create_session(tenant_id, SessionConfig())).id
+
+    async def sessions(self, tenant_id: str = "tenant_1") -> set[str]:
+        return {session.id for session in await self.list_sessions(tenant_id, limit=1000)}
+
+
+class StuckSandboxes(FakeSandboxes):
+    """A provider that cannot remove the sandboxes named in `stuck`."""
+
+    def __init__(self, *stuck: str) -> None:
+        super().__init__()
+        self.stuck = set(stuck)
+
+    async def destroy(self, session_id: str) -> None:
+        if session_id in self.stuck:
+            raise SandboxUnavailable("the daemon does not answer")
+        await super().destroy(session_id)
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(deletion, "_PAUSE_S", 0)
+
+
+# ---- a tenant
+
+
+async def test_deleting_a_tenant_takes_its_keys_sessions_and_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(deletion, "_PAGE", 2)
+    store, sandboxes = DatedStore(), FakeSandboxes()
+    gone, kept = await store.create_tenant("gone"), await store.create_tenant("kept")
+    secrets = [(await store.create_api_key(gone.id))[1] for _ in range(2)]
+    theirs = [await store.session(LONG_AGO, gone.id) for _ in range(5)]
+    other = await store.session(LONG_AGO, kept.id)
+
+    deleted = await deletion.delete_tenant(store, sandboxes, gone.id)
+
+    assert deleted == (5, 2)
+    assert sorted(sandboxes.destroyed) == sorted(theirs)
+    assert await store.list_tenants() == [kept]
+    assert await store.sessions(gone.id) == set()
+    assert await store.sessions(kept.id) == {other}
+    assert [await store.resolve_api_key(secret) for secret in secrets] == [None, None]
+    assert (await store.read_usage(gone.id, since=date.min, until=date.max)).sessions == 0
+
+
+async def test_a_deletion_that_failed_half_way_shuts_the_tenant_out_and_can_be_repeated() -> None:
+    store = DatedStore()
+    tenant = await store.create_tenant("gone")
+    _, secret = await store.create_api_key(tenant.id)
+    first, second = [await store.session(LONG_AGO, tenant.id) for _ in range(2)]
+    sandboxes = StuckSandboxes(first)
+
+    with pytest.raises(SandboxUnavailable):
+        await deletion.delete_tenant(store, sandboxes, tenant.id)
+
+    assert await store.resolve_api_key(secret) is None
+    assert await store.get_tenant(tenant.id) == tenant
+    assert first in await store.sessions(tenant.id)
+
+    sandboxes.stuck.clear()
+    await deletion.delete_tenant(store, sandboxes, tenant.id)
+
+    assert await store.get_tenant(tenant.id) is None
+    assert set(sandboxes.destroyed) == {first, second}
+
+
+# ---- idle sessions
+
+
+async def test_only_sessions_idle_for_longer_than_the_cutoff_are_deleted() -> None:
+    store, sandboxes = DatedStore(), FakeSandboxes()
+    old = await store.session(LONG_AGO)
+    old_but_queued = await store.session(LONG_AGO)
+    await store.append(old_but_queued, [UserMessage(message_id="m", text="hi")], wake=True)
+    older_tenant = await store.session(LONG_AGO, "tenant_2")
+    used_since = await store.session(LONG_AGO)
+    recent = await store.session(LONG_AGO + 2 * DAY)
+    await store.append(used_since, [UserMessage(message_id="m", text="hi")])
+
+    deleted = await deletion.delete_idle_sessions(store, sandboxes, LONG_AGO + DAY)
+
+    assert deleted == 2
+    assert set(sandboxes.destroyed) == {old, older_tenant}
+    assert await store.sessions() == {old_but_queued, used_since, recent}
+    assert await store.sessions("tenant_2") == set()
+
+
+async def test_a_session_somebody_came_back_to_during_the_sweep_is_kept() -> None:
+    class Revisited(DatedStore):
+        async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
+            listed = await super().list_idle_sessions(before, limit=limit)
+            if back in listed:
+                self.at = LONG_AGO + 2 * DAY
+                await self.append(back, [UserMessage(message_id="m", text="hi")], wake=True)
+            return listed
+
+    store, sandboxes = Revisited(), FakeSandboxes()
+    old, back = await store.session(LONG_AGO), await store.session(LONG_AGO)
+
+    assert await deletion.delete_idle_sessions(store, sandboxes, LONG_AGO + DAY) == 1
+
+    assert sandboxes.destroyed == [old]
+    assert await store.sessions() == {back}
+
+
+async def test_a_session_that_cannot_be_deleted_does_not_keep_the_others(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(deletion, "_PAGE", 1)
+    store = DatedStore()
+    stuck = await store.session(LONG_AGO)
+    others = [await store.session(LONG_AGO + timedelta(seconds=n)) for n in range(1, 4)]
+    sandboxes = StuckSandboxes(stuck)
+
+    assert await deletion.delete_idle_sessions(store, sandboxes, LONG_AGO + DAY) == 3
+
+    assert sandboxes.destroyed == others
+    assert await store.sessions() == {stuck}
+    assert caplog.text.count("could not delete an idle session") == 1
+
+
+async def test_the_sweep_goes_on_after_one_that_failed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(deletion, "_SWEEP_EVERY_S", 0.001)
+
+    class Restarting(DatedStore):
+        down = True
+
+        async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
+            if self.down:
+                self.down = False
+                raise ConnectionError("the database is restarting")
+            return await super().list_idle_sessions(before, limit=limit)
+
+    store = Restarting()
+    await store.session(LONG_AGO)
+    kept = await store.session(LONG_AGO + 3 * DAY)
+    now = LONG_AGO + 10 * DAY
+
+    with caplog.at_level(logging.INFO, logger=deletion.__name__):
+        sweep = asyncio.create_task(
+            deletion.sweep_idle_sessions(store, FakeSandboxes(), retention_days=8, now=lambda: now)
+        )
+        for _ in range(1000):
+            await asyncio.sleep(0.001)
+            if "deleted 1 sessions" in caplog.text:
+                break
+        sweep.cancel()
+        await asyncio.wait({sweep})
+
+    assert await store.sessions() == {kept}
+    assert "the sweep of idle sessions failed" in caplog.text
+    assert "deleted 1 sessions idle for more than 8 days" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("role", "retention_days", "swept"),
+    [("all", 30, True), ("worker", 30, True), ("api", 30, False), ("all", None, False)],
+)
+async def test_a_server_with_a_worker_sweeps_when_it_is_told_to(
+    role: str, retention_days: int | None, swept: bool
+) -> None:
+    store = DatedStore()
+    old = await store.session(datetime.now(UTC) - 31 * DAY)
+    kept = await store.session(datetime.now(UTC) - 29 * DAY)
+
+    config = api_config(role=role, retention_days=retention_days)
+    async with launch(config=config, store=store) as harness:
+        for _ in range(50):
+            await asyncio.sleep(0.001)
+        destroyed = list(harness.sandboxes.destroyed)
+
+    assert destroyed == ([old] if swept else [])
+    assert await store.sessions() == ({kept} if swept else {old, kept})

@@ -501,6 +501,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
 | 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_tokens`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
 | 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
+| 429 `daily_quota_used` | a message of a tenant that has used its tokens or its runs of the day, see "Tenants, usage and retention" |
 | 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
 | 429 `auth_rate_limited` | a request without a valid key from an address that sent more than 30 of them in a minute |
 | 503 `sandbox_busy` | a file route needs a sandbox and `sandbox.max_running` are in use |
@@ -522,6 +523,8 @@ Configuration options behind the above, with their defaults:
 | `sandbox.max_running` | 64 | sandboxes running at once |
 | `limits.max_sessions_per_tenant` | 500 | sessions a tenant keeps, in any state |
 | `limits.max_streams_per_tenant` | 64 | event streams a tenant has open, per server process |
+| `limits.max_daily_tokens_per_tenant` | unset | tokens a tenant may use per day, prompt and completion |
+| `limits.max_daily_runs_per_tenant` | unset | runs a tenant may start per day |
 | `limits.max_session_events` | 20000 | events one session's log may hold |
 | `limits.max_steps` | 400 | the most `budgets.max_steps` may be (default budget 40) |
 | `limits.max_tokens` | 4000000 | the most `budgets.max_tokens` may be (default budget 400000) |
@@ -530,6 +533,7 @@ Configuration options behind the above, with their defaults:
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
 | `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
 | `limits.max_checks_per_message` | 8 | completion checks one message may bring |
+| `retention_days` | unset | days without a new event after which a session is deleted |
 
 No request reads a log in one piece. Routes read 500 events at a time, and from the end of the
 log where the answer is there: an approval and a cancel read back to the `run.started` of the
@@ -544,11 +548,12 @@ budgets bound what it adds. Import refuses a log with more events than that with
 
 A request is refused for the cheapest reason first, and for what is wrong with the request
 itself before what passes with time. A message: its size (413), its checks (422), the session's
-event limit (409), the tenant's cap on working sessions (429). An import: its content type
+event limit (409), what the tenant may use in a day (429), its cap on working sessions (429). An import: its content type
 (415), its number of events (413), its form and its settings (422), the tenant's limit on
 sessions (429). A fork: `at_seq` (422), the tenant's limit on sessions (429), then whether the
 workspace was recorded there (409). The `message_id` stays an idempotency key on a full
-session: a message that is already in the log gets its first answer again, not 409.
+session and after the day is used up: a message that is already in the log gets its first
+answer again, not 409 or 429.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
@@ -619,6 +624,43 @@ new input arrives). An imported session is `idle` until its owner acts on it. A 
 run open is recorded when a message is still undelivered, and wakes nobody: with no run to
 stop, a cancel must not be what starts one.
 
+## Tenants, usage and retention (`cli.py`, `deletion.py`, `server/quota.py`)
+
+An operator manages tenants from the command line, on the machine and with the configuration of
+the server, which may be running: `singletree tenants create|list|delete`,
+`singletree keys create|list|revoke|rotate` and `singletree usage`.
+
+- `keys rotate ID` creates a key with the same tenant and label, prints its secret, and only
+  then revokes the old one. `keys list` shows the last day (UTC) each key was used on. The
+  first request of a day writes it, and no other.
+- `tenants delete ID` revokes the tenant's keys first, so that nothing new comes in, then
+  deletes each session the way `DELETE /v1/sessions/{id}` does (its container, workspace and
+  snapshots, then its log), then the tenant with its usage. It asks first unless `--yes` is
+  given. If it fails half way, the same command goes on from there.
+
+**Usage.** The stores keep one row per tenant and day (UTC) in `tenant_usage`: sessions created,
+runs started, runs ended by outcome, prompt and completion tokens. `append` adds to it in the
+transaction that stores the events, so it is exact, it costs nothing to read however long the
+logs are, and a deleted session leaves its part. It is not worked out from the logs, because
+they hold copies: the events a fork or an import starts with were not used again and are not
+counted. Tokens are those of `model.completed`. The model call that summarises a long context
+is not in the log and not counted. The run that a fork cuts short counts as `cancelled` in the
+fork without having been started there. Counting starts with the version that has the table:
+what was used before is not in it. `singletree usage [--tenant ID] [--since DAY] [--until DAY]`
+prints it, tab-separated under a heading.
+
+**The daily quota.** With `limits.max_daily_tokens_per_tenant` or
+`limits.max_daily_runs_per_tenant` set, `POST /messages` reads the tenant's row of today. Once
+the tokens or the runs are used up, it answers every message, in every delivery mode, with 429
+`daily_quota_used`, says when the next day begins and gives the seconds until then in
+`Retry-After`. Runs in progress go on, and what is already queued is still run.
+
+**Retention.** With `retention_days` set, every process that has a worker deletes, at its start
+and then once an hour, the sessions whose log has not grown for that many days, the same way as
+above. One that is queued or running is never idle; one that waits for an approval is. Reading
+a session or renaming it is not use. Sessions are deleted one at a time with a pause after
+each. One that cannot be deleted is logged and tried again by the next sweep.
+
 ## Logs, metrics and readiness (`logs.py`, `metrics.py`, `server/middleware.py`, `server/readiness.py`)
 
 **Request ids.** Every request has an id: the `X-Request-ID` it came with when that is 1 to 128
@@ -652,6 +694,7 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 | `http_request_seconds` | method, route, status_class | histogram: until the answer began, so a stream counts as fast as it opens |
 | `unhandled_errors_total` | | requests that met a bug |
 | `stream_connections`, `sessions_created_total`, `messages_posted_total` | | |
+| `quota_refusals_total` | quota | messages sent after their tenant had used up its day: `tokens` or `runs` |
 | `model_calls_total` | endpoint, outcome | `ok`, `cancelled`, `crashed` (a bug) or the kind of the `ModelError` |
 | `model_call_seconds`, `model_first_token_seconds` | endpoint | histograms of completed calls, without the wait for a slot |
 | `model_tokens_total` | endpoint, direction | `in` (cached ones included) and `out` |
