@@ -117,19 +117,47 @@ uv run singletree tenants create me
 uv run singletree keys create --tenant <tenant id>
 ```
 
-`deploy/docker-compose.yml` runs Singletree with PostgreSQL and a llama.cpp server; its header
-lists the steps. `deploy/singletree.example.toml` documents every option.
+`deploy/docker-compose.yml` runs Singletree with PostgreSQL and a llama.cpp server.
+`deploy/singletree.example.toml` documents every option.
+
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md) is the page for whoever runs a deployment: the first
+start, the smoke check after a deploy, uptime, logs and alerts, backup and a rehearsed restore,
+upgrade and rollback, a staging copy, a domain with TLS, and keys.
+[`docs/DATA.md`](docs/DATA.md) lists what is stored about the people who use it, where, for how
+long, and how it is deleted.
 
 ## The interface
 
-The server serves the interface at its own address: the sessions on the left, the conversation
-beside them, a light and a dark theme, and a layout for phones. The work behind an answer is one
-line that unfolds into its steps; while a run is in progress a status line says what the agent is
-doing, or that its model call waits for a slot. A message can be sent during a run, with a choice
-of when it is delivered, and a call that needs approval waits in a card above the message box. The
-files panel shows the changes, the diffs and all files, as they are now or as they were after any
-recorded step. A new session can be forked from a step or from the end of an answer, and "Edit
-message" sends an edited message again in a new session; both start with the files as they were.
+The server serves the interface at its own address, with a light and a dark theme and a layout for
+phones. The pictures show scripted sessions from the interface's test fixtures, not a model's
+output.
+
+![A session with its work unfolded: the files that were read, a call the harness repaired, a failed test run, the edits, and the answer below them](docs/img/conversation.png)
+
+The work behind an answer is one line that unfolds into its steps. While a run is in progress a
+status line says what the agent is doing, or that its call waits for a slot or for the model server.
+A message can be sent during a run, with a choice of when it is delivered, and a call that needs
+approval waits in a card above the message box. The files panel shows the changes, the diffs and all
+files, as they are now or as they were after any recorded step.
+
+The line beside the conversation marks every message and every tool call. A click on a mark rewinds
+the view to that point, files included. The session stays as it is, and a message sent from there
+goes on in a new one. "Try again" and "Edit message" do the same for a message that was already
+sent: a switcher under it steps between the attempts, and a tree in the bar shows every session that
+was forked. In the list on the left, a session and its forks are one row. Ctrl-K or Cmd-K opens a
+command bar that finds a session or an action.
+
+| | |
+|---|---|
+| ![The files panel beside the conversation, with the changed files and a diff](docs/img/files.png) | ![A view rewound to an edit: what came after it is dimmed, and the files are as they were then](docs/img/rewind.png) |
+| The files panel | Rewound to a step |
+| ![A message with three attempts, and the tree of the sessions that were forked](docs/img/forks.png) | ![The command bar with the actions for the open session](docs/img/command-bar.png) |
+| Attempts at a message, and the tree of forks | The command bar |
+
+<img src="docs/img/phone.png" width="260" alt="On a phone: an edit that waits for approval, with its diff and the buttons Deny and Allow">
+
+A request that gets no answer within 30 seconds, an address that names nothing and a page that fails
+each have a message that says what happened and what to do next.
 
 ## How it is built
 
@@ -153,7 +181,9 @@ not.
 | `src/singletree/scheduler` | slot scheduling and the worker loop |
 | `src/singletree/server` | HTTP API and event stream |
 | `src/singletree/replay`, `bench` | replay, the task suite runner, statistics, load generator |
+| `src/singletree/backup`, `smoke.py` | backup and restore, the check of a running deployment |
 | `ui/` | the web UI (React, TypeScript) |
+| `deploy/` | the images, compose files, examples for Caddy and nginx, Prometheus alert rules |
 | `bench/` | the 30 tasks and their graders |
 
 ## Measured
@@ -170,7 +200,9 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - For three of the four switches (native tool calls, repair off, no workspace listing) that
   ablation was not a fair test: more than half of their attempts were stopped by the time limit
   on an overloaded box. The bench now marks such attempts as inconclusive, tries them again and
-  leaves them out of the comparison, and a new run is under way.
+  leaves them out of the comparison. A new run has not been made yet: it waits for a machine that
+  is not short of CPU.
+- All of this was measured before a small change to the wording of the system prompt.
 - 81 to 87% of prompt tokens came from the model server's cache.
 - With the JSON action enforced by the server, none of 437 tool calls needed repair. 13 of
   them, all from the 0.8B model, were well formed but invalid (`timeout_s: 0`); such a value
@@ -200,15 +232,28 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 
 ## Development
 
-Everything is checked with:
-
 ```sh
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q
 (cd ui && npm run lint && npm run typecheck && npm test && npm run build)
+(cd ui && npx playwright install chromium && npm run e2e -- --project=chromium)
+(cd ui && npm run e2e:real)
 ```
 
-Tests marked `postgres` need `TEST_SINGLETREE_POSTGRES_URL`; tests marked `docker` need the
-sandbox image.
+Tests marked `postgres` need `TEST_SINGLETREE_POSTGRES_URL`; tests marked `docker` and the last line
+need the sandbox image. The third line runs the interface against a mock server: every flow, pages
+that fail, a slow network, and the main screens against the accessibility rules that axe can check.
+The last one runs it against real servers with the scripted model. `ui/README.md` has the other
+browsers (Firefox, WebKit, a tablet, a phone) and the compared screenshots with how to record them
+again. Not tested: real phones, Safari itself, and screen readers.
+
+On GitHub:
+
+- `ci.yml` runs on every push to `main` and on pull requests, unless only Markdown changed: the
+  Python suite; the PostgreSQL and Docker tests, and the server's image started under the compose
+  file with a smoke check; the UI's checks; the browser suites and the compared screenshots.
+- `audit.yml` looks for known vulnerabilities in the dependencies and for secrets in the history.
+- `browsers.yml` runs the interface in every browser, once a week and by hand.
+- `release.yml` publishes the images for a version tag. It has not been run yet.
 
 ## License
 
