@@ -89,12 +89,12 @@ Playwright calls the browsers projects, and `npm run e2e -- --project=<name>` ru
 |---|---|
 | `chromium` | every flow |
 | `firefox`, `webkit` | the tests with `@core` in their title, in the engines of Firefox and Safari |
-| `tablet` | the same tests in WebKit at the size of an iPad, with touch |
+| `tablet` | the same tests in WebKit at the size of an iPad, with touch, but for those with `@desk`, which need a mouse, a keyboard or a wide window |
 | `phone` | the phone layout in WebKit as on an iPhone, with touch |
 | `pictures` | a few screens against the pictures of them in `e2e/pictures.spec.ts-snapshots/` |
 
 They are not a real phone, a real Safari or a screen reader: those have to be tried by hand. CI
-runs `chromium` on every change of the interface. The `Browsers` workflow, started by hand and once
+runs `chromium` and `pictures` on every change of the interface. The `Browsers` workflow, started by hand and once
 a week, runs all of them.
 
 Four tests run at once. A test resets the mock it uses, so every worker has a mock of its own

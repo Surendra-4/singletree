@@ -56,7 +56,10 @@ const DESKTOP: Pictures = {
   files: async (page) => {
     await finished(page);
     await filesButton(page).click();
-    await filesPanel(page).getByRole("button", { name: /dates\.py/ }).first().click();
+    await filesPanel(page)
+      .getByRole("button", { name: /dates\.py/ })
+      .first()
+      .click();
     await expect(filesPanel(page).getByRole("region", { name: /^Changes in/ })).toBeVisible();
   },
   attempts: async (page, mock) => {
