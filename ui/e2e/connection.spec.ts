@@ -21,7 +21,7 @@ test.beforeEach(async ({ page, mock }) => {
   await openApp(page, mock);
 });
 
-test("the first load shows the new-session screen and the sessions by day @core", async ({
+test("the first load shows the new-session screen and the sessions by day @core @desk", async ({
   page,
 }) => {
   await expect(page).toHaveTitle("New session · Singletree");

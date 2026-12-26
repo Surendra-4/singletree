@@ -42,7 +42,14 @@ export default defineConfig({
     },
     { name: "firefox", grep: CORE, testIgnore: "real/**", use: devices["Desktop Firefox"] },
     { name: "webkit", grep: CORE, testIgnore: "real/**", use: devices["Desktop Safari"] },
-    { name: "tablet", grep: CORE, testIgnore: "real/**", use: devices["iPad Pro 11"] },
+    {
+      name: "tablet",
+      grep: CORE,
+      // These need a mouse, a keyboard that is there from the start, or a wide window.
+      grepInvert: /@desk/,
+      testIgnore: "real/**",
+      use: devices["iPad Pro 11"],
+    },
     { name: "phone", testMatch: "phone.spec.ts", use: devices["iPhone 15"] },
     // Apart from the flows, because a machine that draws letters differently fails it: see the file.
     { name: "pictures", testMatch: "pictures.spec.ts" },

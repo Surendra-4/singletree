@@ -7,7 +7,6 @@ import type { Locator, Page } from "@playwright/test";
 import {
   attempts,
   commandBar,
-  commandField,
   expect,
   filesButton,
   filesPanel,
@@ -19,7 +18,6 @@ import {
   openApp,
   openAttempt,
   openSession,
-  option,
   rail,
   sessionRow,
   startSession,
@@ -62,7 +60,10 @@ const SCREENS: Record<string, (page: Page, mock: string) => Promise<void>> = {
   "the files that changed": async (page) => {
     await openSession(page, DATES);
     await filesButton(page).click();
-    await filesPanel(page).getByRole("button", { name: /dates\.py/ }).first().click();
+    await filesPanel(page)
+      .getByRole("button", { name: /dates\.py/ })
+      .first()
+      .click();
     await expect(filesPanel(page).getByRole("region", { name: /^Changes in/ })).toBeVisible();
   },
   "all files as a tree": async (page) => {
@@ -151,6 +152,10 @@ test.describe("in the user's own high contrast colours", () => {
   test("the open session, the chosen option, the open file and its tab stand out from the others", async ({
     page,
   }) => {
+    // The session that waits for the user has a ring that is filled, and not only of its colour.
+    const asks = rail(page).getByRole("img", { name: "Waiting for you" });
+    expect((await look(asks)).fill).toBe((await look(asks)).ink);
+
     await openSession(page, DATES);
     const marked = await look(sessionRow(page, DATES));
     expect(marked).not.toEqual(await look(sessionRow(page, LAYOUT)));
@@ -169,10 +174,10 @@ test.describe("in the user's own high contrast colours", () => {
     expect((await look(file)).fill).toBe(marked.fill);
 
     await page.keyboard.press("Control+k");
-    await commandField(page).fill("date");
-    const chosen = commandBar(page).getByRole("option", { selected: true });
-    expect((await look(chosen)).fill).toBe(marked.fill);
-    expect((await look(option(page, /./).last())).fill).not.toBe(marked.fill);
+    const options = commandBar(page).getByRole("option");
+    await expect(options.first()).toHaveAttribute("aria-selected", "true");
+    expect((await look(options.first())).fill).toBe(marked.fill);
+    expect((await look(options.last())).fill).not.toBe(marked.fill);
   });
 
   test("the focus has a ring, also in the message box and on what is marked already", async ({

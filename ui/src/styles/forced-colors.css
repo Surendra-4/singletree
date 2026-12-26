@@ -8,8 +8,8 @@
     --bg: Canvas;
     --surface: Canvas;
     --surface-2: Canvas;
-    --line: GrayText;
-    --line-2: GrayText;
+    --line: CanvasText;
+    --line-2: CanvasText;
     --field: CanvasText;
     --ink: CanvasText;
     --ink-2: CanvasText;
@@ -56,7 +56,7 @@
     color: GrayText;
   }
   :is(.bubble, .code, .detail) {
-    border: 1px solid GrayText;
+    border: 1px solid CanvasText;
   }
   .dock {
     background: Canvas;
@@ -68,9 +68,13 @@
 
   /* ---------- Marks ---------- */
 
+  /* An arc still, and the ring that is filled, or has a dot in it, when it asks for the user. */
   .ring[data-size="large"][data-state="live"] {
-    border-color: GrayText;
-    border-top-color: Highlight;
+    border-color: Highlight;
+    border-bottom-color: Canvas;
+  }
+  .ring[data-state="waiting"] {
+    background: CanvasText;
   }
   .ring[data-size="large"][data-state="waiting"] {
     padding: 3px;
@@ -90,7 +94,7 @@
   }
   .thread > [data-future]::before,
   .thread > .here::after {
-    border-left: 1px dashed GrayText;
+    border-left: 1px dashed CanvasText;
     background: none;
   }
 }
