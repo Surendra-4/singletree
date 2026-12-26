@@ -8,6 +8,7 @@ import math
 from collections.abc import AsyncIterator
 from datetime import date
 
+import pytest
 from engine_kit import Kit, models
 
 from singletree.events import CancelRequested, ModelRequested, RunCompleted, Usage
@@ -46,6 +47,16 @@ class AsksTheClient(ScriptedStepRunner):
         return Step(text=result.text, usage=result.usage)
 
 
+class ShowsNothing(AsksTheClient):
+    """As the real one does with a tool call that is written as JSON: its arguments are part of
+    the answer, and nobody is shown them while they arrive."""
+
+    async def execute(  # type: ignore[override]  # the rest of the arguments is of no use here
+        self, prepared: PreparedStep, client: ModelClient, **_: object
+    ) -> Step:
+        return await super().execute(prepared, client)
+
+
 class Faulty(NullModelClient):
     """A model server whose first `faults` calls break off after `said`; the next one answers."""
 
@@ -77,8 +88,11 @@ async def prompts(kit: Kit) -> list[int]:
     return [requested.est_prompt_tokens for requested in await kit.of(ModelRequested)]
 
 
-async def test_a_call_that_broke_off_in_its_answer_counts_what_it_had_used() -> None:
-    kit = await Kit(AsksTheClient(), models=models(client=Faulty(ANSWER))).open()
+@pytest.mark.parametrize("steps", [AsksTheClient, ShowsNothing])
+async def test_a_call_that_broke_off_in_its_answer_counts_what_it_had_used(
+    steps: type[AsksTheClient],
+) -> None:
+    kit = await Kit(steps(), models=models(client=Faulty(ANSWER))).open()
     await kit.say("go")
 
     await kit.drive()

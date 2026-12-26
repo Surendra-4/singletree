@@ -136,7 +136,7 @@ async def test_a_claim_reads_only_the_active_sessions(store: SqliteStore, tmp_pa
     """Workers claim all the time. Counting each tenant's leases and ranking what is queued
     must not read every session there ever was."""
     for n in range(4):
-        session = await store.create_session(f"tenant_{n % 2}", SessionConfig())
+        session = await store.create_session(f"tenant_{n % 2 + 1}", SessionConfig())
         await store.append(session.id, [message(n)], wake=n > 0)
 
     with contextlib.closing(sqlite3.connect(tmp_path / "singletree.db")) as db:

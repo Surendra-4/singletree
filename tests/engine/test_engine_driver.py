@@ -1164,6 +1164,28 @@ async def test_an_error_the_model_layer_did_not_classify_is_a_bug_and_ends_the_d
     assert await kit.of(ModelFailed) == []
 
 
+async def test_a_drive_that_the_store_breaks_off_tells_what_broke_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The engine then asks the same store whether the session was deleted, which fails too."""
+    kit = await Kit([]).open()
+    await kit.say("go")
+
+    async def down(*_: object, **__: object) -> None:
+        raise ConnectionError("no answer")
+
+    async def goes_down(*_: object, **__: object) -> None:
+        monkeypatch.setattr(kit.store, "get_session", down)
+        raise ConnectionError("the append got no answer")
+
+    monkeypatch.setattr(kit.store, "append", goes_down)
+
+    with pytest.raises(ConnectionError, match="the append got no answer"):
+        await kit.drive()
+
+    assert "could not look after a session whose drive broke off" in caplog.text
+
+
 async def test_a_model_server_that_cannot_be_probed_is_a_fault_like_any_other() -> None:
     class Unreachable(NullModelClient):
         async def capabilities(self) -> Capabilities:

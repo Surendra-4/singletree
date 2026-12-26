@@ -487,7 +487,8 @@ def test_a_history_that_is_deleted_loses_its_name_before_any_of_its_parts(
     unlink = os.unlink
 
     def noting(*args: object, **kwargs: object) -> None:
-        named.append(history.exists())
+        if "dir_fd" in kwargs:  # a file of the history, not what is left of an earlier deletion
+            named.append(history.exists())
         unlink(*args, **kwargs)
 
     monkeypatch.setattr(snapshots.os, "unlink", noting)
