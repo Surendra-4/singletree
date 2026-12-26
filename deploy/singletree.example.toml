@@ -65,6 +65,11 @@ worker_concurrency = 64
 # another worker resumes its sessions once this has passed.
 lease_s = 30.0
 
+# Days without a new event after which a session is deleted, with its log, its files and its
+# snapshots. Reading a session does not count as use. Left out, sessions are kept until their
+# owner deletes them.
+# retention_days = 90
+
 # Where `singletree bench ablate` writes the per-model feature profile it measures, unless its
 # --profiles option names another directory. Left out, that is profiles/. When this option is
 # set, the server also applies the profile of a session's model to each new session; left out,
@@ -139,6 +144,11 @@ max_active_sessions_per_tenant = 8
 max_queue_per_endpoint = 256
 # Requests per minute for one API key, counted in each server process.
 requests_per_minute = 300
+# What one tenant may use per day, all its keys and sessions together. Once a day's tokens
+# (prompt and completion) or runs are used up, a message gets 429 until the next day begins at
+# 00:00 UTC. A run in progress may finish. Left out, there is no such limit.
+# max_daily_tokens_per_tenant = 2000000
+# max_daily_runs_per_tenant = 200
 # Longest user message, in characters. Longer ones get 413.
 max_message_chars = 64000
 # Events one session's log may hold. A session that has reached this takes no more messages

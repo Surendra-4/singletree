@@ -1,12 +1,41 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from pathlib import Path
 
 from singletree.config import Limits
-from singletree.events import RunCompleted
+from singletree.events import ModelCompleted, RunCompleted
 
-from .stack import LONG_ANSWER, SLOW, Client, config_for, eventually, of, serving
+from .stack import LONG_ANSWER, SLOW, Client, config_for, eventually, of, serving, tool
+
+
+async def test_a_tenant_that_has_used_up_its_day_gets_429_and_a_fork_of_its_work_costs_nothing(
+    tmp_path: Path,
+) -> None:
+    limits = Limits(max_daily_runs_per_tenant=2, requests_per_minute=100_000)
+    async with (
+        serving(config_for(tmp_path, limits=limits)) as server,
+        Client(server.url) as client,
+    ):
+        first = await client.create_session()
+        await client.ask(first, tool("write_file", path="f.txt", content="1\n"))
+        log = await client.ask(first, "!say second")
+        forked = await client.http.post(f"/v1/sessions/{first}/fork", json={"at_seq": len(log)})
+
+        refused = await client.http.post(
+            f"/v1/sessions/{forked.json()['id']}/messages", json={"text": "!say third"}
+        )
+
+        assert refused.status_code == 429
+        assert refused.json()["error"]["kind"] == "daily_quota_used"
+        used = await server.runtime.store.read_usage(
+            forked.json()["tenant_id"], since=date.min, until=date.max
+        )
+        assert (used.sessions, used.runs, used.completed) == (2, 2, 2)
+        steps = [step.usage for step in of(log, ModelCompleted)]
+        assert used.prompt_tokens == sum(usage.prompt_tokens for usage in steps) > 0
+        assert used.completion_tokens == sum(usage.completion_tokens for usage in steps) > 0
 
 
 async def test_requests_over_the_rate_limit_get_429_with_retry_after(tmp_path: Path) -> None:

@@ -47,6 +47,9 @@ class Limits(Frozen):
     max_queue_per_endpoint: int = Field(default=256, gt=0)
     requests_per_minute: int = Field(default=300, gt=0)
     max_message_chars: int = Field(default=64_000, gt=0)
+    # what one tenant may use per day (UTC) before its messages are refused; None is no limit
+    max_daily_tokens_per_tenant: int | None = Field(default=None, gt=0)  # prompt + completion
+    max_daily_runs_per_tenant: int | None = Field(default=None, gt=0)
     # events in one session's log before it takes no more messages: what a request or a
     # worker may have to read and fold for one session is bounded by this
     max_session_events: int = Field(default=20_000, gt=0)
@@ -80,4 +83,6 @@ class ServerConfig(Frozen):
     # sessions one worker process drives at a time
     worker_concurrency: int = Field(default=64, gt=0)
     lease_s: float = Field(default=30, gt=0)
+    # days without a new event after which a session is deleted with its files; None keeps all
+    retention_days: int | None = Field(default=None, gt=0, le=36_500)
     profiles_dir: Path | None = None  # per-model feature profiles written by `singletree bench`

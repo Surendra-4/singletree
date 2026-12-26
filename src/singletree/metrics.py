@@ -38,6 +38,12 @@ class Metrics:
             "User messages accepted.",
             registry=self.registry,
         )
+        self.quota_refusals = Counter(
+            "singletree_quota_refusals",
+            "Messages sent after their tenant had used up its day, by what it used up.",
+            ("quota",),
+            registry=self.registry,
+        )
         self.registry.register(_SchedulerCollector(scheduler))
 
     def render(self) -> bytes:

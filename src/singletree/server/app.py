@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from singletree import __version__
+from singletree.deletion import sweep_idle_sessions
 from singletree.ids import new_id
 from singletree.metrics import Metrics
 from singletree.protocols import EventStore
@@ -47,6 +48,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stop_worker = asyncio.Event()
+        sweep: asyncio.Task[None] | None = None
         try:
             if serves_api and config.auth == "none":
                 state.local_tenant_id = await _local_tenant_id(runtime.store)
@@ -61,10 +63,20 @@ def create_app(runtime: Runtime) -> FastAPI:
                 )
                 state.worker = asyncio.create_task(worker.run(stop_worker), name="worker")
                 state.worker.add_done_callback(_report_crash)
+                if config.retention_days is not None:
+                    sweep = asyncio.create_task(
+                        sweep_idle_sessions(
+                            runtime.store, runtime.sandboxes, retention_days=config.retention_days
+                        ),
+                        name="retention",
+                    )
             yield
         finally:
             state.draining.set()
             try:
+                if sweep is not None:
+                    sweep.cancel()
+                    await asyncio.wait({sweep})
                 if state.worker is not None:
                     stop_worker.set()
                     await state.worker
