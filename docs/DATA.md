@@ -120,8 +120,9 @@ JSON lines, and the files panel its files.
   by itself. SQLite overwrites them in the database file at once, but the `-wal` file beside it can
   hold a copy until it is written over or the server stops. A new backup does not contain them.
 - In a SQLite file, what an earlier version deleted: overwriting began on 27 December 2026. Run
-  `VACUUM` once on a file that is older, with the server stopped:
-  `python3 -c "import sqlite3; sqlite3.connect('data/singletree.db').execute('VACUUM')"`
+  `VACUUM` once on a file that is older, with the server stopped. The connection has to switch
+  overwriting on first, or the rewrite can carry old copies along:
+  `python3 -c "import sqlite3; d = sqlite3.connect('data/singletree.db'); d.execute('PRAGMA secure_delete = ON'); d.execute('VACUUM')"`
 - What a model server was sent. llama.cpp keeps the last prompt of each slot in memory; what someone
   else's server keeps is for them to say.
 
