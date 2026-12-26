@@ -11,6 +11,7 @@ from singletree.events import EventData, ModelRequested
 # Ids are not listed: the replay gives its runs and calls the ids the recording gave them.
 _NOT_COMPARED: dict[str, frozenset[str]] = {
     "model.completed": frozenset({"timing", "slot", "cache"}),
+    "model.failed": frozenset({"usage"}),
     "tool.completed": frozenset({"duration_ms"}),
     "check.completed": frozenset({"duration_ms"}),
     "run.completed": frozenset({"duration_ms"}),

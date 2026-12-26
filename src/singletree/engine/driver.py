@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
 
@@ -50,12 +52,14 @@ from singletree.events import (
     ToolCompleted,
     ToolRequested,
     ToolStarted,
+    Usage,
     WorkspaceSnapshotted,
 )
 from singletree.offloop import off_loop
 from singletree.protocols import (
     Capabilities,
     DeltaKind,
+    DeltaSink,
     DriveOutcome,
     DriveResult,
     EngineDeps,
@@ -63,6 +67,8 @@ from singletree.protocols import (
     LeaseLost,
     ModelClient,
     ModelError,
+    ModelRequest,
+    ModelResult,
     NotFound,
     PreparedStep,
     QueueFull,
@@ -88,6 +94,53 @@ _PAGE = 500  # events read from the store at a time
 
 class _Watch(Enum):
     ABORTED = "aborted"  # external input made the awaited work pointless; it was cancelled
+
+
+@dataclass(slots=True)
+class _Spent:
+    """What a model call has used so far. A model server tells the numbers with the end of its
+    answer, so for a call that never gets there they are worked out from what was sent and what
+    came back."""
+
+    prompt_tokens: int
+    sent: bool = False  # the server was asked
+    chars: int = 0  # of the answer, as far as it was streamed
+
+    def usage(self, chars_per_token: float) -> Usage:
+        return Usage(
+            prompt_tokens=self.prompt_tokens,
+            completion_tokens=math.ceil(self.chars / chars_per_token),
+        )
+
+
+class _Counting:
+    """A model client for one call, which notes in `spent` what passes through it. It stands
+    below the step runner, which shows only a part of an answer: not the arguments of a tool
+    call that is written as JSON."""
+
+    def __init__(self, client: ModelClient, spent: _Spent) -> None:
+        self._client = client
+        self._spent = spent
+
+    async def capabilities(self) -> Capabilities:
+        return await self._client.capabilities()
+
+    async def check(self) -> None:
+        await self._client.check()
+
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        async def count(kind: DeltaKind, piece: str) -> None:
+            self._spent.chars += len(piece)
+            if on_delta is not None:
+                await on_delta(kind, piece)
+
+        self._spent.sent = True
+        return await self._client.complete(request, on_delta=count)
+
+    async def close(self) -> None:
+        await self._client.close()
 
 
 class Engine:
@@ -175,9 +228,11 @@ class _Drive:
                 case Idle():
                     return "idle"
                 case Wait():
+        # The last model call that was cut off, by id, and what it had used by then.
+        self._cut_off: tuple[str, Usage] | None = None
                     return "waiting"
                 case Append(events):
-                    await self._try_append(events)
+                    await self._try_append(self._with_usage(events))
                 case StartRun(message_ids):
                     started = RunStarted(run_id=self._deps.new_id("run"))
                     delivered = [MessageDelivered(message_id=i) for i in message_ids]
@@ -226,6 +281,19 @@ class _Drive:
         except SeqConflict:
             await self._reload()
             return False
+    def _with_usage(self, events: Sequence[EventData]) -> Sequence[EventData]:
+        """`decide` closes a call that was cut off, and cannot know what the call had used. The
+        drive that made the call does."""
+        if self._cut_off is None:
+            return events
+        call_id, usage = self._cut_off
+        return [
+            event.model_copy(update={"usage": usage})
+            if isinstance(event, ModelFailed) and event.call_id == call_id
+            else event
+            for event in events
+        ]
+
         self._state = advance(self._state, stored)
         for event in events:
             if isinstance(event, RunCompleted):
@@ -465,14 +533,20 @@ class _Drive:
             return
         try:
             outcome = await self._watch(
-                self._generate(prepared, endpoint, client, call_id), _cancelled_or_interrupted
+                self._generate(prepared, endpoint, _Counting(client, spent), call_id),
+                _cancelled_or_interrupted,
             )
         finally:
             await self._say(call_id, "done")
         if outcome is _Watch.ABORTED:
-            return  # the call stays open in the log; `decide` closes it for the right reason
+            # The call stays open in the log; `decide` closes it for the right reason.
+            if spent.sent:
+                self._cut_off = (call_id, spent.usage(self._state.chars_per_token))
+            return
         if isinstance(outcome, ErrorInfo):
-            await self._record(ModelFailed(call_id=call_id, error=outcome))
+            # A server that never began to answer may not have been there at all.
+            usage = spent.usage(self._state.chars_per_token) if spent.chars else None
+            await self._record(ModelFailed(call_id=call_id, error=outcome, usage=usage))
             return
         step, lease = outcome
         completed = _completed(call_id, step, lease, capabilities)
@@ -499,6 +573,7 @@ class _Drive:
     def _requests(self, step: Step, call_id: str) -> list[ToolRequested]:
         return [
             permissions.request(
+        spent = _Spent(prepared.est_prompt_tokens)
                 proposed,
                 call_id,
                 mode=self._state.config.permission_mode,

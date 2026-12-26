@@ -186,6 +186,10 @@ class ModelFailed(Frozen):
     # build from before the field refuses a log that has it, and a rollback must not lose every
     # session in which a model call failed.
     endpoint: str | None = Field(default=None, exclude_if=lambda endpoint: endpoint is None)
+    # What the call had used when it broke off or was cut off, as far as the server can tell: a
+    # model server gives its own count only at the end of an answer. None: nothing is known to
+    # have been used, or the worker that made the call is gone and nobody can say.
+    usage: Usage | None = Field(default=None, exclude_if=lambda usage: usage is None)
 
 
 class ToolRequested(Frozen):

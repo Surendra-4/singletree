@@ -10,7 +10,14 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from singletree.events import EventData, ModelCompleted, RunCompleted, RunStarted
+from singletree.events import (
+    EventData,
+    ModelCompleted,
+    ModelFailed,
+    RunCompleted,
+    RunStarted,
+    Usage,
+)
 
 
 class Counts(NamedTuple):
@@ -39,7 +46,7 @@ def counts_of(events: Sequence[EventData]) -> Counts | None:
                 counts["runs"] += 1
             case RunCompleted(status=status):
                 counts[status] += 1
-            case ModelCompleted(usage=usage):
+            case ModelCompleted(usage=usage) | ModelFailed(usage=Usage() as usage):
                 counts["prompt_tokens"] += usage.prompt_tokens
                 counts["completion_tokens"] += usage.completion_tokens
     return Counts(**counts) if counts else None
