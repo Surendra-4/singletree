@@ -25,8 +25,8 @@ Read what it says about the first event that differs.
 Never record again only to make the test pass.
 
 `tests/e2e/test_golden_sessions.py` plays the same sessions afresh and compares the types of
-their events with the logs. When that fails and the replay does not, new sessions take another
-course than old ones did.
+their events with the logs. When that fails and `test_golden.py` does not, new sessions take
+another course than old ones did.
 
 ## Recording
 
@@ -36,6 +36,9 @@ From the root of the repository, all of them or by name:
 PYTHONPATH=tests uv run python -m e2e.record_golden
 PYTHONPATH=tests uv run python -m e2e.record_golden fork
 ```
+
+Where you cannot run them, take the log from CI: `tests/e2e/test_golden_sessions.py` prints it
+when the one that is kept is out of date.
 
 To add one, write a function that plays the session in `tests/e2e/record_golden.py`, add it to
 `SESSIONS`, run the command with its name, and add the name to `NAMES` in `test_golden.py` with
