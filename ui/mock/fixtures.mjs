@@ -51,6 +51,11 @@ class Recorder {
         const { prompt_tokens, completion_tokens } = event.data.usage;
         fork.lastPrompt = prompt_tokens;
         fork.context = prompt_tokens + completion_tokens;
+        if (fork.run) fork.run.steps += 1;
+      } else if (event.data.type === "run.started") {
+        fork.run = { id: event.data.run_id, steps: 0, usage: zeroUsage(), started: fork.clock };
+      } else if (event.data.type === "run.completed") {
+        fork.run = null;
       } else if (event.data.type === "workspace.snapshotted") {
         fork.lastSnapshot = event.data.snapshot_id;
         fork.snapshots.set(fork.lastSnapshot, this.snapshots.get(fork.lastSnapshot));
@@ -904,7 +909,9 @@ const DOTTED = `    if "." in text:
 
 /**
  * A session with three attempts at its third message, each in a session of its own: in the first
- * the check fails, the second is verified, the third was stopped. The second one goes on in a fork.
+ * the check fails, the second is verified, the third was stopped. The second one goes on in a fork,
+ * and was forked in the middle of its run too, where nothing has been said yet: as on the server,
+ * the run that such a fork was cut from is closed in it as cancelled.
  * The mock serves them on request: see POST /__mock/attempts in server.mjs.
  */
 export function attemptSessions(boot) {
@@ -1009,6 +1016,7 @@ export function attemptSessions(boot) {
         raise ValueError(f"not a date: {text!r}") from None
 `,
   );
+  const inTheRun = second.events.length;
   change(
     second,
     "A test for the message.",
@@ -1055,7 +1063,11 @@ export function attemptSessions(boot) {
   onwards.step({ text: "Added `CHANGELOG.md` with one entry for the fixes.", ms: 1500 });
   onwards.finish();
 
-  return [first, second, third, onwards].map((r) => r.build());
+  const cut = second.fork("ses_try10", inTheRun, 9);
+  cut.push(E.cancelRequested("fork"), 4);
+  cut.finish({ status: "cancelled" });
+
+  return [first, second, third, onwards, cut].map((r) => r.build());
 }
 
 /** The workspace a session created through the API starts with. */

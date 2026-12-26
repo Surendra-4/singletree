@@ -68,7 +68,8 @@ export async function openSession(page: Page, title: string) {
 /**
  * The sessions of the mock's /__mock/attempts: the first one with three attempts at its last
  * message, whose checks failed, the second attempt, which is verified, the third, which was
- * stopped, and a fork that goes on from the second.
+ * stopped, and two forks of the second: one goes on from its end, and one was cut from the middle
+ * of its run and has nothing said in it yet.
  */
 export const ATTEMPTS = {
   title: "Fix the date parser",
@@ -77,10 +78,11 @@ export const ATTEMPTS = {
   second: "/#/s/ses_try07",
   third: "/#/s/ses_try08",
   onwards: "/#/s/ses_try09",
+  cut: "/#/s/ses_try10",
 } as const;
 
 /** Add those sessions to the mock and open one of them. */
-export async function openAttempt(page: Page, mock: string, which: "first" | "second" | "onwards") {
+export async function openAttempt(page: Page, mock: string, which: Exclude<keyof typeof ATTEMPTS, "title" | "message">) {
   await page.request.post(`${mock}/__mock/attempts`);
   await page.goto(ATTEMPTS[which]);
   await page.reload();

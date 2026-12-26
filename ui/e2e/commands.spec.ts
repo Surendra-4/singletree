@@ -80,6 +80,15 @@ test("Ctrl-K opens it over a message being written; Escape leaves the message as
   await expect(commandBar(page)).toHaveCount(0);
 });
 
+test("it opens again right after it has closed", async ({ page }) => {
+  for (let times = 0; times < 10; times += 1) {
+    await page.keyboard.press("Control+k");
+    await expect(commandField(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(commandField(page)).toHaveCount(0);
+  }
+});
+
 test("the arrow keys go through its groups while the focus stays in the field", async ({
   page,
 }) => {

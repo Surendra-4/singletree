@@ -223,7 +223,7 @@ test("stepping into the middle of a long session lands on the message, and its e
   await expect(log.getByText("Answer 20 of 120.")).toBeInViewport();
   expect(Math.abs((await topOf(previous(page))) - place)).toBeLessThanOrEqual(1);
   // The older messages are drawn above it meanwhile, and it stays.
-  await expect(log.getByText("Question 1 of 120", { exact: true })).toBeAttached();
+  await expect(log.getByText("You: Question 1 of 120", { exact: true })).toBeAttached();
   expect(Math.abs((await topOf(previous(page))) - place)).toBeLessThanOrEqual(1);
 
   await page.getByRole("button", { name: "Jump to latest" }).click();
@@ -243,12 +243,12 @@ test("a message sent in other words is another attempt, and a fork with nothing 
   await runEnded(page);
   // It was sent with the checks of the message it stands for.
   await expectPips(page, ["check failed", "verified", "stopped", "verified"], 4);
-  await expect(forksButton(page)).toHaveAccessibleName("Forks 4");
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 5");
 
   // A fork is an attempt once something is said in it.
   await thread(page).getByRole("button", { name: "Fork from here" }).first().click();
   await expect(thread(page).getByText(/^Forked from /)).toBeVisible();
-  await expect(forksButton(page)).toHaveAccessibleName("Forks 5");
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 6");
   await expect(attempts(page)).toHaveCount(0);
 });
 
@@ -265,16 +265,17 @@ test("the tree has a row for every session with its message and how it ended, an
   mock,
 }) => {
   await openAttempt(page, mock, "second");
-  await expect(forksButton(page)).toHaveAccessibleName("Forks 3");
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 4");
   await forksButton(page).click();
   const rows = forkTree(page).getByRole("treeitem");
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(5);
   const wanted = [
     [
       "The date parser swaps day and month for 03/04/2024. Fix it and run the tests. check failed",
       1,
     ],
     [`${ATTEMPTS.message} verified`, 2],
+    [`${ATTEMPTS.title} no run yet`, 3],
     ["Write a short changelog entry for these fixes. completed", 3],
     [`${ATTEMPTS.message} stopped`, 2],
   ] as const;
@@ -284,7 +285,7 @@ test("the tree has a row for every session with its message and how it ended, an
   }
   await expect(rows.nth(1)).toHaveAttribute("aria-current", "page");
 
-  await rows.nth(2).click();
+  await rows.nth(3).click();
   await expect(forkTree(page)).toHaveCount(0);
   await expect(page).toHaveURL(ATTEMPTS.onwards);
   await expect(thread(page).getByText(/^Added CHANGELOG\.md/)).toBeVisible();
@@ -304,7 +305,7 @@ test("the tree with the keyboard alone", async ({ page, mock }) => {
   await page.keyboard.press("ArrowLeft");
   await expect(rows.nth(1)).toBeFocused();
   await page.keyboard.press("End");
-  await expect(rows.nth(3)).toBeFocused();
+  await expect(rows.nth(4)).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(rows.nth(0)).toBeFocused();
   await page.keyboard.press("Escape");
@@ -326,11 +327,11 @@ test("a tree that cannot be read again stays and says so, until it can", async (
   await forksButton(page).click();
   const forks = page.getByRole("dialog", { name: "Forks" });
   await expect(forks.getByRole("status")).toHaveText(/^This list may be out of date\. Could not/);
-  await expect(forkTree(page).getByRole("treeitem")).toHaveCount(4);
+  await expect(forkTree(page).getByRole("treeitem")).toHaveCount(5);
   await page.keyboard.press("Escape");
   await page.unroute("**/family");
   await forksButton(page).click();
-  await expect(forkTree(page).getByRole("treeitem")).toHaveCount(4);
+  await expect(forkTree(page).getByRole("treeitem")).toHaveCount(5);
   await expect(forks.getByRole("status")).toHaveCount(0);
 });
 
@@ -348,11 +349,56 @@ test("a family that is too long for the server's list says how much of it is the
   await openAttempt(page, mock, "second");
   await expect(forksButton(page)).toHaveAccessibleName("Forks 2+");
   await forksButton(page).click();
-  await expect(
-    page
-      .getByRole("dialog", { name: "Forks" })
-      .getByText("Only the first 3 sessions are listed here."),
-  ).toBeVisible();
+  const forks = page.getByRole("dialog", { name: "Forks" });
+  await expect(forks).toContainText("Only the first 3 sessions are listed here.");
+  await expect(forks).not.toContainText("This one is not among them.");
+  await page.keyboard.press("Escape");
+
+  // The open session can be one of those that are left out.
+  await page.goto(ATTEMPTS.onwards);
+  await expect(thread(page).getByText(/^Added CHANGELOG\.md/)).toBeVisible();
+  await expect(attempts(page)).toHaveCount(0);
+  await expect(thread(page).getByText(/^Forked from /)).toBeVisible();
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 2+");
+  await forksButton(page).click();
+  await expect(forks).toContainText("This one is not among them.");
+  const rows = forkTree(page).getByRole("treeitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(ATTEMPTS.second);
+  await expect(attempts(page)).toContainText("Attempt 2 of 3");
+});
+
+test("a fork from the middle of a run has no result until something is said in it", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "cut");
+  const rows = forkTree(page).getByRole("treeitem");
+  await expect(thread(page).getByText(/^Forked from /)).toBeVisible();
+  // It is not an attempt itself. The message it came with is at the attempt it was cut from.
+  await expectPips(page, ["check failed", "verified", "stopped"], 2);
+  await expect(sessionRow(page, ATTEMPTS.title).first()).toHaveAccessibleName(
+    `${ATTEMPTS.title} Fork`,
+  );
+  await forksButton(page).click();
+  await expect(rows.nth(2)).toHaveAccessibleName(`${ATTEMPTS.title} no run yet`);
+  await expect(rows.nth(2)).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
+
+  await send(page, "!say Gone on.");
+  await expect(said(page, "Gone on.")).toBeVisible();
+  await runEnded(page);
+  await expect(attempts(page)).toHaveCount(1);
+  await forksButton(page).click();
+  await expect(rows.nth(2)).toHaveAccessibleName("!say Gone on. completed");
+  // From another session of the family it is the same.
+  await rows.first().click();
+  await expect(page).toHaveURL(ATTEMPTS.first);
+  await forksButton(page).click();
+  await expect(rows.nth(2)).toHaveAccessibleName("!say Gone on. completed");
 });
 
 test("the session list marks the forks, which stand by their last activity like the others", async ({
@@ -360,8 +406,9 @@ test("the session list marks the forks, which stand by their last activity like 
   mock,
 }) => {
   await openAttempt(page, mock, "first");
-  await expect(sessionRow(page, ATTEMPTS.title)).toHaveCount(4);
+  await expect(sessionRow(page, ATTEMPTS.title)).toHaveCount(5);
   const names = [
+    `${ATTEMPTS.title} Fork`,
     `${ATTEMPTS.title} Fork`,
     `${ATTEMPTS.title} Fork`,
     `${ATTEMPTS.title} Fork`,
@@ -370,7 +417,7 @@ test("the session list marks the forks, which stand by their last activity like 
   for (const [at, name] of names.entries()) {
     await expect(sessionRow(page, ATTEMPTS.title).nth(at)).toHaveAccessibleName(name);
   }
-  await expect(rail(page).getByRole("img", { name: "Fork" })).toHaveCount(3);
+  await expect(rail(page).getByRole("img", { name: "Fork" })).toHaveCount(4);
 });
 
 test.describe("on a phone", () => {

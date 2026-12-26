@@ -234,8 +234,9 @@ test.describe("a server without keys", () => {
     await log.getByRole("button", { name: /^Ran cat notes\.txt; ls \d/ }).click();
     await expect(log.getByText(/v1\s+notes\.txt$/)).toBeVisible();
 
-    // The parent is as it was.
-    await log.getByRole("link").first().click();
+    // The parent went on from there with a message of its own, and is as it was.
+    await expect(attempts(page)).toContainText("Attempt 2 of 2");
+    await attempts(page).getByRole("button", { name: "Previous attempt" }).click();
     await expect(page).toHaveURL(parent);
     await expect(answer(page, /^Done\. The tool returned: Wrote later\.txt/)).toBeVisible();
   });
@@ -349,7 +350,7 @@ test.describe("a server without keys", () => {
     // It went through again, so the file of the first attempt was not there.
     await work.first().click();
     await work.nth(1).click();
-    await expect(thread(page).getByText(/first time here$/)).toBeVisible();
+    await expect(thread(page).getByText(/^exit code 0\s+first time here$/)).toBeVisible();
 
     const second = page.url();
     const names = async (listed: string[]) => {
@@ -373,6 +374,43 @@ test.describe("a server without keys", () => {
     await rows.last().click();
     await expect(page).toHaveURL(second);
     await expect(attempts(page)).toContainText("Attempt 2 of 2");
+  });
+
+  test("a fork from a step has no result in the tree until it has a run of its own", async ({
+    page,
+  }) => {
+    const task = tool("write_file", { path: "notes.txt", content: "v1\n" });
+    await startSession(page, task);
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    const parent = page.url();
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Wrote notes\.txt · / }).click();
+    await log.getByRole("button", { name: /^Wrote notes\.txt \d/ }).click();
+    await log.getByRole("button", { name: "Fork from this step" }).click();
+    await expect(page).not.toHaveURL(parent);
+    await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
+    await runEnded(page);
+
+    // The server has closed the run that the fork was cut from, as cancelled.
+    const rows = forkTree(page).getByRole("treeitem");
+    await forksButton(page).click();
+    await expect(rows.last()).toHaveAccessibleName(/ no run yet$/);
+    await expect(rows.last()).toHaveAttribute("aria-current", "page");
+    await rows.first().click();
+    await expect(page).toHaveURL(parent);
+    await expect(attempts(page)).toHaveCount(0);
+    await forksButton(page).click();
+    await expect(rows.first()).toHaveAccessibleName(/ completed$/);
+    await expect(rows.last()).toHaveAccessibleName(/ no run yet$/);
+
+    await rows.last().click();
+    await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
+    await send(page, "!say gone on");
+    await expect(answer(page, "gone on")).toBeVisible();
+    await runEnded(page);
+    await forksButton(page).click();
+    await expect(rows.last()).toHaveAccessibleName("!say gone on completed");
   });
 
   test("a deleted session is gone from the list, from the server, and so is its sandbox", async ({

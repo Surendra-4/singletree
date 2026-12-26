@@ -151,7 +151,7 @@ export type Outcome =
 /** `said`: a message was sent in the session itself. */
 function outcome(status: SessionStatus, said: boolean, run: FamilyMember["last_run"]): Outcome {
   if (status !== "idle") return status;
-  // A fork from the middle of a run closes that run, which nobody asked of the fork.
+  // A fork from the middle of a run has that run closed as cancelled, which is not its own doing.
   if (!said || run === null) return "none";
   if (run.status !== "completed" || run.verified === null) return run.status;
   return run.verified ? "verified" : "check_failed";
@@ -182,15 +182,22 @@ export function withFork(
   return { ...family, sessions: [...family.sessions, fork] };
 }
 
-/** What the server says now. A first message that is still on its way to it is not forgotten. */
+/**
+ * What the server says now. A first message that is still on its way to it is not forgotten, and a
+ * run that ended before it was not that message's.
+ */
 export function reread(known: SessionFamily | null, read: SessionFamily): SessionFamily {
   const before = known ? membersOf(known) : new Map<string, FamilyMember>();
   return {
     ...read,
-    sessions: read.sessions.map((member) => ({
-      ...member,
-      first_message: member.first_message ?? before.get(member.id)?.first_message ?? null,
-    })),
+    sessions: read.sessions.map((member) => {
+      if (member.first_message !== null) return member;
+      return {
+        ...member,
+        first_message: before.get(member.id)?.first_message ?? null,
+        last_run: null,
+      };
+    }),
   };
 }
 

@@ -138,6 +138,8 @@ export function Forks() {
             {family.truncated && (
               <p className="fork-note">
                 Only the first {family.sessions.length} sessions are listed here.
+                {!family.sessions.some((session) => session.id === openId) &&
+                  " This one is not among them."}
               </p>
             )}
             {error !== null && (

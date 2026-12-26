@@ -29,7 +29,7 @@
 // can act while an answer is still arriving however slow the machine is;
 // POST /__mock/free-slots gives every model call that `!queue` holds its slot;
 // POST /__mock/attempts adds a session with three attempts at one message that ended in different
-// ways, one of them forked once more, and answers with their records.
+// ways, one of them forked twice more, and answers with their records.
 
 import http from "node:http";
 import { attemptSessions, SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";

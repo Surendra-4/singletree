@@ -125,7 +125,9 @@ export function useFollow(
       if (following.current) toEnd();
       else if (opened !== null && performance.now() < opened.until) reveal(opened.block);
       // Growing is what an opened list does, and that must not pull the reader along.
-      else if (!grew && atEnd(element)) following.current = mayFollow.current && spare.current === 0;
+      else if (!grew && spare.current === 0 && atEnd(element)) {
+        following.current = mayFollow.current;
+      }
       if (following.current || atEnd(element)) setAway(false);
     });
     observer.observe(column);

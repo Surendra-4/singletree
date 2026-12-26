@@ -28,7 +28,9 @@ import {
 import { statusOf } from "./state/transcript";
 
 type DialogState =
-  | { kind: "commands" | "connection" | "shortcuts" }
+  // `key` tells the command bar from the one before, which may still be fading out.
+  | { kind: "commands"; key: number }
+  | { kind: "connection" | "shortcuts" }
   | { kind: "delete"; record: SessionRecord }
   | null;
 
@@ -137,7 +139,12 @@ export function App() {
     setDrawerOpen(false);
     setDialog(next);
   }, []);
-  const closeDialog = () => setDialog(null);
+  const openCommands = useCallback(
+    () => openDialog({ kind: "commands", key: Date.now() }),
+    [openDialog],
+  );
+  // A dialog that says it has closed may have another one in its place already.
+  const closeDialog = () => setDialog((now) => (now === dialog ? null : now));
 
   const startNew = useCallback(() => {
     setDrawerOpen(false);
@@ -150,6 +157,8 @@ export function App() {
     setTheme(next);
   };
 
+  const commandsOpen = dialog?.kind === "commands";
+
   // Escape goes to the innermost thing that has the focus and a use for it, which then keeps
   // the key to itself: the command bar or another dialog, a popup, a field edited in place (a
   // title, a message), the files panel. What is left arrives here and closes what lies on top: the
@@ -161,8 +170,8 @@ export function App() {
       // The command bar opens from anywhere but from a dialog that asks for something.
       if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (dialog === null) openDialog({ kind: "commands" });
-        else if (dialog.kind === "commands") setDialog(null);
+        if (document.querySelector("dialog[open]") === null) openCommands();
+        else if (commandsOpen) setDialog(null);
         return;
       }
       if (hasOverlay()) return;
@@ -189,7 +198,7 @@ export function App() {
           startNew();
         } else if (event.key === "/") {
           event.preventDefault();
-          openDialog({ kind: "commands" });
+          openCommands();
         } else if (event.key === "?") {
           event.preventDefault();
           setDialog({ kind: "shortcuts" });
@@ -201,7 +210,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dialog, drawer, drawerOpen, files, singleKeys, openDialog, startNew]);
+  }, [commandsOpen, drawer, drawerOpen, files, singleKeys, openCommands, startNew]);
 
   const runCommand = (command: Command) => {
     const app = useApp.getState();
@@ -262,7 +271,7 @@ export function App() {
           singleKeys={singleKeys}
           hideLabel={drawer ? "Close the sidebar" : "Hide the sidebar"}
           onHide={() => showRail(false)}
-          onSearch={() => openDialog({ kind: "commands" })}
+          onSearch={openCommands}
           onNavigate={() => setDrawerOpen(false)}
           onConnection={() => openDialog({ kind: "connection" })}
           onDelete={(record) => openDialog({ kind: "delete", record })}
@@ -329,12 +338,12 @@ export function App() {
 
       {dialog?.kind === "commands" && (
         <CommandBar
+          key={dialog.key}
           singleKeys={singleKeys}
           dark={theme === "system" ? systemDark : theme === "dark"}
           onCommand={runCommand}
           onSession={(record) => useApp.getState().navigate({ view: "session", id: record.id })}
-          // What it was asked for may be another dialog, which has taken its place by then.
-          onClose={() => setDialog((now) => (now?.kind === "commands" ? null : now))}
+          onClose={closeDialog}
         />
       )}
       {dialog?.kind === "connection" && <ConnectionDialog onClose={closeDialog} />}

@@ -248,6 +248,10 @@ describe("a family that changes while it is shown", () => {
     const early = member("new", ["root", 18], { first_message: null, last_run: null });
     const read = reread(grown, family(member("root"), early));
     expect(read.sessions.at(-1)?.first_message).toBe("Once more.");
+    // The run that was closed when the fork was cut is not how that message ended.
+    const closed = { status: "cancelled", verified: null } as const;
+    const cut = reread(grown, family(member("root"), { ...early, last_run: closed }));
+    expect(cut.sessions.map(outcomeOf)).toEqual(["verified", "none"]);
     expect(reread(null, known)).toEqual(known);
   });
 

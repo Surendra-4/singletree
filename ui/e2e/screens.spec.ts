@@ -258,7 +258,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await log.getByRole("button", { name: "Cancel" }).click();
 
       // A message with three attempts, the tree of the forks, how the rail marks them, and the
-      // command bar, before and after something is typed.
+      // command bar, before and after something is typed. The sessions of the shots so far go.
+      await request.post(`${mock}/__mock/reset`);
       await request.post(`${mock}/__mock/attempts`);
       await page.goto(ATTEMPTS.second);
       await page.reload();
