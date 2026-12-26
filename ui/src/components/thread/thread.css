@@ -25,7 +25,7 @@
 }
 .thread {
   width: var(--column);
-  margin: 0 auto;
+  margin-left: var(--column-start);
   padding: 16px 0 calc(var(--dock-rise) + 64px);
 }
 
@@ -730,7 +730,7 @@ button.check:hover {
 }
 .jump {
   position: absolute;
-  left: calc(50% - 16px);
+  left: calc(var(--column-start) + var(--column) / 2 - 16px);
   bottom: calc(var(--dock-rise) + 12px);
   display: grid;
   place-items: center;

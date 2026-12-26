@@ -75,10 +75,15 @@
   --rail: 264px;
   --files: 460px;
   --bar: 52px;
-  /* The width of the conversation column and of the dock under it, as a share of the main
-     pane. The gutter is the least room kept free on the column's left. */
+  /* The conversation column and the dock under it: their width and the room on their left, as
+     shares of the main pane. They stand in its middle while it has room to spare. In a pane that
+     they fill, more of what stays free is on the left, so that the line, which runs there, keeps
+     clear of the pane's edge. */
+  --column: min(100% - 100px, 736px);
+  --column-start: max(72px, (100% - 736px) / 2);
+  /* How far a block of the conversation reaches to the left of the column, to draw its part of
+     the line. */
   --gutter: 44px;
-  --column: min(100% - 2 * var(--gutter), 736px);
   /* How far the dock reaches up over the end of what scrolls above it. */
   --dock-rise: 28px;
   /* The height of a line of a diff or a file, in the thread and in the files panel. */
@@ -88,6 +93,7 @@
 @media (max-width: 760px) {
   :root {
     --column: calc(100% - 32px);
+    --column-start: 16px;
   }
 }
 

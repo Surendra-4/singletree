@@ -388,7 +388,6 @@
   flex: none;
   /* One column no wider than the pane, whatever a card in it holds. */
   grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
   gap: 10px;
   margin-top: calc(-1 * var(--dock-rise));
   padding: var(--dock-rise) 0 18px;
@@ -397,6 +396,7 @@
 }
 .dock > * {
   width: var(--column);
+  margin-left: var(--column-start);
   pointer-events: auto;
 }
 
