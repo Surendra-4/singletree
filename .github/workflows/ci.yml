@@ -59,6 +59,15 @@ jobs:
       - run: uv run pytest -q -m "postgres or docker"
       - run: docker build -t singletree:ci -f deploy/Dockerfile .
       - run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet
+      # A test checks that the alert rules name only metrics the server exports. This checks that
+      # they, and the scrape example, are valid for Prometheus itself.
+      - name: Check the Prometheus files
+        run: |
+          for check in "rules alerts.yml" "config prometheus.example.yml"; do
+            docker run --rm -v "$PWD/deploy/prometheus:/p:ro" -w /p --entrypoint promtool \
+              prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+              check $check
+          done
       # The deployment the compose file describes, in the image built above, with the scripted
       # model in place of llama.cpp.
       - name: Start the deployment and send it a message
