@@ -267,10 +267,11 @@ def _after_faults(
     # The pause counts from the fault: input that came meanwhile does not start it again.
     pause_s = _BACKOFF_S[min(faults.count, len(_BACKOFF_S)) - 1]
     pause_s -= (now - faults.latest).total_seconds()
-    lasted_s = (now - faults.since).total_seconds()
-    given_up = (
-        faults.count > _MODEL_RETRIES and lasted_s >= window_s
-    ) or pause_s >= state.config.budgets.max_seconds - _spent_s(run, now)
+    # And the window counts up to the last fault, not to now: a worker that takes over a run
+    # after a while has not asked the server yet.
+    lasted_s = (faults.latest - faults.since).total_seconds()
+    left_s = state.config.budgets.max_seconds - _spent_s(run, now)
+    given_up = pause_s >= left_s or (faults.count > _MODEL_RETRIES and lasted_s >= window_s)
     if fallback is not None and run.endpoint == state.config.model:
         # A run starts at the session's own endpoint. When the last answer came from a
         # fallback, one fault is enough to know that nothing has changed.

@@ -5,17 +5,31 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import timedelta
 
-from engine_kit import Kit, ScriptedStep, call, quiet, standard_tools, step
+from engine_kit import (
+    SPECS,
+    T0,
+    Kit,
+    ScriptedStep,
+    call,
+    quiet,
+    running,
+    standard_tools,
+    step,
+    then,
+)
 from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
+from singletree.engine.decide import CallModel, decide
 from singletree.events import (
     Appended,
     Budgets,
     BusItem,
     CancelRequested,
     Delta,
+    ErrorInfo,
     ModelFailed,
     ModelRequested,
     RunCompleted,
@@ -121,6 +135,19 @@ async def test_a_run_does_not_wait_past_its_time_budget() -> None:
     # for what the user has to know: the server is away.
     assert kit.sleeps == [0.5, 1, 2, 4]
     assert await ending(kit) == ("failed", "connection")
+
+
+def test_a_worker_that_takes_over_later_asks_the_server_before_it_gives_up() -> None:
+    """The machine restarted during the outage. For how long nobody asked says nothing."""
+    state = running()
+    for number, after_s in enumerate((0, 20, 40, 59)):
+        fault = ErrorInfo(kind="connection", message="away", retryable=True)
+        state = then(state, ModelFailed(call_id=f"g{number}", error=fault), after_s=after_s)
+    own = EndpointConfig(name="default", base_url="http://unused", model="test")
+
+    later = decide(state, now=T0 + timedelta(minutes=10), specs=SPECS, endpoint=own)
+
+    assert later == CallModel(backoff_s=0)
 
 
 async def test_a_message_sent_during_a_pause_does_not_start_the_pause_again() -> None:
