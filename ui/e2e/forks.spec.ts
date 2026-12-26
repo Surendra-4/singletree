@@ -160,7 +160,7 @@ test("a fork the server refuses leaves the session open and says why, until dism
   await expect(notice).toHaveCount(0);
 });
 
-test("Edit message sends the new words in a new session and leaves this one as it is", async ({
+test("Edit message sends the new words in a new session and leaves this one as it is @core", async ({
   page,
 }) => {
   await twoTurns(page);

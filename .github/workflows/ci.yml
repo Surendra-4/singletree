@@ -125,7 +125,7 @@ jobs:
         working-directory: ui
       - run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: npm run e2e
+      - run: npm run e2e -- --project=chromium --project=pictures
         working-directory: ui
         env:
           E2E_WORKERS: "2"

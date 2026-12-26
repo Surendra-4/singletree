@@ -161,7 +161,9 @@ export function TopBar({
           <Icon name={menu === "drawer" ? "menu" : "sidebar"} size={18} />
         </button>
       )}
-      {route.view === "new" || !open ? (
+      {route.view === "missing" ? (
+        <h1>Not found</h1>
+      ) : route.view === "new" || !open ? (
         <h1>New session</h1>
       ) : open.record ? (
         <SessionBar

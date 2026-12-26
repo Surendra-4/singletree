@@ -9,6 +9,7 @@ import {
   isRecorded,
   markLiveStale,
   type StepItem,
+  serverWait,
   slotWait,
   snapshotAt,
   statusOf,
@@ -297,6 +298,42 @@ describe("a model call that waits for a slot", () => {
     expect(applyDeltas(open, [delta("status", "c1", "started")])).toBe(open);
     expect(applyDeltas(open, [delta("status", "c1", "done")])).toBe(open);
     expect(markLiveStale(open)).toBe(open);
+  });
+});
+
+describe("a run whose model server is away", () => {
+  const requested = [
+    ev.created(),
+    ev.user("m1", "hi"),
+    ev.runStarted("r1"),
+    ev.delivered("m1"),
+    ev.modelRequested("c1", "r1", 1),
+  ];
+  const failed = [...requested, ev.modelFailed("c1", "connection")];
+  const waits = (...bodies: Parameters<typeof log>) => serverWait(foldEvents(log(...bodies)));
+
+  it("waits from the failed call until the harness calls again, gives up or is stopped", () => {
+    expect(waits(...requested)).toBe(false);
+    expect(waits(...failed)).toBe(true);
+    expect(waits(...failed, ev.modelRequested("c2", "r1", 1))).toBe(false);
+    expect(waits(...failed, ev.runCompleted("r1", "failed"))).toBe(false);
+    expect(waits(...failed, ev.cancel())).toBe(false);
+  });
+
+  it("goes on waiting when a message comes in, and when the next call cannot be requested", () => {
+    expect(waits(...failed, ev.user("m2", "still there?"))).toBe(true);
+    expect(waits(...failed, ev.user("m2", "still there?"), ev.delivered("m2"))).toBe(true);
+    expect(waits(...failed, ev.modelFailed("c2", "timeout"))).toBe(true);
+  });
+
+  it("does not wait for the server after a call that a message stopped, or the queue refused", () => {
+    expect(waits(...requested, ev.modelFailed("c1", "interrupted"))).toBe(false);
+    expect(waits(...requested, ev.modelFailed("c1", "queue_full"))).toBe(false);
+  });
+
+  it("learns nothing more from the stream, whose word is about a call the log does not have", () => {
+    const waiting = foldEvents(log(...failed));
+    expect(applyDeltas(waiting, [delta("status", "c2", "retrying")])).toBe(waiting);
   });
 });
 

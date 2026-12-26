@@ -1,0 +1,98 @@
+// A few screens against the pictures of them in the folder beside this file, pixel by pixel, for the
+// changes that no other test sees: a colour, a gap, a font. The data and the clock are fixed and
+// nothing moves.
+//
+// The pictures are recorded and compared on GitHub's runner. The page brings its own fonts, but how
+// their edges are smoothed is the machine's: another system, another version of Chromium or
+// another fontconfig can differ by a shade along the letters. The README says how to record them
+// again after a change that is meant.
+
+import type { Page } from "@playwright/test";
+import {
+  attempts,
+  expect,
+  filesButton,
+  filesPanel,
+  heading,
+  messageBox,
+  openAttempt,
+  rail,
+  sessionRow,
+  test,
+  thread,
+} from "./util";
+
+const NOW = new Date("2026-06-10T12:00:00");
+const DATES = "Fix the failing date parser test";
+const PHONE = { width: 390, height: 844 };
+
+async function open(page: Page, title: string) {
+  if (page.viewportSize()?.width === PHONE.width) {
+    await page.getByRole("button", { name: "Open the sidebar" }).click();
+  }
+  await sessionRow(page, title).click();
+  await expect(heading(page, title)).toBeVisible();
+}
+
+async function finished(page: Page) {
+  await open(page, DATES);
+  await expect(thread(page).getByRole("button", { name: "Copy answer" }).last()).toBeVisible();
+}
+
+async function waiting(page: Page) {
+  await open(page, "Add a --json flag to the CLI");
+  await expect(page.getByRole("region", { name: "Allow this edit?" })).toBeVisible();
+}
+
+/** The name of each picture, and the way to what is on it from the new-session screen. */
+type Pictures = Record<string, (page: Page, mock: string) => Promise<void>>;
+
+const DESKTOP: Pictures = {
+  "new-session": async (page) => {
+    await messageBox(page).fill("Find out why the date parser test fails and fix it.");
+  },
+  conversation: finished,
+  approval: waiting,
+  files: async (page) => {
+    await finished(page);
+    await filesButton(page).click();
+    await filesPanel(page)
+      .getByRole("button", { name: /dates\.py/ })
+      .first()
+      .click();
+    await expect(filesPanel(page).getByRole("region", { name: /^Changes in/ })).toBeVisible();
+  },
+  attempts: async (page, mock) => {
+    await openAttempt(page, mock, "second");
+    await expect(attempts(page)).toContainText("Attempt 2 of 3");
+  },
+};
+const ON_A_PHONE: Pictures = { "phone-conversation": finished, "phone-approval": waiting };
+
+for (const [screens, viewport] of [
+  [DESKTOP, { width: 1440, height: 900 }],
+  [ON_A_PHONE, PHONE],
+] as const) {
+  test.describe(`at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    for (const [name, go] of Object.entries(screens)) {
+      test(`${name} looks as it did`, async ({ page, request, mock }) => {
+        await page.clock.setFixedTime(NOW);
+        await request.post(`${mock}/__mock/reset`, { data: { now: NOW.getTime() } });
+        await page.goto("/#/new");
+        await expect(messageBox(page)).toBeVisible();
+        await go(page, mock);
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.fonts.ready);
+        for (const theme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme: theme });
+          await expect(page).toHaveScreenshot(`${name}-${theme}.png`, {
+            // The server's address, which has the port of this run in it.
+            mask: [rail(page).getByRole("button", { name: /^Connection: / })],
+          });
+        }
+      });
+    }
+  });
+}

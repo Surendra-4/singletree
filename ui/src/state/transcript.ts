@@ -169,6 +169,8 @@ interface OpenRun {
   ttftMs: number | null;
   /** The run's opening message has not been placed yet, so the next delivery gets the number. */
   unnumbered: boolean;
+  /** The model server failed the last call, and the harness has not made the next one yet. */
+  serverAway: boolean;
 }
 
 /** A point where the workspace was recorded, or where recording it was tried and did not work. */
@@ -282,6 +284,12 @@ function patchTool(draft: Draft, callId: string, patch: (item: ToolItem) => Tool
   else orphan(draft, `tool call ${callId}`);
 }
 
+/**
+ * Failures that do not mean that the model server is away: a message stopped the call, or the call
+ * waits for a slot (see `slotWait`).
+ */
+const NOT_AWAY = new Set(["interrupted", "queue_full"]);
+
 function ingest(draft: Draft, event: SessionEvent): void {
   const { seq, ts, data } = event;
   const key = `e${seq}`;
@@ -343,11 +351,15 @@ function ingest(draft: Draft, event: SessionEvent): void {
         queueMs: 0,
         ttftMs: null,
         unnumbered: true,
+        serverAway: false,
       };
       break;
 
     case "model.requested":
-      if (draft.run) draft.run = { ...draft.run, steps: Math.max(draft.run.steps, data.step) };
+      if (draft.run) {
+        const steps = Math.max(draft.run.steps, data.step);
+        draft.run = { ...draft.run, steps, serverAway: false };
+      }
       push(
         draft,
         {
@@ -406,6 +418,12 @@ function ingest(draft: Draft, event: SessionEvent): void {
     case "model.failed":
       draft.stale.delete(`${data.call_id}:text`);
       draft.stale.delete(`${data.call_id}:reasoning`);
+      if (draft.run) {
+        const serverAway = data.error.retryable && !NOT_AWAY.has(data.error.kind);
+        draft.run = { ...draft.run, serverAway };
+      }
+      // A server that does not even say what it can do fails a call that was never requested.
+      if (!draft.index.has(`step:${data.call_id}`)) break;
       patchStep(draft, data.call_id, (step) => ({
         ...step,
         streaming: false,
@@ -673,11 +691,18 @@ export function slotWait({ run, items }: Transcript): number | null {
 }
 
 /**
- * `statusOf`, as the interface shows it. A run whose model call waits for a slot is `running` to
- * the server. Here it is queued: nothing works on it yet.
+ * Whether the open run waits for a model server that failed its last call. The log says it, so the
+ * `retrying` status of the stream, which is about a call that is not in the log yet, adds nothing.
+ */
+export const serverWait = ({ run, cancelRequested }: Transcript): boolean =>
+  run?.serverAway === true && !cancelRequested;
+
+/**
+ * `statusOf`, as the interface shows it. A run that waits for a slot of the model server, or for the
+ * server itself, is `running` to the server. Here it is queued: nothing works on it meanwhile.
  */
 export const shownStatusOf = (state: Transcript): SessionStatus =>
-  slotWait(state) === null ? statusOf(state) : "queued";
+  slotWait(state) === null && !serverWait(state) ? statusOf(state) : "queued";
 
 /**
  * What the log says about the workspace at `seq`: the newest snapshot event at or before it.

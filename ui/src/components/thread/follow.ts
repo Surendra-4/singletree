@@ -2,15 +2,16 @@
 // anywhere else, or in a view that is rewound, exactly where they are. A reader who has come from
 // another attempt at a message finds that message where it was.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type WheelEvent } from "react";
 
 /** How close to the end still counts as being there. */
 const NEAR = 24;
 /** How long what the reader opened is kept in view: a little longer than it takes to unfold. */
 const UNFOLD_MS = 500;
 
-const atEnd = (element: HTMLElement) =>
-  element.scrollHeight - element.scrollTop - element.clientHeight < NEAR;
+const fromEnd = (element: HTMLElement) =>
+  element.scrollHeight - element.scrollTop - element.clientHeight;
+const atEnd = (element: HTMLElement) => fromEnd(element) < NEAR;
 
 /**
  * `atNow`: the view is not rewound, so being at the end is being where the output arrives.
@@ -143,17 +144,25 @@ export function useFollow(
     }
     // The room under the end goes as the reader turns back from it.
     if (spare.current > 0) makeRoom(element.scrollTop, spare.current);
-    if (atEnd(element)) {
-      following.current = mayFollow.current && spare.current === 0;
-      setAway(false);
-    } else if (element.scrollTop < lastTop.current - 1) {
-      // Only a move up by the reader lets go. Growth below does not move the scroll position.
+    if (element.scrollTop < lastTop.current && fromEnd(element) > 1) {
+      // Only a move up by the reader lets go, and its first pixels do: many a browser starts a
+      // scroll slowly. Growth below does not move the scroll position, and a thread that gets
+      // shorter moves it to the very end.
       following.current = false;
       unfolding.current = null;
-      setAway(true);
+      setAway(!atEnd(element));
+    } else if (atEnd(element)) {
+      following.current = mayFollow.current && spare.current === 0;
+      setAway(false);
     }
     lastTop.current = element.scrollTop;
   }, [makeRoom]);
+
+  /** The wheel is heard before the scroll it starts, which following the output would undo. */
+  const onWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
+    const back = event.deltaY < 0 && !event.ctrlKey;
+    if (back && event.currentTarget.scrollTop > 0) following.current = false;
+  }, []);
 
   /**
    * The reader opened `block` to read it. From here on the thread stays where it is, except
@@ -192,5 +201,5 @@ export function useFollow(
     if (sent > 0 && landed.current) jump();
   }, [sent, jump]);
 
-  return { scroller, content, away, onScroll, opened, goTo, jump };
+  return { scroller, content, away, onScroll, onWheel, opened, goTo, jump };
 }

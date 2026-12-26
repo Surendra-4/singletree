@@ -10,14 +10,16 @@
 // `!say <text>` (the final answer), `!cut <text>` (a final answer that the output limit cuts off
 // after that text), `!slow` (a final answer that streams for about 25 s), `!fail <text>` (the
 // model call fails with that message and the run ends as failed), `!queue <ahead>` (the first
-// model call waits for a slot behind that many others until POST /__mock/free-slots). A few
+// model call waits for a slot behind that many others until POST /__mock/free-slots), `!away` (the
+// first model call finds no model server, and the run waits until POST /__mock/model-back). A few
 // plain messages have steps of their own: `SCRIPTS` in fixtures.mjs. To any other message the
 // model reads README.md and answers in Markdown.
 // A session starts with a few files, and its log records them as its first snapshot.
 // A workspace over 50,000 characters is not snapshotted ("too_large"), as an oversized one is
 // not on the server, and a file over 20,000 characters is not served (413 "file_too_large"), as
 // one over 1 MB is not there. A fork follows the server's rule: see `forkPoint`.
-// Test helpers: POST /__mock/reset; POST /__mock/drop-streams (with
+// Test helpers: POST /__mock/reset, with {now} as if it were that time, in ms; POST
+// /__mock/drop-streams (with
 // `?retry=<ms>` the streams end with an SSE retry field); POST /__mock/overload with
 // {count, retry_after, path} makes the next `count` requests whose path ends in `path` answer
 // 503 "overloaded"; POST /__mock/revoke-key ends every stream with the `error` frame of a
@@ -28,6 +30,7 @@
 // that many paragraphs, until POST /__mock/release-streams or the next reset, so that a test
 // can act while an answer is still arriving however slow the machine is;
 // POST /__mock/free-slots gives every model call that `!queue` holds its slot;
+// POST /__mock/model-back ends the wait of every run that `!away` holds;
 // POST /__mock/attempts adds a session with three attempts at one message that ended in different
 // ways, one of them forked twice more, and answers with their records.
 
@@ -132,6 +135,9 @@ function newSession({ id, title, config, workspace, parent_id = null, forked_at_
     driving: false,
     waiting: false,
     slotHeld: false,
+    serverAway: false,
+    /** The id of a model call that the stream has named and the log has not. */
+    comingCall: null,
     cancelRequested: false,
     briefed: false,
     dead: false,
@@ -221,11 +227,15 @@ function load(fixture) {
   return session;
 }
 
-function seed() {
+/** The time the seeded sessions count back from. */
+let seededAt = 0;
+
+function seed(now = Date.now()) {
   for (const session of sessions.values()) retire(session);
   sessions = new Map();
   counter = 0;
-  for (const fixture of seedSessions(Date.now())) load(fixture);
+  seededAt = now;
+  for (const fixture of seedSessions(now)) load(fixture);
 }
 
 function retire(session) {
@@ -276,8 +286,8 @@ function append(session, datas) {
 
 /**
  * Send live output to the open streams and keep it for readers that join mid-call: the text
- * merged, and of the statuses only that the call is queued, for as long as it is. `ahead` goes
- * with that one.
+ * merged, and of the statuses only that the call waits, for as long as it does. `ahead` goes with
+ * the one for a slot.
  */
 function publish(session, kind, call_id, text, ahead) {
   const delta = { type: "delta", kind, call_id, text, ahead };
@@ -286,7 +296,7 @@ function publish(session, kind, call_id, text, ahead) {
     const merged = session.inflight.get(key);
     if (merged) merged.text += text;
     else session.inflight.set(key, { ...delta });
-  } else if (text === "queued") session.inflight.set(key, delta);
+  } else if (text === "queued" || text === "retrying") session.inflight.set(key, delta);
   else session.inflight.delete(key);
   for (const res of session.streams) res.write(deltaFrame(delta));
 }
@@ -354,6 +364,7 @@ function plan(text) {
   const steps = [];
   let final = null;
   let ahead;
+  let away = false;
   for (const line of text.split("\n")) {
     const tool = /^\s*!(tool|and)\s+(\S+)\s*(.*)$/.exec(line);
     if (tool) {
@@ -378,6 +389,7 @@ function plan(text) {
     const queue = /^\s*!queue\s+(\d+)\s*$/.exec(line);
     if (say) final = { text: say[2], cut: say[1] === "cut" };
     else if (queue) ahead = Number(queue[1]);
+    else if (/^\s*!away\s*$/.test(line)) away = true;
     else if (/^\s*!slow\b/.test(line)) final = { text: SLOW_ANSWER };
   }
   if (steps.length === 0 && final === null) {
@@ -392,7 +404,7 @@ function plan(text) {
     ];
   }
   const [first, ...rest] = [...steps, final ?? { text: "Done." }];
-  return [{ ...first, ahead }, ...rest];
+  return [{ ...first, ahead, away }, ...rest];
 }
 
 /** The decision and the rule name, in the order of the server's `engine/permissions.py`. */
@@ -547,6 +559,18 @@ async function waitForSlot(session, call_id, ahead) {
   return elapsed(began);
 }
 
+/** The pause before the next model call, which lasts until POST /__mock/model-back or a stop. */
+async function waitForServer(session) {
+  session.comingCall = nextId("mc");
+  publish(session, "status", session.comingCall, "retrying");
+  session.serverAway = true;
+  while (session.serverAway && !session.dead && !session.cancelRequested) {
+    await pause(session, Number.POSITIVE_INFINITY);
+  }
+  session.serverAway = false;
+  publish(session, "status", session.comingCall, session.cancelRequested ? "done" : "started");
+}
+
 async function modelStep(session) {
   const run = session.run;
   if (!session.briefed) {
@@ -565,7 +589,8 @@ async function modelStep(session) {
   }
 
   const step = run.script.shift() ?? { text: "Done." };
-  const call_id = nextId("mc");
+  const call_id = session.comingCall ?? nextId("mc");
+  session.comingCall = null;
   const model = MODELS.find((m) => m.name === session.config.model) ?? MODELS[0];
   const prompt = Math.round(session.context);
   const enforced = session.config.features.protocol !== "native";
@@ -582,6 +607,14 @@ async function modelStep(session) {
       grounded_params: enforced && session.config.features.grounding === "constrain" ? 2 : 0,
     }),
   ]);
+
+  if (step.away) {
+    const reason = `The model server ${model.name} is unreachable: connection refused.`;
+    append(session, [E.modelFailed(call_id, errorInfo("connection", reason, true))]);
+    run.script.unshift({ ...step, away: false });
+    await waitForServer(session);
+    return;
+  }
 
   const began = Date.now();
   session.modelCalls += 1;
@@ -1267,8 +1300,9 @@ async function route(req, res) {
     return send(res, 200, {});
   }
   if (method === "POST" && path === "/__mock/reset") {
+    const { now } = await readJson(req);
     releaseStreams();
-    seed();
+    seed(now);
     overload.count = 0;
     keyRevoked = false;
     return send(res, 200, { sessions: sessions.size });
@@ -1280,7 +1314,7 @@ async function route(req, res) {
     return send(res, 201, record(longSession(turns, title || `A session of ${turns} turns`)));
   }
   if (method === "POST" && path === "/__mock/attempts") {
-    return send(res, 201, { sessions: attemptSessions(Date.now()).map(load).map(record) });
+    return send(res, 201, { sessions: attemptSessions(seededAt).map(load).map(record) });
   }
   if (method === "POST" && path === "/__mock/free-slots") {
     const held = [...sessions.values()].filter((session) => session.slotHeld);
@@ -1289,6 +1323,13 @@ async function route(req, res) {
       signal(session);
     }
     return send(res, 200, { freed: held.length });
+  }
+  if (method === "POST" && path === "/__mock/model-back") {
+    for (const session of sessions.values()) {
+      session.serverAway = false;
+      signal(session);
+    }
+    return send(res, 200, {});
   }
   if (method === "POST" && path === "/__mock/revoke-key") {
     keyRevoked = true;

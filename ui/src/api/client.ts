@@ -64,8 +64,8 @@ const NOTICES: ReadonlyMap<string, string> = new Map([
   ["not_pending", "That call is no longer waiting for approval."],
 ]);
 
-/** Limits that hold until the user frees something: asking again later does not help. */
-const HELD = new Set(["too_many_sessions", "too_many_streams"]);
+/** Limits that no short wait lifts: the user has to free something, or the day has to end. */
+const HELD = new Set(["too_many_sessions", "too_many_streams", "daily_quota_used"]);
 
 export const KEY_REFUSED = "The server refused the API key. Check it in Connection.";
 
@@ -171,6 +171,8 @@ export interface ApiOptions {
 const BUSY_RETRIES = 3;
 /** The longest a single wait may be, whatever the server asks for. */
 const MAX_WAIT_S = 30;
+/** How long the server has to begin its answer. The stream has a limit of its own: see sse.ts. */
+const ANSWER_WITHIN_S = 30;
 
 export function createApi(connection: () => Connection, options: ApiOptions = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -199,18 +201,29 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
   ): Promise<Response> {
     const headers: Record<string, string> = authHeaders();
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetchImpl(target, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    }).catch((cause: unknown) => {
+    // The limit ends where the answer begins: a large file may take longer to come over.
+    const late = new AbortController();
+    const limit = setTimeout(() => late.abort(), ANSWER_WITHIN_S * 1000);
+    let response: Response;
+    try {
+      response = await fetchImpl(target, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: signal ? AbortSignal.any([signal, late.signal]) : late.signal,
+      });
+    } catch (cause) {
       // The caller stopped the request itself and knows it.
       if (signal?.aborted) throw cause;
       // Otherwise fetch rejects only when no answer came back at all. Anything else that goes
       // wrong in this module is a bug and keeps its own message.
-      throw new Error("Could not reach the server. Check the URL in Connection.", { cause });
-    });
+      const why = late.signal.aborted
+        ? `The server did not answer within ${ANSWER_WITHIN_S} seconds. It may be busy, or the network slow.`
+        : "Could not reach the server. Check the URL in Connection.";
+      throw new Error(why, { cause });
+    } finally {
+      clearTimeout(limit);
+    }
     if (response.ok) return response;
     const error = await errorOf(response);
     if (error.refused) options.onRefused?.();

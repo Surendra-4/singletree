@@ -89,7 +89,7 @@ test("it opens again right after it has closed", async ({ page }) => {
   }
 });
 
-test("the arrow keys go through its groups while the focus stays in the field", async ({
+test("the arrow keys go through its groups while the focus stays in the field @core", async ({
   page,
 }) => {
   await openSession(page, LAYOUT);
@@ -144,7 +144,7 @@ test("Search and its key start from the latest sessions, without the one that is
   await expectMarked(page, LAYOUT);
 });
 
-test("a session is found by its title and opened", async ({ page }) => {
+test("a session is found by its title and opened @core @desk", async ({ page }) => {
   await page.keyboard.press("Control+k");
   // With no session open it starts from the latest ones.
   await expect(commandBar(page).getByRole("group", { name: "This session" })).toHaveCount(0);

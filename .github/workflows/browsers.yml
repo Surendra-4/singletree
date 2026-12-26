@@ -12,6 +12,10 @@ on:
         description: Re-record the compared screenshots and upload them as an artifact
         type: boolean
         default: false
+      screens:
+        description: Let screens.spec.ts take its screenshots, for looking at, and upload them
+        type: boolean
+        default: false
   schedule:
     - cron: "17 3 * * 1"
 
@@ -34,14 +38,25 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps
+      # The icons and the link preview are pictures by the same browser.
+      - if: ${{ inputs.update_snapshots }}
+        run: node scripts/images.mjs
       - run: npx playwright test $ARGS $UPDATE
         env:
           E2E_WORKERS: "2"
+          SHOTS_DIR: ${{ inputs.screens && 'screens' || '' }}
           ARGS: ${{ inputs.args }}
           UPDATE: ${{ inputs.update_snapshots && '--update-snapshots' || '' }}
       - if: ${{ always() && inputs.update_snapshots }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snapshots
-          path: ui/e2e/**/*-snapshots/
+          path: |
+            ui/e2e/**/*-snapshots/
+            ui/public/*.png
           if-no-files-found: ignore
+      - if: ${{ always() && inputs.screens }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens
+          path: ui/screens/
