@@ -72,7 +72,14 @@ Read this list before exposing a deployment to people you do not know.
   or when the session is deleted).
 - **Prompt injection.** The system prompt tells the model that tool results are data. That is
   a request, not a control. The controls are the sandbox, the network setting and the
-  permission mode.
+  permission mode. `tests/e2e/test_injection.py` tests them with a model that obeys whatever it
+  reads in a file, a command's output, a search hit or a file name: a forged harness note is
+  not obeyed, an injected call waits for approval in `ask` and is denied in `readonly`, a
+  `write_file` under `.singletree/` is denied in every mode, and an injected command finds no
+  network and no secret of the server. Three things the harness does not prevent: in `auto` an
+  injected command runs, inside the sandbox; a mark spelled with letters of another alphabet
+  that look the same is not recognised; and in the `json` protocol a message the user sends
+  during a run is joined to the tool result before it, so text in a result can pose as theirs.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks
   of `auth = "none"` stop web pages, because a browser states both truthfully. Any other
   program that can connect sends what it likes and can do everything. With keys, the Host

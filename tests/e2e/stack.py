@@ -87,6 +87,15 @@ async def eventually[T](look: Callable[[], Awaitable[T]], accept: Callable[[T], 
         await asyncio.sleep(POLL_S)
 
 
+async def docker(*arguments: str) -> str:
+    """Run a docker command the way an operator would, and return what it printed."""
+    process = await asyncio.create_subprocess_exec(
+        "docker", *arguments, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+    )
+    output, _ = await process.communicate()
+    return output.decode().strip()
+
+
 async def holds(path: Path, text: str) -> None:
     """Wait until a file that a command in a sandbox writes has this content."""
 
