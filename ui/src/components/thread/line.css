@@ -92,6 +92,8 @@
     --running: color-mix(in srgb, var(--accent-mark) 50%, transparent);
     --running-tick: var(--accent-mark);
     position: relative;
+    /* The marks stack among themselves, under the dock. */
+    isolation: isolate;
   }
   .thread[data-line="idle"] {
     --running: var(--line-2);
@@ -360,11 +362,22 @@
   .here {
     position: relative;
   }
+  /* The ring comes to the point from wherever it was, over the line and the marks on the way. It
+     may set out past the end of the block that has the point, or of its list of steps: neither
+     cuts it off. */
   .here > .ring {
     position: absolute;
     top: 3px;
     left: -34.5px;
+    z-index: 1;
     margin: 0;
+  }
+  .thread > .agent[data-split] {
+    display: flow-root;
+    content-visibility: visible;
+  }
+  .work[data-here]:not([data-settling="true"]) > .fold > div {
+    overflow: visible;
   }
   /* The steps are set in from the column, and the ring stays on the line. */
   .steps > .here > .ring {

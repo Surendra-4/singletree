@@ -1,5 +1,5 @@
 // Keeps the newest output in view for a reader who is at the end, and leaves a reader who is
-// anywhere else exactly where they are.
+// anywhere else, or in a view that is rewound, exactly where they are.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -11,13 +11,16 @@ const UNFOLD_MS = 500;
 const atEnd = (element: HTMLElement) =>
   element.scrollHeight - element.scrollTop - element.clientHeight < NEAR;
 
-export function useFollow(output: unknown) {
+/** `atNow`: the view is not rewound, so being at the end is being where the output arrives. */
+export function useFollow(output: unknown, atNow: boolean) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   /** The reader is at the end and stays there as it moves. */
   const following = useRef(true);
+  const mayFollow = useRef(atNow);
+  mayFollow.current = atNow;
   const lastTop = useRef(0);
-  /** What the reader opened last, and until when its end is brought up from under the dock. */
+  /** What the reader opened or went to last, and until when its end is kept clear of the dock. */
   const unfolding = useRef<{ block: HTMLElement; until: number } | null>(null);
   /** The reader moved away from the end, or output arrived below a reader who is not there. */
   const [away, setAway] = useState(false);
@@ -71,7 +74,7 @@ export function useFollow(output: unknown) {
       if (following.current) toEnd();
       else if (opened !== null && performance.now() < opened.until) reveal(opened.block);
       // Growing is what an opened list does, and that must not pull the reader along.
-      else if (!grew && atEnd(element)) following.current = true;
+      else if (!grew && atEnd(element)) following.current = mayFollow.current;
       if (following.current || atEnd(element)) setAway(false);
     });
     observer.observe(column);
@@ -82,7 +85,7 @@ export function useFollow(output: unknown) {
     const element = scroller.current;
     if (!element) return;
     if (atEnd(element)) {
-      following.current = true;
+      following.current = mayFollow.current;
       setAway(false);
     } else if (element.scrollTop < lastTop.current - 1) {
       // Only a move up by the reader lets go. Growth below does not move the scroll position.
@@ -103,6 +106,18 @@ export function useFollow(output: unknown) {
     unfolding.current = block && { block, until: performance.now() + UNFOLD_MS };
   }, []);
 
+  /**
+   * The reader went to `row`, somewhere in the thread. It is brought into view and stays there
+   * until the reader moves on: the files that open beside the thread make its lines break anew,
+   * which pushes the row down.
+   */
+  const goTo = useCallback((row: HTMLElement | null) => {
+    following.current = false;
+    unfolding.current = row && { block: row, until: Number.POSITIVE_INFINITY };
+    row?.scrollIntoView({ block: "nearest" });
+    if (scroller.current) lastTop.current = scroller.current.scrollTop;
+  }, []);
+
   const jump = useCallback(() => {
     following.current = true;
     unfolding.current = null;
@@ -110,5 +125,5 @@ export function useFollow(output: unknown) {
     toEnd();
   }, [toEnd]);
 
-  return { scroller, content, away, onScroll, opened, jump };
+  return { scroller, content, away, onScroll, opened, goTo, jump };
 }

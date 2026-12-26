@@ -6,6 +6,7 @@
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--files-w);
   height: 100dvh;
+  overflow: clip;
   transition: grid-template-columns 0.26s var(--ease);
 }
 .app[data-rail="column"][data-rail-open="true"] {
@@ -518,14 +519,17 @@
 /* ---------- Files panel slot ---------- */
 
 /* The slot gives the panel its place: a column of its own with a line to its left, or under
-   760 px a sheet over the whole screen, below the drawer and its scrim. */
+   760 px a sheet over the whole screen, below the drawer and its scrim. As the column comes in,
+   the panel stands past the window's edge. The slot holds all of it and clips it, as the shell
+   clips the slot, so that the file which is brought into view there scrolls neither sideways. */
 .files {
+  position: relative;
   display: flex;
   grid-column: 3;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   border-left: 1px solid var(--line);
 }
 .files > * {

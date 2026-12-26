@@ -4,7 +4,6 @@
 import {
   type ReactNode,
   type RefObject,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -69,8 +68,8 @@ const topOf = (ring: Element | null | undefined) => ring?.getClientRects()[0]?.t
 function usePlace(
   scroller: RefObject<HTMLDivElement | null>,
   at: number | null,
-  rewound: () => void,
-  returned: () => void,
+  goTo: (row: HTMLElement | null) => void,
+  jump: () => void,
 ) {
   const shown = useRef(at);
   const from = useRef<number | null>(null);
@@ -89,11 +88,8 @@ function usePlace(
     const pane = scroller.current;
     if (!pane || shown.current === at) return;
     shown.current = at;
-    if (at === null) returned();
-    else {
-      rewound();
-      pane.querySelector(".here")?.scrollIntoView({ block: "nearest" });
-    }
+    if (at === null) jump();
+    else goTo(pane.querySelector<HTMLElement>(".here"));
     const ring = pane.querySelector(PLACE);
     const start = from.current;
     const end = topOf(ring);
@@ -107,7 +103,7 @@ function usePlace(
       duration: 260,
       easing: getComputedStyle(pane).getPropertyValue("--ease").trim(),
     });
-  }, [scroller, at, rewound, returned]);
+  }, [scroller, at, goTo, jump]);
 }
 
 function ForkMark({ block, future }: { block: ForkBlock; future: boolean }) {
@@ -135,7 +131,8 @@ function Conversation({ sessionId }: { sessionId: string }) {
   const transcript = useApp((s) => s.open?.transcript ?? emptyTranscript);
   const outbox = useApp((s) => s.open?.outbox ?? NOTHING_SENT);
   const blocks = useMemo(() => buildThread(transcript, outbox), [transcript, outbox]);
-  const { scroller, content, away, onScroll, opened, jump } = useFollow(blocks);
+  const at = useRewind((s) => s.at);
+  const { scroller, content, away, onScroll, opened, goTo, jump } = useFollow(blocks, at === null);
   const context = useMemo(() => ({ sessionId, opened }), [sessionId, opened]);
   const runOpen = transcript.run !== null;
   const newest = blocks.findLast((block) => block.kind === "agent");
@@ -144,7 +141,6 @@ function Conversation({ sessionId }: { sessionId: string }) {
   // The view may be rewound to an earlier point. A block lies before it, after it, or around
   // it: the row that says "you are here" goes in front of the first block after the point,
   // unless the point is inside a block, which then draws the row itself.
-  const at = useRewind((s) => s.at);
   const relations = useMemo(
     () => (at === null ? null : blocks.map((block) => relationOf(block, at))),
     [blocks, at],
@@ -156,8 +152,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
       : firstAfter === -1
         ? blocks.length
         : firstAfter;
-  const stopFollowing = useCallback(() => opened(null), [opened]);
-  usePlace(scroller, at, stopFollowing, jump);
+  usePlace(scroller, at, goTo, jump);
 
   // At the end of the line sits the ring. While a block is at work the ring is the one in its
   // status line, so this one is drawn for every other state the session can be in.
