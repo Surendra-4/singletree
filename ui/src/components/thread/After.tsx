@@ -1,5 +1,5 @@
-// What follows an answer: the files the block changed, its completion checks, and how the run
-// ended when it did not simply complete.
+// What follows an answer: that it was cut off, the files the block changed, its completion
+// checks, and how the run ended when it did not simply complete.
 
 import { useEffect, useState } from "react";
 import { useApp, workspace } from "../../state/app";
@@ -108,6 +108,7 @@ export function After({ block }: { block: AgentBlock }) {
   const end = block.result && endWords(block.result);
   return (
     <>
+      {block.answer?.cut && <p className="cut">The answer was cut off at the output limit.</p>}
       {(block.changes !== null || block.checks.length > 0) && (
         <div ref={row} className="after">
           {block.changes && <ChangesRow changes={block.changes} at={block.seqEnd} seen={seen} />}

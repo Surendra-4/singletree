@@ -15,7 +15,12 @@ export function statusParts(status: Status): Part[] {
     case "preparing":
       return [plain(status.stepNo === null ? "Starting" : "Working")];
     case "waiting_for_slot":
-      return [plain("Waiting for a model slot")];
+      return [
+        // The count is from the moment the call joined the queue: the server does not update it.
+        plain(
+          `Waiting for a model slot${status.ahead > 0 ? `, ${status.ahead} ahead when it joined` : ""}`,
+        ),
+      ];
     case "thinking":
       return [plain("Thinking")];
     case "writing":
@@ -33,7 +38,8 @@ export function statusParts(status: Status): Part[] {
 
 export function statusRing(status: Status): RingState {
   if (status.kind === "waiting_for_approval") return "waiting";
-  return status.kind === "stopping" ? "idle" : "live";
+  // Nothing works on a run that stops, or on one whose model call waits for a slot.
+  return status.kind === "stopping" || status.kind === "waiting_for_slot" ? "idle" : "live";
 }
 
 /** When a message the server holds will reach the agent. */

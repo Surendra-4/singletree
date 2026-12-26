@@ -216,12 +216,62 @@ describe("a question and its answer", () => {
       ended({ status: "cancelled" }),
     ];
     const block = lastAgent(buildThread(applyEvents(writing, log(...requested, ...closing)), []));
-    expect(block.answer).toEqual({ key: "e5", text: "The first", streaming: false });
+    expect(block.answer).toEqual({ key: "e5", text: "The first", streaming: false, cut: false });
     expect(block.entries).toMatchObject([
       { kind: "step", text: "", error: { kind: "cancelled" } },
       { kind: "note", note: { type: "cancel" } },
     ]);
     expect(block.summary).toBeNull();
+  });
+
+  it("marks an answer that the output limit cut off", () => {
+    const cut = modelCompleted("a1", { text: "The parser reads", finish_reason: "length" });
+    const events = [...opening([TESTS]), ev.modelRequested("a1", "r1", 1), cut];
+    const checking = lastAgent(thread(log(...events)));
+    expect(checking.answer).toEqual({
+      key: "e5",
+      text: "The parser reads",
+      streaming: false,
+      cut: true,
+    });
+    expect(checking.status?.kind).toBe("checking");
+    const done = lastAgent(thread(log(...events, checked("tests", true), ended())));
+    expect(done.answer).toMatchObject({ text: "The parser reads", cut: true });
+  });
+
+  it("does not mark the answer for a step before it that the output limit cut off", () => {
+    const length = { finish_reason: "length" } as const;
+    const block = lastAgent(
+      thread(
+        log(
+          ...opening(),
+          // One that proposed a call, one that could not be read, and one that was sent back.
+          ev.modelRequested("c1", "r1", 1),
+          modelCompleted("c1", { ...length, text: "I will look." }),
+          ...toolStep(1, read("t1", "a.py")).slice(2),
+          ev.modelRequested("c2", "r1", 2),
+          modelCompleted("c2", {
+            ...length,
+            parse_error: { kind: "parse_error", message: "cut off", retryable: false },
+          }),
+          ev.modelRequested("c3", "r1", 3),
+          modelCompleted("c3", { ...length, text: "All is well, exc" }),
+          checked("tests", false),
+          guard("check_failed", "The check failed."),
+          ...answer(4, "Fixed."),
+          ended(),
+        ),
+      ),
+    );
+    expect(block.answer).toMatchObject({ text: "Fixed.", cut: false });
+  });
+
+  it("has no answer to mark when the output limit left nothing of it", () => {
+    const cut = modelCompleted("a1", { reasoning: "Hm, ", finish_reason: "length" });
+    const block = lastAgent(
+      thread(log(...opening(), ev.modelRequested("a1", "r1", 1), cut, ended())),
+    );
+    expect(block.answer).toBeNull();
   });
 
   it("says “Thought” when the agent reasoned and called no tool", () => {
@@ -756,7 +806,32 @@ describe("the status of an open run", () => {
     const text = applyDeltas(reasoning, [delta("text", "c1", "The ans")]);
     const writing = lastAgent(buildThread(text, []));
     expect(writing.status).toEqual({ kind: "writing", stepNo: 1, since: at(5) });
-    expect(writing.answer).toEqual({ key: "e5", text: "The ans", streaming: true });
+    expect(writing.answer).toEqual({ key: "e5", text: "The ans", streaming: true, cut: false });
+  });
+
+  it("is “waiting for a slot” while the model call is queued, then “thinking” and “writing”", () => {
+    const requested = foldEvents(log(...opening(), ev.modelRequested("c1", "r1", 1)));
+    const queued = applyDeltas(requested, [{ ...delta("status", "c1", "queued"), ahead: 2 }]);
+    const waiting = lastAgent(buildThread(queued, []));
+    expect(waiting.status).toEqual({
+      kind: "waiting_for_slot",
+      ahead: 2,
+      stepNo: 1,
+      since: at(5),
+    });
+    expect(waiting).toMatchObject({ entries: [], answer: null });
+
+    const started = applyDeltas(queued, [delta("status", "c1", "started")]);
+    expect(lastAgent(buildThread(started, []))).toEqual(lastAgent(buildThread(requested, [])));
+    const writing = applyDeltas(started, [delta("text", "c1", "The ans")]);
+    expect(lastAgent(buildThread(writing, [])).status?.kind).toBe("writing");
+  });
+
+  it("is “stopping”, not waiting, once a queued model call is asked to stop", () => {
+    const events = log(...opening(), ev.modelRequested("c1", "r1", 1), ev.cancel());
+    const queued = applyDeltas(foldEvents(events.slice(0, 5)), [delta("status", "c1", "queued")]);
+    const stopping = applyEvents(queued, events);
+    expect(lastAgent(buildThread(stopping, [])).status?.kind).toBe("stopping");
   });
 
   it("is “waiting for a slot” after the model server's queue was full, until the next call", () => {
@@ -767,6 +842,7 @@ describe("the status of an open run", () => {
     ];
     expect(lastAgent(thread(log(...refused))).status).toEqual({
       kind: "waiting_for_slot",
+      ahead: 0,
       stepNo: 1,
       since: at(6),
     });
