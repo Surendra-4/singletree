@@ -142,6 +142,7 @@ export function Composer({
   return (
     <form
       className="composer"
+      data-kind={kind}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
