@@ -10,6 +10,7 @@ import type {
   FileChange,
   Meta,
   PartialSessionConfig,
+  SessionFamily,
   SessionRecord,
 } from "./types";
 
@@ -271,8 +272,9 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
     getSession: (id: string) => json<SessionRecord>("GET", url(session(id))),
     renameSession: (id: string, title: string) =>
       json<SessionRecord>("PATCH", url(session(id)), { title }),
+    // A busy server has not deleted anything, so asking again is safe.
     deleteSession: async (id: string) => {
-      await send("DELETE", url(session(id)));
+      await send("DELETE", url(session(id)), undefined, true);
     },
 
     // The message id makes the server ignore a repeat, so posting again is safe.
@@ -289,6 +291,7 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
     },
     fork: (id: string, atSeq: number) =>
       json<SessionRecord>("POST", url(`${session(id)}/fork`), { at_seq: atSeq }),
+    family: (id: string) => json<SessionFamily>("GET", url(`${session(id)}/family`)),
 
     // The workspace as it is now, or as the snapshot recorded it.
     listFiles: async (id: string, snapshot?: string, signal?: AbortSignal) =>

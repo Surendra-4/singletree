@@ -1,11 +1,15 @@
-// The session rail: search, rename, delete, older sessions, and the settings kept in the browser.
+// The session rail: the way to the search, rename, delete, older sessions, and the settings kept in
+// the browser.
 
 import {
+  commandBar,
+  commandField,
   expect,
   expectRailAway,
   heading,
   openApp,
   openSession,
+  option,
   rail,
   sessionRow,
   test,
@@ -19,28 +23,31 @@ test.beforeEach(async ({ page, mock }) => {
   await openApp(page, mock);
 });
 
-test("search narrows the list to the titles that contain the words, and says when none does", async ({
+test("Search finds the sessions whose titles contain the words, and says when none does", async ({
   page,
 }) => {
-  const search = rail(page).getByRole("searchbox", { name: "Search sessions by title" });
-  await search.fill("JSON");
-  await expect(sessionRow(page, "Add a --json flag to the CLI")).toBeVisible();
-  await expect(sessionRow(page, DATES)).toHaveCount(0);
-  await expect(sessionRow(page, LAYOUT)).toHaveCount(0);
+  await rail(page).getByRole("button", { name: "Search" }).click();
+  await expect(commandField(page)).toBeFocused();
+  await commandField(page).fill("json");
+  await expect(option(page, "Add a --json flag to the CLI")).toBeVisible();
+  await expect(option(page, new RegExp(DATES))).toHaveCount(0);
 
-  await search.fill("zebra");
-  await expect(rail(page).getByText("No session title contains “zebra”.")).toBeVisible();
-  await expect(rail(page).getByRole("listitem")).toHaveCount(0);
-  await rail(page).getByRole("button", { name: "Clear the search" }).click();
-  await expect(search).toHaveValue("");
-  await expect(sessionRow(page, DATES)).toBeVisible();
+  await commandField(page).fill("zebra");
+  await expect(commandBar(page).getByRole("option")).toHaveCount(0);
+  await expect(commandBar(page).getByRole("status")).toHaveText(
+    "No command or session matches “zebra”.",
+  );
 
-  // Escape clears the search too.
-  await search.fill("auth");
-  await expect(sessionRow(page, DATES)).toHaveCount(0);
-  await search.press("Escape");
-  await expect(search).toHaveValue("");
-  await expect(sessionRow(page, DATES)).toBeVisible();
+  await commandField(page).fill("layout");
+  await option(page, LAYOUT).click();
+  await expect(commandBar(page)).toHaveCount(0);
+  await expect(heading(page, LAYOUT)).toBeVisible();
+
+  // Escape closes it and gives the focus back.
+  await rail(page).getByRole("button", { name: "Search" }).click();
+  await page.keyboard.press("Escape");
+  await expect(commandBar(page)).toHaveCount(0);
+  await expect(rail(page).getByRole("button", { name: "Search" })).toBeFocused();
 });
 
 test("a session is renamed from its menu in the rail, and Escape leaves the title alone", async ({
@@ -144,6 +151,13 @@ test("older sessions are loaded on request when the list is longer than a page",
   await page.reload();
   await expect(sessionRow(page, "Batch session 104")).toBeVisible();
   await expect(sessionRow(page, "Review the auth module")).toHaveCount(0);
+  // The search goes by the sessions that are loaded, and says where the others are.
+  await page.keyboard.press("Control+k");
+  await commandField(page).fill("auth");
+  await expect(commandBar(page).getByRole("status")).toHaveText(
+    "No command or session matches “auth”. Older sessions can be loaded at the end of the list in the sidebar.",
+  );
+  await page.keyboard.press("Escape");
 
   const more = rail(page).getByRole("button", { name: "Load older sessions" });
   await more.scrollIntoViewIfNeeded();

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Check, Delta, SessionRecord } from "../api/types";
+import type { Check, Delta, FamilyMember, SessionRecord } from "../api/types";
 import { liveStatus, useApp } from "./app";
 import { ev, foldEvents, log } from "./fixtures.test-util";
 import { applyDeltas, applyEvents, slotWait } from "./transcript";
@@ -54,6 +54,22 @@ function record(id: string, parentId: string | null = null): SessionRecord {
   };
 }
 
+/** A session whose model call has been asked for and has not answered. */
+const calling = log(
+  ev.created(),
+  ev.user("m1", "go"),
+  ev.runStarted("r1"),
+  ev.delivered("m1"),
+  ev.modelRequested("c1", "r1", 1),
+);
+
+/** The session as its family has it, before anything was said in it. */
+function member(id: string, parent: string | null = null): FamilyMember {
+  const { tenant_id: _tenant, config: _config, ...kept } = record(id, parent);
+  const silent = { first_message: null, first_message_seq: null, first_run: null };
+  return { ...kept, ...silent, left_run: null };
+}
+
 const app = () => useApp.getState();
 const posted = (path: string) =>
   server.requests.filter((request) => request.method === "POST" && request.path === path);
@@ -62,6 +78,7 @@ beforeEach(() => {
   app().navigate({ view: "new" });
   useApp.setState({
     sessions: [],
+    visited: [],
     notice: null,
     files: { open: false, at: null, tab: "changes", path: null },
   });
@@ -193,6 +210,181 @@ describe("a fork", () => {
   });
 });
 
+describe("stepping to another attempt", () => {
+  const landing = { seq: 7, bottom: 240, by: "next" } as const;
+  /** The log of ses_2, on a stream that stays open, once `head` says how long it is. */
+  function logOf(head: number) {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: () => void) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    server.answers.set("GET /v1/sessions/ses_2", () =>
+      json(200, { ...record("ses_2", "ses_1"), head_seq: head }),
+    );
+    server.answers.set("GET /v1/sessions/ses_2/stream", () => {
+      const events = calling.map((event) => `event: event\ndata: ${JSON.stringify(event)}\n\n`);
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(events.join(""))),
+      });
+      return new Response(body, { status: 200 });
+    });
+    return () => {
+      for (const frame of frames.splice(0)) frame();
+    };
+  }
+
+  it("leaves what is on screen there until the log of the other session is here", async () => {
+    const draw = logOf(calling.length);
+    app().showFiles(12);
+    app().stepTo("ses_2", landing);
+    expect(app().route).toEqual({ view: "session", id: "ses_2" });
+    expect(app()).toMatchObject({ open: { id: "ses_1" }, files: { at: 12 }, arriving: "ses_2" });
+    await vi.waitFor(() => {
+      draw();
+      expect(app().open?.id).toBe("ses_2");
+    });
+    expect(app().open).toMatchObject({ landing, transcript: { lastSeq: calling.length } });
+    expect(app().arriving).toBeNull();
+    expect(app().files).toMatchObject({ open: true, at: null });
+  });
+
+  it("shows the other session without a log when there is none to read", async () => {
+    app().stepTo("ses_2", landing);
+    await vi.waitFor(() => expect(app().open?.id).toBe("ses_2"));
+    expect(app().open?.stream).toMatchObject({ phase: "failed", cause: "gone" });
+  });
+
+  it("is forgotten when the user goes somewhere else meanwhile", async () => {
+    const draw = logOf(calling.length);
+    app().stepTo("ses_2", landing);
+    app().navigate({ view: "session", id: "ses_3" });
+    expect(app().open?.id).toBe("ses_3");
+    await vi.waitFor(() => expect(app().open?.stream.phase).toBe("failed"));
+    draw();
+    expect(app().open).toMatchObject({ id: "ses_3", landing: null });
+  });
+});
+
+describe("the family of the open session", () => {
+  const answer = (id: string, ...sessions: FamilyMember[]) =>
+    server.answers.set(`GET /v1/sessions/${id}/family`, () =>
+      json(200, { root_id: "ses_1", truncated: false, sessions }),
+    );
+  const ids = () => app().family?.sessions.map((session) => session.id);
+
+  it("is read when a session opens, and stays while the next one is in it too", async () => {
+    answer("ses_4", member("ses_1"), member("ses_4", "ses_1"));
+    app().navigate({ view: "session", id: "ses_4" });
+    await vi.waitFor(() => expect(ids()).toEqual(["ses_1", "ses_4"]));
+    app().navigate({ view: "session", id: "ses_1" });
+    expect(ids()).toEqual(["ses_1", "ses_4"]);
+    app().navigate({ view: "session", id: "ses_9" });
+    expect(app().family).toBeNull();
+  });
+
+  it("has a fork with its message as soon as the server has made it", async () => {
+    answer("ses_1", member("ses_1"));
+    await app().refreshFamily();
+    server.answers.set("POST /v1/sessions/ses_1/fork", () => json(201, record("ses_2", "ses_1")));
+    await app().forkAndSend(7, "Once more.");
+    expect(app().family?.sessions).toMatchObject([
+      { id: "ses_1" },
+      { id: "ses_2", forked_at_seq: 7, first_message: "Once more." },
+    ]);
+  });
+
+  it("stays as it was read when it cannot be read again, which is said and forgotten", async () => {
+    answer("ses_1", member("ses_1"), member("ses_2", "ses_1"));
+    await app().refreshFamily();
+    server.answers.set("GET /v1/sessions/ses_1/family", () => refusal(500, "internal"));
+    await app().refreshFamily();
+    expect(ids()).toEqual(["ses_1", "ses_2"]);
+    expect(app()).toMatchObject({ familyError: "The server's own words.", notice: null });
+    answer("ses_1", member("ses_1"));
+    await app().refreshFamily();
+    expect(app().familyError).toBeNull();
+    expect(ids()).toEqual(["ses_1"]);
+  });
+});
+
+describe("deleting a session with its forks", () => {
+  /** The first session, two forks of it, and a fork of the second, as the server lists them. */
+  const tree = [
+    member("ses_1", null),
+    member("ses_2", "ses_1"),
+    member("ses_3", "ses_1"),
+    member("ses_4", "ses_2"),
+  ];
+  const listed = ["ses_4", "ses_3", "ses_2", "ses_1", "ses_0"];
+  const answers = (truncated: boolean) =>
+    server.answers.set("GET /v1/sessions/ses_3/family", () =>
+      json(200, { root_id: "ses_1", truncated, sessions: tree }),
+    );
+  const deletions = () =>
+    server.requests.filter(({ method }) => method === "DELETE").map(({ path }) => path.slice(13));
+  const gone = (...ids: string[]) => {
+    for (const id of ids) {
+      server.answers.set(`DELETE /v1/sessions/${id}`, () => new Response(null, { status: 204 }));
+    }
+  };
+
+  beforeEach(() => {
+    const parents = new Map(tree.map((one) => [one.id, one.parent_id]));
+    useApp.setState({ sessions: listed.map((id) => record(id, parents.get(id) ?? null)) });
+  });
+
+  it("takes each fork before the session it came from, and the first session last", async () => {
+    answers(false);
+    gone(...listed);
+    const ids = await app().wholeFamily("ses_3");
+    expect(ids).toEqual(["ses_4", "ses_3", "ses_2", "ses_1"]);
+    const done = app().deleteSessions(ids);
+    // The open session was one of them, and none of them is listed from here on.
+    expect(app().route).toEqual({ view: "new" });
+    expect([...app().deleting]).toEqual(ids);
+    await done;
+    expect(deletions()).toEqual(ids);
+    expect(app().sessions.map((session) => session.id)).toEqual(["ses_0"]);
+    expect(app()).toMatchObject({ notice: null });
+    expect(app().deleting.size).toBe(0);
+  });
+
+  it("reads the whole session list when the server's family is cut short", async () => {
+    answers(true);
+    const pages = [
+      { sessions: [record("ses_5", "ses_4"), record("ses_4", "ses_2")], next_before: "ses_4" },
+      {
+        sessions: [record("ses_3", "ses_1"), record("ses_2", "ses_1"), record("ses_1")],
+        next_before: null,
+      },
+    ];
+    server.answers.set("GET /v1/sessions", () => json(200, pages.shift()));
+    expect(await app().wholeFamily("ses_3")).toEqual(["ses_5", "ses_4", "ses_3", "ses_2", "ses_1"]);
+  });
+
+  it("ends at the first one that cannot be deleted, and lists the rest again", async () => {
+    gone("ses_4", "ses_1");
+    // The third was deleted somewhere else already.
+    server.answers.set("DELETE /v1/sessions/ses_2", () => refusal(500, "internal"));
+    await app().deleteSessions(["ses_4", "ses_3", "ses_2", "ses_1"]);
+    expect(deletions()).toEqual(["ses_4", "ses_3", "ses_2"]);
+    expect(app().sessions.map((session) => session.id)).toEqual(["ses_2", "ses_1", "ses_0"]);
+    expect(app().deleting.size).toBe(0);
+    expect(app().notice).toBe("Only 2 of 4 sessions could be deleted. The server's own words.");
+    await app().deleteSessions(["ses_2"]);
+    expect(app().notice).toBe("No session was deleted. The server's own words.");
+  });
+});
+
+describe("the sessions that have been open", () => {
+  it("are remembered with the last one first", () => {
+    app().navigate({ view: "session", id: "ses_2" });
+    app().navigate({ view: "session", id: "ses_3" });
+    app().navigate({ view: "session", id: "ses_2" });
+    app().navigate({ view: "new" });
+    expect(app().visited).toEqual(["ses_2", "ses_3", "ses_1"]);
+  });
+});
+
 describe("a refused key", () => {
   it("is remembered from any request, and forgotten when the server answers the list again", async () => {
     server.answers.set("GET /v1/sessions", () => refusal(401, "unauthorized"));
@@ -217,14 +409,6 @@ describe("a refused key", () => {
   });
 });
 
-/** A session whose model call has been asked for and has not answered. */
-const calling = log(
-  ev.created(),
-  ev.user("m1", "go"),
-  ev.runStarted("r1"),
-  ev.delivered("m1"),
-  ev.modelRequested("c1", "r1", 1),
-);
 const queued: Delta = { type: "delta", kind: "status", call_id: "c1", text: "queued", ahead: 2 };
 const wrote = (text: string): Delta => ({ type: "delta", kind: "text", call_id: "c1", text });
 

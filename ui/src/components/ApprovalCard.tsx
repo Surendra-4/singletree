@@ -8,6 +8,7 @@ import { diffLines, diffStats, diffTones } from "../diff/lines";
 import { useApp } from "../state/app";
 import { useRewind } from "../state/rewind";
 import type { ToolItem } from "../state/transcript";
+import { hasOverlay } from "./focus";
 import { KeyHint } from "./KeyHint";
 import "./approval.css";
 
@@ -87,7 +88,7 @@ function Change({ path, before, after }: { path: string; before: string; after: 
 
 /** Whether Enter and Escape may answer the card from where the key was pressed. */
 function mayAnswerFrom(target: EventTarget | null, card: HTMLElement): boolean {
-  if (card.closest("[inert]") || document.querySelector("dialog[open], .popup-panel")) return false;
+  if (card.closest("[inert]") || hasOverlay()) return false;
   if (!(target instanceof HTMLElement)) return false;
   // The composer takes the keys as soon as it holds any text.
   if (target instanceof HTMLTextAreaElement) {
@@ -180,7 +181,8 @@ export function ApprovalCard({
           disabled={sent}
           onClick={() => answer("deny", "once")}
         >
-          Deny<KeyHint>Esc</KeyHint>
+          Deny
+          <KeyHint keys={["Esc"]} />
         </button>
         <button
           type="button"
@@ -189,7 +191,8 @@ export function ApprovalCard({
           disabled={sent}
           onClick={() => answer("allow", "once")}
         >
-          Allow<KeyHint>Enter</KeyHint>
+          Allow
+          <KeyHint keys={["Enter"]} />
         </button>
       </div>
     </section>

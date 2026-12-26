@@ -4,8 +4,11 @@
 
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import {
+  attempts,
   filesButton,
   filesPanel,
+  forksButton,
+  forkTree,
   heading,
   messageBox,
   rail,
@@ -231,8 +234,9 @@ test.describe("a server without keys", () => {
     await log.getByRole("button", { name: /^Ran cat notes\.txt; ls \d/ }).click();
     await expect(log.getByText(/v1\s+notes\.txt$/)).toBeVisible();
 
-    // The parent is as it was.
-    await log.getByRole("link").first().click();
+    // The parent went on from there with a message of its own, and is as it was.
+    await expect(attempts(page)).toContainText("Attempt 2 of 2");
+    await attempts(page).getByRole("button", { name: "Previous attempt" }).click();
     await expect(page).toHaveURL(parent);
     await expect(answer(page, /^Done\. The tool returned: Wrote later\.txt/)).toBeVisible();
   });
@@ -322,6 +326,112 @@ test.describe("a server without keys", () => {
     await expect(log.getByText("You: !tool run")).toHaveCount(0);
   });
 
+  test("Try again starts the message over in a session with the files as they were, and the tree has both", async ({
+    page,
+    request,
+  }) => {
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    // A command that can tell whether it has run on these files before.
+    const command = "test ! -e seen.txt && touch seen.txt && echo first time here";
+    await send(page, tool("run", { command }));
+    const work = thread(page).getByRole("button", { name: /^Ran test ! -e seen\.txt/ });
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    await expect(attempts(page)).toHaveCount(0);
+    await expect(forksButton(page)).toHaveCount(0);
+
+    const first = page.url();
+    await thread(page).getByRole("button", { name: "Try again" }).last().click();
+    await expect(page).not.toHaveURL(first);
+    await expect(attempts(page)).toContainText("Attempt 2 of 2");
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    // It went through again, so the file of the first attempt was not there.
+    await work.first().click();
+    await work.nth(1).click();
+    await expect(thread(page).getByText(/^exit code 0\s+first time here$/)).toBeVisible();
+
+    const second = page.url();
+    const names = async (listed: string[]) => {
+      for (const name of listed) {
+        await expect(attempts(page).getByRole("img", { name })).toBeVisible();
+      }
+    };
+    await names(["Attempt 1: completed", "Attempt 2: completed"]);
+    await attempts(page).getByRole("button", { name: "Previous attempt" }).click();
+    await expect(attempts(page)).toContainText("Attempt 1 of 2");
+    await expect(page).toHaveURL(first);
+    await names(["Attempt 1: completed", "Attempt 2: completed"]);
+
+    await expect(forksButton(page)).toHaveAccessibleName("Forks 1");
+    await forksButton(page).click();
+    const rows = forkTree(page).getByRole("treeitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAccessibleName(/^!tool write_file .+ completed$/);
+    await expect(rows.first()).toHaveAttribute("aria-current", "page");
+    await expect(rows.last()).toHaveAccessibleName(/^!tool run .+ attempt 2, completed$/);
+    await rows.last().click();
+    await expect(page).toHaveURL(second);
+    await expect(attempts(page)).toContainText("Attempt 2 of 2");
+
+    // The two are one row of the list, and are deleted as one.
+    await expect(rail(page).getByRole("listitem")).toHaveCount(1);
+    await page.reload();
+    await expect(rail(page).getByRole("listitem")).toHaveCount(1);
+    await page.getByRole("button", { name: "Session menu" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page
+      .getByRole("dialog", { name: "Delete both sessions?" })
+      .getByRole("button", { name: "Delete 2 sessions" })
+      .click();
+    await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
+    await expect
+      .poll(async () => {
+        const listed = await request.get("/v1/sessions");
+        return ((await listed.json()) as { sessions: unknown[] }).sessions.length;
+      })
+      .toBe(0);
+  });
+
+  test("a fork from a step has no result in the tree until it has a run of its own", async ({
+    page,
+  }) => {
+    const task = tool("write_file", { path: "notes.txt", content: "v1\n" });
+    await startSession(page, task);
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    const parent = page.url();
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Wrote notes\.txt · / }).click();
+    await log.getByRole("button", { name: /^Wrote notes\.txt \d/ }).click();
+    await log.getByRole("button", { name: "Fork from this step" }).click();
+    await expect(page).not.toHaveURL(parent);
+    await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
+    await runEnded(page);
+
+    // The server has closed the run that the fork was cut from, as cancelled.
+    const rows = forkTree(page).getByRole("treeitem");
+    await forksButton(page).click();
+    await expect(rows.last()).toHaveAccessibleName("No message yet");
+    await expect(rows.last()).toHaveAttribute("aria-current", "page");
+    await rows.first().click();
+    await expect(page).toHaveURL(parent);
+    await expect(attempts(page)).toHaveCount(0);
+    await forksButton(page).click();
+    await expect(rows.first()).toHaveAccessibleName(/ completed$/);
+    await expect(rows.last()).toHaveAccessibleName("No message yet");
+
+    await rows.last().click();
+    await expect(log.getByText(/^Forked from .+ at this point$/)).toBeVisible();
+    await send(page, "!say gone on");
+    await expect(answer(page, "gone on")).toBeVisible();
+    await runEnded(page);
+    await forksButton(page).click();
+    await expect(rows.last()).toHaveAccessibleName("!say gone on completed");
+  });
+
   test("a deleted session is gone from the list, from the server, and so is its sandbox", async ({
     page,
     request,
@@ -341,7 +451,8 @@ test.describe("a server without keys", () => {
 
     await expect(heading(page, "New session")).toBeVisible();
     await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
-    expect((await request.get(`/v1/sessions/${id}`)).status()).toBe(404);
+    // The row goes as soon as it is confirmed, and the server has some cleaning up to do.
+    await expect.poll(async () => (await request.get(`/v1/sessions/${id}`)).status()).toBe(404);
     await expect.poll(() => containers("open")).not.toContain(`st-${id}`);
   });
 
@@ -420,10 +531,10 @@ test.describe("a server without keys", () => {
     // The model call is stopped where it was, the message goes in at once, and the run goes on.
     await expect(log.getByText("You: !say that is enough")).toBeVisible();
     await expect(log.getByText(/^Queued\./)).toHaveCount(0);
-    await log
-      .getByRole("button", { name: /^Thought · / })
-      .last()
-      .click();
+    // The turn before has a line like this one too: the new one is there once the call has stopped.
+    const thoughts = log.getByRole("button", { name: /^Thought · / });
+    await expect(thoughts).toHaveCount(2);
+    await thoughts.last().click();
     await log.getByRole("button", { name: /^Model call stopped by your message/ }).click();
     await expect(log.getByText("A message you sent stopped this model call.")).toBeVisible();
     await expect(stopButton(page)).toBeVisible();

@@ -1,5 +1,9 @@
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 
+/** A dialog or a popup is open. It has the keys: nothing behind it hears them. */
+export const hasOverlay = (): boolean =>
+  document.querySelector("dialog[open], .popup-panel:not([inert])") !== null;
+
 /**
  * When a field that is edited in place goes away it takes the focus with it. This gives the
  * focus to `target`, the control the field stood in for, unless the user has put it somewhere

@@ -1,0 +1,139 @@
+/* The tree of a session's forks: a row for each session, its mark on the line that leaves the
+   session it was forked from. The words of all rows start at one edge. */
+
+.forks {
+  display: contents;
+}
+.forks :is(.scrim, .panel-title) {
+  display: none;
+}
+/* A tree that is longer than its panel ends there in the middle of a row, which says that more of
+   it follows: the panel is as high as some rows and a half, with what stands above the first one. */
+.forks .popup-panel {
+  --row: 34px;
+  --above: 7px;
+  --most: min(560px, 100dvh - 120px);
+  --extra: calc(var(--above) + var(--row) / 2);
+  width: 460px;
+  max-width: min(460px, 100vw - 24px);
+  max-height: calc(round(down, var(--most) - var(--extra), var(--row)) + var(--extra));
+}
+.fork-tree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fork-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--row);
+  padding: 0 10px 0 6px;
+  border-radius: var(--r-md);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.fork-row:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.fork-row:focus-visible {
+  outline-offset: -2px;
+}
+.fork-row[aria-current] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.fork-row .words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fork-row .outcome {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* A line stands 8 px from the start of its generation, and a mark is centred on it. */
+.fork-lines {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+}
+.fork-lines > * {
+  position: absolute;
+  margin-left: 8px;
+}
+.fork-point {
+  top: calc(50% - 5px);
+  display: flex;
+  transform: translateX(-4.5px);
+}
+.fork-lines > .past,
+.fork-lines > .on {
+  width: 1px;
+  background: var(--line-2);
+}
+.fork-lines > .past {
+  top: 0;
+  bottom: 0;
+}
+.fork-lines > .on {
+  top: calc(50% + 7px);
+  bottom: 0;
+}
+.fork-lines > .from {
+  top: 0;
+  width: 9px;
+  height: calc(50% + 0.5px);
+  border: solid var(--line-2);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 7px;
+}
+.fork-note {
+  padding: 6px 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* On a phone it is a sheet at the foot of the screen, over a page that is dimmed. */
+@media (max-width: 760px) {
+  .forks :is(.scrim, .panel-title) {
+    display: block;
+  }
+  .forks .scrim[inert] {
+    animation: popup-out 0.12s var(--ease) forwards;
+  }
+  .forks .popup-panel {
+    --row: 44px;
+    --above: 35px;
+    --most: 70dvh;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 31;
+    width: auto;
+    max-width: none;
+    padding: 0 8px 16px;
+    border-width: 1px 0 0;
+    border-radius: var(--r-card) var(--r-card) 0 0;
+    animation-name: rise-in;
+  }
+  .forks .popup-panel[inert] {
+    animation-name: popup-out;
+  }
+  .forks .panel-title {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-top: 16px;
+    background: var(--raised);
+  }
+  .fork-row {
+    font-size: 14px;
+  }
+}

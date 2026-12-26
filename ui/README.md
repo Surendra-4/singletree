@@ -3,8 +3,10 @@
 The chat interface of a Singletree server: the sessions in a sidebar, one conversation folded
 from the session's event log, the approval that waits above the message box, and beside the
 conversation the files as they are now or as they were after any recorded step. A message can
-be edited and sent again, and a new session can be forked from a recorded step or from the end
-of an answer. Both leave the session they start from as it is.
+be tried again or edited and sent again, and a new session can be forked from a recorded step or
+from the end of an answer. All of these leave the session they start from as it is: a switcher
+under the message steps between its attempts, and a tree in the bar shows every session that was
+forked. In the sidebar a session and its forks are one row, and are deleted together. A command bar (Ctrl-K or Cmd-K) finds a session or an action.
 
 Vite, React 19 and TypeScript in strict mode. State is one zustand store. The thread draws its
 newest blocks first and the older ones a few at a time, and leaves the ones off screen to the
@@ -76,7 +78,8 @@ npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 
 `npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, the
 new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
-sidebar, the phone layout at 390 px and the keyboard. Each test resets the mock and runs alone
+attempts at a message and the tree of forks, the command bar, the sidebar, the phone layout at
+390 px and the keyboard. Each test resets the mock and runs alone
 and in any order.
 
 Four tests run at once. A test resets the mock it uses, so every worker has a mock of its own
@@ -94,8 +97,8 @@ sandbox and SQLite, runs `e2e/real/flows.spec.ts` against them, stops them and r
 containers and files:
 
 - one with `auth = "none"`, for the core path: a session, a file written and its diff, a
-  command and its output, approvals, a fork, an edited message, a delete, and a wait for the one
-  slot of a model server;
+  command and its output, approvals, a fork, an edited message, a message tried again, a delete,
+  and a wait for the one slot of a model server;
 - one with `auth = "api_key"`: a missing, a wrong and the right key, and a key revoked while a
   session is open;
 - one with `snapshot_max_mb = 0`, where no workspace is recorded and a fork is refused.
@@ -125,10 +128,13 @@ SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 | `src/state/points.ts`, `workspace.ts`, `loader.ts` | the files at a point of the log, what is loaded for them, and the cache that loads each thing once |
 | `src/state/app.ts` | the store: connection, session list, the open session and its stream |
 | `src/state/rewind.ts` | the view rewound to an earlier point: the points of a log, their names, and the store that steps and replays between them |
+| `src/state/family.ts` | the sessions forked from one another: the attempts at a message, the tree, and how each session stands |
+| `src/state/groups.ts` | the rows of the session list: a session together with its forks, which of them a row opens and what it is doing |
+| `src/state/commands.ts` | what the command bar offers for the open session as it stands, and what matches the typed words |
 | `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks, whether the sidebar is shown, single-key shortcuts |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
-| `src/components/` | the sidebar, the bar, the new-session screen, the composer, the approval card, dialogs and popups |
-| `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, and `MarkLabel.tsx` the label a mark shows |
+| `src/components/` | the sidebar, the bar with the tree of forks, the new-session screen, the composer, the approval card, the command bar, dialogs and popups |
+| `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, `MarkLabel.tsx` the label a mark shows, and `AttemptSwitch.tsx` the switcher under a message that has more than one attempt |
 | `src/layout.ts` | the widths the shell is laid out by, for what is decided in code |
 | `src/favicon.ts` | the browser tab's icon, drawn for the state of the open session |
 | `src/components/files/` | the files panel: changes, all files, a file or a diff |

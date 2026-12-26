@@ -1,15 +1,19 @@
-// The session rail: the brand, new session, search, the tenant's sessions by day of last
-// activity, and at the foot the connection and the settings.
+// The session rail: the brand, new session, the way to the command bar, the tenant's sessions by
+// day of last activity, a session and its forks in one row, and at the foot the connection and the
+// settings.
 
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SessionRecord, SessionStatus } from "../api/types";
 import { type Day, dayOf } from "../format";
 import { liveStatus, useApp } from "../state/app";
+import { faceOf, groupStatus } from "../state/groups";
+import { useGroups } from "../state/useGroups";
 import { useFocusAfterEdit } from "./focus";
 import { Icon } from "./Icon";
 import { KeyHint } from "./KeyHint";
 import { Popup } from "./Popup";
 import { Ring, type RingState } from "./Ring";
+import { KEYS } from "./ShortcutsDialog";
 import { TitleInput } from "./TitleInput";
 
 const GROUPS: { day: Day; label: string }[] = [
@@ -27,19 +31,38 @@ const PRESENCE: Record<SessionStatus, { state: RingState; label: string } | null
 
 export const titleOf = (record: SessionRecord) => record.title || "Untitled session";
 
+/** What the sessions of a row are doing. `idle` draws a ring when that is nothing, too. */
+export function Presence({
+  sessions,
+  idle,
+}: {
+  sessions: readonly SessionRecord[];
+  idle?: boolean;
+}) {
+  const presence = useApp(
+    (s) => PRESENCE[groupStatus(sessions.map((session) => liveStatus(session, s.open)))],
+  );
+  if (presence) return <Ring state={presence.state} label={presence.label} />;
+  return idle ? <Ring state="idle" /> : null;
+}
+
 function SessionRow({
   record,
+  sessions,
   current,
   onOpen,
   onDelete,
 }: {
+  /** The session that the row names and opens. */
   record: SessionRecord;
+  /** That one and the ones it shares the row with: its forks, and what it was forked from. */
+  sessions: readonly SessionRecord[];
+  /** One of them is open. */
   current: boolean;
   onOpen: () => void;
   onDelete: () => void;
 }) {
   const renameSession = useApp((s) => s.renameSession);
-  const presence = useApp((s) => PRESENCE[liveStatus(record, s.open)]);
   const [renaming, setRenaming] = useState(false);
   const row = useRef<HTMLButtonElement>(null);
   const title = titleOf(record);
@@ -69,7 +92,7 @@ function SessionRow({
         onClick={onOpen}
       >
         <span className="title">{title}</span>
-        {presence && <Ring state={presence.state} label={presence.label} />}
+        <Presence sessions={sessions} />
       </button>
       <Popup
         kind="menu"
@@ -154,35 +177,35 @@ function Connection({ onOpen }: { onOpen: () => void }) {
 }
 
 export function Rail({
-  searchRef,
   singleKeys,
   hideLabel,
   onHide,
+  onSearch,
   onNavigate,
   onConnection,
   onDelete,
   settings,
 }: {
-  searchRef: RefObject<HTMLInputElement | null>;
   /** The one-character shortcuts are on, so the rows show them. */
   singleKeys: boolean;
   /** What the button beside the brand does here: hide the sidebar, or close the drawer. */
   hideLabel: string;
   onHide: () => void;
+  /** Opens the command bar. */
+  onSearch: () => void;
   /** A session or the new-session screen was chosen. */
   onNavigate: () => void;
   onConnection: () => void;
   onDelete: (record: SessionRecord) => void;
   settings: ReactNode;
 }) {
-  const sessions = useApp((s) => s.sessions);
+  const visited = useApp((s) => s.visited);
   const load = useApp((s) => s.sessionsLoad);
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
   const refresh = useApp((s) => s.refreshSessions);
   const olderCursor = useApp((s) => s.olderCursor);
   const loadOlder = useApp((s) => s.loadOlderSessions);
-  const [query, setQuery] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -192,8 +215,8 @@ export function Rail({
     return () => clearInterval(timer);
   }, []);
 
-  const needle = query.trim().toLowerCase();
-  const shown = needle ? sessions.filter((s) => s.title.toLowerCase().includes(needle)) : sessions;
+  const groups = useGroups();
+  const openId = route.view === "session" ? route.id : null;
   const go = (id: string | null) => {
     navigate(id ? { view: "session", id } : { view: "new" });
     onNavigate();
@@ -218,31 +241,24 @@ export function Rail({
         >
           <Icon name="plus" size={18} />
           New session
-          {singleKeys && <KeyHint>N</KeyHint>}
+          {singleKeys && <KeyHint keys={KEYS.new} />}
         </button>
-        <label className="row search">
+        <button
+          type="button"
+          className="row"
+          aria-haspopup="dialog"
+          aria-keyshortcuts={`Meta+K Control+K${singleKeys ? " /" : ""}`}
+          title="Search the sessions, or run a command"
+          onClick={onSearch}
+        >
           <Icon name="search" size={18} />
-          <input
-            ref={searchRef}
-            type="search"
-            aria-label="Search sessions by title"
-            aria-keyshortcuts={singleKeys ? "/" : undefined}
-            placeholder="Search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.stopPropagation();
-              setQuery("");
-              event.currentTarget.blur();
-            }}
-          />
-          {singleKeys && query === "" && <KeyHint>/</KeyHint>}
-        </label>
+          Search
+          <KeyHint keys={KEYS.commands} />
+        </button>
       </div>
 
       <div className="sessions">
-        {load.state === "loading" && sessions.length === 0 && (
+        {load.state === "loading" && groups.length === 0 && (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading sessions">
             {[62, 78, 54, 70].map((width) => (
               <span key={width} style={{ width: `${width}%` }} />
@@ -250,51 +266,47 @@ export function Rail({
           </div>
         )}
         {load.state === "error" && (
-          <div className="rail-note" role={sessions.length === 0 ? "alert" : "status"}>
-            {sessions.length > 0 && "This list is not being updated. "}
+          <div className="rail-note" role={groups.length === 0 ? "alert" : "status"}>
+            {groups.length > 0 && "This list is not being updated. "}
             {load.message}
             <button type="button" className="link" onClick={() => void refresh()}>
               Try again
             </button>
           </div>
         )}
-        {load.state === "ready" && sessions.length === 0 && (
+        {load.state === "ready" && groups.length === 0 && (
           <p className="rail-note">
             No sessions yet. Each task you give the agent becomes a session here, with its full
             history.
           </p>
         )}
-        {sessions.length > 0 && shown.length === 0 && (
-          <div className="rail-note">
-            No session title contains “{query.trim()}”.
-            <button type="button" className="link" onClick={() => setQuery("")}>
-              Clear the search
-            </button>
-          </div>
-        )}
         {GROUPS.map(({ day, label }) => {
-          const records = shown.filter((record) => dayOf(record.updated_at, now) === day);
-          if (records.length === 0) return null;
+          const ofDay = groups.filter(({ latest }) => dayOf(latest.updated_at, now) === day);
+          if (ofDay.length === 0) return null;
           return (
             <section key={day} aria-labelledby={`group-${day}`}>
               <h2 className="group" id={`group-${day}`}>
                 {label}
               </h2>
               <ul>
-                {records.map((record) => (
-                  <SessionRow
-                    key={record.id}
-                    record={record}
-                    current={route.view === "session" && route.id === record.id}
-                    onOpen={() => go(record.id)}
-                    onDelete={() => onDelete(record)}
-                  />
-                ))}
+                {ofDay.map((group) => {
+                  const record = faceOf(group, visited);
+                  return (
+                    <SessionRow
+                      key={group.id}
+                      record={record}
+                      sessions={group.sessions}
+                      current={group.sessions.some((session) => session.id === openId)}
+                      onOpen={() => go(record.id)}
+                      onDelete={() => onDelete(record)}
+                    />
+                  );
+                })}
               </ul>
             </section>
           );
         })}
-        {olderCursor !== null && needle === "" && (
+        {olderCursor !== null && (
           <button
             type="button"
             className="link rail-more"

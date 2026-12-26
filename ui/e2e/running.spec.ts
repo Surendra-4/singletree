@@ -358,8 +358,9 @@ test("a session of 500 turns opens at its end, and its start can be reached", as
   await expect(log.getByText("Answer 500 of 500.")).toBeInViewport();
 
   await log.focus();
+  // The browser glides all the way up, and draws every turn it passes.
   await page.keyboard.press("Home");
-  await expect(log.getByText("You: Question 1 of 500")).toBeInViewport();
+  await expect(log.getByText("You: Question 1 of 500")).toBeInViewport({ timeout: 60_000 });
   await page.getByRole("button", { name: "Jump to latest" }).click();
   await expect(log.getByText("Answer 500 of 500.")).toBeInViewport();
 

@@ -1,5 +1,6 @@
 // Keeps the newest output in view for a reader who is at the end, and leaves a reader who is
-// anywhere else, or in a view that is rewound, exactly where they are.
+// anywhere else, or in a view that is rewound, exactly where they are. A reader who has come from
+// another attempt at a message finds that message where it was.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -11,8 +12,17 @@ const UNFOLD_MS = 500;
 const atEnd = (element: HTMLElement) =>
   element.scrollHeight - element.scrollTop - element.clientHeight < NEAR;
 
-/** `atNow`: the view is not rewound, so being at the end is being where the output arrives. */
-export function useFollow(output: unknown, atNow: boolean) {
+/**
+ * `atNow`: the view is not rewound, so being at the end is being where the output arrives.
+ * `sent` counts the messages on their way from here. `landing`: the thread opens with the block
+ * `mark` selects ending `bottom` px under the pane's top edge, and not at its end.
+ */
+export function useFollow(
+  output: unknown,
+  atNow: boolean,
+  sent: number,
+  landing: { mark: string; bottom: number } | null,
+) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   /** The reader is at the end and stays there as it moves. */
@@ -22,14 +32,49 @@ export function useFollow(output: unknown, atNow: boolean) {
   const lastTop = useRef(0);
   /** What the reader opened or went to last, and until when its end is kept clear of the dock. */
   const unfolding = useRef<{ block: HTMLElement; until: number } | null>(null);
+  /** The block the reader landed on. It stays where it is until the reader moves on. */
+  const landed = useRef<{ block: Element; bottom: number } | null>(null);
+  /** What a thread that ends too early for that is given under its end, in px. */
+  const spare = useRef(0);
   /** The reader moved away from the end, or output arrived below a reader who is not there. */
   const [away, setAway] = useState(false);
+
+  /** Leaves as much room under the thread as it takes to be scrolled to `top`, up to `most`. */
+  const makeRoom = useCallback((top: number, most: number) => {
+    const element = scroller.current;
+    const column = content.current;
+    if (!element || !column) return;
+    const missing = top + element.clientHeight - column.offsetHeight;
+    spare.current = Math.max(0, Math.min(most, missing));
+    element.style.paddingBottom = `${spare.current}px`;
+  }, []);
 
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    makeRoom(0, 0);
     element.scrollTop = element.scrollHeight;
     lastTop.current = element.scrollTop;
+  }, [makeRoom]);
+
+  const stay = useCallback(() => {
+    const element = scroller.current;
+    if (!element || !landed.current) return;
+    const { block, bottom } = landed.current;
+    const now = block.getBoundingClientRect().bottom - element.getBoundingClientRect().top;
+    const top = Math.max(0, element.scrollTop + now - bottom);
+    makeRoom(top, Number.POSITIVE_INFINITY);
+    element.scrollTop = top;
+    lastTop.current = element.scrollTop;
+    setAway(!atEnd(element));
+  }, [makeRoom]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a thread lands once, as it opens
+  useLayoutEffect(() => {
+    const block = landing && content.current?.querySelector(landing.mark);
+    if (!block) return;
+    following.current = false;
+    landed.current = { block, bottom: landing.bottom };
   }, []);
 
   /** Scroll on until the end of `block` is clear of the dock, but never past its start. */
@@ -57,9 +102,10 @@ export function useFollow(output: unknown, atNow: boolean) {
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    if (following.current) toEnd();
+    if (landed.current) stay();
+    else if (following.current) toEnd();
     else if (!atEnd(element)) setAway(true);
-  }, [output, toEnd]);
+  }, [output, toEnd, stay]);
 
   // Whatever else changes the height (a font arriving, a list unfolding) is seen here.
   useEffect(() => {
@@ -71,21 +117,34 @@ export function useFollow(output: unknown, atNow: boolean) {
       const grew = column.offsetHeight > height;
       height = column.offsetHeight;
       const opened = unfolding.current;
+      if (landed.current) {
+        stay();
+        return;
+      }
+      if (spare.current > 0) makeRoom(element.scrollTop, spare.current);
       if (following.current) toEnd();
       else if (opened !== null && performance.now() < opened.until) reveal(opened.block);
       // Growing is what an opened list does, and that must not pull the reader along.
-      else if (!grew && atEnd(element)) following.current = mayFollow.current;
+      else if (!grew && spare.current === 0 && atEnd(element)) {
+        following.current = mayFollow.current;
+      }
       if (following.current || atEnd(element)) setAway(false);
     });
     observer.observe(column);
     return () => observer.disconnect();
-  }, [toEnd, reveal]);
+  }, [toEnd, reveal, stay, makeRoom]);
 
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    if (landed.current) {
+      if (Math.abs(element.scrollTop - lastTop.current) <= 1) return;
+      landed.current = null;
+    }
+    // The room under the end goes as the reader turns back from it.
+    if (spare.current > 0) makeRoom(element.scrollTop, spare.current);
     if (atEnd(element)) {
-      following.current = mayFollow.current;
+      following.current = mayFollow.current && spare.current === 0;
       setAway(false);
     } else if (element.scrollTop < lastTop.current - 1) {
       // Only a move up by the reader lets go. Growth below does not move the scroll position.
@@ -94,7 +153,7 @@ export function useFollow(output: unknown, atNow: boolean) {
       setAway(true);
     }
     lastTop.current = element.scrollTop;
-  }, []);
+  }, [makeRoom]);
 
   /**
    * The reader opened `block` to read it. From here on the thread stays where it is, except
@@ -103,6 +162,7 @@ export function useFollow(output: unknown, atNow: boolean) {
    */
   const opened = useCallback((block: HTMLElement | null) => {
     following.current = false;
+    landed.current = null;
     unfolding.current = block && { block, until: performance.now() + UNFOLD_MS };
   }, []);
 
@@ -113,6 +173,7 @@ export function useFollow(output: unknown, atNow: boolean) {
    */
   const goTo = useCallback((row: HTMLElement | null) => {
     following.current = false;
+    landed.current = null;
     unfolding.current = row && { block: row, until: Number.POSITIVE_INFINITY };
     row?.scrollIntoView({ block: "nearest" });
     if (scroller.current) lastTop.current = scroller.current.scrollTop;
@@ -120,10 +181,16 @@ export function useFollow(output: unknown, atNow: boolean) {
 
   const jump = useCallback(() => {
     following.current = true;
+    landed.current = null;
     unfolding.current = null;
     setAway(false);
     toEnd();
   }, [toEnd]);
+
+  // Whoever landed here and says something goes to the end with it.
+  useLayoutEffect(() => {
+    if (sent > 0 && landed.current) jump();
+  }, [sent, jump]);
 
   return { scroller, content, away, onScroll, opened, goTo, jump };
 }

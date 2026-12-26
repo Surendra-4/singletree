@@ -27,10 +27,12 @@
 // POST /__mock/hold-streams with {paragraphs} makes every streamed text wait once it has sent
 // that many paragraphs, until POST /__mock/release-streams or the next reset, so that a test
 // can act while an answer is still arriving however slow the machine is;
-// POST /__mock/free-slots gives every model call that `!queue` holds its slot.
+// POST /__mock/free-slots gives every model call that `!queue` holds its slot;
+// POST /__mock/attempts adds a session with three attempts at one message that ended in different
+// ways, one of them forked twice more, and answers with their records.
 
 import http from "node:http";
-import { SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
+import { attemptSessions, SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
 import {
   diffWorkspaces,
   dirEntries,
@@ -206,21 +208,24 @@ function fold(session, pending = [], script = []) {
   return [...started];
 }
 
+function load(fixture) {
+  const session = newSession({ ...fixture, workspace: new Map(fixture.workspace) });
+  session.initial = new Map(fixture.initial);
+  session.snapshots = new Map([...fixture.snapshots].map(([id, files]) => [id, new Map(files)]));
+  session.events = fixture.events.map((event) => ({ ...event }));
+  session.created_at = session.events[0].ts;
+  session.updated_at = session.events.at(-1).ts;
+  fold(session, fixture.resume?.pending, fixture.resume?.script);
+  sessions.set(session.id, session);
+  if (session.run) drive(session);
+  return session;
+}
+
 function seed() {
   for (const session of sessions.values()) retire(session);
   sessions = new Map();
   counter = 0;
-  for (const fixture of seedSessions(Date.now())) {
-    const session = newSession({ ...fixture, workspace: new Map(fixture.workspace) });
-    session.initial = new Map(fixture.initial);
-    session.snapshots = new Map([...fixture.snapshots].map(([id, files]) => [id, new Map(files)]));
-    session.events = fixture.events.map((event) => ({ ...event }));
-    session.created_at = session.events[0].ts;
-    session.updated_at = session.events.at(-1).ts;
-    fold(session, fixture.resume?.pending, fixture.resume?.script);
-    sessions.set(session.id, session);
-    if (session.run) drive(session);
-  }
+  for (const fixture of seedSessions(Date.now())) load(fixture);
 }
 
 function retire(session) {
@@ -1114,6 +1119,63 @@ async function postFork(parent, req) {
   return record(session);
 }
 
+const MAX_FAMILY = 200;
+const FIRST_MESSAGE_CHARS = 200;
+
+/**
+ * The first message sent after event `seq`, and how the run ended that answered it: the first one
+ * to end after the message was delivered.
+ */
+function saidAfter(events, seq) {
+  const later = events.filter((event) => event.seq > seq);
+  const message = later.find(({ data }) => data.type === "user.message");
+  const delivered = later.findIndex(
+    ({ data }) => data.type === "message.delivered" && data.message_id === message?.data.message_id,
+  );
+  const run =
+    delivered === -1
+      ? undefined
+      : later.slice(delivered).find(({ data }) => data.type === "run.completed");
+  return { message, run: run ? { status: run.data.status, verified: run.data.verified } : null };
+}
+
+/** One session of a family: what was said in it is of its own part of the log. */
+function member(session) {
+  const { tenant_id: _tenant, config: _config, ...kept } = record(session);
+  const { message, run } = saidAfter(session.events, session.forked_at_seq ?? 0);
+  const parent = sessions.get(session.parent_id);
+  return {
+    ...kept,
+    first_message: message?.data.text.slice(0, FIRST_MESSAGE_CHARS) ?? null,
+    first_message_seq: message?.seq ?? null,
+    first_run: run,
+    left_run: parent ? saidAfter(parent.events, session.forked_at_seq).run : null,
+  };
+}
+
+/**
+ * The first session a session goes back to and every one forked from it, the fewest forks away
+ * first. A session whose parent was deleted is a first one itself.
+ */
+function family(session) {
+  let root = session;
+  while (sessions.has(root.parent_id)) root = sessions.get(root.parent_id);
+  const found = [];
+  let generation = [root];
+  while (generation.length > 0) {
+    found.push(...generation);
+    const parents = new Set(generation.map((one) => one.id));
+    generation = [...sessions.values()]
+      .filter((one) => parents.has(one.parent_id))
+      .sort(
+        (a, b) => a.forked_at_seq - b.forked_at_seq || a.created_at.localeCompare(b.created_at),
+      );
+  }
+  const listed = found.slice(0, MAX_FAMILY).map(member);
+  listed[0].parent_id = null;
+  return { root_id: root.id, truncated: found.length > MAX_FAMILY, sessions: listed };
+}
+
 /** A finished session of `turns` short turns, for opening a long log. */
 function longSession(turns, title) {
   const config = mergeConfig();
@@ -1217,6 +1279,9 @@ async function route(req, res) {
       throw invalid("turns must be a whole number from 1 to 2000.");
     return send(res, 201, record(longSession(turns, title || `A session of ${turns} turns`)));
   }
+  if (method === "POST" && path === "/__mock/attempts") {
+    return send(res, 201, { sessions: attemptSessions(Date.now()).map(load).map(record) });
+  }
   if (method === "POST" && path === "/__mock/free-slots") {
     const held = [...sessions.values()].filter((session) => session.slotHeld);
     for (const session of held) {
@@ -1285,6 +1350,8 @@ async function route(req, res) {
       return send(res, 202, postCancel(session));
     case "POST fork":
       return send(res, 201, await postFork(session, req));
+    case "GET family":
+      return send(res, 200, family(session));
     case "GET files":
       return send(res, 200, { entries: dirEntries(filesAt(session, query.get("snapshot"))) });
     case "GET files/content": {

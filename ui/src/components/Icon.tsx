@@ -27,6 +27,8 @@ const PATHS = {
       <path d="M8 5.8V8l1.6 1.1" />
     </>
   ),
+  // Once more: an arrow that turns with the clock.
+  retry: <path d="M12.5 8a4.5 4.5 0 1 1-1.36-3.2M12.5 2.9v2.4h-2.4" />,
   check: <path d="m3.6 8.4 2.8 2.8 6-6.4" strokeWidth={HEAVY} />,
   pencil: (
     <path d="m3.2 12.8.64-2.72 6.96-6.96a1.12 1.12 0 0 1 1.6 0l.48.48a1.12 1.12 0 0 1 0 1.6l-6.96 6.96z" />
@@ -91,6 +93,15 @@ const PATHS = {
       <path d="M4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.5h6" />
     </>
   ),
+  sun: (
+    <>
+      <circle cx="8" cy="8" r="2.6" />
+      <path d="M8 2.4v1M8 12.6v1M2.4 8h1M12.6 8h1M4.04 4.04l.7.7M11.26 11.26l.7.7M4.04 11.96l.7-.7M11.26 4.74l.7-.7" />
+    </>
+  ),
+  moon: <path d="M13 9.4A5.4 5.4 0 0 1 6.6 3a5.4 5.4 0 1 0 6.4 6.4z" />,
+  // The connection to a server.
+  plug: <path d="M6 2.6v2.6M10 2.6v2.6M4.4 5.2h7.2v2.2a3.6 3.6 0 0 1-7.2 0zM8 11v2.4" />,
   stop: (
     <rect x="4.8" y="4.8" width="6.4" height="6.4" rx="1.3" fill="currentColor" stroke="none" />
   ),

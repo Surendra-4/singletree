@@ -3,6 +3,7 @@
 
 import type { Page } from "@playwright/test";
 import {
+  attempts,
   expect,
   filesButton,
   filesPanel,
@@ -63,9 +64,9 @@ test("Fork from here opens a new session with the conversation so far and a mark
   const log = thread(page);
   await expect(log.getByText("The repository is a small Python package:")).toBeVisible();
   await expect(forkMark(page)).toBeVisible();
-  // Both sessions are in the list, and the fork is the open one.
-  await expect(sessionRow(page, LAYOUT)).toHaveCount(2);
-  await expect(sessionRow(page, LAYOUT).first()).toHaveAttribute("aria-current", "page");
+  // Both sessions have one row in the list.
+  await expect(sessionRow(page, LAYOUT)).toHaveCount(1);
+  await expect(sessionRow(page, LAYOUT)).toHaveAttribute("aria-current", "page");
 
   // The fork goes its own way.
   await send(page, "!say said in the fork");
@@ -190,7 +191,9 @@ test("Edit message sends the new words in a new session and leaves this one as i
   await runEnded(page);
   await expect(said(page, "Turn one.")).toBeVisible();
   await expect(said(page, "Turn two.")).toHaveCount(0);
-  await expect(forkMark(page)).toBeVisible();
+  // The new words are another attempt at the message. The switcher leads back, and no mark does.
+  await expect(attempts(page)).toContainText("Attempt 2 of 2");
+  await expect(forkMark(page)).toHaveCount(0);
 
   // The files are those of the first turn: the second turn's changes never happened here.
   await filesButton(page).click();

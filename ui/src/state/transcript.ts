@@ -673,6 +673,13 @@ export function slotWait({ run, items }: Transcript): number | null {
 }
 
 /**
+ * `statusOf`, as the interface shows it. A run whose model call waits for a slot is `running` to
+ * the server. Here it is queued: nothing works on it yet.
+ */
+export const shownStatusOf = (state: Transcript): SessionStatus =>
+  slotWait(state) === null ? statusOf(state) : "queued";
+
+/**
  * What the log says about the workspace at `seq`: the newest snapshot event at or before it.
  * It may be one that failed to record; an older snapshot is not the workspace at that point.
  */

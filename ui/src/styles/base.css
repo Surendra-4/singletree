@@ -261,7 +261,9 @@ kbd {
   text-align: center;
 }
 .key-hint {
-  display: contents;
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
 }
 .btn.primary kbd {
   border-color: color-mix(in srgb, var(--bg) 32%, transparent);
@@ -301,7 +303,8 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  *::backdrop {
     /* biome-ignore lint/complexity/noImportantStyles: holds for every animation, wherever it is declared */
     animation: none !important;
     /* biome-ignore lint/complexity/noImportantStyles: as above */

@@ -8,8 +8,9 @@ related_targets: []
 # Surface brief: the chat workspace
 
 Scope: the whole web interface (session rail, top bar, conversation, composer and approval card,
-files panel, new-session screen, dialogs), and on this branch the line beside the conversation
-with rewind. Visitor mode: Operate.
+files panel, new-session screen, dialogs), and over it the second layer: the line beside the
+conversation with rewind, the attempts at a message, the tree of forks and the command bar.
+Visitor mode: Operate.
 
 Audience and job: a developer who gives an agent a task in a sandboxed workspace and stays with
 it; a second reader who evaluates what the harness did for a small local model. Task: ask, read
@@ -27,9 +28,9 @@ moment, i want a wow factor, a better UI and UX than everything present right no
 code-led.
 
 The answer to that reservation is a second layer, mocked in the same mockup and shown to the
-owner. Its core is built on this branch: the line, the ring and rewind. The owner has not yet
-said yes to it, so it is not in the main branch. Not built: attempts, a race of attempts, a tree
-of sessions, a command bar.
+owner. Its core, the line, the ring and rewind, was approved by him and is in the main branch. He
+then chose the next three parts, which are built too: attempts, a tree of forks, a command bar.
+Not built, because he did not choose it: a race of attempts run at once.
 
 ## Direction contract
 
@@ -45,8 +46,8 @@ for the send button, live state, focus and selection only. Amber where a person 
 for failure, green for a verified check and added lines. Host Grotesk for everything read,
 JetBrains Mono for code, paths and commands. 20 px bubbles, a 22 px composer, 8 to 14 px
 controls, shadows on the composer and overlays only. The line and its marks are hairlines and
-small marks in the greys; of the layer only the ring and the running part of the line take the
-blue.
+small marks in the greys; of the layer only the ring, the running part of the line and the mark
+of a running attempt take the blue.
 
 STORY: The reader gives a task, sees in one line what is happening now, reads the answer, sees
 what changed and whether the check passed. When they want an earlier state they press a point
@@ -54,13 +55,14 @@ on the line: what came after dims, the files show as they were, they step or rep
 they type next continues from there in a new session, leaving the first as it is.
 
 FIRST VIEWPORT: At 1440 x 900: a 264 px rail on the page's own ground behind a hairline (mark
-and name, New session, Search, sessions by day); a 52 px bar with the title and the Files
-button; a conversation column up to 736 px, centred, user bubbles on the right and answers as
-plain text; in the 44 px gutter on the column's left a 1 px line from the first message to now,
-a small hollow node level with each message, a short tick for each step of the work, and the
-ring at its end; the composer docked under the column with Send, the primary action, at its
-right end. On a new session a hairline crosses the pane with the ring on it above the heading
-"What should the agent do?" and the composer mid-page. Under 760 px there is no line.
+and name, New session, Search, sessions by day, a session and its forks in one row); a 52 px bar
+with the title and the Files button; a conversation column up to 736 px, centred, user bubbles
+on the right and answers as plain text; in the 44 px gutter on the column's left a 1 px line
+from the first message to now, a small hollow node level with each message, a short tick for
+each step of the work, and the ring at its end; the composer docked under the column with Send,
+the primary action, at its right end. On a new session a hairline crosses the pane with the ring
+on it above the heading "What should the agent do?" and the composer mid-page. Under 760 px
+there is no line.
 
 FORM: The category standard, played straight, plus one signature of the product's own. seed:
 none (pinned): "the frontend doesn't look like a chat interface at all, too cluttered and a

@@ -31,10 +31,38 @@ class Recorder {
     this.lastPrompt = 0;
     this.undelivered = [];
     this.run = null;
+    this.parent = null;
     this.push(E.sessionCreated(this.config));
     // The mock gives a session files to start with, which no call made. The log says so, like
     // every other change of the workspace.
     if (this.workspace.size > 0 && this.config.features.snapshots) this.snapshot(null);
+  }
+
+  /** A fork of this session at event `seq`, with the files as they were recorded by then. */
+  fork(id, seq, minutesAgo) {
+    const { title, config, boot } = this;
+    const fork = new Recorder({ id, title, config, files: {}, minutesAgo, boot });
+    fork.parent = { id: this.id, seq };
+    fork.events = [];
+    fork.push(E.sessionCreated(this.config, this.id, seq));
+    for (const event of this.events.slice(1, seq)) {
+      fork.events.push({ ...event, session_id: id });
+      if (event.data.type === "model.completed") {
+        const { prompt_tokens, completion_tokens } = event.data.usage;
+        fork.lastPrompt = prompt_tokens;
+        fork.context = prompt_tokens + completion_tokens;
+        if (fork.run) fork.run.steps += 1;
+      } else if (event.data.type === "run.started") {
+        fork.run = { id: event.data.run_id, steps: 0, usage: zeroUsage(), started: fork.clock };
+      } else if (event.data.type === "run.completed") {
+        fork.run = null;
+      } else if (event.data.type === "workspace.snapshotted") {
+        fork.lastSnapshot = event.data.snapshot_id;
+        fork.snapshots.set(fork.lastSnapshot, this.snapshots.get(fork.lastSnapshot));
+      }
+    }
+    fork.workspace = new Map(fork.snapshots.get(fork.lastSnapshot));
+    return fork;
   }
 
   uid(prefix) {
@@ -192,6 +220,8 @@ class Recorder {
   build(resume = null) {
     return {
       id: this.id,
+      parent_id: this.parent?.id ?? null,
+      forked_at_seq: this.parent?.seq ?? null,
       title: this.title,
       config: this.config,
       events: this.events,
@@ -848,6 +878,196 @@ function reviewSession(boot) {
   });
   r.finish();
   return r.build();
+}
+
+// ---------------------------------------------------------------------------- three attempts
+
+const PARSER_PY = `from datetime import date
+
+
+def parse_date(text: str) -> date:
+    text = text.strip()
+    if "/" in text:
+        month, day, year = text.split("/")
+        return date(int(year), int(month), int(day))
+    return date.fromisoformat(text)
+`;
+
+const TEST_PARSER_PY = `from datetime import date
+
+from parser import parse_date
+
+
+def test_iso():
+    assert parse_date("2024-12-25") == date(2024, 12, 25)
+`;
+
+const DOTTED = `    if "." in text:
+        day, month, year = text.split(".")
+        return date(int(year), int(month), int(day))
+`;
+
+/**
+ * A session with three attempts at its third message, each in a session of its own: in the first
+ * the check fails, the second is verified, the third was stopped. The second one goes on in a fork,
+ * and was forked in the middle of its run too, where nothing has been said yet: as on the server,
+ * the run that such a fork was cut from is closed in it as cancelled.
+ * The mock serves them on request: see POST /__mock/attempts in server.mjs.
+ */
+export function attemptSessions(boot) {
+  const checks = [{ name: "tests", command: "pytest -q" }];
+  const first = new Recorder({
+    id: "ses_try06",
+    title: "Fix the date parser",
+    files: { "parser.py": PARSER_PY, "tests/test_parser.py": TEST_PARSER_PY },
+    minutesAgo: 41,
+    boot,
+  });
+
+  /** One edit of a file. */
+  const change = (r, reasoning, path, old_text, new_text) => {
+    const [edit] = r.step({
+      reasoning,
+      calls: [{ name: "edit_file", args: { path, old_text, new_text } }],
+      ms: 5200,
+    });
+    r.exec(edit, { ms: 11, ok: true });
+  };
+  /** The answer, and the completion check that decides how the run ends. */
+  const answer = (r, text, ok) => {
+    r.step({ text, ms: 2400 });
+    r.push(
+      E.checkCompleted({
+        name: "tests",
+        ok,
+        exit_code: ok ? 0 : 1,
+        output: ok ? "....                     [100%]\n" : "...F                     [100%]\n",
+        duration_ms: 1400,
+      }),
+      1400,
+    );
+    r.finish({ verified: ok });
+  };
+
+  first.user("The date parser swaps day and month for 03/04/2024. Fix it and run the tests.", {
+    checks,
+  });
+  first.startRun();
+  first.brief();
+  const [read] = first.step({
+    reasoning: "The parser is one file. Read it first.",
+    calls: [{ name: "read_file", args: { path: "parser.py" } }],
+    ms: 1900,
+  });
+  first.exec(read, { ms: 8, ok: true });
+  change(
+    first,
+    "The slash branch unpacks the month first.",
+    "parser.py",
+    "month, day, year",
+    "day, month, year",
+  );
+  answer(
+    first,
+    "Fixed. `parse_date` read slashed dates month first. It now reads them day first, like the rest of the module.",
+    true,
+  );
+
+  first.at(36);
+  first.user("Also accept dotted dates like 25.12.2024.", { checks });
+  first.startRun();
+  change(
+    first,
+    "Dotted dates need a branch of their own.",
+    "parser.py",
+    "    return date.fromisoformat(text)\n",
+    `${DOTTED}    return date.fromisoformat(text)\n`,
+  );
+  answer(first, "Dotted dates work now. `25.12.2024` parses the same way as `25/12/2024`.", true);
+
+  const ask = "Raise a clear error when the input is not a date.";
+  const before = first.events.length;
+  const attempt = (r, minutesAgo) => {
+    r.at(minutesAgo);
+    r.user(ask, { checks });
+    r.startRun();
+    return r;
+  };
+
+  attempt(first, 30);
+  change(
+    first,
+    "fromisoformat raises for anything else, so the last line is the place.",
+    "parser.py",
+    "    return date.fromisoformat(text)\n",
+    "    raise ValueError\n",
+  );
+  answer(first, "`parse_date` now raises `ValueError` when the text is not a date.", false);
+
+  const second = attempt(first.fork("ses_try07", before, 25), 25);
+  change(
+    second,
+    "Only a failure of fromisoformat means that the text is not a date.",
+    "parser.py",
+    "    return date.fromisoformat(text)\n",
+    `    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"not a date: {text!r}") from None
+`,
+  );
+  const inTheRun = second.events.length;
+  change(
+    second,
+    "A test for the message.",
+    "tests/test_parser.py",
+    "from datetime import date\n",
+    "from datetime import date\n\nimport pytest\n",
+  );
+  answer(
+    second,
+    "Bad input now raises `ValueError`, and the message quotes the text that could not be read.",
+    true,
+  );
+  const verified = second.events.length;
+
+  const third = attempt(first.fork("ses_try08", before, 21), 21);
+  change(
+    third,
+    "Return None for bad input, then raise in the caller.",
+    "parser.py",
+    "-> date:",
+    "-> date | None:",
+  );
+  third.push(E.cancelRequested("user"), 900);
+  third.finish({ status: "cancelled" });
+
+  const onwards = second.fork("ses_try09", verified, 12);
+  onwards.at(12);
+  onwards.user("Write a short changelog entry for these fixes.");
+  onwards.startRun();
+  const [note] = onwards.step({
+    reasoning: "There is no changelog yet.",
+    calls: [
+      {
+        name: "write_file",
+        args: {
+          path: "CHANGELOG.md",
+          content: "# Changelog\n\n- Dates are read day first, with slashes or dots.\n",
+        },
+      },
+    ],
+    ms: 3100,
+  });
+  onwards.exec(note, { ms: 9, ok: true });
+  onwards.step({ text: "Added `CHANGELOG.md` with one entry for the fixes.", ms: 1500 });
+  onwards.finish();
+
+  const cut = second.fork("ses_try10", inTheRun, 9);
+  cut.push(E.cancelRequested("fork"), 4);
+  cut.finish({ status: "cancelled" });
+
+  return [first, second, third, onwards, cut].map((r) => r.build());
 }
 
 /** The workspace a session created through the API starts with. */

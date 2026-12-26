@@ -1,6 +1,7 @@
 // The keyboard alone: the main flow, the files panel, menus and dialogs, and the shortcuts.
 
 import {
+  commandField,
   expect,
   filesButton,
   filesPanel,
@@ -8,6 +9,7 @@ import {
   messageBox,
   openApp,
   openSession,
+  option,
   rail,
   runEnded,
   said,
@@ -39,15 +41,14 @@ test("the main flow with the keyboard alone: a task, a stop, the list, a message
   await expect(thread(page).getByText("The run was stopped.")).toBeVisible();
   await runEnded(page);
 
-  // Out of the box, "/" goes to the search; the match is one Tab away.
+  // Out of the box, "/" goes to the search; the match is marked, and Enter opens it.
   await expect(messageBox(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(messageBox(page)).not.toBeFocused();
   await page.keyboard.press("/");
-  await expect(rail(page).getByRole("searchbox")).toBeFocused();
+  await expect(commandField(page)).toBeFocused();
   await page.keyboard.type("layout");
-  await page.keyboard.press("Tab");
-  await expect(sessionRow(page, LAYOUT)).toBeFocused();
+  await expect(option(page, LAYOUT)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(heading(page, LAYOUT)).toBeVisible();
 
@@ -259,7 +260,7 @@ test("the shortcuts are listed on ?, and the single-key ones can be switched off
   await page.keyboard.press("/");
   await expect(shortcuts).toBeHidden();
   await expect(heading(page, LAYOUT)).toBeVisible();
-  await expect(rail(page).getByRole("searchbox")).not.toBeFocused();
+  await expect(commandField(page)).toHaveCount(0);
 
   // The choice is kept, and can be taken back.
   await page.reload();

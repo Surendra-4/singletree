@@ -1,6 +1,6 @@
 ---
 name: Singletree
-description: The web interface of a self-hosted agent harness. A plain chat in ink and greys, with one neon blue for send, live state, focus and selection, and the session drawn as a line beside it that the view can be rewound along.
+description: The web interface of a self-hosted agent harness. A plain chat in ink and greys, with one neon blue for send, live state, focus and selection, the session drawn as a line beside it that the view can be rewound along, and a switcher between the attempts at a message.
 colors:
   accent: "#1fcbff"
   accent-hover: "#5cdaff"
@@ -326,6 +326,44 @@ components:
     typography: "{typography.label}"
     rounded: "{rounded.xl}"
     padding: "7px 8px 7px 16px"
+  attempts:
+    textColor: "{colors.ink-3}"
+    typography: "{typography.meta}"
+  pip:
+    textColor: "{colors.ink-3}"
+    rounded: "{rounded.full}"
+    size: "10px"
+  pip-ok:
+    textColor: "{colors.ok}"
+  pip-bad:
+    textColor: "{colors.bad}"
+  pip-live:
+    textColor: "{colors.accent-mark}"
+  pip-waiting:
+    textColor: "{colors.warn}"
+  fork-row:
+    textColor: "{colors.ink-2}"
+    typography: "{typography.label}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 10px 0 6px"
+  fork-row-current:
+    textColor: "{colors.ink}"
+  command-bar:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.ink}"
+    typography: "{typography.message}"
+    rounded: "{rounded.card}"
+    width: "580px"
+  command-option:
+    textColor: "{colors.ink-2}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    height: "36px"
+    padding: "0 12px"
+  command-option-marked:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
 ---
 
 # Design System: Singletree
@@ -338,7 +376,9 @@ Singletree's interface is a chat on a plain ground: white, or near-black in the 
 
 Everything else is hierarchy by ink. Three inks and two hairlines do the work that colour and boxes do elsewhere. The user's message is a grey bubble on the right, the answer is plain text with no container, and the agent's work is one grey line that opens in place into steps, and a step into its command and output. Controls have no border and no fill until the pointer is on them. Depth is kept for the few things that float above the page: the composer, the approval card, popovers and dialogs.
 
-A second layer lies beside the chat and is drawn almost entirely in the greys. The session is a 1 px line down the left of the conversation: a node for each message, a tick for each call, and at its end the ring, which is now. Because every session is an append-only log, the ring can be taken back to an earlier point of the line: what follows is dimmed, the files panel shows the files as they were, and a message sent from there continues in a new session. Of this layer only the ring and the part of the line that is running take the blue.
+A second layer lies beside the chat and is drawn almost entirely in the greys. The session is a 1 px line down the left of the conversation: a node for each message, a tick for each call, and at its end the ring, which is now. Because every session is an append-only log, the ring can be taken back to an earlier point of the line: what follows is dimmed, the files panel shows the files as they were, and a message sent from there continues in a new session. Of this layer only the ring, the part of the line that is running and the mark of an attempt that is running take the blue.
+
+A session that went on in more than one way stays one conversation to the reader. Under a message that was tried again stands one quiet line that steps between its attempts, each a session of its own, and nothing else on the screen moves. All the forks are one press away as a small tree in the bar, and every action and session one key away in the command bar. None of the three is there before there is something for it to show or the person asks for it.
 
 The system is dense and calm: a 14 px interface around 16 px reading text, controls 30 to 34 px high, and corners that get rounder as the thing gets bigger. Motion is short, 120 to 260 ms on one exponential ease-out, and marks a change of state. Only the live ring and the stream caret move continuously. The owner rejected an earlier build of this interface as cluttered and badly coloured, so no region of the layout is coloured and nothing is boxed that can stand as a line of text.
 
@@ -352,6 +392,7 @@ The system is dense and calm: a 14 px interface around 16 px reading text, contr
 - Code in three greys and one heavier weight, with no hue.
 - Detail on request: one line that unfolds in place.
 - The session as a line in the gutter, with the ring at its end, and any earlier point one press away.
+- Attempts at a message as one line under it, stepped between in place.
 
 ## Colors
 
@@ -362,7 +403,7 @@ Ink on a plain ground, a five-step run of greys, one neon blue, and three state 
 - **Neon Blue** (`accent`, #1fcbff): the fill of the send button, in both themes. Nothing else is filled with it. It is too light to draw a thin mark on white, so it never draws one there.
 - **Neon Blue, lit** (`accent-hover`, #5cdaff): the send button under the pointer.
 - **Ink on Blue** (`on-accent`, #0f1013): the arrow on the send button, in both themes.
-- **Deep Sky** (`accent-mark`, #0090d0; dark #1fcbff): what the blue draws with: the live ring, the stream caret, the text caret, the focus ring, the mark of a new session once there is something to send, and, at half strength, the part of the line beside the block that is running. On white it is the darker blue so a 2 px mark holds 3:1; on near-black it is the neon itself.
+- **Deep Sky** (`accent-mark`, #0090d0; dark #1fcbff): what the blue draws with: the live ring, the stream caret, the text caret, the focus ring, the mark of an attempt that is running, the mark of a new session once there is something to send, and, at half strength, the part of the line beside the block that is running. On white it is the darker blue so a 2 px mark holds 3:1; on near-black it is the neon itself.
 - **Blue Wash** (`accent-soft`, #e2f7ff; dark #0a2532): the background of selected text.
 
 ### State
@@ -379,7 +420,7 @@ Ink on a plain ground, a five-step run of greys, one neon blue, and three state 
 - **Surface 2** (`surface-2`, #ebebe7; dark #1b1b1f): a hovered control that already sits on Surface, the disabled send button, loading bars.
 - **Hairline** (`line`, #e6e6e2; dark #24242a): lines that divide: the rail's edge, the files panel's edge, the line beside an open step list, table rows, the changes chip's border.
 - **Hairline 2** (`line-2`, #d4d4ce; dark #34343c): lines that outline something raised or editable: the composer, the approval card, popovers, dialogs, the ghost button, key caps. Also the scrollbar thumb.
-- **Field** (`field`, #8a8b91; dark #66666e): the outline of a text field, 3.4:1 on white and 3.2:1 on the dark raised fill. The composer and the approval card keep Hairline 2 because their content says what they are, and the ghost button because its label does.
+- **Field** (`field`, #8a8b91; dark #66666e): the outline of a text field and of the marked option in the command bar, which nothing else sets apart enough, 3.4:1 on white and 3.2:1 on the dark raised fill. The composer and the approval card keep Hairline 2 because their content says what they are, and the ghost button because its label does.
 - **Ink** (`ink`, #0f1013; dark #f3f3f0): text that is read, headings, and the fill of the primary button and the stop button.
 - **Ink 2** (`ink-2`, #464850; dark #bcbcc2): labels of controls at rest, secondary sentences, text in command output.
 - **Ink 3** (`ink-3`, #6a6c74; dark #91919a): the quietest text that still has to be read: times, counts, hints, placeholders, group labels, icons at rest.
@@ -388,9 +429,9 @@ Three more names in the stylesheet are roles, not new colours. Raised is the fil
 
 ### Named Rules
 
-**The One Blue Rule.** Neon Blue fills the send button and nothing else. Deep Sky draws the live ring, the two carets, the focus ring and the running part of the line. Blue Wash is selected text. Links, the current row, tabs, switches, badges and confirm buttons are all ink and grey.
+**The One Blue Rule.** Neon Blue fills the send button and nothing else. Deep Sky draws the live ring, the mark of a running attempt, the two carets, the focus ring and the running part of the line. Blue Wash is selected text. Links, the current row, tabs, switches, badges and confirm buttons are all ink and grey.
 
-**The Word Beside It Rule.** A state colour never stands alone. Amber comes with a filled ring or the words that ask; red and green come with a sign, an icon or a word ("failed", "Verified by"). A tick on the line has no word of its own, so it is red only where its step stands beside it and says "failed", "not valid" or "denied". A call the harness repaired has no colour anywhere: nobody has to act on it, and the note under its step says what was repaired.
+**The Word Beside It Rule.** A state colour never stands alone. Amber comes with a filled ring or the words that ask; red and green come with a sign, an icon or a word ("failed", "Verified by"). A tick on the line has no word of its own, so it is red only where its step stands beside it and says "failed", "not valid" or "denied". The marks of attempts differ in shape before they differ in colour, and each has its word in its name and its tooltip. A call the harness repaired has no colour anywhere: nobody has to act on it, and the note under its step says what was repaired.
 
 **The Grey Code Rule.** Code is toned with the page's own greys: comments in Ink 3, strings and numbers in Ink 2, keywords in Ink at weight 600. The only hue in code is the tint and the sign of an added or removed line.
 
@@ -440,7 +481,7 @@ On a new session the heading and the composer sit together in the middle of the 
 
 Responsive behaviour is two widths and one input test:
 
-- **760 px and under:** there is no line, and the ring stays in the status line; the way to a point is "Rewind to here" among the actions of a message and of an opened step. The rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column and the dock are the pane less 16 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Files button shows its icon and count only.
+- **760 px and under:** there is no line, and the ring stays in the status line; the way to a point is "Rewind to here" among the actions of a message and of an opened step. The rail becomes a drawer over a scrim, the files panel becomes a full-screen sheet with a back arrow, the column and the dock are the pane less 16 px a side, the bubble may take 88%, tabs and file rows grow to 36 and 40 px, and the Forks and Files buttons show their icon and count only, the tree of forks is a sheet at the foot of the screen over a scrim, and the switcher shares one line with the message's actions.
 - **1099 px and under, with the files panel open:** the rail becomes a drawer so the conversation keeps its width. At any width the files panel comes along with a view that is rewound only if it leaves the conversation a pane of 540 px.
 - **No hover:** the actions under a message and the menu button of a rail row are always visible. With hover they appear on hover and on keyboard focus.
 
@@ -448,7 +489,7 @@ The interface holds down to a 390 px viewport.
 
 ## Elevation & Depth
 
-The page is flat. Regions are divided by a hairline or by nothing, and blocks inside the conversation (the bubble, code, command output) are a step of grey with no border and no shadow. One shadow exists, and it belongs to what floats above the page: the composer, the approval card, a notice, a popover, a dialog, the jump-to-latest button, and the rail when it is open as a drawer. Each of these also has a 1 px Hairline 2 outline and the raised fill. In the dark theme the shadow is nearly invisible, so the raised fill is one step lighter than the ground and that step is the lift.
+The page is flat. Regions are divided by a hairline or by nothing, and blocks inside the conversation (the bubble, code, command output) are a step of grey with no border and no shadow. One shadow exists, and it belongs to what floats above the page: the composer, the approval card, a notice, a popover, a dialog, the command bar, the jump-to-latest button, and the rail when it is open as a drawer. Each of these also has a 1 px Hairline 2 outline and the raised fill. In the dark theme the shadow is nearly invisible, so the raised fill is one step lighter than the ground and that step is the lift.
 
 Dialogs and the drawer dim the page with a scrim. Stacking from the top: skip link, drawer, scrim, files sheet, popover.
 
@@ -463,9 +504,9 @@ Dialogs and the drawer dim the page with a scrim. Stacking from the top: skip li
 
 ## Shapes
 
-Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs, menu items, buttons and text fields at 8 px; command output, the changes chip and the segmented track at 10 px; code blocks, notices, popovers and the bar of a rewound view at 12 px; the approval card and dialogs at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
+Corners get rounder as the thing gets bigger, on one ladder: key caps, inline code and loading bars at 5 px; the work line and step rows at 6 px; rows, chips, icon buttons, tabs, menu items, buttons and text fields at 8 px; command output, the changes chip and the segmented track at 10 px; code blocks, notices, popovers and the bar of a rewound view at 12 px; the approval card, dialogs and the command bar at 16 px; the bubble at 20 px; the composer at 22 px. The send button, the jump button, the ring and the knob of a switch are circles.
 
-Borders are 1 px. Controls at rest have none: an icon button, a chip, a rail row and a tab are text or an icon until hovered, then a grey fill. An outline in Hairline 2 marks what is raised, and one in Field a text field. Two left-hand lines belong to the system: a 1 px Hairline beside an open step list, and a 2 px Hairline 2 beside a quotation in an answer. Gradients appear only as the ground fading in, above and below the conversation.
+Borders are 1 px. Controls at rest have none: an icon button, a chip, a rail row and a tab are text or an icon until hovered, then a grey fill. An outline in Hairline 2 marks what is raised, and one in Field a text field or the marked option in the command bar. Two left-hand lines belong to the system: a 1 px Hairline beside an open step list, and a 2 px Hairline 2 beside a quotation in an answer. Gradients appear only as the ground fading in, above and below the conversation.
 
 Icons are the interface's own set, drawn on a 16 px grid with one round 1.2 px stroke in the current colour, used at 14, 16, 18 and 20 px. The send arrow, the check and the product mark are a step heavier (1.45 px). Only the stop square and the three dots are filled. The product mark is a ring on a line; the status ring repeats it, and the line beside the conversation is the same mark turned upright. The browser tab's icon is the mark alone, drawn by one function: in ink at rest, in Deep Sky while the open session works, and in amber with the ring filled while it waits. Its colour follows the browser's own theme.
 
@@ -506,7 +547,7 @@ Quiet at rest and exact when touched: a control is text or an icon until the poi
 - **Status line:** while a run is active, a large ring and one Ink 2 line take the work line's place.
 - **Answer:** plain 16px/26px text on the ground. Links are ink with a 1px grey underline. Inline code is a Surface chip; a code block is a Surface block with 12px corners, its language in 12px Ink 3 and a copy button. While streaming, a Deep Sky caret blinks at the end.
 - **After the answer:** for an answer that the output limit cut off, one 13px Ink 3 line that says so; then a 34px outlined chip that counts changed files, with the path in mono and the added and removed counts in green and red; then a check line with a green check or a red sign and the command in mono.
-- **Actions:** copy, edit, fork and, on a message, "Rewind to here" are 28px icon buttons that appear on hover or focus. An opened step that has its files recorded ends in three 13px links: "Files at this step", "Fork from this step" and "Rewind to here".
+- **Actions:** copy, edit and "Rewind to here" on a message, and copy, "Try again" and "Fork from here" on an answer, are 28px icon buttons that appear on hover or focus. The newest answer keeps its own in view, also when its run failed, stalled or was stopped. An opened step that has its files recorded ends in three 13px links: "Files at this step", "Fork from this step" and "Rewind to here".
 
 ### Ring
 
@@ -524,6 +565,17 @@ Drawn on screens wider than 760 px, in the gutter left of the column.
 - **Label:** what a mark stands for, drawn as soon as the pointer or the keyboard is on it: "Step 3: edited parser.py", or the first words of the message, in 13 px Ink, and "Rewind to here" in Ink 3 where a press does that. It is a small popover (8 px corners, 4 px by 8 px padding). It stands on the left of the line, level with its mark, where the pane has 160 px there, and otherwise above the message or the stack that its mark is in; it is never over the text the mark stands for, and never past the pane's edge. It goes with a press or Escape, and stays while the pointer is on it.
 - **Keyboard:** the ticks of a stack are one stop of the Tab key, and the arrow keys, Home and End go along them and on past the point of a rewound view. The ticks of an unfolded list are one stop too: each step is a stop of its own already, and its tick would double them.
 - **Running:** the line from the node of the message that started the run down to the ring is Deep Sky at half strength, and the block's four newest ticks stand on it just above the ring. With the work unfolded the line runs on beside the steps. While nothing works on the run, because its model call waits for a slot or it is stopping, that part is grey like the rest and its ring is Ink.
+
+### Attempts
+
+An attempt is a way the conversation went on from one point: the session's own, and every fork that was made right before the same message, by "Try again", by an edited message or from a rewound view. Each is a session, so nothing is ever replaced.
+
+- **Switcher:** under the bubble and right-aligned like it, 6px below, one 13px Ink 3 line: a step back, a mark for each attempt, "Attempt 2 of 3", a step forward. It is drawn only under a message that has more than one attempt. At the first and the last attempt the step that leads nowhere is at 50% opacity and keeps the focus. Under a finger each step takes 44 by 44px, on a line that is as high as before.
+- **Marks:** 10px, 8px apart, one shape for each way a message can be answered, so that none depends on its colour: a Check Green disc with a tick (verified), a bare Failure Red cross (check failed), a closed Failure Red ring (failed, stalled, out of budget), an Ink 3 disc (completed without a check), an Ink 3 square (stopped), a Deep Sky arc that stands still (running), three Ink 3 dots (queued), an Asking Amber ring around a dot (waiting for you), an Ink 3 ring of six dashes with butt ends (no run yet) and an Ink 3 bar (ended, where nothing says how). The attempt that is open has a 1.5px Ink ring around its mark. The words are in each mark's tooltip and name: "Attempt 1: check failed". Past eight attempts, and past six on a phone, there are no marks, only the words and the two steps.
+- **What a mark says** is how that attempt answered this message. It stays when the session goes on to other messages, whatever becomes of them.
+- **Stepping:** opens the other session with the message exactly where it was, the pressed control under the pointer and the focus on it. What is on screen stays until the log of the other session is here, so nothing goes blank; after 400 ms the words say what is on its way, "Opening 2 of 3", in the room of the ones they stand for, so that the steps do not move. Under an attempt that is too short to be scrolled that far, room is left. It does not animate: the answer is another one, and the rest has not changed.
+- **The mark "Forked from … at this point"** is not drawn above a message with a switcher, which says the same and leads to the same place. A fork from the middle of a run keeps it: the session it left has no message there to step back to, so the two are not attempts at one message, and the tree has them both.
+- The line beside the conversation has no sign of attempts. A small line leaving the node was tried and taken out: it said beside the message what the switcher says under it, and the gutter holds the line alone.
 
 ### Rewind
 
@@ -554,16 +606,18 @@ Pressing a node or a recorded tick rewinds the view, and so does "Rewind to here
 
 ### Navigation
 
-- **Rail:** 264px, the page's ground, a hairline on its right, 10px padding. The mark and name at the top, then New session and Search as rows, then sessions grouped by day under 12px Ink 3 labels, then the server's address with its ring and the settings button.
-- **Rows:** 34px high, 8px corners, Ink 2. Hover and the current session take a Surface fill and Ink; the current one is also weight 500. A session that is live or waiting shows a small ring at the right, and the row's menu button comes in beside it on hover. Search is a row that is a text field.
-- **Top bar:** the session title (click to rename), the Files button with its count of changes, and a menu. No line under it.
+- **Rail:** 264px, the page's ground, a hairline on its right, 10px padding. The mark and name at the top, then New session and Search as rows (Search opens the command bar, which is the one way to find a session), then the sessions, each with its forks as one row, by day under 12px Ink 3 labels, then the server's address with its ring and the settings button.
+- **Rows:** 34px high, 8px corners, Ink 2. Hover and the current session take a Surface fill and Ink; the current one is also weight 500. A session that is live or waiting shows a small ring at the right, and the row's menu button comes in beside it on hover. A session and all its forks are one row, however often a message was tried again: forks begin with the title of the session they came from, and a row for each could not be told apart. The row stands where the newest of them does, under the day that any of them was last active. It names the open session if that is one of them, and is then the current row; otherwise the one that was open last, or the one that was active last if none has been open since the page was loaded. A press opens the session it names. Its ring is for all of them, and one that waits for the person comes before one that is at work. Nothing in the row counts the forks: the bar does, for the open session, and the tree and the switcher lead to the others.
+- **Top bar:** the session title (click to rename), the Forks button with their count when there are any, the Files button with its count of changes, and a menu. No line under it.
 - **Mobile:** the rail is a drawer up to 300px wide, opened by a menu button at the left of the bar.
 
 ### Popovers, menus and dialogs
 
-- **Popover:** raised fill, Hairline 2 outline, 12px corners, 6px padding, the Float shadow, 8px from the control that opens it. It scales in from 0.97 at the corner nearest that control over 180 ms.
+- **Popover:** raised fill, Hairline 2 outline, 12px corners, 6px padding, the Float shadow, 8px from the control that opens it. It scales in from 0.97 at the corner nearest that control over 180 ms and fades out over 120 ms.
 - **Menu item:** at least 34px high, 8px corners, an Ink 3 icon and Ink text, with an optional 13px Ink 3 line of explanation. The chosen item of a set carries an ink check.
-- **Dialog:** 440px wide, 16px corners, the Float shadow over a scrim; a 15px/600 heading with a close button, a 20px-padded body, buttons right-aligned.
+- **Dialog:** 440px wide, 16px corners, the Float shadow over a scrim; a 15px/600 heading with a close button, a 20px-padded body, buttons right-aligned. Deleting takes the whole row: the session, its forks and what it was forked from. With more than one the dialog counts them in its heading and on its button, "Delete all 5 sessions?" and "Delete 5 sessions", says that the first session is among them, and adds that the open one is a fork where it is.
+- **Forks:** a popover 460px wide that the Forks button opens, with one 34px row for each session of the family. A row is named by the first words said in the session, on 1px Hairline 2 lines that come from the session it left, and ends in a 13px Ink 3 word for how those words were answered: "verified", or "attempt 2, verified" where the switcher counts attempts at them. A session that is at work, queued or waiting for the person says that instead, because that is where they may have to act. The mark on the line says the same. All words start at one edge; each generation of forks is 16px further in, up to the sixth. The open session is in Ink at weight 500 with the ring around its mark. A fork in which nothing was said has "No message yet", or its title once it has one of its own. An attempt that was tried again stands beside the first one and not under it, because both left the conversation at the same point. It is a tree to the keyboard: up and down through the rows, left to the session a fork came from, right to the first of its forks, Enter to open. Under 760 px it is a sheet with 16px corners at the foot of the screen, named "Forks" by a 12px Ink 3 title, which stays in place as the rows scroll, with 44px rows, over a scrim that takes the press which closes it. A tree that is longer than the panel is cut in the middle of a row, so that it shows that more follows.
+- **Command bar:** 580px wide, 14% of the window from its top, 16px corners, over a scrim. A borderless 16px field over a hairline, which has the focus for as long as the bar is open and so shows no ring, then groups under 12px Ink 3 labels, and a last line that names the three keys. An option is 36px high, and 44px at 760 px and under: an 18px Ink 3 icon (for a session its small ring), its words, and its key caps where it has a shortcut; a session, which stands for its forks too as in the rail, has how long ago one of them was last active. The marked option has the hover fill, a 1px outline in Field, which is what shows where Enter acts, and Ink for its words and its icon. With Ctrl-K or Cmd-K it starts with the actions of the open session and then the general ones, and lists sessions once something is typed; without an open session the five latest are there too. From Search and its key it starts with the latest sessions, without the open one. What is marked as the bar opens never starts or stops a run; what is typed may mark anything. It arrives over 180 ms and fades out over 120 ms.
 - **Notice:** a raised, outlined 12px-cornered strip in the dock with a red alert icon, one sentence and small buttons.
 
 ### Files panel

@@ -65,6 +65,51 @@ export async function openSession(page: Page, title: string) {
   await expect(heading(page, title)).toBeVisible();
 }
 
+/**
+ * The sessions of the mock's /__mock/attempts: the first one with three attempts at its last
+ * message, whose checks failed, the second attempt, which is verified, the third, which was
+ * stopped, and two forks of the second: one goes on from its end, and one was cut from the middle
+ * of its run and has nothing said in it yet.
+ */
+export const ATTEMPTS = {
+  title: "Fix the date parser",
+  message: "Raise a clear error when the input is not a date.",
+  first: "/#/s/ses_try06",
+  second: "/#/s/ses_try07",
+  third: "/#/s/ses_try08",
+  onwards: "/#/s/ses_try09",
+  cut: "/#/s/ses_try10",
+} as const;
+
+/** Add those sessions to the mock and open one of them. */
+export async function openAttempt(
+  page: Page,
+  mock: string,
+  which: Exclude<keyof typeof ATTEMPTS, "title" | "message">,
+) {
+  await page.request.post(`${mock}/__mock/attempts`);
+  await page.goto(ATTEMPTS[which]);
+  await page.reload();
+  await expect(heading(page, ATTEMPTS.title)).toBeVisible();
+}
+
+/** The command bar, its field, and what it offers under it. */
+export const commandBar = (page: Page) => page.getByRole("dialog", { name: "Command bar" });
+export const commandField = (page: Page) =>
+  commandBar(page).getByRole("combobox", { name: "Command or session" });
+export const option = (page: Page, name: string | RegExp) =>
+  commandBar(page).getByRole("option", { name });
+
+/** The switcher under a message that has more than one attempt. */
+export const attempts = (page: Page) =>
+  thread(page).getByRole("group", { name: "Attempts at this message" });
+
+/** The control in the bar that opens the tree of a session's forks, whatever it counts. */
+export const forksButton = (page: Page) => page.getByRole("button", { name: /^Forks \d+\+?$/ });
+
+export const forkTree = (page: Page) =>
+  page.getByRole("tree", { name: "Sessions and their forks" });
+
 /** Start a session from the new-session screen and wait until it is the open one. */
 export async function startSession(
   page: Page,

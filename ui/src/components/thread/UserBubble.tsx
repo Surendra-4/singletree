@@ -1,9 +1,11 @@
 import { type FormEvent, type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
 import { useApp } from "../../state/app";
+import type { Attempts } from "../../state/family";
 import { useRewind } from "../../state/rewind";
 import type { UserBlock } from "../../state/thread";
 import { useFocusAfterEdit, useFocusHandOver } from "../focus";
 import { Icon } from "../Icon";
+import { AttemptSwitch } from "./AttemptSwitch";
 import { CopyButton } from "./CopyButton";
 import { useThread } from "./context";
 import { type Next, Node } from "./Line";
@@ -98,6 +100,7 @@ export const UserBubble = memo(function UserBubble({
   runOpen,
   future,
   here,
+  attempts,
 }: {
   block: UserBlock;
   next: Next | undefined;
@@ -107,6 +110,8 @@ export const UserBubble = memo(function UserBubble({
   future: boolean;
   /** That point is the one right before it, which its node and its action rewind to. */
   here: boolean;
+  /** The message has other attempts, in other sessions. */
+  attempts: Attempts | null;
 }) {
   const retry = useApp((s) => s.retrySend);
   const discard = useApp((s) => s.discardSend);
@@ -150,6 +155,7 @@ export const UserBubble = memo(function UserBubble({
       ref={bubble}
       className="user"
       data-state={block.state}
+      data-attempts={attempts !== null || undefined}
       data-next={next}
       data-future={future || undefined}
       data-seq-start={block.seq ?? undefined}
@@ -213,6 +219,7 @@ export const UserBubble = memo(function UserBubble({
           </button>
         </p>
       )}
+      {attempts && <AttemptSwitch attempts={attempts} />}
     </div>
   );
 });

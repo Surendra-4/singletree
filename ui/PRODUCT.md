@@ -71,7 +71,9 @@ only the latest state cannot offer this.
   time.
 - Must work down to a 390 px wide viewport, in light and dark themes.
 - Terminology is the server's: session, run, step, tool call, approval, snapshot, fork,
-  completion check, harness note. The UI uses these words and no synonyms.
+  completion check, harness note. The UI uses these words and no synonyms. It adds one of its
+  own, *attempt*: one of the sessions that went on from the same point with a message, which are
+  the session itself and the forks made there.
 - Undecided: authentication beyond a pasted API key; multi-user presence; import and export
   in the UI (the routes exist, the brief did not ask for them).
 

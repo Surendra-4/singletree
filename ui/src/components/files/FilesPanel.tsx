@@ -5,10 +5,11 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "rea
 import { type FilesTab, loader, useApp, workspace } from "../../state/app";
 import { type Changes, changesAt, type Files, filesAt, type Source } from "../../state/points";
 import { useRewind } from "../../state/rewind";
+import { useDerived } from "../../state/useDerived";
 import { Icon } from "../Icon";
 import { AllFiles } from "./AllFiles";
 import { ChangesView } from "./Changes";
-import { useDerived, usePanelFocus, useSettled } from "./hooks";
+import { usePanelFocus, useSettled } from "./hooks";
 import { Failed, Loading, Note } from "./parts";
 import { type Absence, describePoint, noChanges, noFiles, type Shows } from "./point";
 import "./files.css";
