@@ -280,17 +280,21 @@ test("while the other attempt loads, everything stays and the switcher says what
   expect(Math.abs((await topOf(next(page))) - place)).toBeLessThanOrEqual(1);
 });
 
+/** The family of the three attempts with `count` more like the third. */
+const withMore = (page: Page, count: number) =>
+  page.route("**/family", async (route) => {
+    const family = (await (await route.fetch()).json()) as SessionFamily;
+    const third = family.sessions.find(({ id }) => id === "ses_try08");
+    if (!third) throw new Error("the fixture changed");
+    const more = Array.from({ length: count }, (_, n) => ({ ...third, id: `ses_more${n}` }));
+    await route.fulfill({ json: { ...family, sessions: [...family.sessions, ...more] } });
+  });
+
 test("past eight attempts the switcher has the words and the steps alone", async ({
   page,
   mock,
 }) => {
-  await page.route("**/family", async (route) => {
-    const family = (await (await route.fetch()).json()) as SessionFamily;
-    const third = family.sessions.find(({ id }) => id === "ses_try08");
-    if (!third) throw new Error("the fixture changed");
-    const more = Array.from({ length: 6 }, (_, n) => ({ ...third, id: `ses_more${n}` }));
-    await route.fulfill({ json: { ...family, sessions: [...family.sessions, ...more] } });
-  });
+  await withMore(page, 6);
   await openAttempt(page, mock, "second");
   await expect(attempts(page)).toContainText("Attempt 2 of 9");
   await expect(pips(page)).toHaveCount(0);
@@ -624,6 +628,27 @@ test("nothing is deleted while the forks of a session cannot be read", async ({ 
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  for (const [count, marks] of [
+    [6, 6],
+    [8, 0],
+  ] as const) {
+    test(`${count} attempts keep the steps inside the column`, async ({ page, request, mock }) => {
+      await withMore(page, count - 3);
+      await request.post(`${mock}/__mock/attempts`);
+      await page.goto(ATTEMPTS.second);
+      await page.reload();
+      await expect(attempts(page)).toContainText(`Attempt 2 of ${count}`);
+      await expect(pips(page)).toHaveCount(marks);
+      const [left, right] = [await previous(page).boundingBox(), await next(page).boundingBox()];
+      const actions = await thread(page)
+        .getByRole("button", { name: "Rewind to here" })
+        .last()
+        .boundingBox();
+      expect(left?.x).toBeGreaterThanOrEqual((actions?.x ?? 390) + (actions?.width ?? 0));
+      expect((right?.x ?? 390) + (right?.width ?? 0)).toBeLessThanOrEqual(375);
+    });
+  }
 
   test("the switcher fits under its message, and the tree is a sheet at the foot of the screen", async ({
     page,

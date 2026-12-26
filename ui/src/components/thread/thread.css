@@ -840,7 +840,16 @@ button.check:hover {
   .user[data-attempts] > .attempts {
     grid-column: 2;
   }
+  /* There is room for six marks beside the actions. */
+  .pips:has(> :nth-child(7)) {
+    display: none;
+  }
   .changes .f {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .pips:has(> :nth-child(5)) {
     display: none;
   }
 }
