@@ -120,6 +120,17 @@ uv run singletree keys create --tenant <tenant id>
 `deploy/docker-compose.yml` runs Singletree with PostgreSQL and a llama.cpp server; its header
 lists the steps. `deploy/singletree.example.toml` documents every option.
 
+## The interface
+
+The server serves the interface at its own address: the sessions on the left, the conversation
+beside them, a light and a dark theme, and a layout for phones. The work behind an answer is one
+line that unfolds into its steps; while a run is in progress a status line says what the agent is
+doing, or that its model call waits for a slot. A message can be sent during a run, with a choice
+of when it is delivered, and a call that needs approval waits in a card above the message box. The
+files panel shows the changes, the diffs and all files, as they are now or as they were after any
+recorded step. A new session can be forked from a step or from the end of an answer, and "Edit
+message" sends an edited message again in a new session; both start with the files as they were.
+
 ## How it is built
 
 ```
