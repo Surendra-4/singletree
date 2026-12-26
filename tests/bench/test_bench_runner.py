@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -11,16 +12,28 @@ import pytest
 from bench_fakes import EXPECTED_COUNTS, DirSandbox, fake_runtime, micro_suite
 
 from singletree.bench import runner
-from singletree.bench.runner import AttemptRecord, BenchError, run_tasks, summarise
-from singletree.bench.tasks import GRADING_DIR, Task, load_suite
+from singletree.bench.runner import (
+    AttemptRecord,
+    BenchError,
+    inconclusive_reason,
+    read_attempt,
+    run_tasks,
+    summarise,
+)
+from singletree.bench.tasks import GRADE_COMMAND, GRADING_DIR, Task, load_suite
 from singletree.events import (
     Budgets,
+    CheckCompleted,
     ErrorInfo,
     Event,
+    EventData,
+    ModelCompleted,
     RunCompleted,
     SessionConfig,
+    ToolCompleted,
     UserMessage,
 )
+from singletree.protocols import SandboxBusy, SandboxUnavailable
 from singletree.store.memory import MemoryStore
 
 REAL_SUITE = Path(__file__).resolve().parents[2] / "bench"
@@ -67,6 +80,8 @@ async def test_records_one_line_per_attempt_with_what_the_log_says(
         "verified": True,
         "seconds": 5.0,
         "grader_output": "",
+        "sandbox_faults": 0,
+        "inconclusive": None,
         **EXPECTED_COUNTS,
     }
     assert (
@@ -87,22 +102,153 @@ async def test_a_record_keeps_what_the_grader_printed(tmp_path: Path, tasks: lis
     ]
 
 
-def test_a_record_says_why_a_run_stopped_short() -> None:
-    out_of_steps = RunCompleted(
-        run_id="run_1",
-        status="budget_exhausted",
-        steps=12,
-        error=ErrorInfo(kind="max_steps", message="The run used all 12 steps."),
-    )
-    events = [Event(session_id="s", seq=1, ts=datetime(2026, 1, 1, tzinfo=UTC), data=out_of_steps)]
+def log(*datas: EventData) -> list[Event]:
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
+    return [Event(session_id="s", seq=seq, ts=ts, data=data) for seq, data in enumerate(datas, 1)]
 
-    record = summarise("t0", 0, "baseline", events, passed=False, seconds=3.0)
+
+def ended(status: str, error_kind: str | None = None, *, steps: int = 3) -> RunCompleted:
+    error = None if error_kind is None else ErrorInfo(kind=error_kind, message="")
+    return RunCompleted.model_validate(
+        {"run_id": "run_1", "status": status, "steps": steps, "error": error}
+    )
+
+
+def test_a_record_says_why_a_run_stopped_short() -> None:
+    out_of_steps = ended("budget_exhausted", "max_steps", steps=12)
+
+    record = summarise("t0", 0, "baseline", log(out_of_steps), passed=False, seconds=3.0)
 
     assert (record.run_status, record.error_kind, record.steps) == (
         "budget_exhausted",
         "max_steps",
         12,
     )
+
+
+@pytest.mark.parametrize(
+    ("end", "reason"),
+    [
+        (ended("completed"), None),
+        (ended("stalled", "stalled"), None),
+        (ended("budget_exhausted", "max_steps"), None),
+        (ended("budget_exhausted", "max_tokens"), None),
+        (ended("failed", "unusable_output"), None),
+        (ended("failed", "repair_limit"), None),
+        (ended("failed", "context_overflow"), None),
+        (ended("failed", "bad_request"), None),
+        (ended("budget_exhausted", "max_seconds"), "wall_clock"),
+        (ended("cancelled"), "cancelled"),
+        *[
+            (ended("failed", kind), "model_server")
+            for kind in (
+                "connection",
+                "timeout",
+                "server_error",
+                "bad_response",
+                "rate_limited",
+                "queue_full",
+                "config",
+                "unknown_model",
+                "interrupted",
+                "a_kind_added_later",
+            )
+        ],
+        (ended("budget_exhausted", "max_seconds", steps=0), "no_model_step"),
+        (ended("failed", "connection", steps=0), "no_model_step"),
+        (ended("completed", steps=0), "no_model_step"),
+    ],
+    ids=lambda value: (
+        f"{value.status}-{value.error and value.error.kind}-{value.steps}"
+        if isinstance(value, RunCompleted)
+        else None
+    ),
+)
+@pytest.mark.parametrize("passed", [False, True])
+def test_every_end_of_a_run_is_the_models_or_the_machines_whatever_the_grader_says(
+    end: RunCompleted, reason: str | None, passed: bool
+) -> None:
+    record = summarise("t0", 0, "x", log(end), passed=passed, seconds=1.0)
+    assert record.inconclusive == reason
+    assert record.passed is passed
+
+
+def test_a_run_that_was_abandoned_is_inconclusive() -> None:
+    spoke = summarise("t0", 0, "x", log(ModelCompleted(call_id="c1")), passed=False, seconds=1.0)
+    assert (spoke.run_status, spoke.inconclusive) == ("incomplete", "wall_clock")
+    silent = summarise("t0", 0, "x", [], passed=False, seconds=1.0)
+    assert (silent.run_status, silent.inconclusive) == ("incomplete", "no_model_step")
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (
+            ToolCompleted(
+                call_id="t1", ok=False, error=ErrorInfo(kind="sandbox_unavailable", message="")
+            ),
+            "sandbox",
+        ),
+        (CheckCompleted(name="tests", ok=False, output="no sandbox"), "sandbox"),
+        (ToolCompleted(call_id="t1", ok=False, error=ErrorInfo(kind="timeout", message="")), None),
+        (CheckCompleted(name="tests", ok=False, exit_code=1), None),
+        (CheckCompleted(name="tests", ok=False, duration_ms=120_000), None),  # timed out
+    ],
+    ids=["tool-no-sandbox", "check-no-sandbox", "tool-timeout", "check-failed", "check-timeout"],
+)
+def test_a_sandbox_that_was_not_there_for_the_run_makes_it_inconclusive(
+    data: EventData, reason: str | None
+) -> None:
+    record = summarise("t0", 0, "x", log(data, ended("completed")), passed=True, seconds=1.0)
+    assert record.inconclusive == reason
+    assert record.sandbox_faults == (0 if reason is None else 1)
+
+
+def test_a_line_from_before_the_verdict_was_recorded_is_judged_when_read() -> None:
+    timed_out = ended("budget_exhausted", "max_seconds")
+    record = summarise("t0", 0, "x", log(timed_out), passed=False, seconds=600.0)
+    line = json.loads(record.model_dump_json(by_alias=True))
+    assert line["inconclusive"] == "wall_clock"
+    assert read_attempt(json.dumps(line)) == record
+
+    for field in ("inconclusive", "sandbox_faults"):
+        del line[field]
+    old = read_attempt(json.dumps(line))
+    assert old == record
+    assert old.inconclusive == inconclusive_reason(old) == "wall_clock"
+
+    recorded = read_attempt(json.dumps({**line, "inconclusive": None}))
+    assert recorded.inconclusive is None  # a recorded verdict stands
+
+
+async def test_a_sandbox_that_fails_the_bench_makes_the_attempt_inconclusive(
+    tmp_path: Path, tasks: list[Task], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, write = DirSandbox.exec, DirSandbox.write_file
+
+    async def busy_for_the_grader(self: DirSandbox, command: str, **options: float) -> object:
+        if command == GRADE_COMMAND and (self.root / "answer.txt").read_text() == "0\n":
+            raise SandboxBusy
+        return await run(self, command, **options)
+
+    async def gone_when_seeding(self: DirSandbox, path: str, data: bytes) -> None:
+        if data == b"What is 1 + 0?\n":
+            raise SandboxUnavailable("no daemon")
+        await write(self, path, data)
+
+    monkeypatch.setattr(DirSandbox, "exec", busy_for_the_grader)
+    monkeypatch.setattr(DirSandbox, "write_file", gone_when_seeding)
+    runtime, driver = fake_runtime(tmp_path, tasks)
+
+    records = await run_tasks(runtime, tasks, SessionConfig(), label="x", repeats=1, concurrency=1)
+
+    assert [(r.task, r.passed, r.inconclusive, r.steps) for r in records] == [
+        ("t0", False, "sandbox", 2),
+        ("t1", False, "sandbox", 0),
+    ]
+    assert records[1].grader_output == "no daemon"
+    assert len(driver.seen) == 1
+    assert len(runtime.sandboxes.destroyed) == 2
 
 
 async def test_session_gets_the_task_budget_a_seed_per_repeat_and_the_prompt_with_checks(
@@ -242,10 +388,13 @@ class CountingStore(MemoryStore):
     def __init__(self, *, keep_lease: bool) -> None:
         super().__init__()
         self.heartbeats = 0
+        self.beaten_twice = asyncio.Event()
         self._keep_lease = keep_lease
 
     async def heartbeat(self, session_id: str, worker_id: str, *, lease_s: float) -> bool:
         self.heartbeats += 1
+        if self.heartbeats == 2:
+            self.beaten_twice.set()
         return self._keep_lease and await super().heartbeat(session_id, worker_id, lease_s=lease_s)
 
 
@@ -253,7 +402,13 @@ async def test_the_lease_is_kept_alive_while_the_run_works(
     tmp_path: Path, tasks: list[Task]
 ) -> None:
     store = CountingStore(keep_lease=True)
-    runtime, _ = fake_runtime(tmp_path, tasks[:1], store=store, lease_s=0.03, work_s=0.045)
+
+    async def outlast_two_heartbeats(sandbox: DirSandbox) -> None:
+        await asyncio.wait_for(store.beaten_twice.wait(), timeout=10)
+
+    runtime, _ = fake_runtime(
+        tmp_path, tasks[:1], store=store, lease_s=0.03, before_end=outlast_two_heartbeats
+    )
     records = await run_tasks(
         runtime, tasks[:1], SessionConfig(), label="x", repeats=1, concurrency=1
     )

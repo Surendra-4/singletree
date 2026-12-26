@@ -20,6 +20,7 @@ from pydantic import ConfigDict, Field
 
 from singletree.bench.tasks import GRADE_COMMAND, GRADING_DIR, Task
 from singletree.events import (
+    CheckCompleted,
     ContextCompacted,
     Event,
     Frozen,
@@ -28,10 +29,11 @@ from singletree.events import (
     RunCompleted,
     RunStatus,
     SessionConfig,
+    ToolCompleted,
     UserMessage,
 )
 from singletree.ids import new_id
-from singletree.protocols import DriveResult, Sandbox, SingletreeError
+from singletree.protocols import DriveResult, Sandbox, SandboxUnavailable, SingletreeError
 from singletree.runtime import Runtime
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,13 @@ logger = logging.getLogger(__name__)
 GRADER_TIMEOUT_S = 180.0
 GRADER_OUTPUT_CHARS = 2000  # how much of the end of the grader's output a record keeps
 DRIVE_GRACE_S = 120.0  # past its own time budget, a run gets this long to stop by itself
+
+Inconclusive = Literal["sandbox", "no_model_step", "model_server", "wall_clock", "cancelled"]
+
+# What a run can fail with that is its own doing: output nobody can use, calls that cannot be
+# run, a prompt that outgrew the window, a request the server refuses as malformed. Any other
+# error of a failed run is a fault of the model server or of the way to it.
+_OWN_FAILURES = frozenset({"unusable_output", "repair_limit", "context_overflow", "bad_request"})
 
 
 class BenchError(SingletreeError):
@@ -67,9 +76,74 @@ class AttemptRecord(Frozen):
     guards: dict[str, int]  # guard interventions by kind
     compactions: int
     grader_output: str = ""  # the end of what the grader printed, which says why it failed
+    sandbox_faults: int = 0  # operations that failed because no sandbox could be had
+    inconclusive: Inconclusive | None = None  # why the attempt does not count, None when it does
 
 
 AttemptSink = Callable[[AttemptRecord, Sequence[Event]], Awaitable[None]]
+
+
+def inconclusive_reason(record: AttemptRecord) -> Inconclusive | None:
+    """Why this attempt says nothing about its configuration, or None when it does.
+
+    An attempt is inconclusive when the machine decided how it ended and not the model. This is
+    the one definition of that. It goes by what the session's log records and never by the
+    grader: to drop the failures among such attempts and keep the passes would raise the rate.
+
+    - `sandbox`: a tool call, a completion check, or the seeding or grading of the workspace
+      failed because the sandbox was unavailable, or still busy after the engine's waits. The
+      run may have gone on, but from there the model was answering a fault of the server.
+    - `no_model_step`: no model call completed, however the run ended.
+    - `model_server`: the run failed on the model server after the engine's retries: it was not
+      reachable (`connection`), too slow (`timeout`), full (`queue_full`, `rate_limited`),
+      broken (`server_error`, `bad_response`) or not set up (`config`, `unknown_model`). An
+      error kind that is not known to be the run's own doing counts as one of these.
+    - `wall_clock`: the run ended at `max_seconds`, or was abandoned past it (`incomplete`).
+      Steps and tokens bound the work; on a shared machine time measures the neighbours.
+    - `cancelled`: something outside the run stopped it.
+
+    Every other end is the model's: a final answer, verified or not; a stall; the step or token
+    budget used up; and a run that failed for one of `_OWN_FAILURES`.
+    """
+    if record.sandbox_faults > 0:
+        return "sandbox"
+    if record.steps == 0:
+        return "no_model_step"
+    if record.run_status == "failed" and record.error_kind not in _OWN_FAILURES:
+        return "model_server"
+    if record.run_status == "incomplete" or record.error_kind == "max_seconds":
+        return "wall_clock"
+    return "cancelled" if record.run_status == "cancelled" else None
+
+
+def _judged(record: AttemptRecord) -> AttemptRecord:
+    return record.model_copy(update={"inconclusive": inconclusive_reason(record)})
+
+
+def read_attempt(line: str) -> AttemptRecord:
+    """Read one line of a results file. A line from before the verdict was recorded is judged
+    now, by the same rule."""
+    record = AttemptRecord.model_validate_json(line)
+    return record if "inconclusive" in record.model_fields_set else _judged(record)
+
+
+def _sandbox_faults(events: Sequence[Event]) -> int:
+    """Tool calls and completion checks that found no sandbox to run in. A check that never ran
+    has no exit code and took no time; one that timed out or was killed took some."""
+    return sum(
+        1
+        for event in events
+        if (
+            isinstance(event.data, ToolCompleted)
+            and event.data.error is not None
+            and event.data.error.kind == "sandbox_unavailable"
+        )
+        or (
+            isinstance(event.data, CheckCompleted)
+            and event.data.exit_code is None
+            and event.data.duration_ms == 0
+        )
+    )
 
 
 def summarise(
@@ -81,15 +155,17 @@ def summarise(
     passed: bool,
     seconds: float,
     grader_output: str = "",
+    sandbox_faults: int = 0,
 ) -> AttemptRecord:
-    """Reduce an attempt's session log to its record."""
+    """Reduce an attempt's session log to its record. `sandbox_faults` counts the operations of
+    the bench itself that found no sandbox; the log knows only those of the run."""
     steps = [event.data for event in events if isinstance(event.data, ModelCompleted)]
     calls = [call for step in steps for call in step.calls]
     guards = Counter(event.data.kind for event in events if isinstance(event.data, GuardIntervened))
     run = next(
         (event.data for event in reversed(events) if isinstance(event.data, RunCompleted)), None
     )
-    return AttemptRecord(
+    record = AttemptRecord(
         task=task_id,
         repeat=repeat,
         config=label,
@@ -107,7 +183,9 @@ def summarise(
         guards=dict(sorted(guards.items())),
         compactions=sum(1 for event in events if isinstance(event.data, ContextCompacted)),
         grader_output=grader_output,
+        sandbox_faults=sandbox_faults + _sandbox_faults(events),
     )
+    return _judged(record)
 
 
 class _Attempts:
@@ -143,20 +221,28 @@ class _Attempts:
         session = await store.create_session(
             self._tenant_id, config, title=f"bench {task.id} #{repeat} {self._label}"
         )
+        passed, grader_output, seconds, sandbox_faults = False, "", 0.0, 0
         try:
-            sandbox = await sandboxes.get(session.id, self._tenant_id)
-            for path, data in task.workspace.items():
-                await sandbox.write_file(path, data)
-            message = UserMessage(
-                message_id=new_id("msg"), text=task.spec.prompt, checks=task.spec.checks
-            )
-            started = self._monotonic()
-            await self._drive(
-                session.id, message, budgets.max_seconds + budgets.tool_timeout_s + DRIVE_GRACE_S
-            )
-            seconds = self._monotonic() - started
+            try:
+                sandbox = await sandboxes.get(session.id, self._tenant_id)
+                for path, data in task.workspace.items():
+                    await sandbox.write_file(path, data)
+                message = UserMessage(
+                    message_id=new_id("msg"), text=task.spec.prompt, checks=task.spec.checks
+                )
+                limit_s = budgets.max_seconds + budgets.tool_timeout_s + DRIVE_GRACE_S
+                started = self._monotonic()
+                await self._drive(session.id, message, limit_s)
+                seconds = self._monotonic() - started
+                passed, grader_output = await self._grade(sandbox, task)
+            except SandboxUnavailable as error:
+                logger.warning(
+                    "no sandbox to seed or grade an attempt in",
+                    extra={"task": task.id, "repeat": repeat, "config": self._label},
+                    exc_info=True,
+                )
+                sandbox_faults, grader_output = 1, str(error)[-GRADER_OUTPUT_CHARS:]
             events = await store.read(session.id)
-            passed, grader_output = await self._grade(sandbox, task)
         finally:
             await sandboxes.destroy(session.id)
             await store.delete_session(session.id)
@@ -168,6 +254,7 @@ class _Attempts:
             passed=passed,
             seconds=seconds,
             grader_output=grader_output,
+            sandbox_faults=sandbox_faults,
         )
         logger.info("attempt finished", extra={"attempt": record.model_dump(by_alias=True)})
         if self._on_attempt is not None:
@@ -271,8 +358,8 @@ async def run_tasks(
     `measured` holds the records of an earlier run that was interrupted. A task and repeat it
     already has under this `label` is not attempted again: its record is returned as it is.
 
-    An attempt that cannot be measured (the sandbox fails, the lease is lost) raises and stops
-    the whole run: recording it as a failed attempt would bias the pass rate.
+    A lost lease, or a sandbox that cannot be removed after its attempt, raises and stops the
+    whole run: the bench is then not alone on its store or would leave containers behind.
     """
     if repeats < 1 or concurrency < 1:
         raise ValueError("repeats and concurrency must be at least 1")
