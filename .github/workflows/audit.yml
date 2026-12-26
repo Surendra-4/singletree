@@ -4,7 +4,7 @@ name: Audit
 # not part of CI: a vulnerability published today says nothing about today's change.
 on:
   push:
-    branches: [main, w/ship]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "17 4 * * 1"
