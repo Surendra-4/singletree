@@ -8,16 +8,19 @@ import errno
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import NamedTuple
+from types import ModuleType
+from typing import Any, NamedTuple
 
 import pytest
 
 from singletree.backup import BackupError, Manifest, archive, restore_backup, write_backup
+from singletree.backup import files as files_backup
 from singletree.backup import postgres as postgres_backup
 from singletree.bus import open_bus
 from singletree.events import SessionConfig, SessionCreated, UserMessage, WorkspaceSnapshotted
@@ -195,26 +198,32 @@ def test_files_of_sessions_count_as_data_too(deployment: Deployment, tmp_path: P
         restore_backup(deployment.config, tmp_path / "backup")
 
 
-def test_data_is_not_replaced_under_a_running_server(
-    deployment: Deployment, tmp_path: Path
+@pytest.mark.parametrize("replace", [True, False], ids=["over data", "into an empty database"])
+def test_nothing_is_restored_under_a_running_server(
+    deployment: Deployment, tmp_path: Path, replace: bool
 ) -> None:
     fill(deployment)
     write_backup(deployment.config, tmp_path / "backup")
-    before = rows(deployment)
+    if not replace:
+        deployment.wipe()  # a new machine, where the server was started first
 
-    async def restore_meanwhile(store: EventStore) -> None:
+    async def restore_meanwhile(store: EventStore) -> dict[str, list[str]]:
+        before = await asyncio.to_thread(rows, deployment)
         bus = await open_bus(deployment.config.database_url)  # as a server has it
         try:
             with pytest.raises(BackupError, match=r"[Ss]top (it|the server) before restoring"):
                 await asyncio.to_thread(
-                    restore_backup, deployment.config, tmp_path / "backup", replace=True
+                    restore_backup, deployment.config, tmp_path / "backup", replace=replace
                 )
         finally:
             await bus.close()
+        return before
 
-    deployment.use(restore_meanwhile)
+    before = deployment.use(restore_meanwhile)
 
     assert rows(deployment) == before
+    assert any(before.values()) == replace
+    assert deployment.root.exists() == replace
 
 
 def test_a_backup_of_an_older_schema_is_brought_up_to_this_build(
@@ -324,12 +333,60 @@ def test_a_session_deleted_while_the_backup_is_made_stays_deleted(
 
     assert made.deleted_meanwhile == (filled.session_id,)
     assert not (deployment.root / filled.session_id).exists()
+    assert_only_the_fork_is_there(deployment, filled)
 
+
+def assert_only_the_fork_is_there(deployment: Deployment, filled: Filled) -> None:
     async def what_is_there(store: EventStore) -> list[str]:
         assert (await store.read(filled.fork_id))[-1].seq == 3
         return [session.id for session in await store.list_sessions(filled.tenant_id)]
 
     assert deployment.use(what_is_there) == [filled.fork_id]
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "after"),
+    [(os, "listdir", False), (os, "listdir", True), (files_backup, "_copy_children", True)],
+    ids=["before they are listed", "before they are opened", "while they are copied"],
+)
+def test_a_session_whose_files_vanish_under_the_copy_costs_no_other_session(
+    deployment: Deployment,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    module: ModuleType,
+    name: str,
+    after: bool,
+) -> None:
+    """A deletion takes the files first. Here the row is still there when the backup ends."""
+    filled = fill(deployment)
+    recorded = deployment.root.resolve() / ".snapshots" / filled.session_id
+    step = getattr(module, name)
+
+    def delete_the_files() -> None:
+        shutil.rmtree(deployment.root / filled.session_id)
+        shutil.rmtree(recorded)
+
+    def step_of_the_copy(source: object, *rest: object) -> object:
+        if source != recorded / "manifests":
+            return step(source, *rest)
+        if not after:
+            delete_the_files()
+        done = step(source, *rest)
+        if after:
+            delete_the_files()
+        return done
+
+    monkeypatch.setattr(module, name, step_of_the_copy)
+    made = write_backup(deployment.config, tmp_path / "backup")
+    monkeypatch.undo()
+    files_left = files(deployment.root)
+    deployment.wipe()
+
+    restore_backup(deployment.config, tmp_path / "backup")
+
+    assert made.deleted_meanwhile == (filled.session_id,)
+    assert files(deployment.root) == files_left
+    assert_only_the_fork_is_there(deployment, filled)
 
 
 def test_a_backup_made_during_writes_holds_whole_logs(
@@ -422,6 +479,49 @@ def test_sqlite_what_was_deleted_is_not_in_a_backup(sqlite: Deployment, tmp_path
 
     copy = tmp_path / "backup" / "database" / "singletree.db"
     assert SECRET_TEXT.encode() not in copy.read_bytes()
+
+
+def test_sqlite_what_was_deleted_during_the_backup_is_not_in_the_restored_file(
+    sqlite: Deployment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Of a log of many pages, which are free ones after the deletion, and of a short one, which
+    shares its page with what is kept."""
+
+    async def write(store: EventStore) -> list[str]:
+        doomed = []
+        for text, length in ((SECRET_TEXT, 100), ("stays", 20), (SECRET_TEXT, 1)):
+            session = await store.create_session("ten_1", SessionConfig(), title=text)
+            events = [UserMessage(message_id=f"m{n}", text=text * 20) for n in range(length)]
+            await store.append(session.id, events)
+            if text == SECRET_TEXT:
+                doomed.append(session.id)
+        return doomed
+
+    connect, copy_sessions = sqlite3.connect, archive.copy_sessions
+
+    def connect_as_most_builds(*arguments: Any, **options: Any) -> sqlite3.Connection:
+        db = connect(*arguments, **options)
+        db.execute("PRAGMA secure_delete = OFF").fetchall()  # some have it on from the start
+        return db
+
+    def delete_then_copy(*arguments: Any) -> object:
+        for session_id in doomed:
+            sqlite.use(lambda store, session_id=session_id: store.delete_session(session_id))
+        return copy_sessions(*arguments)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_as_most_builds)
+    doomed = sqlite.use(write)
+    with monkeypatch.context() as patched:
+        patched.setattr(archive, "copy_sessions", delete_then_copy)
+        made = write_backup(sqlite.config, tmp_path / "backup")
+    sqlite.wipe()
+
+    restore_backup(sqlite.config, tmp_path / "backup")
+
+    assert made.deleted_meanwhile == tuple(sorted(doomed))
+    restored = Path(sqlite.config.database_url.removeprefix("sqlite:///")).read_bytes()
+    assert b"stays" in restored
+    assert restored.count(SECRET_TEXT.encode()) == 0
 
 
 def test_sqlite_a_log_left_by_a_deleted_database_is_not_applied_to_the_restored_one(
