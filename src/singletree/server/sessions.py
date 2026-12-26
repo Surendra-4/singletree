@@ -108,7 +108,9 @@ def _in_family(root_id: str, member: FamilyMember) -> FamilySession:
         status=record.status,
         head_seq=record.head_seq,
         first_message=member.first_message,
-        last_run=member.last_run,
+        first_message_seq=member.first_message_seq,
+        first_run=member.first_run,
+        left_run=member.left_run,
     )
 
 

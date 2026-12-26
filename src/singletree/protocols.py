@@ -150,7 +150,7 @@ class SessionRecord(Frozen):
 FIRST_MESSAGE_CHARS = 200
 
 
-class LastRun(Frozen):
+class RunOutcome(Frozen):
     """How a run ended, as its `run.completed` says."""
 
     status: RunStatus
@@ -158,13 +158,23 @@ class LastRun(Frozen):
 
 
 class FamilyMember(Frozen):
-    """A session among those forked from one another, and what happened in it alone. A fork
-    begins with a copy of its parent's log up to `forked_at_seq`; that part is left out here,
-    because it is the same in every fork from that point."""
+    """A session among those forked from one another, with what sets it apart from the session
+    it was forked from: the first message after `forked_at_seq` in each of the two logs, and
+    how the run ended that answered it. Up to that point the logs are the same. In a session
+    that is not a fork the first message is the first of all.
+
+    The run that answered a message is the one that ended in the first `run.completed` after
+    the message was delivered. The first `run.completed` after the message itself can be that
+    of a run which was still open when the message came: the one that a fork from the middle
+    of a run has to close, or one that the message had to wait for."""
 
     session: SessionRecord
     first_message: str | None  # its first FIRST_MESSAGE_CHARS characters
-    last_run: LastRun | None  # None: no run has ended
+    first_message_seq: int | None  # in the session's own log; None without a message
+    first_run: RunOutcome | None  # None: the message was not delivered, or its run is open
+    # The same of the first message after `forked_at_seq` in the parent's log. None too for a
+    # session that is not a fork, and when the tenant has no session `parent_id` (any more).
+    left_run: RunOutcome | None
 
 
 class EventStore(Protocol):
