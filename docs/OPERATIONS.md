@@ -199,8 +199,8 @@ docker compose run --rm --no-deps -v /srv/backups:/backups singletree backup /ba
 
 ```
 backed up to /backups/2026-12-27
-database: postgres, schema version 7
-rows: tenants 2, api_keys 2, sessions 2, events 32, appends 2, tenant_usage 2
+database: postgres, schema version 8
+rows: tenants 2, api_keys 2, sessions 2, events 32, appends 2, tenant_usage 2, deleted_sessions 0
 files: 6 (272 bytes)
 ```
 
@@ -451,7 +451,13 @@ does not answer, run it again. A run that was in progress ends, and the log has 
 `session deleted while it was at work`. Backups still hold the tenant, and a restore brings it back:
 delete it again.
 
-With `auth = "none"` there is one tenant, `local`. Restart the server after deleting it.
+With `auth = "none"` there is one tenant, `local`. After you delete it, the next request makes a
+new, empty one.
+
+**When the files of a deleted session cannot be removed**, the session is gone for its user all the
+same, and the log has the line `could not remove the files of a deleted session` with the reason.
+The server tries again when it starts and every hour. Its id stays in the table `deleted_sessions`
+until the files are gone.
 
 **The database password** is taken from `deploy/.env` only when the database is first created. To
 change it:
@@ -475,7 +481,13 @@ docker compose exec singletree singletree usage --tenant <tenant id> --since 202
 It prints a line per tenant, tab-separated under a heading: sessions created, runs started, how the
 runs ended, prompt and completion tokens. The days are UTC, and both ends are included. Deleting a
 session takes nothing off. Counting began with the version that brought this command, so nothing
-earlier is in it. The model call that summarises a long conversation is not counted.
+earlier is in it.
+
+A model server says how many tokens it used only at the end of an answer. For a call that was
+cancelled, interrupted or broken off before that, Singletree counts an estimate: the prompt, and the
+part of the answer that had arrived. Not counted at all are the calls that summarise a long
+conversation, calls that failed before any answer came, and calls that were open when the server was
+killed.
 
 **A daily limit per tenant** is off by default. Set one or both:
 
@@ -493,8 +505,8 @@ its tenant.
 **Deleting old sessions** is off by default. With `retention_days = 90` the server deletes a
 session, with its files and snapshots, 90 days after its log last grew. It looks at its start and
 then every hour. Reading or renaming a session is not use. A session that is queued or running
-stays; one that waits for an approval does not count as running. The first start with this option
-can delete a lot, so make a backup before it.
+stays, and so does one that gets a message while the server is at it; one that waits for an approval
+does not count as running. The first start with this option can delete a lot, so make a backup first.
 
 In compose, set these in your own compose file as `SINGLETREE_LIMITS__MAX_DAILY_TOKENS_PER_TENANT`,
 `SINGLETREE_LIMITS__MAX_DAILY_RUNS_PER_TENANT` and `SINGLETREE_RETENTION_DAYS`.

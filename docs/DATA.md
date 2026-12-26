@@ -16,6 +16,7 @@ what is kept. It describes what the code does. It is not legal advice.
 | Sessions | database, `sessions` | an id, the tenant, the title, the settings (an extra system prompt among them), times, which session it was forked from |
 | Session logs | database, `events` | everything that happened in a session, with its time: see below |
 | Usage | database, `tenant_usage` | for each tenant and day (UTC): how many sessions were created, how many runs were started and how they ended, and how many tokens they used. No text and no session ids. |
+| Deletions in progress | database, `deleted_sessions` | the ids of a deleted session and its tenant, and the time, until its files are removed too |
 | Message ids | database, `appends` | the id of each message, so that one sent twice is stored once |
 | Output in progress | PostgreSQL only, `bus_inflight` | the text of an answer while the model writes it. It is deleted when the call ends. |
 | Workspaces | `sandbox.root`, one directory per session | the files the session made or changed. Tool output that was too long for the log is there in full, under `.singletree/outputs/`. |
@@ -111,6 +112,10 @@ session, with everything that belongs to it, once its log has not grown for that
 A user can delete all their sessions but not the tenant itself: for that they have to ask the
 operator. They can take a copy first: `GET /v1/sessions/{id}/export` gives the log of a session as
 JSON lines, and the files panel its files.
+
+A deleted session is gone from the database at once and nobody can open it any more. Its files and
+its container are removed right after that. If that fails, because Docker does not answer, say, the
+server tries again when it starts and every hour.
 
 **What a deletion does not reach:**
 

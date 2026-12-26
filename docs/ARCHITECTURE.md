@@ -375,7 +375,11 @@ Sandbox drivers implement `SandboxProvider`:
 Snapshots are content-addressed: each snapshot is a manifest (path to blob hash, mode, or symlink
 target) plus blobs under `<root>/.snapshots/<session>/`. Unchanged files are not re-hashed
 (same size, mtime and ctime). Symlinks are recorded, never followed. `clone` materialises a
-snapshot into a new session's workspace, which is how fork restores files.
+snapshot into a new session's workspace, which is how fork restores files. Taking a snapshot,
+copying one and deleting a workspace go from one open directory to the next. So directories that a
+command nested deeper than a path can say (4,096 bytes) are recorded, forked and deleted like
+others. A snapshot leaves out what is more than 128 levels deep, the workspace being the first, and
+the log has a warning with their number. A deletion has no such limit.
 
 ## Scheduling (`scheduler/`)
 
@@ -403,7 +407,8 @@ the route needs no key.
 drives a grace period, then cancel them and release with `seen_seq=0` so another worker resumes.
 A drive that raises is logged and its session queued again. Five failed drives of one session in
 a row park it as waiting at its head, so it runs again only when new input arrives. A session
-that is deleted while it is driven just ends its drive: that is a line at `info`, not a failure.
+that is deleted while it is driven just ends its drive, and what the drive had made for it since,
+a workspace or a container, is removed: that is a line at `info`, not a failure.
 
 `claim` is where a tenant is held to `limits.max_active_sessions_per_tenant`. Whatever woke a
 session (a message, an approval, a cancel, a fork), a worker gets its lease only while the
@@ -440,7 +445,7 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
 | `PATCH /v1/sessions/{id}` | `{title}` | `SessionRecord` |
-| `DELETE /v1/sessions/{id}` | | 204; destroys the sandbox |
+| `DELETE /v1/sessions/{id}` | | 204; the session is gone, and its files and container with it, see "Tenants, usage and retention" |
 | `POST /v1/sessions/{id}/messages` | `{text, message_id?, delivery?, checks?}` | 202 `{message_id, seq}`; `message_id` is the idempotency key |
 | `GET /v1/sessions/{id}/events` | `after=0`, `limit=500` | `{events, head_seq}` |
 | `GET /v1/sessions/{id}/stream` | `after` or `Last-Event-ID` | SSE, see below |
@@ -635,20 +640,42 @@ the server, which may be running: `singletree tenants create|list|delete`,
   then revokes the old one. `keys list` shows the last day (UTC) each key was used on. The
   first request of a day writes it, and no other.
 - `tenants delete ID` revokes the tenant's keys first, so that nothing new comes in, then
-  deletes each session the way `DELETE /v1/sessions/{id}` does (its container, workspace and
-  snapshots, then its log), then the tenant with its usage. It asks first unless `--yes` is
-  given. If it fails half way, the same command goes on from there.
+  deletes each session as below, then the tenant with its usage. It asks first unless `--yes` is
+  given. If it fails half way, the same command goes on from there. A request that had passed
+  its key check before that (an import that is still being uploaded, say) cannot leave a session
+  behind: the store creates none for a tenant that does not exist, and deletes no tenant that
+  still has one.
+
+**Deleting a session.** Its row and its log go first, in one step of the store that also notes
+the session in the table `deleted_sessions`. Then its container, workspace and snapshots are
+removed, and the note with them. The order matters, because others may be making files for the
+session at that moment: a fork that is being copied, a run, a request for a file. Each of them
+looks for the session once more when it is done. If it is gone, they remove what they made; the
+request is answered with 404. A fork gets its files and the recorded snapshots of its parent, or it
+fails and nothing is left of it: both are made under other names and renamed at the end, and the
+snapshots of a deleted session lose their name in one step before the first of them is removed.
+
+`DELETE /v1/sessions/{id}` answers 204 also when the files could not be removed, because the
+Docker daemon does not answer, say. That is logged, and the note stays. Every process that has a
+worker works off such notes at its start and then once an hour.
 
 **Usage.** The stores keep one row per tenant and day (UTC) in `tenant_usage`: sessions created,
 runs started, runs ended by outcome, prompt and completion tokens. `append` adds to it in the
 transaction that stores the events, so it is exact, it costs nothing to read however long the
 logs are, and a deleted session leaves its part. It is not worked out from the logs, because
 they hold copies: the events a fork or an import starts with were not used again and are not
-counted. Tokens are those of `model.completed`. The model call that summarises a long context
-is not in the log and not counted. The run that a fork cuts short counts as `cancelled` in the
-fork without having been started there. Counting starts with the version that has the table:
-what was used before is not in it. `singletree usage [--tenant ID] [--since DAY] [--until DAY]`
-prints it, tab-separated under a heading.
+counted. The run that a fork cuts short counts as `cancelled` in the fork without having been
+started there. Counting starts with the version that has the table: what was used before is not
+in it. `singletree usage [--tenant ID] [--since DAY] [--until DAY]` prints it, tab-separated under
+a heading.
+
+Tokens are those of `model.completed`, and the `usage` of a `model.failed`. A model server tells
+its numbers with the end of an answer. So for a call that was cancelled, interrupted or broken
+off, the driver records an estimate: the prompt as it was estimated when the call was requested,
+and the text and reasoning that had been streamed, at the characters per token of the session. Not
+counted are the model call that summarises a long context, which is not in the log; a call that
+failed before the first piece of an answer, because nothing says that the prompt was read; and a
+call that was open when its worker died, because nobody knows how far it got.
 
 **The daily quota.** With `limits.max_daily_tokens_per_tenant` or
 `limits.max_daily_runs_per_tenant` set, `POST /messages` reads the tenant's row of today. Once
@@ -656,11 +683,12 @@ the tokens or the runs are used up, it answers every message, in every delivery 
 `daily_quota_used`, says when the next day begins and gives the seconds until then in
 `Retry-After`. Runs in progress go on, and what is already queued is still run.
 
-**Retention.** With `retention_days` set, every process that has a worker deletes, at its start
-and then once an hour, the sessions whose log has not grown for that many days, the same way as
-above. One that is queued or running is never idle; one that waits for an approval is. Reading
-a session or renaming it is not use. Sessions are deleted one at a time with a pause after
-each. One that cannot be deleted is logged and tried again by the next sweep.
+**Retention.** With `retention_days` set, the same hourly sweep deletes the sessions whose log has
+not grown for that many days, the same way as above. One that is queued or running is never idle;
+one that waits for an approval is. Reading a session or renaming it is not use. Whether a session
+is idle is asked again in the step that deletes it: a message that arrives during the sweep either
+keeps its session or is answered with 404. Sessions are deleted one at a time with a pause after
+each, and several processes can sweep at once.
 
 ## Logs, metrics and readiness (`logs.py`, `metrics.py`, `server/middleware.py`, `server/readiness.py`)
 
