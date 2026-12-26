@@ -181,8 +181,10 @@ class ModelFailed(Frozen):
     call_id: str
     error: ErrorInfo
     # Set when a call to a fallback endpoint failed before it could be requested: no
-    # `model.requested` says then where the run had turned.
-    endpoint: str | None = None
+    # `model.requested` says then where the run had turned. Not written while it is unset: a
+    # build from before the field refuses a log that has it, and a rollback must not lose every
+    # session in which a model call failed.
+    endpoint: str | None = Field(default=None, exclude_if=lambda endpoint: endpoint is None)
 
 
 class ToolRequested(Frozen):

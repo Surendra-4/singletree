@@ -150,7 +150,9 @@ ends a pause at once. Then:
 
 `model.requested.endpoint` and `.model` say which endpoint a call went to, and so which one
 answered. A call to a fallback that failed before it could be requested has the name in
-`model.failed.endpoint`. The fold keeps the run's endpoint and its faults from these events, so
+`model.failed.endpoint`. The key is left out of every other `model.failed`: a build from before
+it refuses a log that has it, and after a rollback only a session with such a call is out of
+its reach. The fold keeps the run's endpoint and its faults from these events, so
 a resume and a fork go on where the log stops. A log holds neither the window nor the fallback:
 a replay reads both off what the run did next.
 

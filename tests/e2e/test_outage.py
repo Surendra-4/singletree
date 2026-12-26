@@ -170,3 +170,8 @@ async def test_without_a_fallback_the_run_fails_and_says_which_server_is_away(
         assert completed.error.message.startswith("The model server default is unreachable: ")
         assert not completed.error.message.endswith(": ")
         await client.replays(session_id)
+        # An older build, which a rollback brings back, refuses a field it does not know.
+        exported = (await client.http.get(f"/v1/sessions/{session_id}/export")).text
+        stored = [json.loads(line)["data"] for line in exported.splitlines()]
+        failures = [data for data in stored if data["type"] == "model.failed"]
+        assert {tuple(data) for data in failures} == {("type", "call_id", "error")}
