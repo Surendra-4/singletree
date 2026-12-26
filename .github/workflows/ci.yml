@@ -5,7 +5,11 @@ on:
     # Work in progress is pushed to w/<name> branches so that it is checked here, on GitHub's
     # runners, and not on a shared machine.
     branches: [main, "w/**"]
+    paths-ignore: ["**.md", "bench-results/**"]
   pull_request:
+    paths-ignore: ["**.md", "bench-results/**"]
+  # By hand it runs every job, on any branch: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,6 +58,33 @@ jobs:
       - run: docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
       - run: uv run pytest -q -m "postgres or docker"
       - run: docker build -t singletree:ci -f deploy/Dockerfile .
+      - run: docker compose --env-file deploy/.env.example -f deploy/docker-compose.yml config --quiet
+      # A test checks that the alert rules name only metrics the server exports. This checks that
+      # they, and the scrape example, are valid for Prometheus itself.
+      - name: Check the Prometheus files
+        run: |
+          for check in "rules alerts.yml" "config prometheus.example.yml"; do
+            docker run --rm -v "$PWD/deploy/prometheus:/p:ro" -w /p --entrypoint promtool \
+              prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+              check $check
+          done
+      # The deployment the compose file describes, in the image built above, with the scripted
+      # model in place of llama.cpp.
+      - name: Start the deployment and send it a message
+        env:
+          COMPOSE_FILE: deploy/docker-compose.yml:deploy/docker-compose.scripted.yml
+          COMPOSE_ENV_FILES: deploy/.env.example
+          IMAGE_TAG: ci
+        run: |
+          DOCKER_GID=$(getent group docker | cut -d: -f3)
+          export DOCKER_GID
+          sudo install -d -o 10001 -g 10001 /var/lib/singletree/data/workspaces
+          docker tag singletree-sandbox:latest singletree-sandbox:ci
+          docker compose up --detach --no-build --wait --wait-timeout 180 || { docker compose logs; exit 1; }
+          tenant=$(docker compose exec -T singletree singletree tenants create ci)
+          SMOKE_KEY=$(docker compose exec -T singletree singletree keys create --tenant "$tenant")
+          export SMOKE_KEY
+          uv run singletree smoke --url http://127.0.0.1:8642 || { docker compose logs; exit 1; }
 
   ui:
     runs-on: ubuntu-24.04
@@ -76,8 +107,9 @@ jobs:
 
   e2e:
     # The browser suites, against the mock and against real servers. They are the slow part, so
-    # they run on main, on pull requests and on the branches that change the interface (w/ui...).
-    if: github.ref_name == 'main' || github.event_name == 'pull_request' || startsWith(github.ref_name, 'w/ui')
+    # they run on main, on pull requests, by hand and on the branches that change the interface
+    # (w/ui...). A filter by path would need a job of its own to look at the paths.
+    if: github.event_name != 'push' || github.ref_name == 'main' || startsWith(github.ref_name, 'w/ui')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -93,10 +125,16 @@ jobs:
         working-directory: ui
       - run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: npm run e2e
+      - run: npm run e2e -- --project=chromium --project=pictures
         working-directory: ui
         env:
           E2E_WORKERS: "2"
       - run: docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
       - run: npm run e2e:real
         working-directory: ui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-traces
+          path: ui/test-results
+          retention-days: 7

@@ -6,8 +6,11 @@ A migration is applied once, in version order, inside the transaction that recor
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from importlib import resources
 from typing import Literal, NamedTuple
+
+from singletree.protocols import SingletreeError
 
 
 class Migration(NamedTuple):
@@ -24,3 +27,23 @@ def load_migrations(backend: Literal["sqlite", "postgres"]) -> list[Migration]:
             version, _, name = entry.name.removesuffix(".sql").partition("_")
             migrations.append(Migration(int(version), name, entry.read_text(encoding="utf-8")))
     return sorted(migrations)
+
+
+class SchemaTooNew(SingletreeError):
+    """The database has migrations this build does not know, so a newer build has used it."""
+
+    def __init__(self, found: int, known: int) -> None:
+        super().__init__(
+            f"the database has schema version {found}, and this build of Singletree knows "
+            f"versions up to {known}: a newer build has used this database, and an older one "
+            "could damage it. Start the newer build again, or go back to a backup made before "
+            "the upgrade (singletree restore)."
+        )
+
+
+def outstanding(migrations: Sequence[Migration], applied: Collection[int]) -> list[Migration]:
+    """Those of this build's migrations that a database with the versions `applied` still
+    needs. Raises SchemaTooNew when it has one this build does not know."""
+    if set(applied) - {migration.version for migration in migrations}:
+        raise SchemaTooNew(max(applied), migrations[-1].version)
+    return [migration for migration in migrations if migration.version not in applied]

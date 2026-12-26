@@ -40,11 +40,12 @@ TRANSCRIPT: tuple[TranscriptItem, ...] = (
 
 OPENING = (
     "[harness] Summary of the work so far:\nEarlier you fixed the parser.\n\n"
-    "Make the tests pass.\n\n"
+    "[harness] The user says:\nMake the tests pass.\n\n"
     "Tool result (list_files):\nsrc/\n  app.py"
 )
 INTERRUPTION = (
-    "[harness] You repeated a failing call. Try something else.\n\nAlso update the README."
+    "[harness] You repeated a failing call. Try something else.\n\n"
+    "[harness] The user says:\nAlso update the README."
 )
 
 
@@ -85,6 +86,28 @@ def test_json_rendering() -> None:
             role="assistant", content='{"thought":"Finished.","final":"All tests pass now."}'
         ),
     )
+
+
+def test_what_the_user_says_is_introduced_only_where_it_is_joined_to_something_else() -> None:
+    turns = [UserTurn(message_id=f"m{n}", text=text) for n, text in enumerate("ABCDE")]
+    transcript: tuple[TranscriptItem, ...] = (
+        *turns[:2],
+        AssistantStep(call_id="s1", calls=(READ,)),
+        ToolOutcome(call_id="c1", name="read_file", ok=True, output="1: x"),
+        *turns[2:4],
+        AssistantStep(call_id="s2", text="Done."),
+        turns[4],
+    )
+
+    said = [m.content for m in render_messages(transcript, "json") if m.role == "user"]
+    natively = [m.content for m in render_messages(transcript, "native") if m.role == "user"]
+
+    assert said == [
+        "A\n\nB",
+        "Tool result (read_file):\n1: x\n\n[harness] The user says:\nC\n\nD",
+        "E",
+    ]
+    assert natively == ["A\n\nB", "C\n\nD", "E"]  # there a result has a message of its own
 
 
 def test_a_step_with_several_calls_becomes_one_json_action_per_call() -> None:

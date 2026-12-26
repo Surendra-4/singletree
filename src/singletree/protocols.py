@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal, Protocol
 
@@ -32,6 +32,7 @@ from singletree.events import (
     ToolCall,
     Usage,
 )
+from singletree.metrics import Metrics
 
 # ---------------------------------------------------------------------------- errors
 
@@ -353,9 +354,9 @@ class Bus(Protocol):
     async def publish(self, session_id: str, item: BusItem) -> None: ...
     def subscribe(self, session_id: str) -> AbstractAsyncContextManager[AsyncIterator[BusItem]]: ...
     async def inflight(self, session_id: str) -> Sequence[Delta]:
-        """Where the model call in progress stands, for a reader that joins late: its `queued`
-        status while it waits for a slot, and its output so far, merged per kind. Any later
-        status of the call ends the wait, and `done` ends the call."""
+        """Where the model call in progress stands, for a reader that joins late: its status
+        while it waits (`queued` or `retrying`), and its output so far, merged per kind. Any
+        later status of the call ends the wait, and `done` ends the call."""
         ...
 
     async def notify_work(self) -> None: ...
@@ -430,6 +431,11 @@ class ModelClient(Protocol):
         """Probe the server once and cache the answer."""
         ...
 
+    async def check(self) -> None:
+        """Ask the server now whether it is up, without a completion, and raise ModelError when
+        it is not. Unlike `capabilities` this never answers from memory."""
+        ...
+
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
     ) -> ModelResult:
@@ -455,6 +461,8 @@ class ModelRegistry(Protocol):
 # that start with these words.
 TOOL_RESULT_PREFIX = "Tool result"
 HARNESS_PREFIX = "[harness]"
+# Comes before what the user says where that is joined to text of another origin.
+USER_SAYS = f"{HARNESS_PREFIX} The user says:"
 
 
 class UserTurn(Frozen):
@@ -644,6 +652,11 @@ class SandboxProvider(Protocol):
         ...
 
     async def destroy(self, session_id: str) -> None: ...
+    async def running(self) -> int:
+        """How many sandboxes run now, asked of what runs them. Raise SandboxUnavailable when
+        that does not answer."""
+        ...
+
     async def close(self) -> None: ...
 
 
@@ -737,3 +750,4 @@ class EngineDeps:
     new_id: Callable[[str], str]
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
+    metrics: Metrics = field(default_factory=Metrics)

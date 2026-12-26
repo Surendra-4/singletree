@@ -24,6 +24,7 @@ This page says what protects whom, and what does not.
 | A command reads the server's secrets | Nothing from the server's environment enters the container. Model endpoint keys stay in the server process. |
 | A planted symlink makes a file tool read a host path | File tools run inside the container, so paths resolve there, not on the host. |
 | The sandbox is missing or broken | The server runs a self-test at startup and does not start if the driver cannot isolate. There is no fallback to running commands directly. |
+| Text the model reads poses as the harness or the user | The system prompt says to obey the user and lines that start with `[harness]`. What the user says during a run is joined to a tool result in the `json` protocol, and there the line `[harness] The user says:` comes before it. A line that starts so in a tool result, in what a completion check printed, in a summary or in the model's own earlier text is shown as `[quoted] [harness] ...`, in both action protocols, however it is disguised with letter case, wide forms, colour codes or characters that do not show. |
 | The model changes things without consent | Permission mode `ask` holds every mutating tool call for approval; `readonly` denies them. `auto` relies on the sandbox alone. |
 | Nobody can tell what happened | The session log records every model call, tool call, approval and decision, append-only. |
 | One tenant uses up the model server | Model calls are scheduled fairly across tenants. A request rate limit per key answers 429. The queue of model calls waiting for a slot is bounded; a call that finds it full is retried by the engine. |
@@ -34,10 +35,15 @@ This page says what protects whom, and what does not.
 | One key starts containers without end | At most `sandbox.max_running` containers run at once (default 64), counted from the Docker daemon's list. One more is started only after the one unused longest, in which no command runs, has been stopped. When all are in use, a file request answers 503 `sandbox_busy`, and a tool call waits for up to a minute before it fails as for any sandbox outage. |
 | One tenant runs up the cost of the model server | An operator can bound what a tenant uses per day (UTC): `limits.max_daily_tokens_per_tenant` and `limits.max_daily_runs_per_tenant`, both off by default. Once either is used up its messages answer 429 `daily_quota_used` until the next day. Usage is counted as events are stored, so deleting sessions gives nothing back, and `singletree usage` shows it. |
 | Data is kept for longer than it is needed | `retention_days` (off by default) deletes sessions, with their files, that nobody has used for that long. `singletree tenants delete` deletes everything of a tenant: keys, sessions, containers, workspaces, snapshots and usage. |
-| A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The token budget and the number of check rounds have no bound of their own: every token and every round costs a model step. |
+| A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_tokens` (4,000,000), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The number of check rounds has no bound of its own: every round costs a model step. |
 | A client keeps sending requests without a valid key | After 30 such requests in a minute from one client address, the rest get 429 `auth_rate_limited` with `Retry-After` instead of 401. Each is still looked up first (see below). A key carries 256 random bits, so guessing one needs no limit. |
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
-| The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. |
+| The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
+| The access log tells what people work on, and where from | It has one line per request with the method, the route template, the status, the duration and the request id. It has no path, no query string (which can name a workspace file), no key and no client address. |
+| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, and the API reference when it is switched on. |
+| A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, the others are still backed up. |
+| A cache on the way keeps a tenant's data | Every answer under `/v1` is `Cache-Control: no-store`. |
+| A search engine lists a deployment | `/robots.txt` disallows everything and the UI's page carries `X-Robots-Tag: noindex`. Neither keeps anyone out. |
 | The generated API reference is open to everyone | `/docs`, `/redoc` and `/openapi.json` are served only with `api_docs = true`. |
 
 ## What is not protected
@@ -62,7 +68,11 @@ Read this list before exposing a deployment to people you do not know.
 - **The daily quota can be passed.** It is checked when a message is accepted. The runs in
   progress then, and messages already queued, go on: at most
   `limits.max_active_sessions_per_tenant` sessions at a time, each run within its own budgets.
-  The token budget of a run is the client's to choose, bounded by `limits.max_steps`.
+  The token budget of a run is the client's to choose, up to `limits.max_tokens`.
+- **Backups are not encrypted.** A backup holds every tenant's logs and files and the hashes of
+  the API keys. `singletree backup` creates the directory for its owner alone; where it is
+  copied to is up to the operator. A restore brings back what was deleted since the backup: a
+  key that was revoked works again until it is revoked again.
 - **Large logs in memory.** The number of events in a session is limited. Their size is
   limited only by the limits on request bodies, so a log can be as large as an import may be
   (32 MiB). A fork holds the log it copies in memory, and a worker holds the transcript of
@@ -83,14 +93,27 @@ Read this list before exposing a deployment to people you do not know.
   or when the session is deleted).
 - **Prompt injection.** The system prompt tells the model that tool results are data. That is
   a request, not a control. The controls are the sandbox, the network setting and the
-  permission mode.
+  permission mode. `tests/e2e/test_injection.py` tests them with a model that obeys whatever it
+  reads in a file, a command's output, a search hit or a file name: text that poses as the
+  harness or as the user is not obeyed, an injected call waits for approval in `ask` and is
+  denied in `readonly`, a `write_file` under `.singletree/` is denied in every mode, and an
+  injected command finds no network and no secret of the server. Two things the harness does not prevent: in `auto` an
+  injected command runs, inside the sandbox; and a mark spelled with letters of another
+  alphabet that look the same is not recognised.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks
   of `auth = "none"` stop web pages, because a browser states both truthfully. Any other
   program that can connect sends what it likes and can do everything. With keys, the Host
   header is not checked unless `allowed_hosts` is set.
 - **`/metrics` needs no key.** It names no tenant, but it shows how busy the deployment is
   and which routes are called. Keep it on a private network. `/healthz` and `/readyz` need no
-  key either and are answered whatever the Host header says.
+  key either and are answered whatever the Host header says. `/readyz` names the configured
+  model endpoints.
+- **Who sent a request is not in the log.** Client addresses are left out on purpose. Behind a
+  reverse proxy the proxy's own access log has them; let it pass its request id on as
+  `X-Request-ID` to match the two. A client can choose that id too, so it proves nothing.
+- **Other log lines name sessions, and errors can quote.** A failed drive or a tool that crashed
+  is logged with the session's id, and a traceback can repeat a file name or a server's error
+  message. Give the log to those who may see that.
 - **Limits are per process, and some are approximate.** Each API process counts request
   rates, failed authentications and open streams separately, so with several of them a
   caller gets that many times the limit. The session limit is counted before a session is
@@ -128,7 +151,12 @@ Read this list before exposing a deployment to people you do not know.
 1. A dedicated VM for Singletree, its database and the model server.
 2. The `docker` driver with `network = "none"`.
 3. `permission_mode = "ask"` as the default for sessions that touch anything valuable.
-4. A reverse proxy with TLS in front of port 8642, and `/metrics` not routed publicly.
+4. A reverse proxy with TLS in front of port 8642, and `/metrics` not routed publicly:
+   `deploy/Caddyfile.example` or `deploy/nginx.example.conf`. For a server with a domain, set
+   `allowed_hosts` to that name and to the names it is reached by from inside, and set
+   `FORWARDED_ALLOW_IPS` so that the limit on requests without a key counts clients and not the
+   proxy (`deploy/.env.example` says how for the compose deployment). `cors_origins` stays empty:
+   the bundled UI comes from the same origin.
 5. One API key per person, revoked when they leave.
 6. `auth = "api_key"`. Use `auth = "none"` only on your own machine, and leave `allowed_hosts`
    unset there.

@@ -6,6 +6,7 @@ import pytest
 
 from singletree.config import EndpointConfig
 from singletree.model import OpenAICompatClient, ScriptedClient, open_models
+from singletree.model.metered import MeteredClient
 from singletree.protocols import NotFound
 
 
@@ -16,8 +17,9 @@ async def test_open_models_picks_the_client_by_backend() -> None:
 
     assert models.names() == ["demo", "local"]
     assert models.get("demo")[0] is scripted
-    assert isinstance(models.get("demo")[1], ScriptedClient)
-    assert isinstance(models.get("local")[1], OpenAICompatClient)
+    clients = [models.get(name)[1] for name in models.names()]
+    assert all(isinstance(client, MeteredClient) for client in clients)
+    assert [type(client.client) for client in clients] == [ScriptedClient, OpenAICompatClient]
     with pytest.raises(NotFound):
         models.get("missing")
     await models.close()

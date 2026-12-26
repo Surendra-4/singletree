@@ -1,0 +1,293 @@
+"""A model server that goes away for a while: how long a run waits for it, what the stream says
+meanwhile, and the fallback a run turns to when the server stays away."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import timedelta
+
+from engine_kit import (
+    SPECS,
+    T0,
+    Kit,
+    ScriptedStep,
+    call,
+    quiet,
+    running,
+    standard_tools,
+    step,
+    then,
+)
+from pydantic import JsonValue
+
+from singletree.config import EndpointConfig
+from singletree.engine.decide import CallModel, decide
+from singletree.events import (
+    Appended,
+    Budgets,
+    BusItem,
+    CancelRequested,
+    Delta,
+    ErrorInfo,
+    ModelFailed,
+    ModelRequested,
+    RunCompleted,
+)
+from singletree.protocols import (
+    Capabilities,
+    ModelClient,
+    ModelError,
+    Step,
+    ToolContext,
+    ToolOutput,
+    TranscriptItem,
+)
+from singletree.scheduler import SlotScheduler
+from singletree.testing import NullModelClient, StaticModels
+
+READ_A = call("r1", "read_file", path="a.py")
+READ_B = call("r2", "read_file", path="b.py")
+
+
+def away(transcript: Sequence[TranscriptItem]) -> Step:
+    raise ModelError("connection", "The model server is unreachable", retryable=True)
+
+
+class Unreachable(NullModelClient):
+    async def capabilities(self) -> Capabilities:
+        raise ModelError("connection", "The model server is unreachable", retryable=True)
+
+
+def endpoint(name: str, *, fallback: str | None = None) -> EndpointConfig:
+    return EndpointConfig(
+        name=name,
+        base_url="http://unused",
+        model=f"{name}-model",
+        retry_window_s=0,
+        fallback=fallback,
+    )
+
+
+def with_fallback(
+    default: ModelClient | None = None, backup: ModelClient | None = None
+) -> StaticModels:
+    """The endpoint `default`, which a run gives up for `backup` after three retries."""
+    return StaticModels(
+        {
+            "default": (endpoint("default", fallback="backup"), default or NullModelClient()),
+            "backup": (endpoint("backup"), backup or NullModelClient()),
+        }
+    )
+
+
+async def driven(
+    steps: Sequence[ScriptedStep], *messages: str, registry: StaticModels | None = None
+) -> Kit:
+    """A session that was sent these messages, one run each."""
+    kit = await Kit(steps, models=registry).open()
+    for text in messages:
+        await kit.say(text)
+        await kit.drive()
+    return kit
+
+
+async def ending(kit: Kit) -> tuple[str, str]:
+    """How the last run ended: its status, and its answer or the kind of its error."""
+    done = (await kit.of(RunCompleted))[-1]
+    return done.status, done.final_text or (done.error.kind if done.error else "")
+
+
+async def asked(kit: Kit) -> list[str]:
+    """The endpoint of every model call that was requested."""
+    return [request.endpoint for request in await kit.of(ModelRequested)]
+
+
+async def take(items: AsyncIterator[BusItem], count: int) -> list[BusItem]:
+    async with asyncio.timeout(1):
+        return [await anext(items) for _ in range(count)]
+
+
+# ---- the retry window
+
+
+async def test_a_server_that_is_back_within_a_minute_does_not_end_the_run() -> None:
+    kit = await driven([*[away] * 9, step(text="Here again.")], "go")
+
+    assert kit.sleeps == [0.5, 1, 2, 4, 8, 10, 10, 10, 10]
+    assert await ending(kit) == ("completed", "Here again.")
+
+
+async def test_the_run_fails_for_the_servers_fault_when_the_window_has_passed() -> None:
+    kit = await driven([away] * 11, "go")
+
+    assert sum(kit.sleeps) == 65.5
+    assert len(await kit.of(ModelFailed)) == 11
+    assert await ending(kit) == ("failed", "connection")
+
+
+async def test_a_run_does_not_wait_past_its_time_budget() -> None:
+    kit = await Kit([away] * 5).open(quiet(budgets=Budgets(max_seconds=12)))
+    await kit.say("go")
+    await kit.drive()
+
+    # 7.5 seconds are gone, and the next pause of 8 would end after the budget. The run fails
+    # for what the user has to know: the server is away.
+    assert kit.sleeps == [0.5, 1, 2, 4]
+    assert await ending(kit) == ("failed", "connection")
+
+
+def test_a_worker_that_takes_over_later_asks_the_server_before_it_gives_up() -> None:
+    """The machine restarted during the outage. For how long nobody asked says nothing."""
+    state = running()
+    for number, after_s in enumerate((0, 20, 40, 59)):
+        fault = ErrorInfo(kind="connection", message="away", retryable=True)
+        state = then(state, ModelFailed(call_id=f"g{number}", error=fault), after_s=after_s)
+    own = EndpointConfig(name="default", base_url="http://unused", model="test")
+
+    later = decide(state, now=T0 + timedelta(minutes=10), specs=SPECS, endpoint=own)
+
+    assert later == CallModel(backoff_s=0)
+
+
+async def test_a_message_sent_during_a_pause_does_not_start_the_pause_again() -> None:
+    pauses: list[float] = []
+
+    async def interrupted(seconds: float) -> None:
+        pauses.append(seconds)
+        kit.clock.elapsed += seconds
+        await kit.say("one more thing", delivery="next_step")
+
+    kit = await Kit([away, step(text="Hello.")], sleep=interrupted).open()
+    await kit.say("go")
+    await kit.drive()
+
+    assert pauses == [0.5]
+    assert await ending(kit) == ("completed", "Hello.")
+
+
+async def test_a_call_held_back_says_so_on_the_stream_until_it_is_made() -> None:
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def sleep(seconds: float) -> None:
+        held.set()
+        await release.wait()
+
+    kit = await Kit([away, step(text="Hello.")], sleep=sleep).open()
+    await kit.say("hi")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        driving = asyncio.create_task(kit.drive())
+        await asyncio.wait_for(held.wait(), 1)
+        *_, retrying = await take(items, 5)
+        assert isinstance(retrying, Delta)
+        # What a reader is told who opens the stream only now.
+        assert list(await kit.bus.inflight(kit.session_id)) == [retrying]
+        release.set()
+        await asyncio.wait_for(driving, 1)
+        after = await take(items, 3)
+
+    held_back = (await kit.of(ModelRequested))[1].call_id
+    assert retrying == Delta(kind="status", call_id=held_back, text="retrying")
+    assert after == [
+        Delta(kind="status", call_id=held_back, text="started"),
+        Appended(seq=7),
+        Delta(kind="text", call_id=held_back, text="Hello."),
+    ]
+    assert list(await kit.bus.inflight(kit.session_id)) == []
+
+
+async def test_a_cancel_ends_the_wait_for_the_server_at_once() -> None:
+    held = asyncio.Event()
+
+    async def sleep(seconds: float) -> None:
+        held.set()
+        await asyncio.Event().wait()
+
+    kit = await Kit([away], sleep=sleep).open()
+    await kit.say("hi")
+    driving = asyncio.create_task(kit.drive())
+    await asyncio.wait_for(held.wait(), 1)
+
+    await kit.send(CancelRequested())
+    await asyncio.wait_for(driving, 1)
+
+    assert (await ending(kit))[0] == "cancelled"
+    assert len(await kit.of(ModelRequested)) == 1
+    assert list(await kit.bus.inflight(kit.session_id)) == []
+
+
+# ---- the fallback
+
+
+async def test_a_run_goes_on_with_the_fallback_and_stays_with_it() -> None:
+    registry = with_fallback()
+    scheduler = SlotScheduler(
+        [registry.get(name)[0] for name in registry.names()], registry, max_queue=8
+    )
+    script = [step(READ_A), *[away] * 4, step(READ_B), step(text="Done.")]
+    kit = await Kit(script, models=registry, scheduler=scheduler).open()
+    await kit.say("go")
+    await kit.drive()
+
+    assert await asked(kit) == ["default"] * 5 + ["backup"] * 2
+    assert {(r.endpoint, r.model) for r in await kit.of(ModelRequested)} == {
+        ("default", "default-model"),
+        ("backup", "backup-model"),
+    }
+    assert kit.sleeps == [0.5, 1, 2]
+    assert await ending(kit) == ("completed", "Done.")
+    # Each call took a slot of the endpoint it went to.
+    stats = scheduler.stats()
+    assert [stats[name]["leases_granted"] for name in ("default", "backup")] == [5, 2]
+
+
+async def test_the_next_run_tries_its_own_endpoint_once_before_the_fallback() -> None:
+    script = [*[away] * 4, step(text="One."), away, step(text="Two.")]
+    kit = await driven(script, "go", "again", registry=with_fallback())
+
+    assert (await asked(kit))[5:] == ["default", "backup"]
+    assert kit.sleeps == [0.5, 1, 2]  # all of them in the first run
+    assert await ending(kit) == ("completed", "Two.")
+
+
+async def test_an_endpoint_that_answers_again_gets_its_whole_window_back() -> None:
+    script = [*[away] * 4, step(text="One."), step(text="Two."), away, step(text="Three.")]
+    kit = await driven(script, "go", "again", "and again", registry=with_fallback())
+
+    assert (await asked(kit))[4:] == ["backup", "default", "default", "default"]
+    assert kit.sleeps == [0.5, 1, 2, 0.5]
+    assert await ending(kit) == ("completed", "Three.")
+
+
+async def test_a_fallback_that_is_away_too_has_its_own_window_and_then_the_run_fails() -> None:
+    kit = await driven([away] * 8, "go", registry=with_fallback())
+
+    assert await asked(kit) == ["default"] * 4 + ["backup"] * 4
+    assert kit.sleeps == [0.5, 1, 2] * 2
+    assert await ending(kit) == ("failed", "connection")
+
+
+async def test_a_call_that_was_never_requested_names_the_fallback_it_was_for() -> None:
+    """A server that cannot be probed gets no request, so nothing else in the log says it."""
+    kit = await driven([], "go", registry=with_fallback(Unreachable(), Unreachable()))
+
+    named = [failed.endpoint for failed in await kit.of(ModelFailed)]
+    assert named == [None] * 4 + ["backup"] * 4
+    assert await ending(kit) == ("failed", "connection")
+
+
+async def test_a_run_whose_fallback_is_no_longer_configured_returns_to_its_own_endpoint() -> None:
+    registry = with_fallback()
+
+    async def reconfigured(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        del registry._entries["backup"]
+        return ToolOutput(ok=True, output="contents")
+
+    script = [*[away] * 4, step(READ_A), step(text="Done.")]
+    kit = await Kit(script, models=registry, tools=standard_tools(read_file=reconfigured)).open()
+    await kit.say("go")
+    await kit.drive()
+
+    assert (await asked(kit))[4:] == ["backup", "default"]
+    assert await ending(kit) == ("completed", "Done.")

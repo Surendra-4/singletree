@@ -99,7 +99,7 @@ class _EventStream(StreamingResponse):
         super().__init__(
             frames,
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"X-Accel-Buffering": "no"},
         )
         self._frames = frames
         self._release = release
@@ -129,9 +129,10 @@ async def session_frames(
 ) -> AsyncGenerator[bytes, None]:
     """Frames for one reader: the log after `after_seq`, the output in flight, then live items.
 
-    What is in flight is what the bus keeps for a reader who joins late: the `queued` status
-    of a model call that waits for a slot, and the text a call has streamed so far. A reader
-    who gets no status for an open call can take it that the call has its slot.
+    What is in flight is what the bus keeps for a reader who joins late: the status of a model
+    call that waits, for a slot (`queued`) or for a server that failed (`retrying`), and the
+    text a call has streamed so far. A reader who gets no status for an open call can take it
+    that the call has its slot.
 
     The bus subscription opens before the log is read, so an event appended meanwhile is either
     in that read or announced on the subscription, and the cursor keeps it from being sent

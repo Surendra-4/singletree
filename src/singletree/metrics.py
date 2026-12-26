@@ -1,54 +1,163 @@
-"""Prometheus metrics of one server process."""
+"""Prometheus metrics of one server process.
+
+Every metric is an attribute of `Metrics`, made in its constructor by one line, and whoever has
+something to report uses it in one line: `metrics.model_calls.labels(endpoint, "ok").inc()`.
+
+The metrics are served without a key, and every value of a label is a time series that is kept
+for good. So a label only ever takes values from a fixed set or from the configuration: never
+a tenant, a session, a path or anything else a caller chose.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
-from prometheus_client import CollectorRegistry, Counter, Gauge, generate_latest
+from prometheus_client import (
+    CollectorRegistry,
+    Counter,
+    Gauge,
+    Histogram,
+    ProcessCollector,
+    generate_latest,
+)
 from prometheus_client.core import GaugeMetricFamily, Metric
 from prometheus_client.registry import Collector
 from pydantic import JsonValue
 
-from singletree.protocols import InferenceScheduler
+if TYPE_CHECKING:  # `protocols` hands a Metrics to the engine, so it imports this module
+    from singletree.protocols import InferenceScheduler
+
+# Upper bounds of the histogram buckets, in seconds.
+_REQUEST_S = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
+_MODEL_S = (0.25, 0.5, 1, 2.5, 5, 10, 20, 40, 80, 160, 320, 640)
+_FIRST_TOKEN_S = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 40, 80, 160)
+_TOOL_S = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30, 60, 120, 300, 600)
+
+# What can fail in a worker. `drive`: driving a session raised, and it is queued again; `loop`:
+# sessions could not be claimed; `heartbeat`: a lease could not be extended; `settle`: a lease
+# could not be given back; `crash`: the worker loop ended and this process drives nothing more.
+WORKER_FAILURES = ("drive", "loop", "heartbeat", "settle", "crash")
 
 
 class Metrics:
     """The process's metrics in a registry of their own, so two apps never share counters."""
 
-    def __init__(self, scheduler: InferenceScheduler) -> None:
+    def __init__(self) -> None:
         self.registry = CollectorRegistry()
-        self.http_requests = Counter(
-            "singletree_http_requests",
+        ProcessCollector(registry=self.registry)  # CPU, memory and file descriptors, on Linux
+
+        self.http_requests = self._counter(
+            "http_requests",
             "HTTP requests answered, by method, route template and status code.",
-            ("method", "route", "status"),
-            registry=self.registry,
+            "method",
+            "route",
+            "status",
         )
-        self.stream_connections = Gauge(
-            "singletree_stream_connections",
-            "Event stream connections open right now.",
-            registry=self.registry,
+        self.http_request_seconds = self._histogram(
+            "http_request_seconds",
+            "Seconds until the answer to an HTTP request began. An event stream begins at once.",
+            _REQUEST_S,
+            "method",
+            "route",
+            "status_class",
         )
-        self.sessions_created = Counter(
-            "singletree_sessions_created",
-            "Sessions created, forks and imports included.",
-            registry=self.registry,
+        self.unhandled_errors = self._counter(
+            "unhandled_errors", "HTTP requests that failed for a fault in the server's own code."
         )
-        self.messages_posted = Counter(
-            "singletree_messages_posted",
-            "User messages accepted.",
-            registry=self.registry,
+        self.stream_connections = self._gauge(
+            "stream_connections", "Event stream connections open right now."
         )
-        self.quota_refusals = Counter(
-            "singletree_quota_refusals",
+        self.sessions_created = self._counter(
+            "sessions_created", "Sessions created, forks and imports included."
+        )
+        self.messages_posted = self._counter("messages_posted", "User messages accepted.")
+        self.quota_refusals = self._counter(
+            "quota_refusals",
             "Messages sent after their tenant had used up its day, by what it used up.",
-            ("quota",),
-            registry=self.registry,
+            "quota",
         )
+
+        self.model_calls = self._counter(
+            "model_calls",
+            "Requests to a model server, by outcome: ok, cancelled, or the kind of the fault.",
+            "endpoint",
+            "outcome",
+        )
+        self.model_call_seconds = self._histogram(
+            "model_call_seconds", "Seconds a completed model call took.", _MODEL_S, "endpoint"
+        )
+        self.model_first_token_seconds = self._histogram(
+            "model_first_token_seconds",
+            "Seconds until a completed model call gave its first token.",
+            _FIRST_TOKEN_S,
+            "endpoint",
+        )
+        self.model_tokens = self._counter(
+            "model_tokens",
+            "Tokens of completed model calls: in (prompt, cached ones included) and out.",
+            "endpoint",
+            "direction",
+        )
+        self.tool_call_seconds = self._histogram(
+            "tool_call_seconds", "Seconds a tool call took.", _TOOL_S, "tool"
+        )
+        self.tool_failures = self._counter(
+            "tool_failures",
+            "Tool calls that failed, by kind. Most kinds are the model's mistakes; "
+            "sandbox_unavailable and tool_crashed are the server's.",
+            "tool",
+            "kind",
+        )
+        self.runs = self._counter(
+            "runs",
+            "Runs ended, by status and by whether their completion checks passed (true, false, "
+            "or none given).",
+            "status",
+            "verified",
+        )
+        self.worker_failures = self._counter(
+            "worker_failures", f"Failures in a worker: {', '.join(WORKER_FAILURES)}.", "kind"
+        )
+        for kind in WORKER_FAILURES:  # an alert on an increase misses a series that starts at 1
+            self.worker_failures.labels(kind)
+        self.sessions_poisoned = self._counter(
+            "sessions_poisoned", "Sessions parked because driving them failed again and again."
+        )
+        self.sandboxes_running = self._gauge(
+            "sandboxes_running", "Sandboxes running now, over all server processes of the host."
+        )
+        self.sandboxes_max = self._gauge(
+            "sandboxes_max", "Sandboxes that may run at once (sandbox.max_running)."
+        )
+        self.store_overloaded = self._counter(
+            "store_overloaded", "Store operations given up because no connection came free."
+        )
+        self.ready = self._gauge(
+            "ready", "Whether what a readiness check asks for answers, 1 or 0.", "check"
+        )
+
+    def expose(self, scheduler: InferenceScheduler) -> None:
+        """Serve the scheduler's own numbers along with these."""
         self.registry.register(_SchedulerCollector(scheduler))
 
     def render(self) -> bytes:
         """The Prometheus text exposition of every metric."""
         return generate_latest(self.registry)
+
+    def _counter(self, name: str, documentation: str, *labels: str) -> Counter:
+        """Exported as `singletree_<name>_total`."""
+        return Counter(f"singletree_{name}", documentation, labels, registry=self.registry)
+
+    def _gauge(self, name: str, documentation: str, *labels: str) -> Gauge:
+        return Gauge(f"singletree_{name}", documentation, labels, registry=self.registry)
+
+    def _histogram(
+        self, name: str, documentation: str, buckets: tuple[float, ...], *labels: str
+    ) -> Histogram:
+        return Histogram(
+            f"singletree_{name}", documentation, labels, buckets=buckets, registry=self.registry
+        )
 
 
 class _SchedulerCollector(Collector):

@@ -157,7 +157,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
     ? blocks.findIndex((block) => eventBefore(block, transcript) === landing.seq)
     : -1;
   const at = useRewind((s) => s.at);
-  const { scroller, content, away, onScroll, opened, goTo, jump } = useFollow(
+  const { scroller, content, away, onScroll, onWheel, opened, goTo, jump } = useFollow(
     built,
     at === null,
     outbox.length,
@@ -249,6 +249,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must be reachable from the keyboard
           tabIndex={0}
           onScroll={onScroll}
+          onWheel={onWheel}
         >
           <div
             ref={content}

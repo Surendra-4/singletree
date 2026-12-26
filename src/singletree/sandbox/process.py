@@ -98,5 +98,8 @@ class ProcessSandboxProvider(WorkspaceProvider):
         self._sandboxes.pop(session_id, None)
         await self._delete_files(session_id)
 
+    async def running(self) -> int:
+        return len(self._running)
+
     async def close(self) -> None:
         self._sandboxes.clear()

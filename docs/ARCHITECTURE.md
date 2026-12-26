@@ -14,7 +14,7 @@ Design commitments, each one backed by published evidence (see `docs/RESEARCH.md
    built-in bench can measure them per model and write a profile.
 4. **Local inference is a scarce, shared resource.** Model calls go through a scheduler that
    knows the server's slots and real context window and is fair across tenants.
-5. **Small prompt, few tools.** Six tools and a base prompt under 300 tokens (203 with the
+5. **Small prompt, few tools.** Six tools and a base prompt under 300 tokens (about 205 with the
    Qwen3.5 tokenizer). With the six tool descriptions the system prompt of the `json` protocol
    is about 1,100 tokens.
 
@@ -54,6 +54,12 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   bus keeps the `queued` status of a call for as long as it waits, so a reader that opens the
   stream later is sent it with the in-flight output; a reader that is sent no status for an
   open model call can take it that the call has its slot.
+- A model call that is held back because the model server failed the one before it publishes
+  `Delta(kind="status", text="retrying")` when the pause begins and `text="started"` when it is
+  over (`done` if the run was cancelled meanwhile). It has the `call_id` that the call's
+  `model.requested` then gets (another, if a message arrives during the pause), and the bus
+  keeps it for a late reader like `queued`. The log says the same: an open run whose last event
+  is a `model.failed` with `error.retryable` set is waiting for the model server.
 
 ## The engine (`state.py`, `engine/`)
 
@@ -123,10 +129,40 @@ Decision order, first match wins:
      budget, compact (below) and prepare again.
    - append `model.requested`, take a scheduler lease, `steps.execute(...)`, append
      `model.completed` plus one `tool.requested` per proposed call with the permission decision.
-   - a model fault raises: append `model.failed`. Retryable faults are retried up to 3 times with
-     backoff; then `run.completed(status="failed")`. Model faults are `ModelError` and
-     `QueueFull`, which is retryable. Any other exception is a bug in the harness: it is not
-     recorded as a fault, it ends the drive (see the worker's poison rule).
+   - a model fault raises: append `model.failed`. After a retryable fault the model is called
+     again (below); after any other, `run.completed(status="failed")`. Model faults are
+     `ModelError` and `QueueFull`, which is retryable. Any other exception is a bug in the
+     harness: it is not recorded as a fault, it ends the drive (see the worker's poison rule).
+
+**When the model server is away.** After a retryable fault the next call waits 0.5, 1, 2, 4, 8
+and then 10 seconds, counted from the fault. The endpoint is given up when its faults in a row
+have lasted for its `retry_window_s` (default 60, longer than a restart takes) and at least 3
+retries were made, or as soon as the next pause would outlast the run's time budget. A cancel
+ends a pause at once. Then:
+
+- With no `fallback` the run ends with `status="failed"` and the last fault as its error, whose
+  message names the server: "The model server default is unreachable: ...".
+- With one, the model is called at that endpoint, which has a retry window, and may have a
+  fallback, of its own. The run stays there until it ends, so its prompt cache is of use. The
+  next run starts at the session's own endpoint again; while the session's last answer is from
+  a fallback, one fault there is enough to return to it. `load_config` refuses a fallback that
+  is not configured and fallbacks that go in a circle.
+
+`model.requested.endpoint` and `.model` say which endpoint a call went to, and so which one
+answered. A call to a fallback that failed before it could be requested has the name in
+`model.failed.endpoint`. The key is left out of every other `model.failed`: a build from before
+it refuses a log that has it, and after a rollback only a session with such a call is out of
+its reach. The fold keeps the run's endpoint and its faults from these events, so
+a resume and a fork go on where the log stops. A log holds neither the window nor the fallback:
+a replay reads both off what the run did next.
+
+The scheduler sees a call to a fallback as any other call to that endpoint: it takes one of its
+slots, waits in its queue and is fair to its other tenants. The request is made for the
+fallback's context window (the transcript is compacted when it is smaller) and, with
+`protocol = "auto"`, in the protocol it can enforce. The session keeps the `features` it was
+created with, which came from the profile of its own endpoint's model. The fallback's own
+profile is not applied. So a fallback should serve the same model, or one that works with the
+same profile. `bench` ignores fallbacks: a result must be of the model that is measured.
 
 **External input while working.** The driver subscribes to the bus. On `Appended` beyond its head
 it reloads. The bus may lose items, so while a model call, a tool or a check is in flight the
@@ -205,6 +241,23 @@ already repaired and validated. The engine never sees raw model output.
 - **History rendering.** `native` uses assistant `tool_calls` and `tool` messages. `json` renders
   earlier steps as assistant JSON and tool outcomes as user messages starting `Tool result`.
   Harness notes are user messages starting `[harness]`.
+- **Only the harness writes `[harness]`.** The system prompt tells the model to obey the user
+  and lines that start with that mark. So where a tool result, the text of a note (it can quote
+  what a check printed), a summary or earlier text of the model has a line that starts with it,
+  the line is rendered as `[quoted] [harness] ...`, in both protocols. Letter case, wide forms,
+  colour codes and characters that do not show make no difference. The rest of the line and
+  every other mention of the word stay as they are, and the log keeps the original. A numbered
+  line of `read_file` and a search hit start with something else and need no mark. In the
+  request for a summary, the further lines of each entry are set in, so that a line of an
+  output cannot pass for an entry.
+- **What the user says during a run.** User-role messages that follow each other are merged,
+  because chat templates of small models break without that. In `json` a message delivered after
+  a tool result is merged into that result, and in both protocols one delivered after a note is
+  merged into the note. There it comes after the line `[harness] The user says:`, so a tool
+  result cannot go on with words that pass for the user's: it cannot forge the line. The first
+  message of a fork or of a run is introduced in the same way when the log ends in a tool
+  result or a note. A message that opens a user-role message, or follows another one of the
+  user's, stands as it was written.
 - **Stable bytes.** Tool-call arguments are written with sorted keys in both protocols (the
   JSON action keeps `thought`, `tool`, `args` in that order). A store may return them in
   another key order (PostgreSQL JSONB does), and the rendered history must not change with it:
@@ -254,7 +307,10 @@ already repaired and validated. The engine never sees raw model output.
   count the prompt tokens taken from the cache and processed anew, which is where
   `Usage.cached_tokens` comes from. An endpoint configured as `llamacpp` whose `/props` cannot
   be read is a retryable fault. With `backend = "auto"` such a server is treated as a generic
-  OpenAI-compatible one, with a logged warning.
+  OpenAI-compatible one, with a logged warning. `check()` is for readiness: it asks the server
+  each time, llama.cpp for `/props` and any other for `/models`, and takes every answer below
+  500 for a sign of life. `open_models` wraps each client in a `MeteredClient`, which counts and
+  times every completion, whoever asks for it.
 - **Scripted backend.** `backend="scripted"` is a deterministic fake model for demos, end-to-end
   tests and load tests: it follows directives in the last user message (`!tool <name> <json>`,
   `!say <text>`), otherwise streams a short canned answer, at a rate given in the model id
@@ -396,9 +452,18 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
-| `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key |
-| `GET /` | | the bundled UI, or a JSON pointer to the API when no UI is built; no key |
+| `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key. The first two answer `HEAD` as well |
+| `GET /`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
+| `GET /robots.txt` | | text that asks every search engine to stay away; no key |
 | `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates, only when `api_docs = true`; no key |
+
+**The UI's files and caches.** The UI keeps its own routes after the `#` of the address, so `/`
+(or `/index.html`) is its only page and every path that names no file of the build is a 404. A
+file goes out with an `ETag` made from its content, and a request whose `If-None-Match` holds it
+gets 304. Files under `/assets/` have the hash of their content in their name and are cached for
+good (`immutable`); the page and all others are asked about on every load (`no-cache`). The page
+also carries the content security policy and `X-Robots-Tag: noindex`. Every answer under `/v1` is
+`Cache-Control: no-store`, errors and event streams included.
 
 SSE frames: durable events are `id: <seq>` / `event: event` / `data: <Event JSON>`; live output is
 `event: delta` / `data: <Delta JSON>` with no id; a `: ping` comment every 15 seconds. On connect
@@ -406,9 +471,10 @@ the server replays the log after the cursor, then sends the in-flight deltas, th
 bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
 
 A delta is `{"type": "delta", "kind": "text" | "reasoning" | "status", "call_id", "text"}`. A
-status delta's `text` is `queued`, `started` or `done`, and a `queued` one also has `ahead`, a
-number. The in-flight deltas are, per open model call, its `queued` status if it is still
-waiting for a slot, and the text and reasoning it has streamed so far, each as one delta.
+status delta's `text` is `queued`, `retrying`, `started` or `done`, and a `queued` one also has
+`ahead`, a number. The in-flight deltas are, per model call, its `queued` or `retrying` status
+if it is still waiting, and the text and reasoning it has streamed so far, each as one delta.
+A `retrying` call has no `model.requested` in the log yet.
 
 A stream outlives the request that opened it, so its key is looked up again at every ping, and
 every 15 seconds while output leaves no pause for a ping. When the key has been revoked the
@@ -433,7 +499,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | 413 `too_many_events` | an import of more events than `limits.max_session_events` |
 | 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
-| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
+| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_tokens`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
 | 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
 | 429 `daily_quota_used` | a message of a tenant that has used its tokens or its runs of the day, see "Tenants, usage and retention" |
 | 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
@@ -442,9 +508,9 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 
 Budgets a request leaves out are the defaults of `Budgets`, lowered to the deployment's limit
 where the operator set that below the default; only a value the client wrote is refused.
-`max_tokens` and `max_check_rounds` have no limit of their own, since every token and every
-check round costs a model step. A request without a valid key is refused, never one with a
-valid key, whatever else its address sent.
+`max_check_rounds` has no limit of its own, since every check round costs a model step. A
+request without a valid key is refused, never one with a valid key, whatever else its address
+sent.
 
 Configuration options behind the above, with their defaults:
 
@@ -452,6 +518,8 @@ Configuration options behind the above, with their defaults:
 |---|---|---|
 | `allowed_hosts` | unset | hosts a request may be addressed to; unset and empty as described above |
 | `api_docs` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `endpoints.retry_window_s` | 60 | seconds that failed calls to an endpoint are tried again before a run gives it up |
+| `endpoints.fallback` | unset | the endpoint a run then turns to |
 | `sandbox.max_running` | 64 | sandboxes running at once |
 | `limits.max_sessions_per_tenant` | 500 | sessions a tenant keeps, in any state |
 | `limits.max_streams_per_tenant` | 64 | event streams a tenant has open, per server process |
@@ -459,6 +527,7 @@ Configuration options behind the above, with their defaults:
 | `limits.max_daily_runs_per_tenant` | unset | runs a tenant may start per day |
 | `limits.max_session_events` | 20000 | events one session's log may hold |
 | `limits.max_steps` | 400 | the most `budgets.max_steps` may be (default budget 40) |
+| `limits.max_tokens` | 4000000 | the most `budgets.max_tokens` may be (default budget 400000) |
 | `limits.max_run_seconds` | 18000 | the most `budgets.max_seconds` may be (default budget 1800) |
 | `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
@@ -592,6 +661,119 @@ above. One that is queued or running is never idle; one that waits for an approv
 a session or renaming it is not use. Sessions are deleted one at a time with a pause after
 each. One that cannot be deleted is logged and tried again by the next sweep.
 
+## Logs, metrics and readiness (`logs.py`, `metrics.py`, `server/middleware.py`, `server/readiness.py`)
+
+**Request ids.** Every request has an id: the `X-Request-ID` it came with when that is 1 to 128
+of the characters `A-Z a-z 0-9 . _ -`, else a new `req_...`. Every answer of the app carries it
+in `X-Request-ID`, errors and CORS preflights included, and every log line written while the
+request is handled has it as `request_id`. Only what never reaches the app has none: uvicorn's
+own 400 to bytes that are not HTTP.
+
+**Logs** go to stderr: `log_level` (`info`) and `log_format` (`text`, or `json` for one object
+per line with `time`, `level`, `logger`, `message`, the fields a call site passed in `extra`,
+`request_id` and `exception`). The level is for Singletree and uvicorn; other libraries only log
+warnings. One line per request comes from `singletree.access`, when the answer is complete:
+method, route template, status, `duration_ms`, request id. A stream's line comes when it ends.
+Successful requests for `/healthz`, `/readyz` and `/metrics` are at `debug`. uvicorn's own access
+log is off, and so is its WebSocket support, which nothing here uses and which logs addresses
+and query strings of its own.
+
+**Bugs.** An exception no handler knows is logged once as `unhandled error` with its traceback
+and request id, counted in `singletree_unhandled_errors_total`, and answered with 500 `internal`,
+whose message names the request id. When the answer had already begun, the connection is closed
+in the middle of it. A client that leaves in the middle of its request body is no bug: that is a
+400 in the log.
+
+**Metrics.** `Metrics` is made once per process and handed to the store, the model clients, the
+engine (`EngineDeps.metrics`) and the worker. A metric is one line in its constructor and one
+line where the thing happens. `/metrics` serves, each with the prefix `singletree_`:
+
+| metric | labels | what |
+|---|---|---|
+| `http_requests_total` | method, route, status | requests answered |
+| `http_request_seconds` | method, route, status_class | histogram: until the answer began, so a stream counts as fast as it opens |
+| `unhandled_errors_total` | | requests that met a bug |
+| `stream_connections`, `sessions_created_total`, `messages_posted_total` | | |
+| `quota_refusals_total` | quota | messages sent after their tenant had used up its day: `tokens` or `runs` |
+| `model_calls_total` | endpoint, outcome | `ok`, `cancelled`, `crashed` (a bug) or the kind of the `ModelError` |
+| `model_call_seconds`, `model_first_token_seconds` | endpoint | histograms of completed calls, without the wait for a slot |
+| `model_tokens_total` | endpoint, direction | `in` (cached ones included) and `out` |
+| `tool_call_seconds` | tool | histogram |
+| `tool_failures_total` | tool, kind | the `error.kind` of the result |
+| `runs_total` | status, verified | runs ended; `verified` is `true`, `false` or `none` |
+| `worker_failures_total` | kind | `drive`, `loop`, `heartbeat`, `settle`, `crash` |
+| `sessions_poisoned_total` | | sessions parked after five failed drives |
+| `sandboxes_running`, `sandboxes_max` | | the first is the driver's count: with Docker, the daemon's |
+| `store_overloaded_total` | | store operations given up for want of a connection |
+| `ready` | check | 1 or 0 for each part `/readyz` checks |
+| `scheduler_stat` | stat | the scheduler's `stats()` |
+
+`process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds` and their
+relatives come with them on Linux. A label takes its values from a fixed set or from the
+configuration, never from a caller. `deploy/prometheus/alerts.yml` has alert rules on these
+names, and a test runs a session and fails when a rule asks for a metric, a label or a
+scheduler number that `/metrics` does not have.
+
+**Readiness.** `/readyz` is 200 when every check passes and 503 otherwise: `store`, `sandbox`
+(with the `docker` driver, whether the daemon lists its containers) and `model:<endpoint>`. Each
+part is asked at most once every five seconds, however many monitors ask, and counts as down when
+it has not answered in two. So a part that dies shows within seconds, and so does its return.
+Nothing but `/readyz` and `/metrics` waits for a check. The log has a line when a part stops
+answering and one when it answers again. `/healthz` is about the process alone: it is 503 only
+when its worker loop has died.
+
+## Backup and restore (`backup/`)
+
+A deployment's state is in two places: the database, and `sandbox.root` with the workspaces and
+their snapshots. `singletree backup DIR` copies both into a new directory while the server runs,
+and `singletree restore DIR` puts them back while it does not.
+
+```
+DIR/backup.json    time, version, kind of store, schema version, rows per table, files; written
+                   last, so a directory without it is not a finished backup
+DIR/database/      SQLite: singletree.db. PostgreSQL: <table>.copy for each table
+DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<session>/
+```
+
+- **The database first, then the files.** The database is copied as it is at one moment. A
+  snapshot is on disk before the log names it and is deleted only with its session, so every
+  snapshot the copied log names is still there when the files are copied. The live files of a
+  session that is at work may be a few steps newer than its log, as after a crash, and one that
+  is being written may be caught half-written; its snapshots are whole. Two kinds of session
+  can miss files. One that is deleted while the backup is made is named in `deleted_meanwhile`,
+  and a restore leaves it out. A fork made in the instant before the database was copied can
+  lack snapshots it was still being given.
+- **SQLite** is copied with `VACUUM INTO`, one read transaction on a connection of its own: the
+  server goes on writing, and pages freed by a deletion stay out of the backup.
+- **PostgreSQL** is copied table by table with `COPY` in one `REPEATABLE READ` transaction, over
+  the connection library the server already has. `pg_dump` would have to be installed wherever
+  Singletree runs, in a version no older than the database server. The list of tables is read
+  from the migrations, so a new table needs no change here. Sequences are not copied: a
+  migration that adds one must add that, and a test fails until it does.
+- **Files** are copied from directory descriptor to directory descriptor, never through a link.
+  What cannot be copied (special files, unreadable ones, more than 128 levels) is counted per
+  session in `left_out`; it never fails the backup, or one tenant could keep every other from
+  being backed up. Holes in files stay holes. Snapshot files that forks share stay hard links.
+- **A restore changes nothing until it can finish.** It refuses a backup of the other kind of
+  store or of a newer schema, and a target that holds data unless `--replace` is given, which in
+  turn is refused while a server has the database open. It copies the files into
+  `sandbox.root` beside those that are there, loads the database in one step (a new file moved
+  into place, or one transaction), and then moves the files in. An older schema is loaded as it
+  was and then goes through the migrations. With the `docker` driver it first stops the
+  containers of this `sandbox.root`: one that outlived a crashed server would go on working in
+  the deleted directory.
+- **What was going on goes on.** Leases, queued sessions and open runs are in the backup. When
+  the server starts, a run that was open is resumed by the crash rule.
+- **A restored copy needs a Docker host of its own.** Containers are named after their session,
+  so a copy that runs beside the original on one host would take its containers away.
+
+Migrations only go forward, and run when a process opens the store. A build that finds a schema
+version it does not know refuses to start (`SchemaTooNew`), so a rollback cannot write to a
+database it does not understand. The way back is the backup made before the upgrade: on SQLite
+with `restore --replace`, on PostgreSQL into a new, empty database, because the older build
+cannot tell the tables the newer one added from someone else's (`--replace` is then for the
+files, when `sandbox.root` stays the same).
+
 ## Replay and bench (`replay/`, `bench/`)
 
 - `singletree export SESSION_ID` writes a session's log to stdout as JSON lines.
@@ -601,6 +783,7 @@ each. One that cannot be deleted is logged and tried again by the next sweep.
   event type the engine produced instead, the fields that differ, or that the engine had
   nothing more to do. It exits with 0 when the replay is identical, 1 when it diverged and 2
   when the file is not a session log. A recorded session is a zero-token regression test.
+  Three of them are kept in `tests/replay/golden/` and replayed by the test suite.
 - `singletree bench run --config FILE` runs a task suite (each task: a prompt, workspace files,
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
@@ -639,6 +822,33 @@ each. One that cannot be deleted is logged and tried again by the next sweep.
   the first token, so that a reader can see whether the conditions were comparable. They
   decide nothing.
 
+## Deploying and releasing (`deploy/`, `.github/`)
+
+- **Compose.** `deploy/docker-compose.yml` runs the server, PostgreSQL and a llama.cpp server.
+  `deploy/.env.example` lists what a deployment sets: the image tag, the port, the names it
+  answers to, the workspace directory and the model. A second instance on the same host is
+  another env file with another `COMPOSE_PROJECT_NAME`, `HTTP_PORT` and `WORKSPACES_DIR`.
+  `deploy/docker-compose.scripted.yml` on top runs the stack without a model server.
+- **Reverse proxy.** `deploy/Caddyfile.example` and `deploy/nginx.example.conf` end TLS, keep
+  `/metrics` inside, take an import of 32 MiB, and neither buffer nor compress event streams.
+- **Smoke check.** `singletree smoke --url URL [--key KEY] [--timeout-s N]` sends one message
+  through a running deployment as a client would: health, readiness, create a session, post a
+  message, follow the event stream to `run.completed`, read the log back, delete the session. It
+  prints a line for each step, stops at the first that fails, deletes the session all the same,
+  and exits with 1. The key can come from the environment variable `SMOKE_KEY`. Any model will
+  do: it asks for a run that completes and not for an answer.
+- **Version.** `src/singletree/__init__.py` holds the version, and nothing else does.
+- **Release.** Change the version, push to `main`, wait for CI, then push the tag `v<version>`.
+  `.github/workflows/release.yml` refuses a tag that is not the version and a commit that CI has
+  not passed. It pushes `ghcr.io/<owner>/singletree:<version>` and
+  `ghcr.io/<owner>/singletree-sandbox:<version>` (linux/amd64) and makes a GitHub release.
+- **Checks.** `ci.yml` runs on every push that changes more than text: the Python and UI suites,
+  the built image under the compose file with a smoke check, and on `main` the browser suites.
+  `audit.yml` looks for known vulnerabilities in the locked dependencies and for secrets in the
+  whole history, on every push to `main` and once a week. The Dockerfiles pin their base images
+  by digest, and Dependabot (`dependabot.yml`) moves those and the other dependencies once a
+  week.
+
 ## Engineering rules
 
 - Python 3.12+, `from __future__ import annotations`, full type hints. `uv run ruff check .`,
@@ -650,7 +860,8 @@ each. One that cannot be deleted is logged and tried again by the next sweep.
   `asyncio.to_thread`. Every external wait has a timeout. Cleanup lives in `finally`.
 - Errors: raise the typed errors in `protocols.py`. Never swallow an exception silently. A
   failure the model can act on is a result (`ToolOutput(ok=False)`), not an exception.
-- Logging: `logging.getLogger(__name__)`, fields in `extra`, no `print`, never a secret.
+- Logging: `logging.getLogger(__name__)`, fields in `extra`, no `print`, never a secret. No metric
+  label takes a value from a caller.
 - Tests: pytest, deterministic (inject the clock and ids), no network, no sleeps over 50 ms.
   Every behaviour stated in this document has a test. Property tests where there is an invariant.
 - Security: validate external input at the boundary with pydantic, refuse path escapes, never

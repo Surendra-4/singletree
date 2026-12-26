@@ -49,6 +49,9 @@ class BrokenModelClient:
     async def capabilities(self) -> Capabilities:
         raise ConnectionError("connection refused")
 
+    async def check(self) -> None:
+        raise ConnectionError("connection refused")
+
     async def complete(self, request: ModelRequest, *, on_delta: object = None) -> ModelResult:
         raise AssertionError("the server never calls the model")
 

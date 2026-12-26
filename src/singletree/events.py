@@ -180,6 +180,11 @@ class ModelFailed(Frozen):
     type: Literal["model.failed"] = "model.failed"
     call_id: str
     error: ErrorInfo
+    # Set when a call to a fallback endpoint failed before it could be requested: no
+    # `model.requested` says then where the run had turned. Not written while it is unset: a
+    # build from before the field refuses a log that has it, and a rollback must not lose every
+    # session in which a model call failed.
+    endpoint: str | None = Field(default=None, exclude_if=lambda endpoint: endpoint is None)
 
 
 class ToolRequested(Frozen):
@@ -309,12 +314,18 @@ class Event(Frozen):
 # ---------------------------------------------------------------------------- live items
 
 
+# The `status` texts that say a model call waits. Each holds until the call's next status.
+WAITING = ("queued", "retrying")
+
+
 class Delta(Frozen):
     """A piece of in-flight output. Never stored; a client that missed it gets the final event.
 
     A `status` delta says where a model call stands, in `text`: `queued` when it has to wait
-    for an inference slot, `started` when it then gets one, `done` when it has ended. A call
-    that finds a slot free at once sends neither of the first two.
+    for an inference slot, `retrying` when it is held back because the model server failed the
+    call before it, `started` when such a wait is over, `done` when it has ended. A call that
+    does not have to wait sends only the last. A `retrying` call is not in the log yet: its
+    `model.requested` comes after the wait, with the same id.
     """
 
     type: Literal["delta"] = "delta"

@@ -72,7 +72,9 @@ def difference(seq: int, recorded: EventData, replayed: EventData) -> Divergence
             return Divergence(seq, "digest", recorded.type, replayed.type, changed)
     skipped = _NOT_COMPARED.get(recorded.type, frozenset())
     old, new = recorded.model_dump(), replayed.model_dump()
-    fields = tuple(name for name in old if name not in skipped and old[name] != new[name])
+    # A field can be left out of a dump while it is unset, so the names come from the type.
+    names = [name for name in type(recorded).model_fields if name not in skipped]
+    fields = tuple(name for name in names if old.get(name) != new.get(name))
     return Divergence(seq, "payload", recorded.type, replayed.type, fields) if fields else None
 
 

@@ -50,7 +50,7 @@ test("Search finds the sessions whose titles contain the words, and says when no
   await expect(rail(page).getByRole("button", { name: "Search" })).toBeFocused();
 });
 
-test("a session is renamed from its menu in the rail, and Escape leaves the title alone", async ({
+test("a session is renamed from its menu in the rail, and Escape leaves the title alone @core", async ({
   page,
 }) => {
   await openSession(page, LAYOUT);

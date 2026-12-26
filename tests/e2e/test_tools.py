@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
 
@@ -9,7 +8,7 @@ import pytest
 from singletree.config import SandboxConfig
 from singletree.events import RunCompleted, ToolCompleted, ToolRequested, WorkspaceSnapshotted
 
-from .stack import Client, config_for, of, serving, tool
+from .stack import Client, config_for, docker, of, serving, tool
 
 CONTENT = b"hello from the tool\n"
 WRITE = tool("write_file", path="notes/hello.txt", content=CONTENT.decode())
@@ -62,45 +61,24 @@ async def test_a_file_the_model_writes_is_listed_served_snapshotted_and_diffed(
     await write_and_read_back(client)
 
 
-async def docker(*arguments: str) -> str:
-    process = await asyncio.create_subprocess_exec(
-        "docker", *arguments, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
-    )
-    output, _ = await process.communicate()
-    return output.decode().strip()
-
-
 @pytest.mark.docker
 async def test_in_a_container_the_command_runs_as_the_harness_user_without_a_network(
-    tmp_path: Path,
+    tmp_path: Path, containers: SandboxConfig
 ) -> None:
-    sandbox = SandboxConfig(driver="docker", root=tmp_path / "workspaces", memory_mb=256, pids=64)
-    try:
-        if not await docker("image", "inspect", "--format", "{{.Id}}", sandbox.image):
-            pytest.skip(f"docker or the image {sandbox.image} is not available")
-    except FileNotFoundError:
-        pytest.skip("the docker command is not installed")
-    try:
-        async with (
-            serving(config_for(tmp_path, sandbox=sandbox)) as server,
-            Client(server.url) as client,
-        ):
-            session_id = await write_and_read_back(client)
-            assert await docker("ps", "--quiet", "--filter", f"name=st-{session_id}")
+    async with (
+        serving(config_for(tmp_path, sandbox=containers)) as server,
+        Client(server.url) as client,
+    ):
+        session_id = await write_and_read_back(client)
+        assert await docker("ps", "--quiet", "--filter", f"name=st-{session_id}")
 
-            events = await client.ask(session_id, tool("run", command="id -u; ls /sys/class/net"))
+        events = await client.ask(session_id, tool("run", command="id -u; ls /sys/class/net"))
 
-            status, uid, *interfaces = of(events, ToolCompleted)[-1].output.splitlines()
-            assert status == "exit code 0"
-            assert uid == str(os.getuid()) != "0"
-            assert interfaces == ["lo"]
+        status, uid, *interfaces = of(events, ToolCompleted)[-1].output.splitlines()
+        assert status == "exit code 0"
+        assert uid == str(os.getuid()) != "0"
+        assert interfaces == ["lo"]
 
-            deleted = await client.http.delete(f"/v1/sessions/{session_id}")
-            assert deleted.status_code == 204
-            assert not await docker("ps", "--all", "--quiet", "--filter", f"name=st-{session_id}")
-    finally:
-        left = await docker(
-            "ps", "--all", "--quiet", "--filter", f"label=singletree.root={sandbox.root.resolve()}"
-        )
-        if left:
-            await docker("rm", "--force", *left.split())
+        deleted = await client.http.delete(f"/v1/sessions/{session_id}")
+        assert deleted.status_code == 204
+        assert not await docker("ps", "--all", "--quiet", "--filter", f"name=st-{session_id}")

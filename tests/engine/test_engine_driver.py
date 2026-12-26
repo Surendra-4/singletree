@@ -1129,8 +1129,10 @@ async def test_a_retryable_fault_is_recorded_and_retried_with_backoff() -> None:
     assert (await finished(kit)).status == "completed"
 
 
-async def test_the_run_fails_after_three_retries() -> None:
-    kit = await driven([overloaded] * 4)
+async def test_without_a_retry_window_the_run_fails_after_three_retries() -> None:
+    kit = await Kit([overloaded] * 4, models=models(retry_window_s=0)).open()
+    await kit.say("go")
+    await kit.drive()
     assert kit.sleeps == [0.5, 1.0, 2.0]
     assert len(await kit.of(ModelFailed)) == 4
     done = await finished(kit)
@@ -1167,7 +1169,7 @@ async def test_a_model_server_that_cannot_be_probed_is_a_fault_like_any_other() 
         async def capabilities(self) -> Capabilities:
             raise ModelError("connection", "the model server is unreachable", retryable=True)
 
-    kit = await Kit([], models=models(client=Unreachable())).open()
+    kit = await Kit([], models=models(client=Unreachable(), retry_window_s=0)).open()
     await kit.say("go")
     await kit.drive()
 

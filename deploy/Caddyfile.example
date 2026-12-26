@@ -1,0 +1,27 @@
+# Singletree behind Caddy, which gets the TLS certificate and renews it by itself.
+#
+# Put your own name in place of singletree.example.com, point its DNS record at this machine and
+# open ports 80 and 443. Then copy this file to /etc/caddy/Caddyfile and reload Caddy. In
+# deploy/.env set ALLOWED_HOSTS and FORWARDED_ALLOW_IPS as described there.
+
+singletree.example.com {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# /metrics needs no key, so it is not for the outside.
+	@private path /metrics
+	respond @private 404
+
+	# The largest request the server takes is the import of a session.
+	request_body {
+		max_size 32MiB
+	}
+
+	# An event stream must reach the browser as it is written, not when a block is full.
+	@whole not path /v1/sessions/*/stream
+	encode @whole zstd gzip
+
+	# Caddy passes the Host header on, sets X-Forwarded-For, does not buffer an event stream and
+	# has no read timeout. Do not add `flush_interval -1`: with it Caddy keeps the stream of a
+	# browser that has left open.
+	reverse_proxy 127.0.0.1:8642
+}

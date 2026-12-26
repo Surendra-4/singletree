@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
 
 from singletree.protocols import (
     NotFound,
@@ -93,6 +94,12 @@ async def _not_found(request: Request, exc: Exception) -> JSONResponse:
     return error_response(404, "not_found", f"no {exc}")
 
 
+async def _client_left(request: Request, exc: Exception) -> JSONResponse:
+    """The client went away in the middle of its request body. Nobody reads this answer: it
+    is there so that the log and the metrics do not take it for a fault of the server."""
+    return error_response(400, "client_disconnected", "the request body did not arrive in full")
+
+
 async def _overloaded(request: Request, exc: Exception) -> JSONResponse:
     """Not logged: under overload this is the answer to most requests, and the request
     counter already tells them apart by status."""
@@ -125,17 +132,13 @@ async def _sandbox_unavailable(request: Request, exc: Exception) -> JSONResponse
     return error_response(503, "sandbox_unavailable", "the sandbox is not available")
 
 
-async def _internal_error(request: Request, exc: Exception) -> JSONResponse:
-    """Starlette re-raises `exc` after this answer is sent, so the server logs the traceback."""
-    return error_response(500, "internal", "the server failed to handle this request")
-
-
 def install_error_handlers(app: FastAPI) -> None:
+    """Any other exception is a bug, which `middleware.UnhandledErrors` answers."""
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _invalid_request)
+    app.add_exception_handler(ClientDisconnect, _client_left)
     app.add_exception_handler(NotFound, _not_found)
     app.add_exception_handler(Overloaded, _overloaded)
     app.add_exception_handler(SandboxError, _sandbox_error)
     app.add_exception_handler(SandboxBusy, _sandbox_busy)
     app.add_exception_handler(SandboxUnavailable, _sandbox_unavailable)
-    app.add_exception_handler(Exception, _internal_error)

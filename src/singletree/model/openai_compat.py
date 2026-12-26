@@ -171,8 +171,10 @@ class OpenAICompatClient:
             headers["Authorization"] = f"Bearer {key}"
         base = endpoint.base_url.rstrip("/")
         self._endpoint = endpoint
+        self._server = f"The model server {endpoint.name}"  # how a fault names it
         self._chat_url = f"{base}/chat/completions"
         self._props_url = f"{base.removesuffix('/v1')}/props"
+        self._models_url = f"{base}/models"
         self._http = httpx.AsyncClient(
             headers=headers,
             timeout=httpx.Timeout(endpoint.request_timeout_s, connect=_CONNECT_TIMEOUT_S),
@@ -184,6 +186,14 @@ class OpenAICompatClient:
 
     async def capabilities(self) -> Capabilities:
         return (await self._probed()).capabilities
+
+    async def check(self) -> None:
+        """Any answer that is not a server error will do: a key may be allowed to run the model
+        and not to list the models. llama.cpp is asked for `/props`, which it refuses while it
+        is still loading a model; its list of models it gives even then."""
+        probe = await self._probed()
+        llamacpp = probe.capabilities.backend == "llamacpp"
+        await self._get(self._props_url if llamacpp else self._models_url)
 
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
@@ -208,7 +218,7 @@ class OpenAICompatClient:
                     if chunk.error is not None:
                         raise ModelError(
                             "server_error",
-                            f"{self._endpoint.name} failed mid-stream: {_error_text(chunk.error)}",
+                            f"{self._server} failed mid-stream: {_error_text(chunk.error)}",
                             retryable=True,
                         )
                     usage = chunk.usage or usage
@@ -233,18 +243,15 @@ class OpenAICompatClient:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise ModelError(
                 "timeout",
-                f"{self._endpoint.name} did not answer within "
-                f"{self._endpoint.request_timeout_s:g} s",
+                f"{self._server} did not answer within {self._endpoint.request_timeout_s:g} s",
                 retryable=True,
             ) from exc
         except httpx.TransportError as exc:
-            raise ModelError(
-                "connection", f"{self._endpoint.name} is unreachable: {exc}", retryable=True
-            ) from exc
+            raise self._unreachable(exc) from exc
         if finish is None:
             raise ModelError(
                 "bad_response",
-                f"{self._endpoint.name} closed the stream before the model finished",
+                f"{self._server} closed the stream before the model finished",
                 retryable=True,
             )
         tool_calls = calls.finished()
@@ -286,7 +293,7 @@ class OpenAICompatClient:
                 # Going on would mean guessing the context window and the slot count.
                 raise ModelError(
                     "bad_response",
-                    f"{endpoint.name} is configured as llama.cpp but its /props cannot be read",
+                    f"{self._server} is configured as llama.cpp but its /props cannot be read",
                     retryable=True,
                 )
             if endpoint.backend == "auto":
@@ -313,18 +320,7 @@ class OpenAICompatClient:
 
     async def _llamacpp_props(self) -> _Props | None:
         """What `/props` says, or None when it does not answer as llama.cpp does."""
-        try:
-            response = await self._http.get(self._props_url, timeout=_PROBE_TIMEOUT_S)
-        except httpx.TimeoutException as exc:
-            raise ModelError(
-                "timeout", f"{self._endpoint.name} did not answer the probe", retryable=True
-            ) from exc
-        except httpx.TransportError as exc:
-            raise ModelError(
-                "connection", f"{self._endpoint.name} is unreachable: {exc}", retryable=True
-            ) from exc
-        if response.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
-            raise self._http_error(response.status_code, response.content)
+        response = await self._get(self._props_url)
         if response.status_code != httpx.codes.OK:
             return None
         try:
@@ -333,13 +329,32 @@ class OpenAICompatClient:
             return None
         return props if props.default_generation_settings is not None else None
 
+    async def _get(self, url: str) -> httpx.Response:
+        """The answer to a question that costs the server nothing. A server that is down, slow
+        or answers with a server error raises ModelError."""
+        try:
+            response = await self._http.get(url, timeout=_PROBE_TIMEOUT_S)
+        except httpx.TimeoutException as exc:
+            raise ModelError(
+                "timeout", f"{self._server} did not answer the probe", retryable=True
+            ) from exc
+        except httpx.TransportError as exc:
+            raise self._unreachable(exc) from exc
+        if response.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
+            raise self._http_error(response.status_code, response.content)
+        return response
+
+    def _unreachable(self, exc: httpx.TransportError) -> ModelError:
+        reason = str(exc) or type(exc).__name__  # a connection cut while it is read says nothing
+        return ModelError("connection", f"{self._server} is unreachable: {reason}", retryable=True)
+
     def _http_error(self, status: int, body: bytes) -> ModelError:
         try:
             error = _ErrorBody.model_validate_json(body).error
         except ValidationError:
             error = None
         detail = (_error_text(error) if error is not None else "") or body.decode(errors="replace")
-        message = f"{self._endpoint.name} answered HTTP {status}: {detail[:_ERROR_BODY_CHARS]}"
+        message = f"{self._server} answered HTTP {status}: {detail[:_ERROR_BODY_CHARS]}"
         if isinstance(error, _WireError) and error.type == "exceed_context_size_error":
             return ModelError("context_overflow", message, retryable=False)
         if status == httpx.codes.TOO_MANY_REQUESTS:

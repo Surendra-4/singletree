@@ -9,8 +9,8 @@ session that uses it. It follows the directive in the last message the user wrot
 
 A call the harness made on its own (the workspace listing before the first step) is not
 mistaken for the directive's call, unless the directive asks for that same tool. A message that
-reaches the model joined to a tool result (one sent while the tool ran) is followed when it
-starts with a directive.
+reaches the model joined to a tool result (one sent while the tool ran) is told from the result
+by the line that introduces it, and is followed when it starts with a directive.
 
 The arguments of `!tool` are passed on as written, valid JSON or not, which makes it a way to
 exercise repair end to end. A model id ending in `:<N>tps` paces the output at N tokens a second.
@@ -29,6 +29,7 @@ from singletree.events import Usage
 from singletree.protocols import (
     HARNESS_PREFIX,
     TOOL_RESULT_PREFIX,
+    USER_SAYS,
     Capabilities,
     ChatMessage,
     DeltaSink,
@@ -46,6 +47,7 @@ _RATE = re.compile(r":(\d+)tps$")
 _TOOL = re.compile(r"^!tool[ \t]+(\S+)[ \t]*(.*)$", re.MULTILINE)
 _SAY = re.compile(r"^!say[ \t]+(.*)$", re.MULTILINE)
 _DIRECTIVE = re.compile(r"!(tool|say)[ \t]")
+_USER_SAYS = re.compile(rf"^{re.escape(USER_SAYS)}\n", re.MULTILINE)
 _PIECE = re.compile(r"\s*\S+\s*")
 _CHARS_PER_TOKEN = 4
 
@@ -74,6 +76,9 @@ class ScriptedClient:
 
     async def capabilities(self) -> Capabilities:
         return self._capabilities
+
+    async def check(self) -> None:
+        return None
 
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
@@ -142,16 +147,17 @@ def _decide(messages: Sequence[ChatMessage]) -> str | _ToolUse:
 def _by_user(message: ChatMessage) -> str | None:
     """What a person wrote in this message, or None when it is all tool result or harness note.
 
-    The renderer joins user-role messages that follow each other with a blank line. So a
-    message the user sent while a tool ran, or right after the harness's listing, arrives as a
-    later paragraph of that result, and is told from the result by starting with a directive.
+    The renderer joins user-role messages that follow each other. So a message the user sent
+    while a tool ran arrives at the end of that result, after the line that introduces it. More
+    than one can come there, each a paragraph.
     """
     if message.role != "user":
         return None
     if _tool_result(message) is None and not message.content.startswith(HARNESS_PREFIX):
         return message.content
-    joined = message.content.split("\n\n")[1:]
-    return next((part for part in reversed(joined) if _DIRECTIVE.match(part)), None)
+    _, *said = _USER_SAYS.split(message.content)
+    paragraphs = said[-1].split("\n\n") if said else []
+    return next((part for part in reversed(paragraphs) if _DIRECTIVE.match(part)), None)
 
 
 def _called(message: ChatMessage) -> str | None:

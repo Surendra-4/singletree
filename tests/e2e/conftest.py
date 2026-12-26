@@ -8,9 +8,9 @@ from pathlib import Path
 import asyncpg
 import pytest
 
-from singletree.config import ServerConfig
+from singletree.config import SandboxConfig, ServerConfig
 
-from .stack import DEADLINE_S, Client, Server, ServerProcess, config_for, serving
+from .stack import DEADLINE_S, Client, Server, ServerProcess, config_for, docker, serving
 
 
 @pytest.fixture
@@ -40,6 +40,24 @@ async def start() -> AsyncIterator[Callable[[ServerConfig], Awaitable[ServerProc
     yield start
     for process in started:
         await process.kill()
+
+
+@pytest.fixture
+async def containers(tmp_path: Path) -> AsyncIterator[SandboxConfig]:
+    """The docker driver, or a skip on a host without Docker or without the image. Containers
+    a test leaves are removed."""
+    sandbox = SandboxConfig(driver="docker", root=tmp_path / "workspaces", memory_mb=256, pids=64)
+    try:
+        if not await docker("image", "inspect", "--format", "{{.Id}}", sandbox.image):
+            pytest.skip(f"docker or the image {sandbox.image} is not available")
+    except FileNotFoundError:
+        pytest.skip("the docker command is not installed")
+    yield sandbox
+    left = await docker(
+        "ps", "--all", "--quiet", "--filter", f"label=singletree.root={sandbox.root.resolve()}"
+    )
+    if left:
+        await docker("rm", "--force", *left.split())
 
 
 @pytest.fixture

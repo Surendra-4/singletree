@@ -32,6 +32,7 @@ from singletree.events import (
     Usage,
     UserMessage,
 )
+from singletree.metrics import Metrics
 from singletree.protocols import (
     Capabilities,
     DriveResult,
@@ -196,12 +197,14 @@ def models(
     max_output_tokens: int = 1024,
     slots: int | None = None,
     client: ModelClient | None = None,
+    retry_window_s: float = 60,
 ) -> StaticModels:
     endpoint = EndpointConfig(
         name="default",
         base_url="http://unused",
         model="test",
         max_output_tokens=max_output_tokens,
+        retry_window_s=retry_window_s,
     )
     capabilities = Capabilities(context_window=context_window, slots=slots)
     return StaticModels({"default": (endpoint, client or NullModelClient(capabilities))})
@@ -250,6 +253,8 @@ class Kit:
         self.sandboxes = FakeSandboxes(sandbox)
         self.sleeps: list[float] = []
         self.session_id = ""
+        self._worker_id = ""
+        self.metrics = Metrics()
         self._messages = 0
         deps = EngineDeps(
             store=self.store,
@@ -262,11 +267,15 @@ class Kit:
             new_id=ids or Ids(),
             now=self.clock.now,
             monotonic=self.clock.monotonic,
+            metrics=self.metrics,
         )
         self.engine = Engine(deps, sleep=sleep or self._sleep, tool_grace_s=0.0, poll_s=poll_s)
 
     async def _sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
+        # A worker renews the lease while its drive waits.
+        await self.store.heartbeat(self.session_id, self._worker_id, lease_s=seconds + 30)
+        self.clock.elapsed += seconds
 
     async def open(self, config: SessionConfig | None = None) -> Kit:
         tenant = await self.store.create_tenant("t")
@@ -296,6 +305,7 @@ class Kit:
 
     async def drive(self, worker_id: str = "w1") -> DriveResult:
         """What a worker does with a session: claim it, drive it, give the lease back."""
+        self._worker_id = worker_id
         await self.store.claim(worker_id, lease_s=30)
         result = await self.engine.drive(self.session_id, worker_id=worker_id)
         if result.outcome != "lost_lease":

@@ -9,14 +9,14 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 
 from singletree.bus.fanout import Fanout
-from singletree.events import BusItem, Delta
+from singletree.events import WAITING, BusItem, Delta
 
 
 @dataclass(slots=True)
 class _Call:
     """Where a model call in progress stands."""
 
-    queued: Delta | None = None  # its status, while it waits for a slot
+    waiting: Delta | None = None  # its status, while it waits
     parts: dict[str, list[str]] = field(default_factory=dict)  # kind -> text streamed so far
 
 
@@ -37,8 +37,8 @@ class MemoryBus:
     async def inflight(self, session_id: str) -> Sequence[Delta]:
         deltas: list[Delta] = []
         for call_id, call in self._inflight.get(session_id, {}).items():
-            if call.queued is not None:
-                deltas.append(call.queued)
+            if call.waiting is not None:
+                deltas.append(call.waiting)
             deltas += [
                 Delta(kind=kind, call_id=call_id, text="".join(parts))
                 for kind, parts in call.parts.items()
@@ -60,13 +60,15 @@ class MemoryBus:
         """Keep what a reader that joins late has to be told about the call."""
         calls = self._inflight.setdefault(session_id, {})
         if delta.kind != "status":
-            call = calls.setdefault(delta.call_id, _Call())
-            call.parts.setdefault(delta.kind, []).append(delta.text)
-        elif delta.text == "queued":
-            calls.setdefault(delta.call_id, _Call()).queued = delta
+            parts = calls.setdefault(delta.call_id, _Call()).parts
+            parts.setdefault(delta.kind, []).append(delta.text)
+        elif delta.text in WAITING:
+            calls.setdefault(delta.call_id, _Call()).waiting = delta
         elif delta.text == "done":
             calls.pop(delta.call_id, None)
-        elif delta.call_id in calls:
-            calls[delta.call_id].queued = None
+        elif (call := calls.get(delta.call_id)) is not None:
+            call.waiting = None
+            if not call.parts:  # nothing to tell until it streams, which it may never do
+                del calls[delta.call_id]
         if not calls:
             del self._inflight[session_id]

@@ -202,7 +202,7 @@ test.describe("beside the conversation", () => {
     await openApp(page, mock);
   });
 
-  test("a message's node rewinds the view to before it: the rest is dimmed, the files are those of the point, and Back to now returns", async ({
+  test("a message's node rewinds the view to before it: the rest is dimmed, the files are those of the point, and Back to now returns @core @desk", async ({
     page,
   }) => {
     await twoTurns(page);
@@ -244,7 +244,7 @@ test.describe("beside the conversation", () => {
     await expect(messageBox(page)).toBeFocused();
   });
 
-  test("a step's tick rewinds into its block, and the steps move between the points with the files following", async ({
+  test("a step's tick rewinds into its block, and the steps move between the points with the files following @core @desk", async ({
     page,
   }) => {
     await twoTurns(page);
@@ -470,6 +470,9 @@ test.describe("beside the conversation", () => {
     await page.keyboard.press("Escape");
     await expect(bar(page)).toHaveCount(0);
     await expect(card).toBeVisible();
+    // A card ignores keys for its first 400 ms, and a fast machine gets this far within them.
+    const seen = await page.evaluate(() => performance.now());
+    await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(seen + 500);
     await messageBox(page).click();
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
@@ -826,14 +829,17 @@ test.describe("beside the conversation", () => {
     const where = bar(page).getByText(/^Rewound to/);
     for (const width of [900, 1000, 1100, 1240, 1280, 1366, 1440, 1700]) {
       await page.setViewportSize({ width, height: 800 });
-      const above = await boxOf(column);
-      const under = await boxOf(bar(page));
-      expect(under.x).toBeCloseTo(above.x, 0);
-      expect(under.width).toBeCloseTo(above.width, 0);
-      // The line runs 28 px to the left of the column, and stays well clear of the pane's edge.
-      expect(above.x - 28 - (await boxOf(page.getByRole("main"))).x).toBeGreaterThanOrEqual(44);
-      expect((await boxOf(where)).height).toBeLessThan(24);
-      await expect(bar(page).getByText("Esc")).toBeVisible({ visible: under.width >= 516 });
+      // The layout follows the window a moment later, and may do so between two of these.
+      await expect(async () => {
+        const above = await boxOf(column);
+        const under = await boxOf(bar(page));
+        expect(under.x).toBeCloseTo(above.x, 0);
+        expect(under.width).toBeCloseTo(above.width, 0);
+        // The line runs 28 px to the left of the column, and stays well clear of the pane's edge.
+        expect(above.x - 28 - (await boxOf(page.getByRole("main"))).x).toBeGreaterThanOrEqual(44);
+        expect((await boxOf(where)).height).toBeLessThan(24);
+        expect(await bar(page).getByText("Esc").isVisible()).toBe(under.width >= 516);
+      }).toPass();
     }
   });
 
@@ -903,7 +909,7 @@ test.describe("beside the conversation", () => {
   test("the tab's icon is the mark in ink, in blue while the session works and in amber while it waits", async ({
     page,
   }) => {
-    const icon = page.locator('link[rel="icon"]');
+    const icon = page.locator('link[rel="icon"][type="image/svg+xml"]');
     await expect(icon).toHaveAttribute("href", favicon("idle"));
 
     await startSession(page, tool("run", { command: "sleep 600" }));
