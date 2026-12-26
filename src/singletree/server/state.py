@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from singletree.metrics import Metrics
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
+from singletree.sandbox.workspaces import is_session_id
 from singletree.server.errors import ApiError, not_found, retry_after
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.readiness import Readiness
@@ -39,7 +40,7 @@ class AppState:
     failed_auth: RateLimiter  # requests without a valid key, per client address
     # Set when the process starts to shut down: event streams end instead of holding it open.
     draining: asyncio.Event = field(default_factory=asyncio.Event)
-    local_tenant_id: str | None = None  # the tenant every request acts as when auth is "none"
+    making_local_tenant: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Event streams this process has open, by tenant. A tenant without one has no entry.
     open_streams: Counter[str] = field(default_factory=Counter)
     worker: asyncio.Task[None] | None = None
@@ -83,8 +84,8 @@ async def caller(request: Request, state: State) -> Caller:
 
 async def resolve_caller(request: Request, state: AppState) -> Caller | None:
     """Whose request this is as the store sees its key now, or None without a valid key."""
-    if state.local_tenant_id is not None:
-        return Caller(tenant_id=state.local_tenant_id, key_id=LOCAL_TENANT_NAME)
+    if state.runtime.config.auth == "none":
+        return Caller(tenant_id=await local_tenant_id(state), key_id=LOCAL_TENANT_NAME)
     scheme, _, secret = request.headers.get("authorization", "").partition(" ")
     secret = secret.strip()
     key = (
@@ -93,6 +94,21 @@ async def resolve_caller(request: Request, state: AppState) -> Caller | None:
         else None
     )
     return None if key is None else Caller(tenant_id=key.tenant_id, key_id=key.id)
+
+
+async def local_tenant_id(state: AppState) -> str:
+    """The id of the one tenant of a server without keys, which is made when it is missing. Every
+    request asks, as it would for a key: the operator may have deleted the tenant since. Two
+    processes that both make it still agree, because the store returns the oldest of that name."""
+    store = state.runtime.store
+    tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME)
+    if tenant is None:
+        async with state.making_local_tenant:  # requests that come together make one
+            tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME)
+            if tenant is None:
+                created = await store.create_tenant(LOCAL_TENANT_NAME)
+                tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME) or created
+    return tenant.id
 
 
 def unauthorized() -> ApiError:
@@ -129,8 +145,13 @@ Auth = Annotated[Caller, Depends(caller)]
 
 
 async def require_session(store: EventStore, session_id: str, tenant_id: str) -> SessionRecord:
-    """The tenant's session. Another tenant's session is as absent as one that never existed."""
-    record = await store.get_session(session_id, tenant_id=tenant_id)
+    """The tenant's session. Another tenant's session is as absent as one that never existed,
+    and so is one whose id could not be a session's: no store is asked for that."""
+    record = (
+        await store.get_session(session_id, tenant_id=tenant_id)
+        if is_session_id(session_id)
+        else None
+    )
     if record is None:
         raise not_found(f"session {session_id}")
     return record

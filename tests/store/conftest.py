@@ -17,6 +17,7 @@ import pytest
 
 from singletree.events import SessionConfig, UserMessage
 from singletree.protocols import EventStore, SessionRecord
+from singletree.store import memory, postgres, sqlite
 from singletree.store.memory import MemoryStore
 from singletree.store.postgres import PostgresStore
 from singletree.store.sqlite import SqliteStore
@@ -161,6 +162,15 @@ async def capped(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     """A store that leases at most CAP sessions of one tenant at once."""
     async with _backend(request.param, tmp_path, CAP) as backend:
         yield backend
+
+
+async def add_tenants(store: EventStore, *tenant_ids: str) -> None:
+    """Tenants whose ids a test can write down."""
+    for tenant_id in tenant_ids:
+        with pytest.MonkeyPatch.context() as patch:
+            for module in (memory, postgres, sqlite):
+                patch.setattr(module, "new_id", lambda _, tenant_id=tenant_id: tenant_id)
+            await store.create_tenant(tenant_id)
 
 
 def message(name: object) -> UserMessage:

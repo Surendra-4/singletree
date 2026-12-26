@@ -52,7 +52,8 @@ class RecordingStore(MemoryStore):
 
     async def queue_session(self) -> str:
         """A session with one unprocessed user message: head 2, status queued."""
-        session = await self.create_session("tenant", SessionConfig())
+        tenant = await self.get_tenant_by_name("acme") or await self.create_tenant("acme")
+        session = await self.create_session(tenant.id, SessionConfig())
         await self.add_input(session.id)
         return session.id
 

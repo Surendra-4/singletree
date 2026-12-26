@@ -41,7 +41,8 @@ def finished_run(n: int) -> list[EventData]:
 
 
 async def session_with(store: MemoryStore, events: list[EventData]) -> str:
-    return (await store.create_session("tenant", SessionConfig(), events=events)).id
+    tenant = await store.create_tenant("acme")
+    return (await store.create_session(tenant.id, SessionConfig(), events=events)).id
 
 
 @pytest.fixture(autouse=True)

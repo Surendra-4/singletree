@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from singletree.config import Limits
+from singletree.deletion import delete_session
 from singletree.events import CancelRequested, Event, EventData, SessionConfig, SessionCreated
 from singletree.offloop import off_loop
 from singletree.protocols import EventStore, SessionRecord
@@ -78,8 +79,10 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
         await runtime.sandboxes.clone(
             session.id, recorded.snapshot_id if recorded else None, child.id, session.tenant_id
         )
+        await require_session(runtime.store, child.id, child.tenant_id)
     except BaseException:
-        await runtime.store.delete_session(child.id)
+        # Also when somebody deleted it meanwhile: that came too early for these files.
+        await delete_session(runtime.store, runtime.sandboxes, child.id)
         raise
     state.metrics.sessions_created.inc()
     return await _settled(runtime, child, prefix)

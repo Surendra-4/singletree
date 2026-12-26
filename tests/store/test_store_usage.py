@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from singletree.events import (
     CancelRequested,
+    ErrorInfo,
     EventData,
     ModelCompleted,
+    ModelFailed,
     RunCompleted,
     RunStarted,
     RunStatus,
@@ -20,7 +22,7 @@ from singletree.events import (
 )
 from singletree.protocols import EventStore, SeqConflict, TenantUsage
 
-from .conftest import Backend, message, queued_session
+from .conftest import Backend, add_tenants, message, queued_session
 
 NOTHING = TenantUsage(
     sessions=0,
@@ -34,6 +36,12 @@ NOTHING = TenantUsage(
     completion_tokens=0,
 )
 ALWAYS = {"since": date.min, "until": date.max}
+
+
+@pytest.fixture
+async def backend(backend: Backend) -> Backend:
+    await add_tenants(backend.store, "tenant_1", "tenant_2")
+    return backend
 
 
 def step(prompt_tokens: int, completion_tokens: int) -> ModelCompleted:
@@ -199,3 +207,69 @@ async def test_idle_sessions_are_those_no_worker_has_or_will_take(backend: Backe
     assert await store.list_idle_sessions(later, limit=1) == [waiting.id]
     assert await store.list_idle_sessions(last.ts, limit=10) == [waiting.id, touched.id]
     assert queued.id not in await store.list_idle_sessions(later, limit=10)
+
+
+async def test_a_session_is_deleted_as_idle_only_while_it_would_be_listed_as_idle(
+    backend: Backend,
+) -> None:
+    """Between the listing and the deletion somebody may come back to it."""
+    store = backend.store
+    idle = await store.create_session("tenant_1", SessionConfig())
+    waiting = await queued_session(store)
+    assert await store.claim("w1", lease_s=30) == [waiting.id]
+    await store.release(waiting.id, "w1", seen_seq=2, waiting=True)
+    running = await queued_session(store)
+    assert await store.claim("w1", lease_s=30) == [running.id]
+    queued = await queued_session(store)
+    (last,) = await store.append(idle.id, [UserMessage(message_id="m", text="hi")])
+    later = last.ts + timedelta(days=1)
+
+    async def deleted(session_id: str, idle_since: datetime) -> bool:
+        gone = await store.delete_session(session_id, idle_since=idle_since)
+        assert (await store.get_session(session_id) is None) is gone
+        return gone
+
+    assert not await deleted(running.id, later)
+    assert not await deleted(queued.id, later)
+    assert not await deleted(idle.id, last.ts)
+    assert await deleted(idle.id, later)
+    assert await deleted(waiting.id, later)
+    assert await store.delete_session(waiting.id, idle_since=later) is False
+
+
+async def test_a_deleted_session_is_noted_until_its_files_are_reported_gone(
+    backend: Backend,
+) -> None:
+    store = backend.store
+    first, second = [await store.create_session("tenant_1", SessionConfig()) for _ in range(2)]
+    theirs = await store.create_session("tenant_2", SessionConfig())
+    assert await store.list_deleted_sessions() == []
+
+    for session in (first, second, theirs):
+        await store.delete_session(session.id)
+
+    assert await store.list_deleted_sessions() == [first.id, second.id, theirs.id]
+    assert await store.list_deleted_sessions("tenant_1") == [first.id, second.id]
+    await store.forget_session(first.id)
+    await store.forget_session(first.id)
+    assert await store.list_deleted_sessions() == [second.id, theirs.id]
+
+
+async def test_a_model_call_that_ended_without_an_answer_counts_what_it_had_used(
+    backend: Backend,
+) -> None:
+    store = backend.store
+    session = await store.create_session("tenant_1", SessionConfig())
+    error = ErrorInfo(kind="cancelled", message="stopped")
+    cut_off = ModelFailed(
+        call_id="c", error=error, usage=Usage(prompt_tokens=40, completion_tokens=6)
+    )
+
+    stored = await store.append(session.id, [cut_off, ModelFailed(call_id="d", error=error)])
+
+    assert [event.data for event in await store.read(session.id, after_seq=1)] == [
+        event.data for event in stored
+    ]
+    assert stored[0].data == cut_off
+    spent = await used(store)
+    assert (spent.prompt_tokens, spent.completion_tokens) == (40, 6)

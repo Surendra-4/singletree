@@ -147,8 +147,9 @@ class TenantUsage(Frozen):
     cancelled: int
     stalled: int
     budget_exhausted: int
-    # Of the model calls whose answers are in a log. What was copied by a fork or an import is
-    # not counted, and neither is the call that summarises a long context: no event has its usage.
+    # Of the model calls in the logs, also of one that ended before its answer did, as far as is
+    # known. What was copied by a fork or an import is not counted, and neither is the call that
+    # summarises a long context: no event has its usage.
     prompt_tokens: int
     completion_tokens: int
 
@@ -214,11 +215,12 @@ class EventStore(Protocol):
         """Every tenant, oldest first."""
         ...
 
-    async def delete_tenant(self, tenant_id: str) -> None:
+    async def delete_tenant(self, tenant_id: str) -> bool:
         """Delete the tenant with its keys and its usage. Raise NotFound when there is none.
 
-        Its sessions are not touched, because they have files that no store knows of:
-        `deletion.delete_tenant` deletes those first."""
+        False, and nothing is deleted, while it has sessions: they have files that no store
+        knows of, so `deletion.delete_tenant` deletes those first. After True no session can
+        be created for it any more."""
         ...
 
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
@@ -249,7 +251,8 @@ class EventStore(Protocol):
         forked_at_seq: int | None = None,
         events: Sequence[EventData] = (),
     ) -> SessionRecord:
-        """Create a session whose log starts with `session.created`, followed by `events`."""
+        """Create a session whose log starts with `session.created`, followed by `events`.
+        Raise NotFound when there is no such tenant, however recently it was deleted."""
         ...
 
     async def get_session(
@@ -288,7 +291,23 @@ class EventStore(Protocol):
         or is due to take, the longest idle first."""
         ...
 
-    async def delete_session(self, session_id: str) -> None: ...
+    async def delete_session(self, session_id: str, *, idle_since: datetime | None = None) -> bool:
+        """Delete the session and its log, and note in the same step that its files are still
+        there. From then on nobody finds it, and an append to it raises NotFound.
+
+        idle_since: only when `list_idle_sessions` would still list it for this moment.
+
+        False when nothing was deleted: it was gone already, or not idle any more."""
+        ...
+
+    async def list_deleted_sessions(self, tenant_id: str | None = None) -> list[str]:
+        """Deleted sessions, of this tenant or of all, whose files nobody has reported gone."""
+        ...
+
+    async def forget_session(self, session_id: str) -> None:
+        """The files of a deleted session are gone as well: nothing is left to be done."""
+        ...
+
     async def set_title(self, session_id: str, title: str) -> None: ...
 
     async def append(

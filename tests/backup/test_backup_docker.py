@@ -37,7 +37,8 @@ def test_after_a_restore_a_container_left_running_works_in_the_restored_director
         store = await open_store(config.database_url)
         try:
             await store.migrate()
-            session = await store.create_session("ten_1", SessionConfig())
+            tenant = await store.create_tenant("acme")
+            session = await store.create_session(tenant.id, SessionConfig())
         finally:
             await store.close()
         box = await DockerSandboxProvider(sandbox).get(session.id, "ten_1")

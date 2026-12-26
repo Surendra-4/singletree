@@ -342,6 +342,12 @@ def _insert_events(
     )
 
 
+def _require_tenant(db: sqlite3.Connection, tenant_id: str) -> None:
+    """Writes run one at a time, so what this finds holds until its transaction ends."""
+    if db.execute("SELECT 1 FROM tenants WHERE id = ?", (tenant_id,)).fetchone() is None:
+        raise NotFound(f"tenant {tenant_id}")
+
+
 def _count_usage(db: sqlite3.Connection, tenant_id: str, now: datetime, counts: Counts) -> None:
     """Add to what the tenant used today, in the transaction that stores what is counted."""
     db.execute(_COUNT_USAGE, (tenant_id, now.date().isoformat(), *counts))
@@ -463,14 +469,18 @@ class SqliteStore:
         rows = await self._read("SELECT * FROM tenants ORDER BY created_at, id")
         return [_tenant(row) for row in rows]
 
-    async def delete_tenant(self, tenant_id: str) -> None:
-        def delete(db: sqlite3.Connection) -> None:
+    async def delete_tenant(self, tenant_id: str) -> bool:
+        def delete(db: sqlite3.Connection) -> bool:
+            _require_tenant(db, tenant_id)
+            sessions = db.execute("SELECT 1 FROM sessions WHERE tenant_id = ?", (tenant_id,))
+            if sessions.fetchone() is not None:
+                return False
             db.execute("DELETE FROM tenant_usage WHERE tenant_id = ?", (tenant_id,))
             # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
-            if db.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,)).rowcount == 0:
-                raise NotFound(f"tenant {tenant_id}")
+            db.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,))
+            return True
 
-        await self._transact(delete)
+        return await self._transact(delete)
 
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         secret = new_secret()
@@ -563,6 +573,7 @@ class SqliteStore:
         )
 
         def create(db: sqlite3.Connection) -> None:
+            _require_tenant(db, tenant_id)
             db.execute(
                 "INSERT INTO sessions (id, tenant_id, title, config, head_seq, created_at,"
                 " updated_at, parent_id, forked_at_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -634,8 +645,41 @@ class SqliteStore:
         )
         return [row["id"] for row in rows]
 
-    async def delete_session(self, session_id: str) -> None:
-        await self._write("DELETE FROM sessions WHERE id = ?", session_id)
+    async def delete_session(self, session_id: str, *, idle_since: datetime | None = None) -> bool:
+        now = _micros(self._now())
+        asked = {
+            "session": session_id,
+            "idle_since": None if idle_since is None else _micros(idle_since),
+            "now": now,
+        }
+
+        def delete(db: sqlite3.Connection) -> bool:
+            gone = db.execute(
+                "DELETE FROM sessions WHERE id = :session AND (:idle_since IS NULL"
+                " OR (updated_at < :idle_since AND pending = 0"
+                " AND (lease_until IS NULL OR lease_until <= :now))) RETURNING tenant_id",
+                asked,
+            ).fetchall()
+            for row in gone:
+                db.execute(
+                    "INSERT INTO deleted_sessions (session_id, tenant_id, deleted_at)"
+                    " VALUES (?, ?, ?)",
+                    (session_id, row["tenant_id"], now),
+                )
+            return bool(gone)
+
+        return await self._transact(delete)
+
+    async def list_deleted_sessions(self, tenant_id: str | None = None) -> list[str]:
+        rows = await self._read(
+            "SELECT session_id FROM deleted_sessions WHERE :tenant IS NULL OR tenant_id = :tenant"
+            " ORDER BY deleted_at",
+            tenant=tenant_id,
+        )
+        return [row["session_id"] for row in rows]
+
+    async def forget_session(self, session_id: str) -> None:
+        await self._write("DELETE FROM deleted_sessions WHERE session_id = ?", session_id)
 
     async def set_title(self, session_id: str, title: str) -> None:
         rows = await self._write(

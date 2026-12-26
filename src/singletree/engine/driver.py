@@ -174,7 +174,34 @@ class Engine:
         drive = _Drive(
             self._deps, self._sleep, self._tool_grace_s, self._poll_s, session, worker_id
         )
-        return await drive.run()
+        try:
+            return await drive.run()
+        except asyncio.CancelledError:
+            await self._clear_up_if_deleted(session_id)
+            raise
+        except Exception as error:
+            # A deletion shows in many ways: an append finds no session, a snapshot no directory.
+            if await self._clear_up_if_deleted(session_id):
+                raise NotFound(f"session {session_id}") from error
+            raise
+
+    async def _clear_up_if_deleted(self, session_id: str) -> bool:
+        """Whether the session was deleted during its drive, which has ended now. Then what the
+        drive has made for it since, a workspace or a container, is removed (see `deletion`)."""
+        try:
+            if await self._deps.store.get_session(session_id) is not None:
+                return False
+            await self._deps.sandboxes.destroy(session_id)
+        except Exception:
+            # The caller has an error of its own to report, and a store that is down is mostly
+            # the cause of that one too.
+            logger.warning(
+                "could not look after a session whose drive broke off",
+                extra={"session_id": session_id},
+                exc_info=True,
+            )
+            return False
+        return True
 
 
 class _Drive:
@@ -201,6 +228,8 @@ class _Drive:
         self._specs: dict[str, ToolSpec] = {}
         self._input = asyncio.Event()  # the bus announced events beyond our head
         self._stale = False  # external events were folded in since the last decision
+        # The last model call that was cut off, by id, and what it had used by then.
+        self._cut_off: tuple[str, Usage] | None = None
 
     async def run(self) -> DriveResult:
         outcome: DriveOutcome
@@ -228,8 +257,6 @@ class _Drive:
                 case Idle():
                     return "idle"
                 case Wait():
-        # The last model call that was cut off, by id, and what it had used by then.
-        self._cut_off: tuple[str, Usage] | None = None
                     return "waiting"
                 case Append(events):
                     await self._try_append(self._with_usage(events))
@@ -254,7 +281,26 @@ class _Drive:
                     own = self._state.config.model if endpoint is None else endpoint.name
                     await self._call_model(fallback or own, backoff_s)
 
+    def _with_usage(self, events: Sequence[EventData]) -> Sequence[EventData]:
+        """`decide` closes a call that was cut off, and cannot know what the call had used. The
+        drive that made the call does."""
+        if self._cut_off is None:
+            return events
+        call_id, usage = self._cut_off
+        return [
+            event.model_copy(update={"usage": usage})
+            if isinstance(event, ModelFailed) and event.call_id == call_id
+            else event
+            for event in events
+        ]
+
     # ---- the log
+
+    async def _require_session(self) -> None:
+        """Raise NotFound when the session is gone: then its sandbox is gone with it, and that
+        is no fault to report."""
+        if await self._deps.store.get_session(self._session_id) is None:
+            raise NotFound(f"session {self._session_id}")
 
     async def _reload(self) -> None:
         """Fold in what the log holds beyond this drive's head. A drive starts with the whole
@@ -281,19 +327,6 @@ class _Drive:
         except SeqConflict:
             await self._reload()
             return False
-    def _with_usage(self, events: Sequence[EventData]) -> Sequence[EventData]:
-        """`decide` closes a call that was cut off, and cannot know what the call had used. The
-        drive that made the call does."""
-        if self._cut_off is None:
-            return events
-        call_id, usage = self._cut_off
-        return [
-            event.model_copy(update={"usage": usage})
-            if isinstance(event, ModelFailed) and event.call_id == call_id
-            else event
-            for event in events
-        ]
-
         self._state = advance(self._state, stored)
         for event in events:
             if isinstance(event, RunCompleted):
@@ -402,6 +435,7 @@ class _Drive:
         except TimeoutError:
             return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")
         except SandboxUnavailable:
+            await self._require_session()
             logger.exception("sandbox unavailable", extra=self._log_fields())
             return _tool_failure(
                 "sandbox_unavailable",
@@ -409,6 +443,7 @@ class _Drive:
                 "call: stop and report it.",
             )
         except Exception as exc:
+            await self._require_session()
             logger.exception("tool crashed", extra={**self._log_fields(), "tool": call.name})
             return _tool_failure("tool_crashed", f"{call.name} crashed: {_text(exc)}")
 
@@ -464,6 +499,7 @@ class _Drive:
             )
         except (SandboxError, SandboxUnavailable) as exc:
             if isinstance(exc, SandboxUnavailable):
+                await self._require_session()
                 logger.error(
                     "sandbox unavailable: a completion check could not run",
                     extra={**self._log_fields(), "check": check.name},
@@ -531,6 +567,7 @@ class _Drive:
         )
         if not await self._try_append([requested]):
             return
+        spent = _Spent(prepared.est_prompt_tokens)
         try:
             outcome = await self._watch(
                 self._generate(prepared, endpoint, _Counting(client, spent), call_id),
@@ -573,7 +610,6 @@ class _Drive:
     def _requests(self, step: Step, call_id: str) -> list[ToolRequested]:
         return [
             permissions.request(
-        spent = _Spent(prepared.est_prompt_tokens)
                 proposed,
                 call_id,
                 mode=self._state.config.permission_mode,

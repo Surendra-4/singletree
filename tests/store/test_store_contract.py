@@ -175,7 +175,9 @@ async def test_session_can_be_created_with_a_log_of_thousands_of_events(backend:
     store = backend.store
     copied: list[EventData] = [message(n) for n in range(3000)]
 
-    session = await store.create_session("tenant_1", SessionConfig(), events=copied)
+    tenant = await store.create_tenant("acme")
+
+    session = await store.create_session(tenant.id, SessionConfig(), events=copied)
 
     assert session.head_seq == 3001
     assert [event.seq for event in await store.read(session.id, after_seq=2998)] == [
@@ -237,8 +239,8 @@ async def test_deleted_session_is_gone_with_its_events(backend: Backend) -> None
     await store.append(session.id, [message("only-in-deleted")], dedupe_key="k")
     assert "only-in-deleted" in await backend.dump()
 
-    await store.delete_session(session.id)
-    await store.delete_session(session.id)
+    assert await store.delete_session(session.id) is True
+    assert await store.delete_session(session.id) is False
 
     assert "only-in-deleted" not in await backend.dump()
     assert await store.get_session(session.id) is None

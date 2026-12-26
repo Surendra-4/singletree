@@ -22,6 +22,7 @@ from typing import Literal
 from pydantic import ConfigDict, Field
 
 from singletree.bench.tasks import GRADE_COMMAND, GRADING_DIR, Task
+from singletree.deletion import delete_session
 from singletree.events import (
     CheckCompleted,
     ContextCompacted,
@@ -303,8 +304,7 @@ class _Attempts:
                 sandbox_faults, grader_output = 1, str(error)[-GRADER_OUTPUT_CHARS:]
             events = await store.read(session.id)
         finally:
-            await sandboxes.destroy(session.id)
-            await store.delete_session(session.id)
+            await delete_session(store, sandboxes, session.id)
         record = summarise(
             task.id,
             repeat,

@@ -93,6 +93,7 @@ class MemoryStore:
         self._tenants: dict[str, Tenant] = {}
         self._keys: dict[str, ApiKey] = {}  # secret hash -> key
         self._usage: defaultdict[tuple[str, date], Counts] = defaultdict(Counts)
+        self._deleted: dict[str, str] = {}  # session whose files are still there -> tenant
 
     async def migrate(self) -> None:
         return None
@@ -116,12 +117,16 @@ class MemoryStore:
     async def list_tenants(self) -> list[Tenant]:
         return sorted(self._tenants.values(), key=lambda t: (t.created_at, t.id))
 
-    async def delete_tenant(self, tenant_id: str) -> None:
-        if self._tenants.pop(tenant_id, None) is None:
+    async def delete_tenant(self, tenant_id: str) -> bool:
+        if tenant_id not in self._tenants:
             raise NotFound(f"tenant {tenant_id}")
+        if any(s.tenant_id == tenant_id for s in self._sessions.values()):
+            return False
+        del self._tenants[tenant_id]
         self._keys = {h: k for h, k in self._keys.items() if k.tenant_id != tenant_id}
         for used in [used for used in self._usage if used[0] == tenant_id]:
             del self._usage[used]
+        return True
 
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         if tenant_id not in self._tenants:
@@ -220,6 +225,8 @@ class MemoryStore:
         forked_at_seq: int | None = None,
         events: Sequence[EventData] = (),
     ) -> SessionRecord:
+        if tenant_id not in self._tenants:
+            raise NotFound(f"tenant {tenant_id}")
         now = self._now()
         s = _Session(
             id=new_id("ses"),
@@ -291,16 +298,26 @@ class MemoryStore:
             left_run=_answer(parent, _first_after(parent.messages, forked_at)) if parent else None,
         )
 
+    def _is_idle(self, s: _Session, before: datetime) -> bool:
+        return s.updated_at < before and self._status(s) in ("idle", "waiting")
+
     async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
-        idle = [
-            s
-            for s in self._sessions.values()
-            if s.updated_at < before and self._status(s) in ("idle", "waiting")
-        ]
+        idle = [s for s in self._sessions.values() if self._is_idle(s, before)]
         return [s.id for s in sorted(idle, key=lambda s: s.updated_at)[:limit]]
 
-    async def delete_session(self, session_id: str) -> None:
-        self._sessions.pop(session_id, None)
+    async def delete_session(self, session_id: str, *, idle_since: datetime | None = None) -> bool:
+        s = self._sessions.get(session_id)
+        if s is None or (idle_since is not None and not self._is_idle(s, idle_since)):
+            return False
+        del self._sessions[session_id]
+        self._deleted[session_id] = s.tenant_id
+        return True
+
+    async def list_deleted_sessions(self, tenant_id: str | None = None) -> list[str]:
+        return [i for i, owner in self._deleted.items() if tenant_id in (None, owner)]
+
+    async def forget_session(self, session_id: str) -> None:
+        self._deleted.pop(session_id, None)
 
     async def set_title(self, session_id: str, title: str) -> None:
         self._require(session_id).title = title

@@ -61,6 +61,24 @@ async def the_drive_ended_quietly(server: Server, caplog: pytest.LogCaptureFixtu
         "singletree_worker_failures_total", {"kind": "drive"}
     )
     assert failures == 0
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+async def test_a_deletion_while_a_command_runs_leaves_nothing_behind(
+    server: Server, client: Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="singletree.scheduler.worker")
+    session_id = await client.create_session()
+    waits = "touch started; while [ -e started ]; do sleep 0.05; done"
+
+    await client.say(session_id, tool("run", command=waits))
+    started = server.config.sandbox.root / session_id / "started"
+    await eventually(lambda: asyncio.to_thread(started.exists), bool)
+    deleted = await client.http.delete(f"/v1/sessions/{session_id}")
+    assert deleted.status_code == 204
+
+    await the_drive_ended_quietly(server, caplog)
+    assert await asyncio.to_thread(left_of, server, session_id) == []
 
 
 async def test_a_deletion_just_before_the_engine_looks_for_a_file_leaves_nothing_behind(

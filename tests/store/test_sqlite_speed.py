@@ -16,11 +16,14 @@ import pytest
 from singletree.events import SessionConfig, UserMessage
 from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, COUNT_SESSIONS, LIST_FAMILY, SqliteStore
 
+from .conftest import add_tenants
+
 
 @pytest.fixture
 async def store(tmp_path: Path) -> AsyncIterator[SqliteStore]:
     store = await SqliteStore.open(tmp_path / "singletree.db")
     await store.migrate()
+    await add_tenants(store, "tenant_1", "tenant_2")
     yield store
     await store.close()
 

@@ -35,7 +35,7 @@ from singletree.server import create_app
 from .harness import api_config, client_for, launch, local_client, make_runtime
 
 PLACES = {
-    "copyfile": (snapshots.shutil, "copyfile"),  # the first file of the new workspace
+    "copy": (snapshots.shutil, "copyfileobj"),  # the first file of the new workspace
     "link": (snapshots.os, "link"),  # the first piece of the parent's history
     "rename": (snapshots.os, "rename"),  # what is finished gets its name
 }
@@ -92,15 +92,19 @@ class Served:
         sandbox = await self.sandboxes.get(record.id, self.tenant_id)
         for n in ("1", "2"):
             await sandbox.write_file(f"{n}.txt", n.encode())
-            events: list[EventData] = [
-                UserMessage(message_id=n, text=n),
-                RunStarted(run_id=n),
-                MessageDelivered(message_id=n),
-                WorkspaceSnapshotted(snapshot_id=await self.sandboxes.snapshot(record.id)),
-                RunCompleted(run_id=n, status="completed"),
-            ]
-            await self.store.append(record.id, events)
+            await self.record_workspace(record.id, n)
         return record.id
+
+    async def record_workspace(self, session_id: str, n: str) -> None:
+        """A run that ends with a snapshot of the files as they are now: five events."""
+        events: list[EventData] = [
+            UserMessage(message_id=n, text=n),
+            RunStarted(run_id=n),
+            MessageDelivered(message_id=n),
+            WorkspaceSnapshotted(snapshot_id=await self.sandboxes.snapshot(session_id)),
+            RunCompleted(run_id=n, status="completed"),
+        ]
+        await self.store.append(session_id, events)
 
 
 @pytest.fixture
@@ -223,3 +227,35 @@ async def test_a_server_without_keys_goes_on_after_its_tenant_was_deleted() -> N
         assert created.status_code == 201
         (local,) = [t for t in await harness.store.list_tenants() if t.name == "local"]
         assert created.json()["tenant_id"] == local.id != before["tenant_id"]
+
+
+# ---- a workspace that no path reaches the end of
+
+
+@pytest.mark.parametrize(
+    ("levels", "name"), [(40, "n" * 200), (3000, "d")], ids=["long names", "many levels"]
+)
+async def test_a_session_with_directories_too_deep_for_a_path_is_forked_and_deleted(
+    served: Served, levels: int, name: str
+) -> None:
+    """A command that goes down with `cd` gets deeper than the 4,096 bytes a path may have."""
+    parent = await served.session_with_two_snapshots()
+    dig = (
+        f"import os\nfor _ in range({levels}): os.mkdir('{name}'); os.chdir('{name}')\n"
+        "open('bottom.txt', 'w').write('deep')"
+    )
+    sandbox = await served.sandboxes.get(parent, served.tenant_id)
+    dug = await sandbox.exec(f'python3 -c "{dig}"', timeout_s=30)
+    assert dug.exit_code == 0, dug.stderr
+    await served.record_workspace(parent, "3")
+
+    forked = await served.client.post(f"/v1/sessions/{parent}/fork", json={"at_seq": 16})
+
+    assert forked.status_code == 201, forked.text
+    child = forked.json()["id"]
+    for session_id in (parent, child):
+        assert {"1.txt", "2.txt", name} <= await names(served, session_id)
+    for session_id in (parent, child):
+        assert (await served.client.delete(f"/v1/sessions/{session_id}")).status_code == 204
+    assert on_disk(served.root) == set()
+    assert await served.store.list_deleted_sessions() == []

@@ -153,7 +153,8 @@ async def test_a_call_that_waits_for_a_slot_is_reported_for_as_long_as_it_waits(
 
 async def test_readers_get_the_head_after_the_listener_reconnects(postgres: Postgres) -> None:
     bus = await postgres.open_bus()
-    session = await postgres.store.create_session("ten_local", SessionConfig())
+    tenant = await postgres.store.create_tenant("acme")
+    session = await postgres.store.create_session(tenant.id, SessionConfig())
     await postgres.store.append(session.id, [UserMessage(message_id="m1", text="hi")])
     await bus.wait_work(0.01)
 
@@ -216,7 +217,8 @@ class Heard(logging.Handler):
 
 
 async def test_bus_recovers_after_the_database_was_unreachable(postgres: Postgres) -> None:
-    session = await postgres.store.create_session("ten_local", SessionConfig())
+    tenant = await postgres.store.create_tenant("acme")
+    session = await postgres.store.create_session(tenant.id, SessionConfig())
     relay = Relay(postgres.dsn)
     await relay.start()
     bus = await PostgresBus.open(relay.dsn, flush_s=FLUSH_S)

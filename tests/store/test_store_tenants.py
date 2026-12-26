@@ -30,10 +30,13 @@ async def test_a_deleted_tenant_takes_its_keys_and_its_usage_with_it(backend: Ba
     kept = await store.create_tenant("acme")
     _, gone_secret = await store.create_api_key(gone.id)
     kept_key, kept_secret = await store.create_api_key(kept.id)
-    for tenant in (gone, kept):
-        await store.create_session(tenant.id, SessionConfig())
+    doomed, _ = [await store.create_session(t.id, SessionConfig()) for t in (gone, kept)]
 
-    await store.delete_tenant(gone.id)
+    assert await store.delete_tenant(gone.id) is False
+    assert await store.list_tenants() == [gone, kept]
+    assert await store.resolve_api_key(gone_secret) is not None
+    await store.delete_session(doomed.id)
+    assert await store.delete_tenant(gone.id) is True
 
     assert await store.list_tenants() == [kept]
     assert await store.get_tenant(gone.id) is None

@@ -30,8 +30,6 @@ from singletree.store.memory import MemoryStore
 # What people add to a log. The engine produces everything else, and is checked on it.
 INPUT = (UserMessage, ApprovalResolved, CancelRequested)
 
-_TENANT = "replay"
-
 
 class RecordingError(SingletreeError):
     """The events handed to a replay are not a session log."""
@@ -70,8 +68,9 @@ class ReplayLog(MemoryStore):
         log = cls(recorded)
         created = log.recorded[0].data
         assert isinstance(created, SessionCreated)
+        tenant = await log.create_tenant("replay")
         session = await log.create_session(
-            _TENANT,
+            tenant.id,
             created.config,
             parent_id=created.parent_id,
             forked_at_seq=created.forked_at_seq,
