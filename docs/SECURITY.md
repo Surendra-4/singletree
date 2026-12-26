@@ -100,8 +100,9 @@ Read this list before exposing a deployment to people you do not know.
   reverse proxy the proxy's own access log has them; let it pass its request id on as
   `X-Request-ID` to match the two. A client can choose that id too, so it proves nothing.
 - **Other log lines name sessions, and errors can quote.** A failed drive or a tool that crashed
-  is logged with the session's id, and a traceback can repeat a file name or a server's error
-  message. Give the log to those who may see that.
+  is logged with the session's id, and a traceback can repeat a file name, a server's error
+  message or a piece of the data that could not be read. The warning about directories of a
+  workspace that could not be read names them. Give the log to those who may see that.
 - **Limits are per process, and some are approximate.** Each API process counts request
   rates, failed authentications and open streams separately, so with several of them a
   caller gets that many times the limit. The session limit is counted before a session is
@@ -122,9 +123,8 @@ Read this list before exposing a deployment to people you do not know.
 - **Revoking a key does not stop what it started.** Sessions belong to the tenant, so a run
   goes on after the key that started it is revoked, and an open stream of that key delivers
   output for up to 15 seconds more.
-- **Many checks, and budgets set earlier.** Each completion check is limited in time, the
-  number of checks on a message is limited only by the size of the request. A session keeps
-  the budgets it was created with when a bound is lowered later, and a fork has its parent's.
+- **Budgets set earlier.** A session keeps the budgets it was created with when a bound is
+  lowered later, and a fork has its parent's.
 - **The API reference, when turned on,** needs no key, is served without the content
   security policy of the UI, and loads its script from a public CDN.
 - **No TLS and no sign-in.** Put a TLS-terminating reverse proxy in front. Authentication is
