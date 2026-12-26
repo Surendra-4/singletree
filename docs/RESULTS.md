@@ -69,6 +69,8 @@ grounding off, native tool calls, repair off, and no workspace listing. The cond
   two attempts at once, the Docker sandbox.
 - All 30 tasks, 2 repeats, 5 configurations: 60 attempts each, 300 in all.
 - The code at commit 069d77c, which is older than this page and has no `final_on_stall`.
+- The sandbox image of that day, which had `python3` but no `python` command and no pytest. The
+  image has both now.
 - Started on 25 December at 04:25 UTC. The server was restarted at 09:02, after 150 attempts. The
   job went on at 09:57 with `--resume` and ended at 23:07.
 
@@ -91,6 +93,16 @@ no answer within 600 s; in the other 180 it was 109. The likely reason is the ot
 box: the load average was 47 at 18:54 UTC and 77 at 19:12. So the fewer steps, the fewer tokens
 and the longer times that the report shows for these three cannot be read as effects of the switch
 either. They have to be run again on a quieter machine.
+
+The bench was changed because of this run. An attempt that the machine ended (no model step, a
+failing model server or sandbox, the time limit) is now recorded as inconclusive, tried again,
+and left out of the paired comparison. The configurations of a task run back to back in a
+shuffled order, so a busy hour falls on all of them. A comparison that keeps fewer than 80% of
+its pairs gets no verdict and no place in the profile. Read again under that rule, this run's
+`grounding=off` comparison keeps 57 of its 60 pairs and shows no clear difference; the other
+three keep 14, 9 and 18 pairs, which is not enough for a verdict. A new run from the current
+code, with `final_on_stall=false` as a fifth change, has been started and waits for a quieter
+machine.
 
 The sample is small as well. By the report's own estimate, a true difference under about 14.8
 points would probably go unseen with 2 repeats of 30 tasks. The baseline solved 5 tasks at least
