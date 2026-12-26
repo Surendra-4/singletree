@@ -775,12 +775,12 @@ version it does not know refuses to start (`SchemaTooNew`), so a rollback cannot
 database it does not understand.
 
 **A change to a stored shape ships with a migration**, in both stores, even when the tables stay
-as they are: then it is a file with only a comment. A session's config and the events are stored
-as JSON, and their models refuse a field they do not know. An older build would start on a
-database with a newer shape in it and answer 500 for the sessions that have it; with the
-migration it refuses to start and says why. A field that is written only when it is set changes
-the shape as well. `tests/store/stored_shapes.json` records the shapes next to the latest
-migrations, and a test fails when the first change without the second.
+as they are: then the file holds a comment that names the change and `SELECT 1;`. A session's
+config and the events are stored as JSON, and their models refuse a field they do not know. An
+older build would start on a database with a newer shape in it and answer 500 for the sessions
+that have it; with the migration it refuses to start and says why. A field that is written only
+when it is set changes the shape as well. `tests/store/stored_shapes.json` records the shapes
+next to the latest migrations, and a test fails when the first change without the second.
 
 The way back is the backup made before the upgrade: on SQLite
 with `restore --replace`, on PostgreSQL into a new, empty database, because the older build

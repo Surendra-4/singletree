@@ -68,7 +68,7 @@ def complaint(recorded: Shapes, now: Shapes) -> str | None:
         return (
             f"{', '.join(changed)} changed. That is stored as JSON, and an older build cannot "
             f"read it: add a migration for {' and '.join(behind)} (src/singletree/store/"
-            "migrations/), a file with only a comment if no table changes. An older build then "
+            "migrations/), with only `SELECT 1;` in it if no table changes. An older build then "
             "refuses to start on such a database instead of failing on its sessions."
         )
     if recorded != now:
