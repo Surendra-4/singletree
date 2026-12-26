@@ -13,6 +13,7 @@ SESSION_ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("PATCH", "", {"title": "mine now"}),
     ("DELETE", "", None),
     ("POST", "/messages", {"text": "hello"}),
+    ("GET", "/family", None),
     ("GET", "/events", None),
     ("GET", "/stream", None),
     ("POST", "/approvals", {"call_id": "c1", "decision": "allow"}),

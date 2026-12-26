@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from singletree.events import Event, EventData, SessionConfig, SessionCreated
+from singletree.events import (
+    Event,
+    EventData,
+    RunCompleted,
+    SessionConfig,
+    SessionCreated,
+    UserMessage,
+)
 from singletree.ids import new_id
 from singletree.protocols import (
+    FIRST_MESSAGE_CHARS,
     ApiKey,
+    FamilyMember,
+    LastRun,
     LeaseLost,
     NotFound,
     SeqConflict,
@@ -38,6 +48,10 @@ class _Session:
     lease_owner: str | None = None
     lease_until: float = 0.0
     dedupe: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # Of the events after `forked_at_seq`, kept as they are stored so that `list_family` does
+    # not have to look for them.
+    first_message: UserMessage | None = None
+    last_run: RunCompleted | None = None
 
 
 class MemoryStore:
@@ -142,6 +156,13 @@ class MemoryStore:
         ]
         s.events.extend(stored)
         s.updated_at = now
+        for event in stored:
+            if event.seq <= (s.forked_at_seq or 0):
+                continue
+            if isinstance(event.data, UserMessage) and s.first_message is None:
+                s.first_message = event.data
+            elif isinstance(event.data, RunCompleted):
+                s.last_run = event.data
         return stored
 
     async def create_session(
@@ -190,6 +211,33 @@ class MemoryStore:
 
     async def count_sessions(self, tenant_id: str) -> int:
         return sum(1 for s in self._sessions.values() if s.tenant_id == tenant_id)
+
+    async def list_family(
+        self, tenant_id: str, session_id: str, *, limit: int
+    ) -> list[FamilyMember]:
+        owned = {i: s for i, s in self._sessions.items() if s.tenant_id == tenant_id}
+        if session_id not in owned:
+            return []
+        root = owned[session_id]
+        while root.parent_id is not None and root.parent_id in owned:
+            root = owned[root.parent_id]
+        forks: defaultdict[str | None, list[_Session]] = defaultdict(list)
+        for s in owned.values():
+            forks[s.parent_id].append(s)
+        family: list[_Session] = []
+        generation = [root]
+        while generation and len(family) < limit:
+            family += sorted(generation, key=lambda s: (s.forked_at_seq or 0, s.created_at, s.id))
+            generation = [fork for s in generation for fork in forks[s.id]]
+        return [self._member(s) for s in family[:limit]]
+
+    def _member(self, s: _Session) -> FamilyMember:
+        message, run = s.first_message, s.last_run
+        return FamilyMember(
+            session=self._record(s),
+            first_message=message.text[:FIRST_MESSAGE_CHARS] if message else None,
+            last_run=LastRun(status=run.status, verified=run.verified) if run else None,
+        )
 
     async def delete_session(self, session_id: str) -> None:
         self._sessions.pop(session_id, None)

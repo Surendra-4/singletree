@@ -12,6 +12,7 @@ def every_request_on(session_id: str) -> list[tuple[str, str, dict[str, object] 
         ("GET", session, None),
         ("PATCH", session, {"title": "mine now"}),
         ("POST", f"{session}/messages", {"text": "!say hello"}),
+        ("GET", f"{session}/family", None),
         ("GET", f"{session}/events", None),
         ("GET", f"{session}/stream", None),
         ("POST", f"{session}/approvals", {"call_id": "call_1", "decision": "allow"}),

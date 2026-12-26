@@ -27,6 +27,7 @@ from singletree.events import (
     Frozen,
     ProposedCall,
     Ref,
+    RunStatus,
     SessionConfig,
     ToolCall,
     Usage,
@@ -145,6 +146,27 @@ class SessionRecord(Frozen):
     forked_at_seq: int | None = None
 
 
+# How much of a session's first message `list_family` returns.
+FIRST_MESSAGE_CHARS = 200
+
+
+class LastRun(Frozen):
+    """How a run ended, as its `run.completed` says."""
+
+    status: RunStatus
+    verified: bool | None
+
+
+class FamilyMember(Frozen):
+    """A session among those forked from one another, and what happened in it alone. A fork
+    begins with a copy of its parent's log up to `forked_at_seq`; that part is left out here,
+    because it is the same in every fork from that point."""
+
+    session: SessionRecord
+    first_message: str | None  # its first FIRST_MESSAGE_CHARS characters
+    last_run: LastRun | None  # None: no run has ended
+
+
 class EventStore(Protocol):
     """Durable sessions, their logs, and the work queue. One implementation per database."""
 
@@ -198,6 +220,21 @@ class EventStore(Protocol):
 
     async def count_sessions(self, tenant_id: str) -> int:
         """How many sessions the tenant has, whatever their status."""
+        ...
+
+    async def list_family(
+        self, tenant_id: str, session_id: str, *, limit: int
+    ) -> list[FamilyMember]:
+        """The tenant's sessions that are related to this one by forks: the root, which is the
+        last session met on the way from parent to parent, and every session forked from it,
+        directly or through other forks. Empty when the tenant has no such session.
+
+        A deleted session ends that way up and is not passed on the way down. So a fork whose
+        parent was deleted is the root of a family of its own.
+
+        The `limit` sessions nearest to the root are returned, fewest forks away first, then by
+        `forked_at_seq`, `created_at` and id: a parent always comes before its forks. No log
+        is read through for this, however long it is."""
         ...
 
     async def delete_session(self, session_id: str) -> None: ...
