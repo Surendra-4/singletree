@@ -35,7 +35,12 @@ This page says what protects whom, and what does not.
 | A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The token budget and the number of check rounds have no bound of their own: every token and every round costs a model step. |
 | A client keeps sending requests without a valid key | After 30 such requests in a minute from one client address, the rest get 429 `auth_rate_limited` with `Retry-After` instead of 401. Each is still looked up first (see below). A key carries 256 random bits, so guessing one needs no limit. |
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
-| The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. |
+| The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
+| The access log tells what people work on, and where from | It has one line per request with the method, the route template, the status, the duration and the request id. It has no path, no query string (which can name a workspace file), no key and no client address. |
+| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, and the API reference when it is switched on. |
+| A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, the others are still backed up. |
+| A cache on the way keeps a tenant's data | Every answer under `/v1` is `Cache-Control: no-store`. |
+| A search engine lists a deployment | `/robots.txt` disallows everything and the UI's page carries `X-Robots-Tag: noindex`. Neither keeps anyone out. |
 | The generated API reference is open to everyone | `/docs`, `/redoc` and `/openapi.json` are served only with `api_docs = true`. |
 
 ## What is not protected
@@ -51,6 +56,10 @@ Read this list before exposing a deployment to people you do not know.
 - **No disk quota.** Nothing limits the disk a tenant's workspaces and snapshots use, and a
   session can fill the disk that holds them. Snapshot blobs of deleted sessions are removed
   with the session, but old snapshots of a live session are kept.
+- **Backups are not encrypted.** A backup holds every tenant's logs and files and the hashes of
+  the API keys. `singletree backup` creates the directory for its owner alone; where it is
+  copied to is up to the operator. A restore brings back what was deleted since the backup: a
+  key that was revoked works again until it is revoked again.
 - **Large logs in memory.** The number of events in a session is limited. Their size is
   limited only by the limits on request bodies, so a log can be as large as an import may be
   (32 MiB). A fork holds the log it copies in memory, and a worker holds the transcript of
@@ -78,7 +87,14 @@ Read this list before exposing a deployment to people you do not know.
   header is not checked unless `allowed_hosts` is set.
 - **`/metrics` needs no key.** It names no tenant, but it shows how busy the deployment is
   and which routes are called. Keep it on a private network. `/healthz` and `/readyz` need no
-  key either and are answered whatever the Host header says.
+  key either and are answered whatever the Host header says. `/readyz` names the configured
+  model endpoints.
+- **Who sent a request is not in the log.** Client addresses are left out on purpose. Behind a
+  reverse proxy the proxy's own access log has them; let it pass its request id on as
+  `X-Request-ID` to match the two. A client can choose that id too, so it proves nothing.
+- **Other log lines name sessions, and errors can quote.** A failed drive or a tool that crashed
+  is logged with the session's id, and a traceback can repeat a file name or a server's error
+  message. Give the log to those who may see that.
 - **Limits are per process, and some are approximate.** Each API process counts request
   rates, failed authentications and open streams separately, so with several of them a
   caller gets that many times the limit. The session limit is counted before a session is
@@ -116,7 +132,12 @@ Read this list before exposing a deployment to people you do not know.
 1. A dedicated VM for Singletree, its database and the model server.
 2. The `docker` driver with `network = "none"`.
 3. `permission_mode = "ask"` as the default for sessions that touch anything valuable.
-4. A reverse proxy with TLS in front of port 8642, and `/metrics` not routed publicly.
+4. A reverse proxy with TLS in front of port 8642, and `/metrics` not routed publicly:
+   `deploy/Caddyfile.example` or `deploy/nginx.example.conf`. For a server with a domain, set
+   `allowed_hosts` to that name and to the names it is reached by from inside, and set
+   `FORWARDED_ALLOW_IPS` so that the limit on requests without a key counts clients and not the
+   proxy (`deploy/.env.example` says how for the compose deployment). `cors_origins` stays empty:
+   the bundled UI comes from the same origin.
 5. One API key per person, revoked when they leave.
 6. `auth = "api_key"`. Use `auth = "none"` only on your own machine, and leave `allowed_hosts`
    unset there.

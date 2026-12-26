@@ -11,7 +11,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 
 from singletree import __version__
 from singletree.config import EndpointConfig
-from singletree.protocols import Capabilities, EventStore, ModelClient, ModelRegistry
+from singletree.protocols import Capabilities, ModelClient, ModelRegistry
 from singletree.server.schemas import Meta, ModelInfo
 from singletree.server.sessionconfig import default_config
 from singletree.server.state import API_PREFIX, State, caller
@@ -39,7 +39,7 @@ async def meta(state: State) -> Meta:
     )
 
 
-@ops_router.get("/healthz")
+@ops_router.api_route("/healthz", methods=["GET", "HEAD"])
 async def healthz(state: State) -> JSONResponse:
     """Liveness. A worker loop that died leaves a process that accepts input nobody will
     process, so that counts as not alive."""
@@ -49,15 +49,10 @@ async def healthz(state: State) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-@ops_router.get("/readyz")
+@ops_router.api_route("/readyz", methods=["GET", "HEAD"])
 async def readyz(state: State) -> JSONResponse:
-    """Ready when the store answers and every model endpoint answers its capability probe."""
-    store_ok, probed = await asyncio.gather(
-        _store_answers(state.runtime.store), _probe_all(state.runtime.models)
-    )
-    checks = {"store": store_ok} | {
-        f"model:{endpoint.name}": capabilities is not None for endpoint, capabilities in probed
-    }
+    """Ready when the store, the sandbox driver and every model server answer."""
+    checks = await state.readiness.checks()
     ready = all(checks.values())
     return JSONResponse(
         {"status": "ready" if ready else "not_ready", "checks": checks},
@@ -67,6 +62,7 @@ async def readyz(state: State) -> JSONResponse:
 
 @ops_router.get("/metrics")
 async def metrics(state: State) -> Response:
+    await state.readiness.checks()  # whose answers are metrics as well
     return Response(state.metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
 
@@ -106,12 +102,3 @@ async def _probe(endpoint: EndpointConfig, client: ModelClient) -> Capabilities 
             exc_info=True,
         )
         return None
-
-
-async def _store_answers(store: EventStore) -> bool:
-    try:
-        await asyncio.wait_for(store.get_tenant("readiness-probe"), _PROBE_TIMEOUT_S)
-    except Exception:
-        logger.warning("the store did not answer the readiness probe", exc_info=True)
-        return False
-    return True

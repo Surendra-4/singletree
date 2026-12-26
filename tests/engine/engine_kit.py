@@ -32,6 +32,7 @@ from singletree.events import (
     Usage,
     UserMessage,
 )
+from singletree.metrics import Metrics
 from singletree.protocols import (
     Capabilities,
     DriveResult,
@@ -250,6 +251,7 @@ class Kit:
         self.sandboxes = FakeSandboxes(sandbox)
         self.sleeps: list[float] = []
         self.session_id = ""
+        self.metrics = Metrics()
         self._messages = 0
         deps = EngineDeps(
             store=self.store,
@@ -262,6 +264,7 @@ class Kit:
             new_id=ids or Ids(),
             now=self.clock.now,
             monotonic=self.clock.monotonic,
+            metrics=self.metrics,
         )
         self.engine = Engine(deps, sleep=sleep or self._sleep, tool_grace_s=0.0, poll_s=poll_s)
 

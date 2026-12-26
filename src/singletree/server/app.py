@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator
+from functools import partial
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,8 +20,15 @@ from singletree.scheduler import Worker
 from singletree.server import files, sessions, stream, system, transfer
 from singletree.server.errors import install_error_handlers
 from singletree.server.hostcheck import HostCheck, allowed_hosts
-from singletree.server.middleware import BodyLimit, RequestMetrics, SecurityHeaders
+from singletree.server.middleware import (
+    REQUEST_ID_HEADER,
+    BodyLimit,
+    RequestRecorder,
+    SecurityHeaders,
+    UnhandledErrors,
+)
 from singletree.server.ratelimit import RateLimiter
+from singletree.server.readiness import Readiness
 from singletree.server.state import FAILED_AUTH_PER_MINUTE, LOCAL_TENANT_NAME, AppState
 from singletree.server.static import add_root_routes
 
@@ -36,9 +44,13 @@ def create_app(runtime: Runtime) -> FastAPI:
     """The app for `runtime.config.role`: a worker-only process serves health and metrics but
     no API. The app's lifespan closes the runtime, so the caller hands it over for good."""
     config = runtime.config
+    metrics = runtime.metrics
+    metrics.expose(runtime.scheduler)
+    metrics.sandboxes_max.set(config.sandbox.max_running)
     state = AppState(
         runtime=runtime,
-        metrics=Metrics(runtime.scheduler),
+        metrics=metrics,
+        readiness=Readiness(runtime),
         limiter=RateLimiter(config.limits.requests_per_minute),
         failed_auth=RateLimiter(FAILED_AUTH_PER_MINUTE),
     )
@@ -58,9 +70,10 @@ def create_app(runtime: Runtime) -> FastAPI:
                     worker_id=new_id("wrk"),
                     concurrency=config.worker_concurrency,
                     lease_s=config.lease_s,
+                    metrics=metrics,
                 )
                 state.worker = asyncio.create_task(worker.run(stop_worker), name="worker")
-                state.worker.add_done_callback(_report_crash)
+                state.worker.add_done_callback(partial(_report_crash, metrics))
             yield
         finally:
             state.draining.set()
@@ -102,16 +115,18 @@ def create_app(runtime: Runtime) -> FastAPI:
             same_origin=config.auth == "none",
             cors_origins=config.cors_origins,
         )
+    # Inside those that add headers, so that the answer to a fault has them too.
+    app.add_middleware(UnhandledErrors, metrics=metrics)
     app.add_middleware(SecurityHeaders)
-    app.add_middleware(RequestMetrics, metrics=state.metrics)
     if config.cors_origins:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(config.cors_origins),
             allow_methods=["*"],
             allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
-            expose_headers=["Retry-After"],
+            expose_headers=["Retry-After", REQUEST_ID_HEADER],
         )
+    app.add_middleware(RequestRecorder, metrics=metrics)
     return app
 
 
@@ -125,9 +140,10 @@ async def _local_tenant_id(store: EventStore) -> str:
     return tenant.id
 
 
-def _report_crash(worker: asyncio.Task[None]) -> None:
+def _report_crash(metrics: Metrics, worker: asyncio.Task[None]) -> None:
     if not worker.cancelled() and worker.exception() is not None:
         logger.critical(
             "the worker loop crashed; queued sessions will not be processed",
             exc_info=worker.exception(),
         )
+        metrics.worker_failures.labels("crash").inc()

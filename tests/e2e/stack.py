@@ -319,13 +319,7 @@ class ServerProcess:
     async def start(self) -> None:
         """Start the process and wait until it answers. Starting again after `kill` is the
         restart of a crashed server: same configuration, same data."""
-        file = self.config.sandbox.root.parent / f"singletree-{self.config.port}.toml"
-        await asyncio.to_thread(file.parent.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread(file.write_text, _toml(self.config))
-        settings = {k: v for k, v in os.environ.items() if not k.startswith("SINGLETREE_")}
-        self._process = await asyncio.create_subprocess_exec(
-            str(_SINGLETREE), "serve", "--config", str(file), env=settings
-        )
+        self._process = await _command(self.config, "serve")
         async with httpx.AsyncClient(base_url=self.url) as http:
             await eventually(lambda: self._answers(http), bool)
 
@@ -343,6 +337,26 @@ class ServerProcess:
             return (await http.get("/healthz")).status_code == 200
         except httpx.TransportError:
             return False
+
+
+async def run_command(config: ServerConfig, *arguments: str) -> str:
+    """Run a `singletree` command to its end, as an operator would, and return its output."""
+    process = await _command(config, *arguments, stdout=asyncio.subprocess.PIPE)
+    output, _ = await asyncio.wait_for(process.communicate(), DEADLINE_S)
+    assert process.returncode == 0
+    return output.decode()
+
+
+async def _command(
+    config: ServerConfig, *arguments: str, stdout: int | None = None
+) -> asyncio.subprocess.Process:
+    file = config.sandbox.root.parent / f"singletree-{config.port}.toml"
+    await asyncio.to_thread(file.parent.mkdir, parents=True, exist_ok=True)
+    await asyncio.to_thread(file.write_text, _toml(config))
+    settings = {k: v for k, v in os.environ.items() if not k.startswith("SINGLETREE_")}
+    return await asyncio.create_subprocess_exec(
+        str(_SINGLETREE), *arguments, "--config", str(file), env=settings, stdout=stdout
+    )
 
 
 def _toml(config: ServerConfig) -> str:

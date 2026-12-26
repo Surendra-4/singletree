@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from singletree.actions import DefaultStepRunner
@@ -12,6 +12,7 @@ from singletree.bus import open_bus
 from singletree.config import ServerConfig
 from singletree.engine import Engine
 from singletree.ids import new_id
+from singletree.metrics import Metrics
 from singletree.model import open_models
 from singletree.protocols import (
     Bus,
@@ -39,6 +40,7 @@ class Runtime:
     sandboxes: SandboxProvider
     tools: ToolRegistry
     engine: SessionDriver
+    metrics: Metrics = field(default_factory=Metrics)
 
     async def close(self) -> None:
         await self.models.close()
@@ -53,16 +55,18 @@ async def build_runtime(config: ServerConfig) -> Runtime:
     The sandbox self-test runs here, so a host that cannot isolate commands fails at startup.
     When a step fails, what the steps before it opened is closed again.
     """
+    metrics = Metrics()
     async with contextlib.AsyncExitStack() as opened:
         store = await open_store(
             config.database_url,
             max_leased_per_tenant=config.limits.max_active_sessions_per_tenant,
+            metrics=metrics,
         )
         opened.push_async_callback(store.close)
         await store.migrate()
         bus = await open_bus(config.database_url)
         opened.push_async_callback(bus.close)
-        models = open_models(config.endpoints)
+        models = open_models(config.endpoints, metrics)
         opened.push_async_callback(models.close)
         scheduler = SlotScheduler(
             config.endpoints, models, max_queue=config.limits.max_queue_per_endpoint
@@ -83,6 +87,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         new_id=new_id,
         now=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
+        metrics=metrics,
     )
     return Runtime(
         config=config,
@@ -93,4 +98,5 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         sandboxes=sandboxes,
         tools=tools,
         engine=Engine(deps),
+        metrics=metrics,
     )

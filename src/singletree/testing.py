@@ -103,6 +103,9 @@ class NullModelClient:
     async def capabilities(self) -> Capabilities:
         return self._capabilities
 
+    async def check(self) -> None:
+        return None
+
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
     ) -> ModelResult:

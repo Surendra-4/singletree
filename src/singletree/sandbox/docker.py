@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -337,7 +338,11 @@ class DockerSandboxProvider(WorkspaceProvider):
                 ),
             )
         if self._reaper is None:
-            self._reaper = asyncio.create_task(self._stop_idle_forever())
+            # In a context of its own: this outlives the request that happens to start it, and
+            # must not log under that request's id.
+            self._reaper = asyncio.create_task(
+                self._stop_idle_forever(), context=contextvars.Context()
+            )
         return sandbox
 
     async def stop_idle(self) -> None:
@@ -354,6 +359,10 @@ class DockerSandboxProvider(WorkspaceProvider):
                 idle.append(name)
         await self._stop_unless_busy(idle)
 
+    async def stop_all(self) -> None:
+        """Stop every running container of this root, whatever runs in it."""
+        await self._stop(await self._running())
+
     async def destroy(self, session_id: str) -> None:
         marker = self._marker(session_id)
         self._sandboxes.pop(session_id, None)
@@ -361,6 +370,9 @@ class DockerSandboxProvider(WorkspaceProvider):
         _require(removed, f"remove the sandbox container of {session_id}")
         await self._delete_files(session_id)
         await asyncio.to_thread(marker.unlink, missing_ok=True)
+
+    async def running(self) -> int:
+        return len(await self._running())
 
     async def close(self) -> None:
         """Stop the containers this process used, except those another process is running in."""

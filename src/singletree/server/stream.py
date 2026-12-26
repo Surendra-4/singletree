@@ -99,7 +99,7 @@ class _EventStream(StreamingResponse):
         super().__init__(
             frames,
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={"X-Accel-Buffering": "no"},
         )
         self._frames = frames
         self._release = release

@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from singletree.events import Frozen
+from singletree.logs import LogFormat, LogLevel
 
 
 class EndpointConfig(Frozen):
@@ -77,6 +78,8 @@ class ServerConfig(Frozen):
     cors_origins: tuple[str, ...] = ()
     # serve the generated API reference at /docs, /redoc and /openapi.json, to anyone
     api_docs: bool = False
+    log_level: LogLevel = "info"
+    log_format: LogFormat = "text"
     # sessions one worker process drives at a time
     worker_concurrency: int = Field(default=64, gt=0)
     lease_s: float = Field(default=30, gt=0)
