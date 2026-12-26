@@ -567,10 +567,10 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   snapshot is on disk before the log names it and is deleted only with its session, so every
   snapshot the copied log names is still there when the files are copied. The live files of a
   session that is at work may be a few steps newer than its log, as after a crash, and one that
-  is being written may be caught half-written; its snapshots are whole. Two sessions can miss
-  files. One that is deleted while the backup is made is named in `deleted_meanwhile`, and a
-  restore leaves it out. A fork made in the instant before the database was copied can lack
-  snapshots it was still being given.
+  is being written may be caught half-written; its snapshots are whole. Two kinds of session
+  can miss files. One that is deleted while the backup is made is named in `deleted_meanwhile`,
+  and a restore leaves it out. A fork made in the instant before the database was copied can
+  lack snapshots it was still being given.
 - **SQLite** is copied with `VACUUM INTO`, one read transaction on a connection of its own: the
   server goes on writing, and pages freed by a deletion stay out of the backup.
 - **PostgreSQL** is copied table by table with `COPY` in one `REPEATABLE READ` transaction, over
@@ -599,7 +599,8 @@ Migrations only go forward, and run when a process opens the store. A build that
 version it does not know refuses to start (`SchemaTooNew`), so a rollback cannot write to a
 database it does not understand. The way back is the backup made before the upgrade: on SQLite
 with `restore --replace`, on PostgreSQL into a new, empty database, because the older build
-cannot tell the tables the newer one added from someone else's.
+cannot tell the tables the newer one added from someone else's (`--replace` is then for the
+files, when `sandbox.root` stays the same).
 
 ## Replay and bench (`replay/`, `bench/`)
 
