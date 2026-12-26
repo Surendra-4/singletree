@@ -42,7 +42,7 @@ from singletree.protocols import (
     Tenant,
 )
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
-from singletree.store.migrations import load_migrations
+from singletree.store.migrations import load_migrations, outstanding
 
 _BUSY_TIMEOUT_S = 5
 _PRAGMAS = f"""
@@ -390,9 +390,7 @@ class SqliteStore:
             )
             rows = db.execute("SELECT version FROM schema_migrations").fetchall()
             applied = {row["version"] for row in rows}
-            for migration in migrations:
-                if migration.version in applied:
-                    continue
+            for migration in outstanding(migrations, applied):
                 for statement in _statements(migration.sql):
                     db.execute(statement)
                 db.execute(

@@ -470,6 +470,9 @@ test.describe("beside the conversation", () => {
     await page.keyboard.press("Escape");
     await expect(bar(page)).toHaveCount(0);
     await expect(card).toBeVisible();
+    // A card ignores keys for its first 400 ms, and a fast machine gets this far within them.
+    const seen = await page.evaluate(() => performance.now());
+    await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(seen + 500);
     await messageBox(page).click();
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
