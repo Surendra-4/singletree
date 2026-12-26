@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -403,3 +404,28 @@ def test_remove_tree_deletes_directories_left_without_permissions(tmp_path: Path
 
     assert not tree.exists()
     assert tmp_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("owner", "name"),
+    [(snapshots.os, "scandir"), (snapshots.shutil, "rmtree")],
+    ids=["scandir", "rmtree"],
+)
+def test_remove_tree_does_not_mind_another_process_that_removes_the_same_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: object, name: str
+) -> None:
+    tree = tmp_path / "tree"
+    (tree / "deeper").mkdir(parents=True)
+    (tree / "deeper" / "f.txt").write_text("x")
+    real, rmtree, first = getattr(owner, name), shutil.rmtree, [True]
+
+    def overtaken(*args: object, **kwargs: object) -> object:
+        if first and first.pop():
+            rmtree(tree)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, overtaken)
+
+    remove_tree(tree)
+
+    assert not tree.exists()

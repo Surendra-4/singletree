@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import UTC, date, datetime, timedelta
 
@@ -10,7 +11,7 @@ import pytest
 
 from singletree import deletion
 from singletree.events import SessionConfig, UserMessage
-from singletree.protocols import SandboxUnavailable
+from singletree.protocols import NotFound, SandboxUnavailable
 from singletree.store.memory import MemoryStore
 
 from .fakes import FakeSandboxes
@@ -135,6 +136,50 @@ async def test_a_session_somebody_came_back_to_during_the_sweep_is_kept() -> Non
 
     assert sandboxes.destroyed == [old]
     assert await store.sessions() == {back}
+
+
+async def test_a_session_resumed_during_its_deletion_is_kept_or_the_message_refused() -> None:
+    """Not both: a message that was accepted, in a session that is then deleted."""
+    accepted: list[str] = []
+
+    class Resumed(FakeSandboxes):
+        async def destroy(self, session_id: str) -> None:
+            with contextlib.suppress(NotFound):
+                await store.append(session_id, [UserMessage(message_id="m", text="hi")], wake=True)
+                accepted.append(session_id)
+            await super().destroy(session_id)
+
+    store = DatedStore()
+    for _ in range(2):
+        await store.session(LONG_AGO)
+
+    await deletion.delete_idle_sessions(store, Resumed(), LONG_AGO + DAY)
+
+    assert set(accepted) == await store.sessions()
+
+
+async def test_two_sweeps_at_once_delete_each_session_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Every process with a worker sweeps, and those that start together sweep together."""
+    counts: list[int] = []
+
+    class Shared(FakeSandboxes):
+        async def destroy(self, session_id: str) -> None:
+            if not counts:
+                counts.append(0)
+                counts[0] = await deletion.delete_idle_sessions(store, self, LONG_AGO + DAY)
+            await super().destroy(session_id)
+
+    store, sandboxes = DatedStore(), Shared()
+    sessions = [await store.session(LONG_AGO) for _ in range(4)]
+
+    counts.append(await deletion.delete_idle_sessions(store, sandboxes, LONG_AGO + DAY))
+
+    assert sum(counts) == 4
+    assert sorted(sandboxes.destroyed) == sorted(sessions)
+    assert await store.sessions() == set()
+    assert caplog.records == []
 
 
 async def test_a_session_that_cannot_be_deleted_does_not_keep_the_others(

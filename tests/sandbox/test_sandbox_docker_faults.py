@@ -308,3 +308,24 @@ async def test_the_self_test_container_is_started_whatever_is_running(
     assert limited.daemon.running() == ["st-selftest-1", "st-ses_1"]
     assert limited.daemon.stopped == []
     await limited.close()
+
+
+async def test_a_container_that_another_process_is_removing_counts_as_removed_once_it_is_gone(
+    provider: DockerSandboxProvider, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two processes delete one session. Docker refuses the second while the first is at it."""
+    answers = [
+        failed("Error response from daemon: removal of container st-ses_1 is already in progress"),
+        failed("Error response from daemon: No such container: st-ses_1"),
+    ]
+
+    async def docker(*args: str) -> Completed:
+        return answers.pop(0) if args[0] == "rm" else ok()
+
+    monkeypatch.setattr(docker_driver, "_docker", docker)
+    await provider.get("ses_1", "tenant_1")
+
+    await provider.destroy("ses_1")
+
+    assert answers == []
+    assert not (tmp_path / "workspaces" / "ses_1").exists()
