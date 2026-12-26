@@ -83,26 +83,28 @@ UPDATE sessions SET lease_owner = ?1, lease_until = ?2 WHERE id IN (
 COUNT_SESSIONS = "SELECT count(*) FROM sessions WHERE tenant_id = ?"
 # `ancestor` goes from the session up to the root, `member` from the root down. In a recursive
 # query ORDER BY says which row is taken next and LIMIT how many are, so the walk down goes one
-# generation after the other and ends at the limit, however large the family is. The conditions
-# on `$.type` are those of the indexes `events_messages` and `events_run_ends`, word for word:
-# each of the two inner queries reads one event of a log.
+# generation after the other and ends at the limit, however large the family is. SQLite keeps
+# the tables of a CROSS JOIN in the order they are written in; with a plain JOIN it read every
+# fork of the tenant at each step down. The conditions on `$.type` are those of the indexes
+# `events_messages` and `events_run_ends`, word for word: each of the two inner queries reads
+# one event of a log. A U+0000 in a message ends what `substr` returns of it.
 # Parameters: ?1 the tenant, ?2 the session, ?3 how many at most, ?4 FIRST_MESSAGE_CHARS.
 LIST_FAMILY = """
 WITH RECURSIVE ancestor (id, parent_id, height) AS (
     SELECT id, parent_id, 0 FROM sessions WHERE id = ?2 AND tenant_id = ?1
     UNION ALL
     SELECT parent.id, parent.parent_id, height + 1
-    FROM ancestor JOIN sessions AS parent ON parent.id = ancestor.parent_id
+    FROM ancestor CROSS JOIN sessions AS parent ON parent.id = ancestor.parent_id
     WHERE parent.tenant_id = ?1
 ), member (depth, forked_at, created_at, id) AS (
     SELECT * FROM (
         SELECT 0, coalesce(s.forked_at_seq, 0), s.created_at, s.id
-        FROM ancestor JOIN sessions AS s ON s.id = ancestor.id
+        FROM ancestor CROSS JOIN sessions AS s ON s.id = ancestor.id
         ORDER BY height DESC LIMIT 1
     )
     UNION ALL
     SELECT depth + 1, coalesce(fork.forked_at_seq, 0), fork.created_at, fork.id
-    FROM member JOIN sessions AS fork ON fork.tenant_id = ?1 AND fork.parent_id = member.id
+    FROM member CROSS JOIN sessions AS fork ON fork.tenant_id = ?1 AND fork.parent_id = member.id
     ORDER BY 1, 2, 3, 4 LIMIT ?3
 )
 SELECT s.*,
@@ -118,7 +120,7 @@ SELECT s.*,
           AND seq > member.forked_at
         ORDER BY seq DESC LIMIT 1
     ) AS last_run
-FROM member JOIN sessions AS s ON s.id = member.id
+FROM member CROSS JOIN sessions AS s ON s.id = member.id
 ORDER BY depth, forked_at, s.created_at, s.id
 """
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
