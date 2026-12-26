@@ -7,7 +7,9 @@ A profile is a small TOML file, `<profiles dir>/<model>.toml`:
     [features]
     grounding = "validate"
 
-It names only the `Features` fields that differ from the defaults for a measured reason.
+It names only the `Features` fields that differ from the defaults for a measured reason. The
+comment lines above say what it was measured on and why every other switch stayed at its default.
+They are for people: loading a profile ignores them.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -45,17 +48,19 @@ def profile_path(directory: Path, model: str) -> Path:
     return directory / f"{name}.toml"
 
 
-def dump_profile(profile: Profile) -> str:
-    lines = [f"model = {json.dumps(profile.model, ensure_ascii=False)}", "", "[features]"]
+def dump_profile(profile: Profile, notes: Sequence[str] = ()) -> str:
+    """The profile as TOML, with each of `notes` as a comment line at the top."""
+    lines = [f"# {' '.join(note.split())}" for note in notes]
+    lines += [f"model = {json.dumps(profile.model, ensure_ascii=False)}", "", "[features]"]
     for name, value in profile.switches.items():
         lines.append(f"{name} = {json.dumps(value)}")
     return "\n".join(lines) + "\n"
 
 
-def write_profile(directory: Path, profile: Profile) -> Path:
+def write_profile(directory: Path, profile: Profile, notes: Sequence[str] = ()) -> Path:
     path = profile_path(directory, profile.model)
     directory.mkdir(parents=True, exist_ok=True)
-    path.write_text(dump_profile(profile), encoding="utf-8")
+    path.write_text(dump_profile(profile, notes), encoding="utf-8")
     return path
 
 

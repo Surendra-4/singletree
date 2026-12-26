@@ -33,6 +33,17 @@ def test_profile_round_trips_through_its_file(tmp_path: Path) -> None:
     assert loaded.switches == {"grounding": "validate", "repair": False}
 
 
+def test_notes_are_comment_lines_that_loading_ignores(tmp_path: Path) -> None:
+    notes = ["Measured on 30 tasks.", 'repair=false: not enough\nmodel = "other"']
+    path = write_profile(tmp_path, PROFILE, notes)
+    text = path.read_text()
+    assert text.startswith(
+        '# Measured on 30 tasks.\n# repair=false: not enough model = "other"\nmodel = "org/'
+    )
+    assert text.endswith(dump_profile(PROFILE))
+    assert load_profile(tmp_path, MODEL) == PROFILE
+
+
 def test_a_profile_names_only_the_fields_it_was_given() -> None:
     assert Profile(model="m", features=Features()).switches == {}
     assert dump_profile(Profile(model="m", features=Features())) == 'model = "m"\n\n[features]\n'

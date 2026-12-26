@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from singletree import __version__
+from singletree.bench.profiles import Profile, write_profile
 from singletree.config import Limits
 from singletree.events import (
     Appended,
@@ -155,6 +156,20 @@ async def test_a_profile_for_the_model_fills_in_what_the_request_left_out(tmp_pa
     features = await created_features(tmp_path, {"permission_mode": "ask"})
 
     assert features == {**DEFAULT_FEATURES, "grounding": "validate", "repair": False}
+
+
+async def test_a_profile_with_the_notes_the_bench_writes_is_applied_like_any_other(
+    tmp_path: Path,
+) -> None:
+    measured = Profile(model="default-id", features=Features(repair=False))
+    notes = [
+        "Measured on 30 tasks x 2 repeats per configuration, seed 0. Against the defaults:",
+        "repair=false: helps (58 of 60 pairs), set",
+        "grounding=off: not enough conclusive pairs (31 of 60 pairs), left at the default",
+    ]
+    write_profile(tmp_path, measured, notes)
+
+    assert await created_features(tmp_path, {}) == {**DEFAULT_FEATURES, "repair": False}
 
 
 async def test_what_the_request_sets_wins_over_the_profile_even_at_the_default(
