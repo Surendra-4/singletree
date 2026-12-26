@@ -28,7 +28,7 @@ import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 from pydantic import JsonValue, TypeAdapter
 
-from singletree.events import Event, EventData, SessionConfig, SessionCreated
+from singletree.events import Event, EventData, RunStatus, SessionConfig, SessionCreated
 from singletree.ids import new_id
 from singletree.offloop import off_loop
 from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
@@ -36,10 +36,10 @@ from singletree.protocols import (
     FIRST_MESSAGE_CHARS,
     ApiKey,
     FamilyMember,
-    LastRun,
     LeaseLost,
     NotFound,
     Overloaded,
+    RunOutcome,
     SeqConflict,
     SessionRecord,
     SessionStatus,
@@ -56,8 +56,15 @@ _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
 # `ancestor` goes from the session up to the root, `member` from the root down, one generation
 # after the other. The walk down reads the index `sessions_by_parent` for the whole family,
 # which the limit on a tenant's sessions bounds; the logs are looked into only for the sessions
-# that are returned, and there the indexes `events_messages` and `events_run_ends` lead to the
-# one event that is wanted.
+# that are returned.
+#
+# `asked` names up to two logs for each of those, its own and its parent's, and `told` puts in
+# one row what `FamilyMember` promises of the two: the first message after the fork point, and
+# the end of the run that answered it. The indexes `events_messages`, `events_deliveries` and
+# `events_run_ends` each lead to the one event that is wanted. All of it hangs on the row of the
+# session, by LATERAL: joined to the list as a table of its own it was compared row by row,
+# because PostgreSQL takes a list of unknown length for a short one.
+#
 # Parameters: $1 the tenant, $2 the session, $3 how many at most, $4 FIRST_MESSAGE_CHARS.
 _LIST_FAMILY = """
 WITH RECURSIVE ancestor (id, parent_id, height) AS (
@@ -76,19 +83,39 @@ WITH RECURSIVE ancestor (id, parent_id, height) AS (
     FROM member JOIN sessions AS s ON s.id = member.id
     ORDER BY depth, forked_at, s.created_at, s.id LIMIT $3
 )
-SELECT nearest.*, lease_until > clock_timestamp() AS leased,
-       message.text AS first_message, run.status AS run_status, run.verified AS run_verified
-FROM nearest
-LEFT JOIN LATERAL (
-    SELECT left(data ->> 'text', $4) AS text FROM events
-    WHERE session_id = nearest.id AND data ->> 'type' = 'user.message' AND seq > forked_at
-    ORDER BY seq LIMIT 1
-) AS message ON TRUE
-LEFT JOIN LATERAL (
-    SELECT data ->> 'status' AS status, (data ->> 'verified')::boolean AS verified FROM events
-    WHERE session_id = nearest.id AND data ->> 'type' = 'run.completed' AND seq > forked_at
-    ORDER BY seq DESC LIMIT 1
-) AS run ON TRUE
+SELECT nearest.*, lease_until > clock_timestamp() AS leased, told.*
+FROM nearest CROSS JOIN LATERAL (
+    SELECT max(message.text) FILTER (WHERE own) AS first_message,
+           max(message.seq) FILTER (WHERE own) AS first_message_seq,
+           max(run.status) FILTER (WHERE own) AS first_status,
+           bool_or(run.verified) FILTER (WHERE own) AS first_verified,
+           max(run.status) FILTER (WHERE NOT own) AS left_status,
+           bool_or(run.verified) FILTER (WHERE NOT own) AS left_verified
+    FROM (VALUES
+        (TRUE, nearest.id),
+        (FALSE, (SELECT id FROM sessions WHERE id = nearest.parent_id AND tenant_id = $1))
+    ) AS asked (own, log_id)
+    JOIN LATERAL (
+        SELECT seq, left(data ->> 'text', $4) AS text, data ->> 'message_id' AS message_id
+        FROM events
+        WHERE session_id = asked.log_id AND data ->> 'type' = 'user.message'
+          AND seq > nearest.forked_at
+        ORDER BY seq LIMIT 1
+    ) AS message ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT seq FROM events
+        WHERE session_id = asked.log_id AND data ->> 'type' = 'message.delivered'
+          AND md5(data ->> 'message_id') = md5(message.message_id) AND seq > message.seq
+        ORDER BY seq LIMIT 1
+    ) AS delivered ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT data ->> 'status' AS status, (data ->> 'verified')::boolean AS verified
+        FROM events
+        WHERE session_id = asked.log_id AND data ->> 'type' = 'run.completed'
+          AND seq > delivered.seq
+        ORDER BY seq LIMIT 1
+    ) AS run ON TRUE
+) AS told
 ORDER BY depth, forked_at, nearest.created_at, nearest.id
 """
 
@@ -169,12 +196,17 @@ def _record(row: asyncpg.Record) -> SessionRecord:
     )
 
 
+def _outcome(status: RunStatus | None, verified: bool | None) -> RunOutcome | None:
+    return None if status is None else RunOutcome(status=status, verified=verified)
+
+
 def _member(row: asyncpg.Record) -> FamilyMember:
-    status = row["run_status"]
     return FamilyMember(
         session=_record(row),
         first_message=row["first_message"],
-        last_run=None if status is None else LastRun(status=status, verified=row["run_verified"]),
+        first_message_seq=row["first_message_seq"],
+        first_run=_outcome(row["first_status"], row["first_verified"]),
+        left_run=_outcome(row["left_status"], row["left_verified"]),
     )
 
 
