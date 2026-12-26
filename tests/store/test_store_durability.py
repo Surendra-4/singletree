@@ -9,6 +9,7 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
+from singletree.metrics import Metrics
 from singletree.protocols import Overloaded
 from singletree.store import open_store
 from singletree.store import postgres as postgres_store
@@ -139,12 +140,14 @@ async def test_postgresql_with_every_connection_taken_is_overloaded_and_recovers
         store = await database.open()
         try:
             assert isinstance(store, PostgresStore)
+            store._metrics = metrics = Metrics()
             await store.migrate()
             taken = [await store._pool.acquire() for _ in range(store._pool.get_max_size())]
 
             with pytest.raises(Overloaded) as refused:
                 await store.get_tenant("ten_1")
             assert refused.value.retry_after_s > 0
+            assert metrics.registry.get_sample_value("singletree_store_overloaded_total") == 1
 
             for connection in taken:
                 await store._pool.release(connection)

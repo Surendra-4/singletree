@@ -30,6 +30,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from singletree.events import Event, EventData, RunStatus, SessionConfig, SessionCreated
 from singletree.ids import new_id
+from singletree.metrics import Metrics
 from singletree.offloop import off_loop
 from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
 from singletree.protocols import (
@@ -221,14 +222,23 @@ def _event(session_id: str, row: asyncpg.Record) -> Event:
 
 class PostgresStore:
     def __init__(
-        self, pool: asyncpg.Pool[asyncpg.Record], max_leased_per_tenant: int | None
+        self,
+        pool: asyncpg.Pool[asyncpg.Record],
+        max_leased_per_tenant: int | None,
+        metrics: Metrics,
     ) -> None:
         self._pool = pool
         self._max_leased_per_tenant = max_leased_per_tenant
+        self._metrics = metrics
 
     @classmethod
     async def open(
-        cls, dsn: str, *, pool_size: int = 10, max_leased_per_tenant: int | None = None
+        cls,
+        dsn: str,
+        *,
+        pool_size: int = 10,
+        max_leased_per_tenant: int | None = None,
+        metrics: Metrics | None = None,
     ) -> PostgresStore:
         """Connect. `pool_size` caps this process's connections; keep the sum over all
         processes under the server's `max_connections`. `max_leased_per_tenant` is how many
@@ -238,6 +248,7 @@ class PostgresStore:
                 dsn, size=pool_size, command_timeout_s=_COMMAND_TIMEOUT_S, init=_init_connection
             ),
             max_leased_per_tenant,
+            metrics or Metrics(),
         )
 
     async def close(self) -> None:
@@ -251,6 +262,7 @@ class PostgresStore:
         try:
             conn = await self._pool.acquire(timeout=ACQUIRE_TIMEOUT_S)
         except TimeoutError:
+            self._metrics.store_overloaded.inc()
             raise Overloaded(_OVERLOADED_RETRY_S) from None
         try:
             yield conn

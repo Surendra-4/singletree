@@ -93,6 +93,9 @@ class RecordedModel:
         reserved = -context.token_budget(Capabilities(context_window=0), endpoint)
         return Capabilities(context_window=_prompt_budget(coming) + reserved, json_schema=enforced)
 
+    async def check(self) -> None:
+        return None
+
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None
     ) -> ModelResult:
@@ -285,6 +288,9 @@ class NoSandbox:
 
     async def destroy(self, session_id: str) -> None:
         return None
+
+    async def running(self) -> int:
+        return 0
 
     async def close(self) -> None:
         return None

@@ -15,6 +15,7 @@ from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.server.errors import ApiError, not_found, retry_after
 from singletree.server.ratelimit import RateLimiter
+from singletree.server.readiness import Readiness
 
 API_PREFIX = "/v1"
 LOCAL_TENANT_NAME = "local"
@@ -33,6 +34,7 @@ _SESSION_CAP_RETRY_S = 60.0
 class AppState:
     runtime: Runtime
     metrics: Metrics
+    readiness: Readiness
     limiter: RateLimiter  # requests, per key
     failed_auth: RateLimiter  # requests without a valid key, per client address
     # Set when the process starts to shut down: event streams end instead of holding it open.

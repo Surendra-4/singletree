@@ -125,12 +125,8 @@ async def _sandbox_unavailable(request: Request, exc: Exception) -> JSONResponse
     return error_response(503, "sandbox_unavailable", "the sandbox is not available")
 
 
-async def _internal_error(request: Request, exc: Exception) -> JSONResponse:
-    """Starlette re-raises `exc` after this answer is sent, so the server logs the traceback."""
-    return error_response(500, "internal", "the server failed to handle this request")
-
-
 def install_error_handlers(app: FastAPI) -> None:
+    """Any other exception is a bug, which `middleware.UnhandledErrors` answers."""
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(NotFound, _not_found)
@@ -138,4 +134,3 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SandboxError, _sandbox_error)
     app.add_exception_handler(SandboxBusy, _sandbox_busy)
     app.add_exception_handler(SandboxUnavailable, _sandbox_unavailable)
-    app.add_exception_handler(Exception, _internal_error)

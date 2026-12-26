@@ -299,6 +299,66 @@ async def test_a_failed_probe_is_retryable_and_not_cached() -> None:
     assert (await client.capabilities()).backend == "llamacpp"
 
 
+class Switchable:
+    """A model server that can be made to answer everything with one status, or not at all."""
+
+    def __init__(self, props: dict[str, JsonValue] | None) -> None:
+        self._props = props
+        self.status: int | None = 200
+        self.asked: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request.url.path)
+        if self.status is None:
+            raise httpx.ConnectError("connection refused")
+        if self.status != 200:
+            return httpx.Response(self.status, json={"error": {"message": "Loading model"}})
+        if request.url.path == "/props" and self._props is None:
+            return httpx.Response(404)
+        return httpx.Response(200, json=self._props or {"data": []})
+
+    def client(self, endpoint: EndpointConfig = ENDPOINT) -> OpenAICompatClient:
+        return OpenAICompatClient(endpoint, transport=httpx.MockTransport(self))
+
+
+@pytest.mark.parametrize(
+    ("props", "path"), [(LLAMACPP_PROPS, "/props"), (None, "/v1/models")], ids=["llamacpp", "other"]
+)
+async def test_a_check_asks_the_server_every_time_and_not_the_cached_probe(
+    props: dict[str, JsonValue] | None, path: str
+) -> None:
+    server = Switchable(props)
+    client = server.client()
+    await client.check()
+
+    server.status = None
+    with pytest.raises(ModelError) as failure:
+        await client.check()
+    assert failure.value.kind == "connection"
+    assert (await client.capabilities()).slots == (2 if props else None)  # still known
+
+    server.status = 200
+    await client.check()
+    assert server.asked == ["/props", path, path, path]
+
+
+@pytest.mark.parametrize(("status", "is_up"), [(401, True), (403, True), (404, True), (503, False)])
+async def test_any_answer_but_a_server_error_shows_that_the_server_is_up(
+    status: int, is_up: bool
+) -> None:
+    """A key may be good for completions and not for the list of models."""
+    server = Switchable(None)
+    server.status = status
+    client = server.client(ENDPOINT.model_copy(update={"backend": "openai"}))
+
+    if is_up:
+        await client.check()
+    else:
+        with pytest.raises(ModelError):
+            await client.check()
+    assert server.asked == ["/v1/models"]
+
+
 async def test_messages_and_tools_use_the_openai_wire_format() -> None:
     server = FakeServer(sse(*TEXT_STREAM))
     spec = ToolSpec(

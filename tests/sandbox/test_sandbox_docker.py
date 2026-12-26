@@ -323,6 +323,7 @@ async def test_no_more_containers_run_at_once_than_the_limit(
         clock.advance(10)
         assert (await third.exec("echo room", timeout_s=30)).stdout == "room\n"
         assert [running(session_id) for session_id in ids] == [True, False, True]
+        assert await provider.running() == 2
 
         working = [asyncio.create_task(box.exec(wait, timeout_s=60)) for box in (first, third)]
         await eventually(lambda: all((root / i / "started").exists() for i in (ids[0], ids[2])))
