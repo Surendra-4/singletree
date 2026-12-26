@@ -6,8 +6,8 @@ import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
 import { happenedBy } from "../../state/rewind";
-import { type AgentBlock, type Status, summarize } from "../../state/thread";
-import { Icon } from "../Icon";
+import { type AgentBlock, type Status, summarize, type UserBlock } from "../../state/thread";
+import { Icon, type IconName } from "../Icon";
 import { Ring } from "../Ring";
 import { After } from "./After";
 import { CopyButton } from "./CopyButton";
@@ -37,24 +37,34 @@ function StatusWords({ status }: { status: Status }) {
   );
 }
 
-function ForkButton({ seq }: { seq: number }) {
-  const forkAt = useApp((s) => s.forkAt);
+/** An action that goes on in a fork. `fork` resolves to why there is none, or to null. */
+function ForkingButton({
+  icon,
+  label,
+  explain,
+  fork,
+}: {
+  icon: IconName;
+  label: string;
+  explain: string;
+  fork: () => Promise<string | null>;
+}) {
   const [forking, setForking] = useState(false);
-  const fork = async () => {
+  const press = async () => {
     setForking(true);
     // On success the fork is the open session and this thread is gone.
-    if ((await forkAt(seq)) !== null) setForking(false);
+    if ((await fork()) !== null) setForking(false);
   };
   return (
     <button
       type="button"
       className="icon-btn"
-      aria-label="Fork from here"
-      title="Fork from here. The new session starts with the files as they were at this point."
+      aria-label={label}
+      title={`${label}. ${explain}`}
       disabled={forking}
-      onClick={() => void fork()}
+      onClick={() => void press()}
     >
-      <Icon name="fork" />
+      <Icon name={icon} />
     </button>
   );
 }
@@ -67,6 +77,7 @@ const LIVE_TICKS = 4;
 
 export const AgentTurn = memo(function AgentTurn({
   block,
+  asked,
   next,
   last,
   atNow,
@@ -74,6 +85,8 @@ export const AgentTurn = memo(function AgentTurn({
   hereSeq,
 }: {
   block: AgentBlock;
+  /** The message right before the block, which it works on. */
+  asked: UserBlock | null;
   next: Next | undefined;
   /** The newest answer keeps its actions in view. */
   last: boolean;
@@ -85,6 +98,8 @@ export const AgentTurn = memo(function AgentTurn({
   hereSeq: number | null;
 }) {
   const { opened } = useThread();
+  const forkAt = useApp((s) => s.forkAt);
+  const forkAndSend = useApp((s) => s.forkAndSend);
   const [open, setOpen] = useState(false);
   // The list is first drawn when it is first opened, and stays for the fold to close over.
   const [drawn, setDrawn] = useState(false);
@@ -92,7 +107,8 @@ export const AgentTurn = memo(function AgentTurn({
   const [settling, setSettling] = useState(false);
   const work = useRef<HTMLDivElement>(null);
   const foldId = useId();
-  const { status, summary, entries, answer, result } = block;
+  const { status, summary, entries, answer, result, forkSeq } = block;
+  const askedAfter = asked?.editSeq ?? null;
 
   // A call the harness made on its own is routine: alone it is not worth a line.
   const ownWork = entries.some((entry) => entry.kind !== "tool" || !entry.byHarness);
@@ -231,10 +247,25 @@ export const AgentTurn = memo(function AgentTurn({
           <Ring state={statusRing(status)} large />
         </div>
       )}
-      {status === null && (answer || block.forkSeq !== null) && (
+      {status === null && (answer || forkSeq !== null) && (
         <div className={last ? "acts show" : "acts"}>
           {answer && <CopyButton text={answer.text} label="Copy answer" />}
-          {block.forkSeq !== null && <ForkButton seq={block.forkSeq} />}
+          {asked && askedAfter !== null && (
+            <ForkingButton
+              icon="retry"
+              label="Try again"
+              explain="Sends the same message in a new session, with the files as they were before it. This attempt stays as it is."
+              fork={() => forkAndSend(askedAfter, asked.text, asked.checks)}
+            />
+          )}
+          {forkSeq !== null && (
+            <ForkingButton
+              icon="fork"
+              label="Fork from here"
+              explain="The new session starts with the files as they were at this point."
+              fork={() => forkAt(forkSeq)}
+            />
+          )}
           {fromActions && (
             <button
               type="button"

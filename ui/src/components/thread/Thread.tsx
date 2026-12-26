@@ -11,9 +11,10 @@ import {
   useState,
 } from "react";
 import { useApp } from "../../state/app";
+import { attemptsIn } from "../../state/family";
 import { relationOf, useRewind } from "../../state/rewind";
-import { buildThread, type ForkBlock } from "../../state/thread";
-import { emptyTranscript, statusOf } from "../../state/transcript";
+import { type Block, buildThread, type ForkBlock } from "../../state/thread";
+import { emptyTranscript, statusOf, type Transcript } from "../../state/transcript";
 import { Icon } from "../Icon";
 import { Ring } from "../Ring";
 import { AgentTurn } from "./AgentTurn";
@@ -29,26 +30,29 @@ import "./line.css";
 
 const NOTHING_SENT: never[] = [];
 
-/** How many blocks a session opens with, and how many older ones each later pass adds. */
+/** How many blocks a session opens with, and how many more each later pass adds. */
 const DRAWN_FIRST = 30;
 const DRAWN_NEXT = 40;
 
 /**
- * How many of the oldest blocks are not drawn yet. A long session shows its newest blocks at
- * once and fills in the older ones a few at a time, so opening it does not wait for all of it.
- * A block that is drawn stays drawn.
+ * Which blocks are drawn. A long session shows the blocks at its end at once, or the ones around
+ * the block `landing` that it opens at, and fills in the others a few at a time, so opening it does
+ * not wait for all of it. A block that is drawn stays drawn.
  */
-function useHeldBack(blocks: number): number {
-  const first = useRef<number | null>(null);
-  if (first.current === null && blocks > 0) first.current = Math.max(0, blocks - DRAWN_FIRST);
+function useDrawn(blocks: number, landing: number): (index: number) => boolean {
+  const opened = useRef<number | null>(null);
+  if (opened.current === null && blocks > 0) opened.current = blocks;
   const [added, setAdded] = useState(0);
-  const held = Math.max(0, (first.current ?? 0) - added);
+  const count = opened.current ?? 0;
+  const from = (landing === -1 ? count : landing) - DRAWN_FIRST - added;
+  const to = (landing === -1 ? count : landing) + DRAWN_FIRST + added;
+  const filling = from > 0 || to < count;
   useEffect(() => {
-    if (held === 0) return;
-    const timer = setTimeout(() => setAdded((before) => before + DRAWN_NEXT), 16);
+    if (!filling) return;
+    const timer = setTimeout(() => setAdded(added + DRAWN_NEXT), 16);
     return () => clearTimeout(timer);
-  }, [held]);
-  return held;
+  }, [filling, added]);
+  return (index) => index >= from && (index < to || index >= count);
 }
 
 /**
@@ -127,16 +131,43 @@ function ForkMark({ block, future }: { block: ForkBlock; future: boolean }) {
   );
 }
 
+/** The event before a message. One that is on its way is going to be the next in the log. */
+function eventBefore(block: Block, { run, lastSeq }: Transcript): number | null {
+  if (block.kind !== "user") return null;
+  return block.seq === null && run === null ? lastSeq : block.editSeq;
+}
+
 function Conversation({ sessionId }: { sessionId: string }) {
   const transcript = useApp((s) => s.open?.transcript ?? emptyTranscript);
   const outbox = useApp((s) => s.open?.outbox ?? NOTHING_SENT);
-  const blocks = useMemo(() => buildThread(transcript, outbox), [transcript, outbox]);
+  const family = useApp((s) => s.family);
+  const attempts = useMemo(() => attemptsIn(family, sessionId), [family, sessionId]);
+  const blocks = useMemo(() => {
+    const built = buildThread(transcript, outbox);
+    // Where the first message of a fork has other attempts, the switcher under it leads to them,
+    // and the mark that says where the session was forked would say it once more.
+    const switched = (seq: number) =>
+      attempts.has(seq) && built.some((block) => eventBefore(block, transcript) === seq);
+    return built.filter((block) => block.kind !== "fork" || !switched(block.atSeq));
+  }, [transcript, outbox, attempts]);
+
+  const [landing] = useState(() => useApp.getState().open?.landing ?? null);
+  const landedOn = landing
+    ? blocks.findIndex((block) => eventBefore(block, transcript) === landing.seq)
+    : -1;
   const at = useRewind((s) => s.at);
-  const { scroller, content, away, onScroll, opened, goTo, jump } = useFollow(blocks, at === null);
+  const { scroller, content, away, onScroll, opened, goTo, jump } = useFollow(
+    blocks,
+    at === null,
+    outbox.length,
+    landing && landedOn !== -1
+      ? { mark: `.thread > :nth-child(${landedOn + 1})`, bottom: landing.bottom }
+      : null,
+  );
   const context = useMemo(() => ({ sessionId, opened }), [sessionId, opened]);
   const runOpen = transcript.run !== null;
   const newest = blocks.findLast((block) => block.kind === "agent");
-  const held = useHeldBack(blocks.length);
+  const drawn = useDrawn(blocks.length, landedOn);
 
   // The view may be rewound to an earlier point. A block lies before it, after it, or around
   // it: the row that says "you are here" goes in front of the first block after the point,
@@ -171,14 +202,16 @@ function Conversation({ sessionId }: { sessionId: string }) {
     const next = index + 1 === hereAt ? "here" : nextAt(index + 1);
     const relation = relations?.[index] ?? "past";
     const future = relation === "future";
-    if (index < held) rows.push(<div key={block.key} className="held" />);
+    if (!drawn(index)) rows.push(<div key={block.key} className="held" />);
     else if (block.kind === "fork") {
       rows.push(<ForkMark key={block.key} block={block} future={future} />);
     } else if (block.kind === "agent") {
+      const asked = blocks[index - 1];
       rows.push(
         <AgentTurn
           key={block.key}
           block={block}
+          asked={asked?.kind === "user" ? asked : null}
           next={next}
           last={block === newest}
           atNow={at === null}
@@ -196,6 +229,7 @@ function Conversation({ sessionId }: { sessionId: string }) {
           runOpen={queued}
           future={future}
           here={at !== null && block.editSeq === at}
+          attempts={attempts.get(eventBefore(block, transcript) ?? -1) ?? null}
         />,
       );
     }

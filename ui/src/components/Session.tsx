@@ -125,6 +125,8 @@ export function Session({
         <Composer
           inputRef={inputRef}
           kind={at === null ? "message" : "fork"}
+          // A reader who steps between attempts keeps the focus on the control for that.
+          takesFocus={open.landing === null}
           maxChars={meta?.limits.max_message_chars ?? null}
           blocked={stream.cause === "gone"}
           checks={open.checks}

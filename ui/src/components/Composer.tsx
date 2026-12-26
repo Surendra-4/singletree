@@ -41,6 +41,7 @@ const NEAR_LIMIT = 0.9;
 export function Composer({
   inputRef,
   kind,
+  takesFocus = true,
   maxChars,
   blocked,
   checks,
@@ -56,6 +57,8 @@ export function Composer({
    * a new session, so it is not timed into the run that may be open here.
    */
   kind: "task" | "message" | "fork";
+  /** It is ready to be typed into as soon as it is there, unless the focus belongs elsewhere. */
+  takesFocus?: boolean;
   /** The server's limit on a message. Null while it is not known. */
   maxChars: number | null;
   /** Nothing can be sent right now, whatever the text. */
@@ -83,11 +86,12 @@ export function Composer({
   const ready = message !== "" && !over && !blocked && !sending;
   const chosen = DELIVERY.find((option) => option.value === delivery) ?? DELIVERY[0];
 
-  // Where there is a keyboard the composer is ready to be typed into. A touch screen would
-  // answer the focus by covering half of itself with its keyboard.
+  // Only where there is a keyboard. A touch screen would answer the focus by covering half of
+  // itself with its own.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it comes
   useEffect(() => {
-    if (matchMedia("(hover: hover)").matches) inputRef.current?.focus();
-  }, [inputRef]);
+    if (takesFocus && matchMedia("(hover: hover)").matches) inputRef.current?.focus();
+  }, []);
 
   // Grow with the text up to a third of the window, then scroll inside.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height depends on the text, and on the rows the kind starts with

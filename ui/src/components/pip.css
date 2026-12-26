@@ -1,0 +1,38 @@
+/* The mark of how a session stands. It is drawn in the current colour. */
+
+.pip {
+  display: inline-flex;
+  flex: none;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+.pip[data-tone="ok"] {
+  color: var(--ok);
+}
+.pip[data-tone="bad"] {
+  color: var(--bad);
+}
+.pip[data-tone="live"] {
+  color: var(--accent-mark);
+}
+.pip[data-tone="warn"] {
+  color: var(--warn);
+}
+.pip[data-current] {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1.5px;
+}
+.pip svg {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pip .fill {
+  fill: currentColor;
+  stroke: none;
+}
+.pip .sign {
+  stroke: var(--bg);
+  stroke-width: 1.3;
+}

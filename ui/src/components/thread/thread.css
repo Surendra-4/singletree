@@ -37,7 +37,7 @@
   padding: 4px 12px;
   content-visibility: auto;
 }
-/* An older block of a long session that is not drawn yet. */
+/* A block of a long session that is not drawn yet. */
 .thread > .held {
   height: 120px;
 }
@@ -119,6 +119,33 @@
 }
 .user-meta.failed > span {
   color: var(--bad);
+}
+
+/* The attempts at the message: one line, in the greys but for how each of them ended. */
+.attempts {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.attempts .icon-btn {
+  width: 28px;
+  height: 24px;
+}
+.attempts .icon-btn[aria-disabled="true"] {
+  background: none;
+  color: var(--ink-3);
+  opacity: 0.5;
+}
+.pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 10px 0 6px;
 }
 
 .acts {
@@ -766,6 +793,33 @@ button.check:hover {
   }
   .bubble {
     max-width: 88%;
+  }
+  /* The switcher shares the line under the bubble with the message's actions. */
+  .user[data-attempts] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: end;
+  }
+  .user[data-attempts] > * {
+    grid-column: 1 / -1;
+  }
+  .user[data-attempts] > .user-line {
+    display: contents;
+  }
+  .user[data-attempts] .bubble {
+    grid-column: 1 / -1;
+  }
+  .user[data-attempts] :is(.acts, .attempts) {
+    grid-row: 4;
+    align-self: center;
+    margin-top: 6px;
+  }
+  .user[data-attempts] .acts {
+    grid-column: 1;
+    margin-left: -6px;
+  }
+  .user[data-attempts] > .attempts {
+    grid-column: 2;
   }
   .changes .f {
     display: none;
