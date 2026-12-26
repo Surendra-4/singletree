@@ -103,7 +103,8 @@ async def test_data_and_leases_survive_a_restart(database: Database) -> None:
 
         assert await reopened.read(session.id) == log
         assert await reopened.get_session(session.id) == record
-        assert await reopened.resolve_api_key(secret) == key
+        assert await reopened.get_api_key(key.id) == key
+        assert await reopened.resolve_api_key(secret) is not None
         assert await reopened.claim("w2", lease_s=30) == []
         assert [e.seq for e in await reopened.append(session.id, [message(2)], writer="w1")] == [3]
     finally:

@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Query
 
+from singletree import deletion
 from singletree.events import ApprovalResolved, CancelRequested, UserMessage
 from singletree.ids import new_id
 from singletree.protocols import EventStore, FamilyMember, SeqConflict, SessionRecord
@@ -13,6 +14,7 @@ from singletree.server.appends import Input, announce, append_decided
 from singletree.server.bounds import bounded_checks
 from singletree.server.errors import ApiError, not_found, retry_after
 from singletree.server.history import pending_calls, state_at
+from singletree.server.quota import quota_refusal
 from singletree.server.schemas import (
     Accepted,
     CreateSession,
@@ -122,17 +124,15 @@ async def rename_session(body: RenameSession, session: Owned, state: State) -> S
 
 @router.delete("/sessions/{session_id}", status_code=204)
 async def delete_session(session: Owned, state: State) -> None:
-    """The sandbox goes first: if destroying it fails the session is still there to retry on,
-    where the other order could leave a workspace nothing refers to."""
-    await state.runtime.sandboxes.destroy(session.id)
-    await state.runtime.store.delete_session(session.id)
+    await deletion.delete_session(state.runtime.store, state.runtime.sandboxes, session.id)
 
 
 @router.post("/sessions/{session_id}/messages", status_code=202)
 async def post_message(body: PostMessage, session: Owned, state: State) -> MessageAccepted:
     """The refusals come cheapest first, and those that are final for this request before the
-    one that passes by itself: what is wrong with the message (its size, its checks), then
-    the session's event limit, then the tenant's cap on working sessions."""
+    ones that pass by themselves, the longest first: what is wrong with the message (its size,
+    its checks), the session's event limit, what the tenant may use in a day, and its cap on
+    working sessions."""
     store, limits = state.runtime.store, state.runtime.config.limits
     if len(body.text) > limits.max_message_chars:
         raise ApiError(
@@ -148,7 +148,16 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
     if session.head_seq >= limits.max_session_events:
         # Whatever the delivery mode. A run in progress may still finish: its own budget
         # bounds what it adds.
-        return await _repeated_or_full(store, session, message, limits.max_session_events)
+        full = ApiError(
+            409,
+            "session_full",
+            f"the session has reached its event limit of {limits.max_session_events}; "
+            "start a new session",
+        )
+        return await _repeated_or_refused(store, session, message, full)
+    refusal = await quota_refusal(state, session.tenant_id)
+    if refusal is not None:
+        return await _repeated_or_refused(store, session, message, refusal)
     starts_work = session.status not in ("queued", "running")
     if starts_work and (
         await store.count_active(session.tenant_id) >= limits.max_active_sessions_per_tenant
@@ -167,13 +176,12 @@ async def post_message(body: PostMessage, session: Owned, state: State) -> Messa
     return MessageAccepted(message_id=message_id, seq=seq)
 
 
-async def _repeated_or_full(
-    store: EventStore, session: SessionRecord, message: UserMessage, max_events: int
+async def _repeated_or_refused(
+    store: EventStore, session: SessionRecord, message: UserMessage, refusal: ApiError
 ) -> MessageAccepted:
-    """The answer for a session at its event limit. A client that repeats a message the log
-    already holds (its first answer was lost on the way, say) gets that answer again: the
-    message id is an idempotency key whatever has happened to the session since. Any other
-    message is refused.
+    """The answer once a limit is reached. A client that repeats a message the log already
+    holds (its first answer was lost on the way, say) gets that answer again: the message id is
+    an idempotency key whatever has happened since. Any other message is refused.
 
     The store tells the two apart in one step. It looks for an earlier append with the key
     before it compares heads, and no log has head 0: this append can only be a repeat."""
@@ -182,11 +190,7 @@ async def _repeated_or_full(
             session.id, [message], expected_seq=0, dedupe_key=message.message_id
         )
     except SeqConflict:
-        raise ApiError(
-            409,
-            "session_full",
-            f"the session has reached its event limit of {max_events}; start a new session",
-        ) from None
+        raise refusal from None
     return MessageAccepted(message_id=message.message_id, seq=stored[-1].seq)
 
 

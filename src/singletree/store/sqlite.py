@@ -21,7 +21,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import aiosqlite
@@ -40,9 +40,11 @@ from singletree.protocols import (
     SessionRecord,
     SessionStatus,
     Tenant,
+    TenantUsage,
 )
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
 from singletree.store.migrations import load_migrations, outstanding
+from singletree.store.usage import Counts, counts_of
 
 _BUSY_TIMEOUT_S = 5
 _PRAGMAS = f"""
@@ -149,6 +151,30 @@ LEFT JOIN told AS mine ON mine.id = member.id AND mine.own = 1
 LEFT JOIN told AS theirs ON theirs.id = member.id AND theirs.own = 0
 ORDER BY depth, forked_at, s.created_at, s.id
 """
+_COUNT_USAGE = """
+INSERT INTO tenant_usage (tenant_id, day, sessions, runs, completed, failed, cancelled, stalled,
+    budget_exhausted, prompt_tokens, completion_tokens)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (tenant_id, day) DO UPDATE SET
+    sessions = sessions + excluded.sessions,
+    runs = runs + excluded.runs,
+    completed = completed + excluded.completed,
+    failed = failed + excluded.failed,
+    cancelled = cancelled + excluded.cancelled,
+    stalled = stalled + excluded.stalled,
+    budget_exhausted = budget_exhausted + excluded.budget_exhausted,
+    prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+    completion_tokens = completion_tokens + excluded.completion_tokens
+"""
+_READ_USAGE = """
+SELECT coalesce(sum(sessions), 0) AS sessions, coalesce(sum(runs), 0) AS runs,
+    coalesce(sum(completed), 0) AS completed, coalesce(sum(failed), 0) AS failed,
+    coalesce(sum(cancelled), 0) AS cancelled, coalesce(sum(stalled), 0) AS stalled,
+    coalesce(sum(budget_exhausted), 0) AS budget_exhausted,
+    coalesce(sum(prompt_tokens), 0) AS prompt_tokens,
+    coalesce(sum(completion_tokens), 0) AS completion_tokens
+FROM tenant_usage WHERE tenant_id = ? AND day BETWEEN ? AND ?
+"""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -183,6 +209,7 @@ def _api_key(row: sqlite3.Row) -> ApiKey:
         label=row["label"],
         prefix=row["prefix"],
         created_at=_moment(row["created_at"]),
+        last_used_on=row["last_used_on"],
     )
 
 
@@ -253,6 +280,9 @@ def _open_writer(path: Path) -> sqlite3.Connection:
     try:
         db.row_factory = sqlite3.Row
         db.executescript(_PRAGMAS)
+        # What is deleted is overwritten with zeros. Without this, a deleted session stays
+        # readable in the file until its pages happen to be used again.
+        db.execute("PRAGMA secure_delete = ON").fetchall()
         _use_wal(db)
     except BaseException:
         db.close()
@@ -309,6 +339,11 @@ def _insert_events(
             for seq, data in enumerate(events, start=first_seq)
         ],
     )
+
+
+def _count_usage(db: sqlite3.Connection, tenant_id: str, now: datetime, counts: Counts) -> None:
+    """Add to what the tenant used today, in the transaction that stores what is counted."""
+    db.execute(_COUNT_USAGE, (tenant_id, now.date().isoformat(), *counts))
 
 
 class SqliteStore:
@@ -422,6 +457,19 @@ class SqliteStore:
         )
         return _tenant(rows[0]) if rows else None
 
+    async def list_tenants(self) -> list[Tenant]:
+        rows = await self._read("SELECT * FROM tenants ORDER BY created_at, id")
+        return [_tenant(row) for row in rows]
+
+    async def delete_tenant(self, tenant_id: str) -> None:
+        def delete(db: sqlite3.Connection) -> None:
+            db.execute("DELETE FROM tenant_usage WHERE tenant_id = ?", (tenant_id,))
+            # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
+            if db.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,)).rowcount == 0:
+                raise NotFound(f"tenant {tenant_id}")
+
+        await self._transact(delete)
+
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         secret = new_secret()
         key = ApiKey(
@@ -448,8 +496,19 @@ class SqliteStore:
             raise
         return key, secret
 
+    async def get_api_key(self, key_id: str) -> ApiKey | None:
+        rows = await self._read("SELECT * FROM api_keys WHERE id = ?", key_id)
+        return _api_key(rows[0]) if rows else None
+
     async def resolve_api_key(self, secret: str) -> ApiKey | None:
         rows = await self._read("SELECT * FROM api_keys WHERE secret_hash = ?", hash_secret(secret))
+        today = self._now().date().isoformat()
+        if rows and rows[0]["last_used_on"] != today:
+            rows = await self._write(
+                "UPDATE api_keys SET last_used_on = ? WHERE id = ? RETURNING *",
+                today,
+                rows[0]["id"],
+            )
         return _api_key(rows[0]) if rows else None
 
     async def revoke_api_key(self, key_id: str) -> None:
@@ -508,6 +567,7 @@ class SqliteStore:
                 session,
             )
             _insert_events(db, record.id, now, 1, log)
+            _count_usage(db, tenant_id, now, Counts(sessions=1))
 
         await self._transact(create)
         return record
@@ -556,6 +616,18 @@ class SqliteStore:
         now = _micros(self._now())
         return [_member(row, now) for row in rows]
 
+    async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
+        # No index: this is asked once an hour, and an index on `updated_at` would have to be
+        # written with every append.
+        rows = await self._read(
+            "SELECT id FROM sessions WHERE updated_at < ? AND pending = 0"
+            " AND (lease_until IS NULL OR lease_until <= ?) ORDER BY updated_at LIMIT ?",
+            _micros(before),
+            _micros(self._now()),
+            limit,
+        )
+        return [row["id"] for row in rows]
+
     async def delete_session(self, session_id: str) -> None:
         await self._write("DELETE FROM sessions WHERE id = ?", session_id)
 
@@ -578,9 +650,11 @@ class SqliteStore:
         wake: bool = False,
         dedupe_key: str | None = None,
     ) -> list[Event]:
+        counts = counts_of(events)
+
         def append(db: sqlite3.Connection) -> list[Event]:
             session = db.execute(
-                "SELECT head_seq, lease_owner, lease_until FROM sessions WHERE id = ?",
+                "SELECT tenant_id, head_seq, lease_owner, lease_until FROM sessions WHERE id = ?",
                 (session_id,),
             ).fetchone()
             if session is None:
@@ -622,6 +696,8 @@ class SqliteStore:
                     " VALUES (?, ?, ?, ?)",
                     (session_id, dedupe_key, head + 1, head + len(stored)),
                 )
+            if counts is not None:
+                _count_usage(db, session["tenant_id"], now, counts)
             return stored
 
         return await self._transact(append)
@@ -680,3 +756,7 @@ class SqliteStore:
         rows = await self._read(COUNT_ACTIVE, tenant_id, _micros(self._now()))
         count: int = rows[0][0]
         return count
+
+    async def read_usage(self, tenant_id: str, *, since: date, until: date) -> TenantUsage:
+        rows = await self._read(_READ_USAGE, tenant_id, since.isoformat(), until.isoformat())
+        return TenantUsage(**dict(rows[0]))

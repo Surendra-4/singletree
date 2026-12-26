@@ -7,7 +7,8 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from operator import add
 
 from singletree.events import (
     Event,
@@ -30,8 +31,10 @@ from singletree.protocols import (
     SessionRecord,
     SessionStatus,
     Tenant,
+    TenantUsage,
 )
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
+from singletree.store.usage import Counts, counts_of
 
 
 @dataclass(slots=True)
@@ -89,6 +92,7 @@ class MemoryStore:
         self._sessions: dict[str, _Session] = {}
         self._tenants: dict[str, Tenant] = {}
         self._keys: dict[str, ApiKey] = {}  # secret hash -> key
+        self._usage: defaultdict[tuple[str, date], Counts] = defaultdict(Counts)
 
     async def migrate(self) -> None:
         return None
@@ -109,6 +113,16 @@ class MemoryStore:
     async def get_tenant_by_name(self, name: str) -> Tenant | None:
         return next((t for t in self._tenants.values() if t.name == name), None)
 
+    async def list_tenants(self) -> list[Tenant]:
+        return sorted(self._tenants.values(), key=lambda t: (t.created_at, t.id))
+
+    async def delete_tenant(self, tenant_id: str) -> None:
+        if self._tenants.pop(tenant_id, None) is None:
+            raise NotFound(f"tenant {tenant_id}")
+        self._keys = {h: k for h, k in self._keys.items() if k.tenant_id != tenant_id}
+        for used in [used for used in self._usage if used[0] == tenant_id]:
+            del self._usage[used]
+
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         if tenant_id not in self._tenants:
             raise NotFound(f"tenant {tenant_id}")
@@ -123,8 +137,15 @@ class MemoryStore:
         self._keys[hash_secret(secret)] = key
         return key, secret
 
+    async def get_api_key(self, key_id: str) -> ApiKey | None:
+        return next((k for k in self._keys.values() if k.id == key_id), None)
+
     async def resolve_api_key(self, secret: str) -> ApiKey | None:
-        return self._keys.get(hash_secret(secret))
+        key, today = self._keys.get(hash_secret(secret)), self._now().date()
+        if key is not None and key.last_used_on != today:
+            key = key.model_copy(update={"last_used_on": today})
+            self._keys[hash_secret(secret)] = key
+        return key
 
     async def revoke_api_key(self, key_id: str) -> None:
         kept = {h: k for h, k in self._keys.items() if k.id != key_id}
@@ -185,6 +206,10 @@ class MemoryStore:
                     s.run_ends.append((event.seq, event.data))
         return stored
 
+    def _count(self, tenant_id: str, now: datetime, counts: Counts) -> None:
+        used = tenant_id, now.date()
+        self._usage[used] = Counts(*map(add, self._usage[used], counts))
+
     async def create_session(
         self,
         tenant_id: str,
@@ -209,6 +234,7 @@ class MemoryStore:
         created = SessionCreated(config=config, parent_id=parent_id, forked_at_seq=forked_at_seq)
         self._store(s, [created, *events], now)
         self._sessions[s.id] = s
+        self._count(tenant_id, now, Counts(sessions=1))
         return self._record(s)
 
     async def get_session(
@@ -265,6 +291,14 @@ class MemoryStore:
             left_run=_answer(parent, _first_after(parent.messages, forked_at)) if parent else None,
         )
 
+    async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
+        idle = [
+            s
+            for s in self._sessions.values()
+            if s.updated_at < before and self._status(s) in ("idle", "waiting")
+        ]
+        return [s.id for s in sorted(idle, key=lambda s: s.updated_at)[:limit]]
+
     async def delete_session(self, session_id: str) -> None:
         self._sessions.pop(session_id, None)
 
@@ -291,8 +325,10 @@ class MemoryStore:
             raise LeaseLost(session_id)
         if expected_seq is not None and expected_seq != len(s.events):
             raise SeqConflict(len(s.events))
-        start = len(s.events)
-        stored = self._store(s, events, self._now())
+        start, now = len(s.events), self._now()
+        stored = self._store(s, events, now)
+        if counts := counts_of(events):
+            self._count(s.tenant_id, now, counts)
         if dedupe_key is not None:
             s.dedupe[dedupe_key] = (start, len(s.events))
         if wake:
@@ -347,3 +383,10 @@ class MemoryStore:
             for s in self._sessions.values()
             if s.tenant_id == tenant_id and self._status(s) in ("queued", "running")
         )
+
+    async def read_usage(self, tenant_id: str, *, since: date, until: date) -> TenantUsage:
+        total = Counts()
+        for (tenant, day), counts in self._usage.items():
+            if tenant == tenant_id and since <= day <= until:
+                total = Counts(*map(add, total, counts))
+        return TenantUsage(**total._asdict())

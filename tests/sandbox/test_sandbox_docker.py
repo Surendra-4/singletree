@@ -413,6 +413,21 @@ async def test_destroy_removes_the_container_and_the_files(
     assert not (root / ".idle" / session_id).exists()
 
 
+async def test_destroy_removes_a_container_that_another_process_runs(
+    docker_config: SandboxConfig, box: Sandbox, session_id: str, root: Path
+) -> None:
+    """What `singletree tenants delete` does next to a server."""
+    await box.write_file("a.txt", b"x")
+    assert running(session_id)
+
+    another = DockerSandboxProvider(docker_config)
+    await another.destroy(session_id)
+    await another.close()
+
+    assert docker("ps", "--all", "--quiet", "--filter", f"name=st-{session_id}") == ""
+    assert not (root / session_id).exists()
+
+
 async def test_close_stops_the_containers_this_process_used(
     docker_config: SandboxConfig, session_id: str
 ) -> None:
