@@ -131,7 +131,10 @@ def test_what_the_user_writes_is_left_as_it_is() -> None:
 
 
 # What a mark can be put together from, and what can stand around it.
-_SINGLE = "[]x \t\x00\x1b\n\r\v\x85\u2028\u200b\u00ad\ufeff\u3000\ufe0f\u2066\U000e0041\uff3b\uff3d\ufe47\ufe48"
+_SINGLE = (
+    "[]x \t\x00\x1b\n\r\v\x85\u2028\u200b\u00ad\ufeff\u3000"
+    "\ufe0f\u2066\U000e0041\uff3b\uff3d\ufe47\ufe48"
+)
 _PIECES = st.sampled_from([*_SINGLE, "harness", "Harness", "[harness]", "[quoted] ", "\r\n"])
 
 
