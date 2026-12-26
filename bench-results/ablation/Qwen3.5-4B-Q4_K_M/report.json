@@ -1,0 +1,217 @@
+{
+  "model": "Qwen3.5-4B-Q4_K_M",
+  "tasks": 30,
+  "repeats": 1,
+  "seed": 0,
+  "confidence": 0.95,
+  "min_pairs": 0.8,
+  "baseline": {
+    "label": "baseline",
+    "attempts": 30,
+    "conclusive": 28,
+    "inconclusive": {
+      "wall_clock": [
+        "edit-parse-duration.0",
+        "shell-region-totals.0"
+      ]
+    },
+    "pass_rate": {
+      "value": 0.7857142857142857,
+      "low": 0.6046141434627813,
+      "high": 0.8978753966710212
+    },
+    "pass_at_k": 0.7857142857142857,
+    "pass_hat_k": 0.7857142857142857,
+    "steps": 7.107142857142857,
+    "tokens": 16869.10714285714,
+    "seconds": 371.12482142857147,
+    "tokens_per_s": null,
+    "ttft_ms": null
+  },
+  "variants": [
+    {
+      "label": "grounding=off",
+      "attempts": 30,
+      "conclusive": 29,
+      "inconclusive": {
+        "wall_clock": [
+          "edit-parse-duration.0"
+        ]
+      },
+      "pass_rate": {
+        "value": 0.7241379310344828,
+        "low": 0.5428286758313405,
+        "high": 0.8530124489791204
+      },
+      "pass_at_k": 0.7241379310344828,
+      "pass_hat_k": 0.7241379310344828,
+      "steps": 6.758620689655173,
+      "tokens": 15881.413793103447,
+      "seconds": 350.78527586206894,
+      "tokens_per_s": null,
+      "ttft_ms": null
+    },
+    {
+      "label": "protocol=native",
+      "attempts": 30,
+      "conclusive": 17,
+      "inconclusive": {
+        "wall_clock": [
+          "edit-parse-duration.0",
+          "ground-module-fix.0",
+          "read-log-errors.0"
+        ],
+        "no_model_step": [
+          "read-price-quote.0",
+          "retry-ambiguous-edit.0",
+          "retry-export-flag.0",
+          "retry-migration-order.0",
+          "retry-second-bug.0",
+          "shell-conf-archive.0",
+          "shell-region-totals.0",
+          "shell-sha256sums.0",
+          "shell-top-words-script.0",
+          "shell-unique-emails.0"
+        ]
+      },
+      "pass_rate": {
+        "value": 0.9411764705882353,
+        "low": 0.730179693624246,
+        "high": 0.9895395990150022
+      },
+      "pass_at_k": 0.9411764705882353,
+      "pass_hat_k": 0.9411764705882353,
+      "steps": 7.588235294117647,
+      "tokens": 20092.882352941175,
+      "seconds": 431.3615882352941,
+      "tokens_per_s": null,
+      "ttft_ms": null
+    },
+    {
+      "label": "repair=false",
+      "attempts": 14,
+      "conclusive": 0,
+      "inconclusive": {
+        "no_model_step": [
+          "edit-low-stock.0",
+          "edit-lru-cache.0",
+          "edit-median.0",
+          "edit-paginate.0",
+          "edit-parse-duration.0",
+          "edit-slugify.0",
+          "ground-config-env.0",
+          "ground-module-fix.0",
+          "ground-ticket-close.0",
+          "ground-user-record.0",
+          "multi-add-currency.0",
+          "multi-error-code.0",
+          "multi-moved-import.0"
+        ],
+        "wall_clock": [
+          "multi-config-key.0"
+        ]
+      },
+      "pass_rate": null,
+      "pass_at_k": null,
+      "pass_hat_k": null,
+      "steps": null,
+      "tokens": null,
+      "seconds": null,
+      "tokens_per_s": null,
+      "ttft_ms": null
+    },
+    {
+      "label": "env_brief=false",
+      "attempts": 0,
+      "conclusive": 0,
+      "inconclusive": {},
+      "pass_rate": null,
+      "pass_at_k": null,
+      "pass_hat_k": null,
+      "steps": null,
+      "tokens": null,
+      "seconds": null,
+      "tokens_per_s": null,
+      "ttft_ms": null
+    }
+  ],
+  "switches": [
+    {
+      "field": "grounding",
+      "value": "off",
+      "pairs": 28,
+      "difference": {
+        "value": -0.03571428571428571,
+        "low": -0.14285714285714285,
+        "high": 0.0
+      },
+      "steps": {
+        "value": -0.39285714285714285,
+        "low": -1.2857142857142858,
+        "high": 0.0
+      },
+      "tokens": {
+        "value": -1256.8214285714287,
+        "low": -3787.3571428571427,
+        "high": -4.0
+      },
+      "seconds": {
+        "value": -22.829285714285707,
+        "low": -60.813535714285706,
+        "high": 1.236928571428578
+      },
+      "verdict": "no clear difference"
+    },
+    {
+      "field": "protocol",
+      "value": "native",
+      "pairs": 17,
+      "difference": {
+        "value": 0.058823529411764705,
+        "low": 0.0,
+        "high": 0.29411764705882354
+      },
+      "steps": {
+        "value": -0.4117647058823529,
+        "low": -2.176470588235294,
+        "high": 0.9411764705882353
+      },
+      "tokens": {
+        "value": 417.52941176470586,
+        "low": -5054.705882352941,
+        "high": 4776.764705882353
+      },
+      "seconds": {
+        "value": 14.729176470588243,
+        "low": -67.16099999999999,
+        "high": 108.57835294117649
+      },
+      "verdict": "not enough conclusive pairs"
+    },
+    {
+      "field": "repair",
+      "value": false,
+      "pairs": 0,
+      "difference": null,
+      "steps": null,
+      "tokens": null,
+      "seconds": null,
+      "verdict": "not enough conclusive pairs"
+    },
+    {
+      "field": "env_brief",
+      "value": false,
+      "pairs": 0,
+      "difference": null,
+      "steps": null,
+      "tokens": null,
+      "seconds": null,
+      "verdict": "not enough conclusive pairs"
+    }
+  ],
+  "detectable": {
+    "now": 0.12136139479623584,
+    "twice_the_repeats": 0.12136139479623584,
+    "twice_the_tasks": 0.08354542700606062
+  }
+}

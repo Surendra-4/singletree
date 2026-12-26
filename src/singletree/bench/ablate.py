@@ -361,7 +361,8 @@ def render_markdown(report: AblationReport) -> str:
     lines = [
         f"# Switch ablation for `{report.model}`",
         "",
-        f"{report.tasks} tasks, {report.repeats} repeats of each, per configuration, with seed "
+        f"{report.tasks} tasks, {report.repeats} repeat{'' if report.repeats == 1 else 's'} of "
+        "each, per configuration, with seed "
         f"{report.seed}.",
     ]
     if report.missing:

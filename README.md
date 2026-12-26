@@ -162,6 +162,8 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 
 - Qwen3.5-4B on CPU passed 10 of 12 suite tasks in a first single-attempt run. The 0.8B model
   passed 3 of 30.
+- In a later run over all 30 tasks, on older code, the 4B model with the default switches passed
+  22 of the 28 attempts that an overloaded machine let finish (78.6%, interval 60.5% to 89.8%).
 - A paired ablation of the 0.8B model (30 tasks, 2 repeats) showed no difference for any of four
   switches: every interval includes zero. The defaults passed 6 of 60 attempts, and the profile
   it wrote changes nothing. The sample is small.

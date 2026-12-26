@@ -110,8 +110,33 @@ once and 1 task both times.
 
 The report is in `bench-results/ablation/Qwen3.5-0.8B-Q4_K_M/`. The model's profile,
 `profiles/Qwen3.5-0.8B-Q4_K_M.toml`, names no switch: a server that loads it gives this model the
-defaults, as it would without it. The log of every attempt is not in the repository. The same
-ablation of the 4B model is not finished.
+defaults, as it would without it. The log of every attempt is not in the repository.
+
+### Switch ablation of the 4B model, stopped part way
+
+The same job went on to Qwen3.5-4B (Q4_K_M) with one repeat: the same code (commit 069d77c), the
+same sandbox image, llama.cpp with 8 threads and two slots, one attempt at a time. It started on
+25 December at 23:07 UTC and was stopped on 26 December at 12:46 UTC, after 104 of its 150
+attempts, because the machine was overloaded for most of that day and was then limited to about
+four processors. The configurations ran one after the other, so the later ones took the load.
+Its attempts were read again with the bench as it is now, which leaves out the attempts the
+machine ended:
+
+| Configuration | Conclusive attempts | Passed (95% interval) | Paired difference in points (interval) | Verdict |
+|---|---:|---|---|---|
+| Baseline | 28 of 30 | 78.6% (60.5% to 89.8%) | | |
+| `grounding=off` | 29 of 30 | 72.4% (54.3% to 85.3%) | -3.6 (-14.3 to +0.0), 28 pairs | no clear difference |
+| `protocol=native` | 17 of 30 | 94.1% (73.0% to 99.0%) | +5.9 (+0.0 to +29.4), 17 pairs | not enough conclusive pairs |
+| `repair=false` | 0 of 14 | | | not enough conclusive pairs |
+| `env_brief=false` | not run | | | |
+
+So this run says one thing with some weight: on these 30 tasks the 4B model with the default
+switches passed 22 of the 28 attempts that the machine let finish. It shows no clear effect of
+reference grounding, and it cannot say anything about the other switches. The pass rate of the
+`protocol=native` row is over the 17 tasks that got through and is not comparable with the
+baseline's. One repeat of 30 tasks would probably miss a true difference under about 12 points.
+The report is in `bench-results/ablation/Qwen3.5-4B-Q4_K_M/`. No profile was written for this
+model.
 
 ### One session through the whole stack
 
