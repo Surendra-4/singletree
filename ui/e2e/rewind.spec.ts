@@ -46,19 +46,80 @@ const tick = (page: Page, step: string) =>
 const label = (page: Page) => page.getByRole("tooltip");
 
 /**
- * Whether what `target` shows is dimmed. Dimming is a look and has no role or name, so it is
- * read from the styles of the element and of what it stands in. The pointer goes out of the way
- * first: what it is on is not dimmed.
+ * Whether what `target` shows is dimmed. Dimming is a look and has no role or name, so it is read
+ * from the ink the element has: what is dimmed has the quietest one for everything.
  */
+const isDim = (target: Locator) =>
+  target.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return style.getPropertyValue("--ink") === style.getPropertyValue("--ink-3");
+  });
+
+/** The same with the pointer out of the way: what it is on is not dimmed. */
 const dimmed = async (target: Locator) => {
   await target.page().mouse.move(0, 0);
-  return target.evaluate((element) => {
-    for (let at: Element | null = element; at; at = at.parentElement) {
-      if (getComputedStyle(at).filter !== "none") return true;
-    }
-    return false;
-  });
+  return isDim(target);
 };
+
+/**
+ * What is dimmed in the conversation and stands out from its ground by too little: text at less
+ * than 4.5:1, an icon or a mark at less than 3:1.
+ */
+const tooFaint = (page: Page) =>
+  thread(page).evaluate((log) => {
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const channels = (colour: string) => {
+      if (!canvas) throw new Error("no canvas to read colours with");
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = colour;
+      canvas.fillRect(0, 0, 1, 1);
+      return [...canvas.getImageData(0, 0, 1, 1).data];
+    };
+    const light = (colour: number[]) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, at) => {
+        const part = (colour[at] ?? 0) / 255;
+        return sum + weight * (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    const parents = (element: Element) => {
+      const all: Element[] = [];
+      for (let at: Element | null = element; at; at = at.parentElement) all.push(at);
+      return all;
+    };
+    const contrast = (element: Element, colour: string) => {
+      const all = parents(element).map((one) => getComputedStyle(one));
+      const ground =
+        all.map((style) => channels(style.backgroundColor)).find((one) => one[3]) ?? [];
+      const strength = all.reduce((product, style) => product * Number(style.opacity), 1);
+      const seen = channels(colour).map(
+        (part, at) => part * strength + (ground[at] ?? 0) * (1 - strength),
+      );
+      const [low = 0, high = 0] = [light(seen), light(ground)].sort((one, other) => one - other);
+      return strength === 0 ? null : (high + 0.05) / (low + 0.05);
+    };
+    const found: { what: string; ratio: number }[] = [];
+    let texts = 0;
+    for (const element of log.querySelectorAll("*")) {
+      const style = getComputedStyle(element);
+      if (style.getPropertyValue("--ink") !== style.getPropertyValue("--ink-3")) continue;
+      if (!element.checkVisibility({ visibilityProperty: true })) continue;
+      const text = [...element.childNodes]
+        .filter((node) => node instanceof Text)
+        .map((node) => node.textContent?.trim())
+        .join("");
+      const mark = element.matches(".icon, .ring")
+        ? style.color
+        : element.matches(".tick")
+          ? getComputedStyle(element, "::before").backgroundColor
+          : null;
+      if (text === "" && mark === null) continue;
+      if (text !== "") texts += 1;
+      const ratio = contrast(element, mark ?? style.color);
+      if (ratio !== null && ratio < (mark === null ? 4.5 : 3)) {
+        found.push({ what: text || element.getAttribute("class") || "", ratio });
+      }
+    }
+    return { texts, found };
+  });
 
 /** What a colour token stands for in the theme that is on. */
 const token = (page: Page, name: string) =>
@@ -594,46 +655,35 @@ test.describe("beside the conversation", () => {
     expect(new Set(await colours(well.locator(".tick")))).toEqual(new Set([grey]));
   });
 
-  test("what is dimmed can still be read, and is at full strength under the pointer", async ({
+  test("all that is dimmed can still be read, and is at full strength under the pointer", async ({
     page,
   }) => {
-    await twoTurns(page);
-    await node(page, "!tool edit_file").click();
-    await expect(bar(page)).toBeVisible();
-    const later = said(page, "Turn two.");
+    // Steps, a failure with its output, an answer with code in it, a changes row and a check.
+    await openSession(page, DATES);
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Read tests\/test_dates\.py, searched for/ }).click();
+    await log.getByRole("button", { name: /^Ran python -m pytest -q\s*failed/ }).click();
+    await tick(page, "step 5: edited src/dates.py").click();
+    const failure = log.getByText("The command exited with code 1.");
+    expect(await dimmed(failure)).toBe(true);
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      expect(await dimmed(later)).toBe(true);
-      const contrast = await later.evaluate((element) => {
-        const block = element.closest(".answer");
-        const share = /opacity\(([\d.]+)\)/.exec(block ? getComputedStyle(block).filter : "")?.[1];
-        const channels = (colour: string) =>
-          (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
-        const ground = channels(getComputedStyle(document.body).backgroundColor);
-        const text = channels(getComputedStyle(element).color).map(
-          (channel, at) => channel * Number(share) + (ground[at] ?? 0) * (1 - Number(share)),
-        );
-        const light = (colour: number[]) =>
-          [0.2126, 0.7152, 0.0722].reduce((sum, weight, at) => {
-            const part = (colour[at] ?? 0) / 255;
-            return (
-              sum + weight * (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)
-            );
-          }, 0);
-        const [low = 0, high = 0] = [light(text), light(ground)].sort((a, b) => a - b);
-        return (high + 0.05) / (low + 0.05);
-      });
-      expect(contrast).toBeGreaterThan(4.5);
+      const { texts, found } = await tooFaint(page);
+      expect(texts).toBeGreaterThan(40);
+      expect(found).toEqual([]);
+      // What had not failed yet is not red.
+      expect(await failure.evaluate((element) => getComputedStyle(element).color)).toBe(
+        await token(page, "--ink-3"),
+      );
     }
-    await later.hover();
-    await expect
-      .poll(() =>
-        later.evaluate((element) => {
-          const block = element.closest(".answer");
-          return block && getComputedStyle(block).filter;
-        }),
-      )
-      .toBe("none");
+
+    // The pointer brings back all of it, and only where it is.
+    await failure.hover();
+    expect(await isDim(failure)).toBe(false);
+    expect(await failure.evaluate((element) => getComputedStyle(element).color)).toBe(
+      await token(page, "--bad"),
+    );
+    expect(await isDim(log.getByText("I did not touch"))).toBe(true);
   });
 
   test("the files come along only where the conversation keeps its width, and the Files button has them at the point", async ({

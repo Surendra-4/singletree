@@ -34,34 +34,66 @@
   color: var(--ink);
 }
 
-/* What had not happened at the point. It is dimmed no further than it can be read, and is back at
-   full strength under the pointer or with the focus in it, except that a press on a message's node,
-   which rewinds to before the message, leaves both there. The node itself is not dimmed. In a block
-   that is split by the point it is all that comes after the row, or after the work list with the
-   row in it. */
-.thread > [data-future] > :not(.node),
-.agent[data-split] > :not(.work, .here, .ticks:not([data-future])),
-.steps > [data-future],
-.facts[data-future] {
-  filter: opacity(0.6);
+/* What had not happened at the point is there to be read, so it is dimmed by its colours and not
+   by how much of it shows through: all its text is Ink 3, whatever it says, and its fills,
+   hairlines and tints are three fifths of what they were. It is back at full strength under the
+   pointer or with the focus in it, except that a press on a message's node, which rewinds to
+   before the message, leaves both there. The node itself is not dimmed. In a block that is split by
+   the point it is all that comes after the row, or after the work list with the row in it. */
+.thread {
+  --later-surface: color-mix(in srgb, var(--surface) 60%, var(--bg));
+  --later-line: color-mix(in srgb, var(--line) 60%, var(--bg));
+  --later-line-2: color-mix(in srgb, var(--line-2) 60%, var(--bg));
+  --later-add-bg: color-mix(in srgb, var(--add-bg) 60%, var(--bg));
+  --later-del-bg: color-mix(in srgb, var(--del-bg) 60%, var(--bg));
 }
-.thread > [data-future]:has(:focus-visible:not(.node)) > *,
-.agent[data-split] > :not(.work):focus-within,
-.steps > [data-future]:focus-within {
-  filter: none;
+.thread > [data-future]:not(:has(:focus-visible:not(.node))) > :not(.node),
+.agent[data-split] > :not(.work, .here, .ticks:not([data-future]), :focus-within),
+.steps > [data-future]:not(:focus-within),
+.facts[data-future] {
+  --ink: var(--ink-3);
+  --ink-2: var(--ink-3);
+  --bad: var(--ink-3);
+  --ok: var(--ink-3);
+  --warn: var(--ink-3);
+  --accent-mark: var(--ink-3);
+  --surface: var(--later-surface);
+  --line: var(--later-line);
+  --line-2: var(--later-line-2);
+  --add-bg: var(--later-add-bg);
+  --del-bg: var(--later-del-bg);
+  --marks: 0.75;
 }
 @media (hover: hover) {
   .thread > [data-future]:hover:not(:has(> .node:hover)) > *,
   .agent[data-split] > :not(.work):hover,
   .steps > [data-future]:hover,
   .facts[data-future]:hover {
-    filter: none;
+    --ink: inherit;
+    --ink-2: inherit;
+    --bad: inherit;
+    --ok: inherit;
+    --warn: inherit;
+    --accent-mark: inherit;
+    --surface: inherit;
+    --line: inherit;
+    --line-2: inherit;
+    --add-bg: inherit;
+    --del-bg: inherit;
+    --marks: inherit;
   }
 }
-/* Declared with no weight, so that a part with a transition of its own keeps it. */
-:where(.thread > .user, .thread > .agent, .thread > .fork-mark, .steps) > *,
-:where(.facts) {
-  transition: filter 0.26s var(--ease);
+/* Text with no colour of its own takes it here and not from the page, so that it is dimmed with
+   the rest. Declared with no weight, so that text which has one keeps it. */
+:where(.thread > :is(.user, .agent) > *, .steps > *) {
+  color: var(--ink);
+}
+/* What is drawn and not written is Ink 3 already. Dimmed, it still stands out at 3:1. */
+.thread :is(.icon, .ring, .tick) {
+  opacity: var(--marks, 1);
+}
+.fork-mark[data-future]::after {
+  background: var(--later-line);
 }
 
 /* A block's stack of ticks is its first child, and what comes next starts the block as it does
