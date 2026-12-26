@@ -15,11 +15,8 @@ the 30 tasks in `bench/`, each with a hidden grader.
 | Qwen3.5-4B (Q4_K_M) | 12 (two per category) | 10 | Both failures are multi-file edits, and both are the model's. |
 | Qwen3.5-0.8B (Q4_K_M) | 30 | 3 | Run before the fixes below. 22 failures are the model's (mostly repeating a step), 5 were harness faults. |
 
-One attempt per task, so these are a first look and not a comparison. A paired ablation with
-two repeats per task (default features against reference grounding off, native tool calls,
-repair off, and no workspace listing) was started for the 0.8B model on 25 December and had
-not finished when this page was written. Its report and the model's profile go to the folders
-named with `--out` and `--profiles`, rewritten after each finished variant.
+One attempt per task, so these are a first look and not a comparison. The paired ablation of the
+0.8B model is under "Switch ablation of the 0.8B model" below.
 
 What the logs of those runs show:
 
@@ -50,15 +47,59 @@ the step without tools. The ninth wrote until the 1,024-token output limit, whic
 readable. The file was right after 12 of the runs with the switch off and after all 14 with it
 on (a full stop at the end of a line counts as right). A run took 6.2 steps and 13,000 tokens on
 average with the switch off, 6.9 steps and 14,900 tokens with it on, where more runs went as far
-as the second note. The step without tools reads most of its prompt again, because its system
-prompt no longer lists the tools: 0 to 1,821 of its 1,289 to 3,531 prompt tokens came from the
-cache. All 7 logs recorded with the switch on replayed identically. Seeds 8 to 12 and the graded
-tasks of the suite were not run, because the box was too loaded.
+as the second note. In these runs the step without tools read most of its prompt again, because
+its system prompt no longer listed the tools: 0 to 1,821 of its 1,289 to 3,531 prompt tokens
+came from the cache. The engine has changed since: where the server enforces the JSON schema,
+that step now keeps the prompt as it was, tool descriptions included, so the cached prefix
+should hold (`docs/ARCHITECTURE.md`, "Stall guard"). This was not measured again. All 7 logs
+recorded with the switch on replayed identically. Seeds 8 to 12 and the graded tasks of the
+suite were not run, because the box was too loaded.
 
 Harness faults these runs found, all fixed with tests: an unbounded `thought` could eat the
 whole output limit (now capped at 600 characters); four full tool outputs overflowed an 8K
 window (old outputs are now elided down to the newest before giving up); the note after a
 failed completion check was empty when the check printed nothing.
+
+### Switch ablation of the 0.8B model
+
+`singletree bench ablate` compared the default switches with four single changes: reference
+grounding off, native tool calls, repair off, and no workspace listing. The conditions:
+
+- Qwen3.5-0.8B (Q4_K_M), llama.cpp with 8 threads at `nice 10` and two slots of 8,192 tokens,
+  two attempts at once, the Docker sandbox.
+- All 30 tasks, 2 repeats, 5 configurations: 60 attempts each, 300 in all.
+- The code at commit 069d77c, which is older than this page and has no `final_on_stall`.
+- Started on 25 December at 04:25 UTC. The server was restarted at 09:02, after 150 attempts. The
+  job went on at 09:57 with `--resume` and ended at 23:07.
+
+| Configuration | Passed | Difference in points (interval) | Stopped by the time limit | No model step at all |
+|---|---:|---|---:|---:|
+| Baseline | 6 of 60 (10.0%) | | 1 | 0 |
+| `grounding=off` | 6 of 60 (10.0%) | +0.0 (-8.3 to +10.0) | 2 | 0 |
+| `protocol=native` | 2 of 60 (3.3%) | -6.7 (-18.3 to +3.3) | 32 | 27 |
+| `repair=false` | 1 of 60 (1.7%) | -8.3 (-21.7 to +0.0) | 43 | 39 |
+| `env_brief=false` | 3 of 60 (5.0%) | -5.0 (-15.0 to +5.0) | 36 | 34 |
+
+The differences are paired with the baseline on the same tasks and repeats. The intervals are
+bootstrap intervals over tasks and hold jointly at 95%. Every one of them includes zero, so no
+difference was shown for any of the four switches.
+
+The last three rows are not a fair test of their switch. The configurations ran one after the
+other, and from the third on the model server was often too slow for a run to finish within its
+time limit (600 s, or 900 s for three of the tasks). In the first 120 attempts one model call got
+no answer within 600 s; in the other 180 it was 109. The likely reason is the other work on the
+box: the load average was 47 at 18:54 UTC and 77 at 19:12. So the fewer steps, the fewer tokens
+and the longer times that the report shows for these three cannot be read as effects of the switch
+either. They have to be run again on a quieter machine.
+
+The sample is small as well. By the report's own estimate, a true difference under about 14.8
+points would probably go unseen with 2 repeats of 30 tasks. The baseline solved 5 tasks at least
+once and 1 task both times.
+
+The report is in `bench-results/ablation/Qwen3.5-0.8B-Q4_K_M/`. The model's profile,
+`profiles/Qwen3.5-0.8B-Q4_K_M.toml`, names no switch: a server that loads it gives this model the
+defaults, as it would without it. The log of every attempt is not in the repository. The same
+ablation of the 4B model is not finished.
 
 ### One session through the whole stack
 
