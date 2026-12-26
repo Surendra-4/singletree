@@ -1,5 +1,6 @@
 """What keeps the SQLite store fast under load: one call per write transaction on the
-writer's own thread, and an index behind the count every posted message makes."""
+writer's own thread, and an index behind each of the queries that are made often or that could
+otherwise read through a log."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from singletree.events import SessionConfig, UserMessage
-from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, COUNT_SESSIONS, SqliteStore
+from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, COUNT_SESSIONS, LIST_FAMILY, SqliteStore
 
 
 @pytest.fixture
@@ -137,3 +138,30 @@ async def test_counting_a_tenants_sessions_reads_an_index_and_no_session(
 
     assert "USING COVERING INDEX sessions_by_tenant" in plan[0][-1]
     assert await store.count_sessions("tenant_1") == 2
+
+
+async def test_listing_a_family_goes_to_its_sessions_and_to_two_events_of_each(
+    store: SqliteStore, tmp_path: Path
+) -> None:
+    """A session may hold 20,000 events and a tenant hundreds of sessions, and neither the
+    logs nor the tenant's other sessions may be read through for one family."""
+    root = await store.create_session("tenant_1", SessionConfig(), events=[message(1)])
+    await store.create_session("tenant_1", SessionConfig(), parent_id=root.id, forked_at_seq=1)
+
+    with contextlib.closing(sqlite3.connect(tmp_path / "singletree.db")) as db:
+        steps = db.execute(f"EXPLAIN QUERY PLAN {LIST_FAMILY}", ("tenant_1", root.id, 5, 5))
+        plan = [row[-1] for row in steps]
+
+    searches = [step.partition(" USING INDEX ") for step in plan if step.startswith("SEARCH ")]
+    by_id = "sqlite_autoindex_sessions_1 (id=?)"
+    assert {(table.removeprefix("SEARCH "), index) for table, _, index in searches} == {
+        ("sessions", by_id),
+        ("parent", "sessions_by_tenant (tenant_id=? AND id=?)"),
+        ("s", by_id),
+        ("fork", "sessions_by_parent (tenant_id=? AND parent_id=?)"),
+        ("events", "events_messages (session_id=? AND seq>?)"),
+        ("events", "events_run_ends (session_id=? AND seq>?)"),
+    }, plan
+    scanned = {step.split()[1] for step in plan if step.startswith("SCAN ")}
+    assert not scanned & {"sessions", "parent", "s", "fork", "events"}, plan
+    assert len(await store.list_family("tenant_1", root.id, limit=5)) == 2
