@@ -1,0 +1,27 @@
+# A Prometheus that watches Singletree. Copy this file next to alerts.yml, set the addresses,
+# and start it with
+#   prometheus --config.file=prometheus.yml
+#
+# /metrics needs no key, so keep it on a private network. A server with `allowed_hosts` set
+# answers a scrape only under one of those names; with auth = "none" that is localhost unless
+# the configuration says otherwise.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yml
+
+# Where a firing alert is sent. Without an Alertmanager the alerts are only shown on
+# Prometheus's own /alerts page.
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["127.0.0.1:9093"]
+
+scrape_configs:
+  # The rules select the server by this name: up{job="singletree"}.
+  - job_name: singletree
+    static_configs:
+      # One target per process. A process with role = "worker" serves /metrics too, on its port.
+      - targets: ["127.0.0.1:8642"]

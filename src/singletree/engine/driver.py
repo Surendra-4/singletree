@@ -43,6 +43,7 @@ from singletree.events import (
     ModelCompleted,
     ModelFailed,
     ModelRequested,
+    RunCompleted,
     RunStarted,
     Timing,
     ToolCall,
@@ -226,6 +227,10 @@ class _Drive:
             await self._reload()
             return False
         self._state = advance(self._state, stored)
+        for event in events:
+            if isinstance(event, RunCompleted):
+                verified = "none" if event.verified is None else str(event.verified).lower()
+                self._deps.metrics.runs.labels(event.status, verified).inc()
         await self._deps.bus.publish(self._session_id, Appended(seq=stored[-1].seq))
         return True
 
@@ -287,6 +292,10 @@ class _Drive:
         result = await self._watch(self._invoke(call), _cancelled)
         if result is _Watch.ABORTED:
             return
+        seconds = self._deps.monotonic() - started
+        self._deps.metrics.tool_call_seconds.labels(call.name).observe(seconds)
+        if result.error is not None:
+            self._deps.metrics.tool_failures.labels(call.name, result.error.kind).inc()
         await self._record(
             ToolCompleted(
                 call_id=call.call_id,
@@ -294,7 +303,7 @@ class _Drive:
                 output=result.output,
                 error=result.error,
                 refs=result.refs,
-                duration_ms=(self._deps.monotonic() - started) * 1000,
+                duration_ms=seconds * 1000,
                 truncated=result.truncated,
                 full_output_path=result.full_output_path,
             )

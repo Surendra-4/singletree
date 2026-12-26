@@ -227,7 +227,7 @@ async def test_a_server_with_keys_is_not_restricted(harness: Harness) -> None:
 def test_the_compose_file_publishes_the_port_on_this_machine_only() -> None:
     """What the next test reasons from. The image listens on every address of its container,
     and the compose file publishes that port on the host's loopback address."""
-    assert '- "127.0.0.1:8642:8642"' in COMPOSE.read_text()
+    assert '- "127.0.0.1:${HTTP_PORT:-8642}:8642"' in COMPOSE.read_text()
     assert "SINGLETREE_HOST=0.0.0.0" in DOCKERFILE.read_text()
     assert "http://127.0.0.1:" in DOCKERFILE.read_text()  # the image's own health check
     assert "/healthz" in DOCKERFILE.read_text()

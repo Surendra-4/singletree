@@ -100,7 +100,7 @@ async def test_the_stream_replays_the_log_as_sse_frames(harness: Harness) -> Non
 
         assert stream.status == 200
         assert stream.headers["content-type"].startswith("text/event-stream")
-        assert stream.headers["cache-control"] == "no-cache"
+        assert stream.headers["cache-control"] == "no-store"
         assert [f.event for f in frames] == ["event", "event", "event"]
         assert [f.id for f in frames] == [1, 2, 3]
         assert [f.data for f in frames] == [e.model_dump(mode="json") for e in stored]

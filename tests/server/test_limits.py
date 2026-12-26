@@ -299,7 +299,7 @@ class FailingStore(MemoryStore):
         return list(await super().read(session_id, after_seq=after_seq, limit=limit))
 
 
-async def test_a_stream_that_fails_gives_its_place_back() -> None:
+async def test_a_stream_that_fails_gives_its_place_back(caplog: pytest.LogCaptureFixture) -> None:
     store = FailingStore()
     async with launch(store=store) as harness:
         session_id = await harness.session()
@@ -315,9 +315,9 @@ async def test_a_stream_that_fails_gives_its_place_back() -> None:
             if streams_open(harness) == ({}, 0.0):
                 break
             await asyncio.sleep(0)
-        with pytest.raises(RuntimeError, match="the disk is gone"):
-            await streaming.__aexit__(None, None, None)
+        await streaming.__aexit__(None, None, None)
 
+        assert "the disk is gone" in caplog.text
         assert streams_open(harness) == ({}, 0.0)
 
 
@@ -339,8 +339,7 @@ async def test_a_stream_whose_client_left_before_it_began_gives_its_place_back(
     async def send(message: Message) -> None:
         raise OSError("the client is gone")
 
-    with pytest.raises(OSError, match="the client is gone"):
-        await harness.app(get_scope(url, secret=harness.secret), receive, send)
+    await harness.app(get_scope(url, secret=harness.secret), receive, send)
 
     assert streams_open(harness) == ({}, 0.0)
     async with harness.bus.subscribe("ses_any"):

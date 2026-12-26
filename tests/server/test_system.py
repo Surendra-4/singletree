@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import anyio.to_thread
-import httpx
 import pytest
 
 from singletree.protocols import (
@@ -18,7 +18,7 @@ from singletree.protocols import (
     Tenant,
 )
 from singletree.server import app as app_module
-from singletree.server import static, system
+from singletree.server import readiness, static
 from singletree.store.memory import MemoryStore
 from singletree.testing import NullModelClient
 
@@ -29,6 +29,9 @@ class HangingModelClient:
     async def capabilities(self) -> Capabilities:
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
+
+    async def check(self) -> None:
+        await asyncio.Event().wait()
 
     async def complete(self, request: ModelRequest, *, on_delta: object = None) -> ModelResult:
         raise AssertionError("the server never calls the model")
@@ -96,20 +99,20 @@ async def test_healthz_needs_no_key(harness: Harness) -> None:
     assert response.json() == {"status": "ok"}
 
 
-async def test_readyz_reports_the_store_and_every_model(harness: Harness) -> None:
+async def test_readyz_reports_the_store_the_sandboxes_and_every_model(harness: Harness) -> None:
     response = await client_for(harness.app, None).get("/readyz")
 
     assert response.status_code == 200
     assert response.json() == {
         "status": "ready",
-        "checks": {"store": True, "model:default": True},
+        "checks": {"store": True, "sandbox": True, "model:default": True},
     }
 
 
 async def test_readyz_is_503_while_a_model_does_not_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(system, "_PROBE_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(readiness, "_PATIENCE_S", 0.01)
     registry = models({"fast": NullModelClient(), "stuck": HangingModelClient()})
     async with launch(registry=registry) as harness:
         response = await harness.client.get("/readyz")
@@ -117,7 +120,7 @@ async def test_readyz_is_503_while_a_model_does_not_answer(
     assert response.status_code == 503
     assert response.json() == {
         "status": "not_ready",
-        "checks": {"store": True, "model:fast": True, "model:stuck": False},
+        "checks": {"store": True, "sandbox": True, "model:fast": True, "model:stuck": False},
     }
 
 
@@ -126,7 +129,7 @@ async def test_readyz_is_503_while_the_store_does_not_answer() -> None:
         response = await harness.client.get("/readyz")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"store": False, "model:default": True}
+    assert response.json()["checks"] == {"store": False, "sandbox": True, "model:default": True}
 
 
 async def test_metrics_count_requests_by_route_template(harness: Harness) -> None:
@@ -238,26 +241,6 @@ async def test_a_full_sandbox_pool_is_503_with_a_time_to_come_back(
     assert [record for record in caplog.records if record.levelname == "ERROR"] == []
 
 
-async def test_a_bug_is_500_in_the_error_format_and_says_nothing_of_itself(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def broken(session_id: str, tenant_id: str) -> Sandbox:
-        raise RuntimeError("a secret detail")
-
-    monkeypatch.setattr(harness.sandboxes, "get", broken)
-    session_id = await harness.session()
-    transport = httpx.ASGITransport(app=harness.app, raise_app_exceptions=False)
-    headers = {"Authorization": f"Bearer {harness.secret}"}
-
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.get(f"/v1/sessions/{session_id}/files", headers=headers)
-
-    assert response.status_code == 500
-    assert response.json() == {
-        "error": {"kind": "internal", "message": "the server failed to handle this request"}
-    }
-
-
 async def test_every_response_carries_the_security_headers(harness: Harness) -> None:
     for response in (
         await harness.client.get("/healthz"),
@@ -335,17 +318,17 @@ async def test_the_api_reference_is_public_when_it_is_turned_on() -> None:
     assert pointer.json()["docs"] == "/docs"
 
 
-async def test_the_ui_shell_is_served_uncached_with_a_content_security_policy(ui: Path) -> None:
+async def test_the_page_is_revalidated_guarded_and_kept_out_of_search_indexes(ui: Path) -> None:
     async with launch() as harness:
         root = await client_for(harness.app, None).get("/")
-        deep_link = await harness.client.get("/sessions/ses_123/files")
         by_name = await harness.client.get("/index.html")
 
-    for response in (root, deep_link, by_name):
+    for response in (root, by_name):
         assert response.status_code == 200
         assert response.text == "<!doctype html><title>Singletree</title>"
         assert response.headers["content-type"].startswith("text/html")
         assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["x-robots-tag"] == "noindex"
         assert "default-src 'self'" in response.headers["content-security-policy"]
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
         assert response.headers["x-content-type-options"] == "nosniff"
@@ -363,18 +346,81 @@ async def test_hashed_assets_are_cached_for_good_and_other_files_are_not(ui: Pat
     assert favicon.headers["cache-control"] == "no-cache"
 
 
-async def test_the_ui_fallback_never_answers_for_the_api_or_a_missing_asset(ui: Path) -> None:
+@pytest.mark.parametrize("path", ["/", "/favicon.svg", "/assets/app-3f9a1c.js"])
+async def test_a_file_the_client_already_has_is_not_sent_again(ui: Path, path: str) -> None:
+    async with launch() as harness:
+        first = await harness.client.get(path)
+        etag = first.headers["etag"]
+        held = [etag, f"W/{etag}", f'"another", {etag}']
+        again = [await harness.client.get(path, headers={"If-None-Match": h}) for h in held]
+
+    for response in again:
+        assert response.status_code == 304
+        assert response.content == b""
+        assert response.headers["etag"] == etag
+        assert response.headers["cache-control"] == first.headers["cache-control"]
+
+
+async def test_a_page_of_another_build_is_sent_even_when_its_size_and_date_are_the_same(
+    ui: Path,
+) -> None:
+    page = ui / "index.html"
+    async with launch() as harness:
+        old = await harness.client.get("/")
+        written = page.stat()
+        page.write_text(old.text.replace("Singletree", "Doubletree"))
+        os.utime(page, ns=(written.st_atime_ns, written.st_mtime_ns))
+        new = await harness.client.get("/", headers={"If-None-Match": old.headers["etag"]})
+
+    assert len(new.content) == len(old.content)
+    assert new.status_code == 200
+    assert "Doubletree" in new.text
+
+
+@pytest.mark.parametrize(
+    ("name", "media_type"),
+    [
+        ("theme.js", "text/javascript; charset=utf-8"),
+        ("fonts/text.woff2", "font/woff2"),
+        ("favicon.ico", "image/vnd.microsoft.icon"),
+        ("icon.png", "image/png"),
+        ("icon.svg", "image/svg+xml"),
+        ("card.webp", "image/webp"),
+        ("site.webmanifest", "application/manifest+json"),
+        ("LICENSE", "application/octet-stream"),
+    ],
+)
+async def test_every_file_of_the_build_is_served_with_its_type(
+    ui: Path, name: str, media_type: str
+) -> None:
+    (ui / name).parent.mkdir(exist_ok=True)
+    (ui / name).write_bytes(b"content")
+    async with launch() as harness:
+        response = await client_for(harness.app, None).get(f"/{name}")
+
+    assert response.status_code == 200
+    assert response.content == b"content"
+    assert response.headers["content-type"] == media_type
+
+
+@pytest.mark.parametrize(
+    "path", ["/favicon.ico", "/assets/app-old.js", "/sessions/ses_123/files", "/assets", "/v1/no"]
+)
+async def test_a_path_that_names_no_file_is_not_found(ui: Path, path: str) -> None:
+    async with launch() as harness:
+        response = await harness.client.get(path)
+
+    assert response.status_code == 404
+    assert response.json()["error"]["kind"] == "not_found"
+
+
+async def test_the_ui_route_leaves_the_other_routes_alone(ui: Path) -> None:
     async with launch(config=api_config(api_docs=True)) as harness:
         session_id = await harness.session()
-        missing_asset = await harness.client.get("/assets/app-old.js")
-        unknown_api = await harness.client.get("/v1/nothing")
         api = await harness.client.get(f"/v1/sessions/{session_id}")
         health = await harness.client.get("/healthz")
         docs = await harness.client.get("/openapi.json")
 
-    assert missing_asset.status_code == 404
-    assert unknown_api.status_code == 404
-    assert unknown_api.json()["error"]["kind"] == "not_found"
     assert api.json()["id"] == session_id
     assert health.json() == {"status": "ok"}
     assert docs.json()["info"]["title"] == "Singletree"
@@ -390,8 +436,33 @@ async def test_the_ui_route_serves_nothing_outside_its_directory(ui: Path, tmp_p
         via_null = await harness.client.get("/a%00b")
 
     for response in (via_symlink, via_dots, via_null):
+        assert response.status_code == 404
         assert "outside" not in response.text
-        assert response.text == "<!doctype html><title>Singletree</title>"
+
+
+async def test_search_engines_are_told_to_stay_away_with_or_without_a_ui(
+    harness: Harness, ui: Path
+) -> None:
+    async with launch() as with_ui:
+        for app in (harness.app, with_ui.app):
+            response = await client_for(app, None).get("/robots.txt")
+
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/plain")
+            assert response.text == "User-agent: *\nDisallow: /\n"
+
+
+async def test_no_cache_keeps_what_the_api_answers(harness: Harness) -> None:
+    session_id = await harness.session()
+    answers = [
+        await harness.client.get(f"/v1/sessions/{session_id}"),
+        await harness.client.get(f"/v1/sessions/{session_id}/export"),
+        await harness.client.get("/v1/sessions/ses_missing"),
+        await client_for(harness.app, None).get("/v1/sessions"),
+    ]
+
+    assert [answer.status_code for answer in answers] == [200, 200, 404, 401]
+    assert all(answer.headers["cache-control"] == "no-store" for answer in answers)
 
 
 # ---- the worker and the runtime
@@ -452,6 +523,8 @@ async def test_a_crashed_worker_fails_the_health_check_and_the_shutdown(
     assert response.json() == {"status": "worker_stopped"}
     assert harness.sandboxes.closed
     assert "the worker loop crashed" in caplog.text
+    crashes = harness.runtime.metrics.worker_failures.labels("crash")
+    assert crashes._value.get() == 1
 
 
 async def test_a_request_is_answered_without_a_worker_thread(

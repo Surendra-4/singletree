@@ -10,6 +10,7 @@ import pytest
 
 from singletree.bus.memory import MemoryBus
 from singletree.events import SessionConfig, UserMessage
+from singletree.metrics import Metrics
 from singletree.protocols import DriveResult
 from singletree.scheduler.worker import Worker
 from singletree.store.memory import MemoryStore
@@ -109,6 +110,7 @@ class Rig:
         self.store = RecordingStore()
         self.bus = MemoryBus()
         self.driver = FakeDriver(self.store, body)
+        self.metrics = Metrics()
         self._worker = Worker(
             self.store,
             self.bus,
@@ -117,12 +119,17 @@ class Rig:
             concurrency=concurrency,
             lease_s=LEASE_S,
             grace_s=GRACE_S,
+            metrics=self.metrics,
         )
         self._stop = asyncio.Event()
         self.task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         self.task = asyncio.create_task(self._worker.run(self._stop))
+
+    def failures(self, kind: str) -> float | None:
+        labels = {"kind": kind}
+        return self.metrics.registry.get_sample_value("singletree_worker_failures_total", labels)
 
     async def stop(self) -> None:
         assert self.task is not None
@@ -318,6 +325,7 @@ async def test_crashing_drive_is_logged_and_retried_and_the_loop_goes_on(
     assert record.session_id == fragile
     assert record.exc_info is not None
     assert isinstance(record.exc_info[1], ValueError)
+    assert rig.failures("drive") == 1
 
 
 @virtual_time
@@ -335,6 +343,7 @@ async def test_session_that_fails_five_times_in_a_row_is_parked_until_new_input(
     assert rig.store.releases == [(session, 0, False)] * 4 + [(session, 2, True)]
     assert await rig.store.status(session) == "waiting"
     assert [record.session_id for record in records_about(caplog, "poisoned")] == [session]
+    assert rig.metrics.registry.get_sample_value("singletree_sessions_poisoned_total") == 1
 
     await rig.store.add_input(session)
     await asyncio.sleep(5)
@@ -380,6 +389,7 @@ async def test_failing_claim_is_logged_and_the_worker_keeps_serving(
     assert rig.driver.driven == [session]
     assert rig.driver.calls[0][1] == pytest.approx(1.0)
     assert len(records_about(caplog, "worker loop failed")) == 1
+    assert rig.failures("loop") == 1
 
 
 # ---------------------------------------------------------------------------- stopping

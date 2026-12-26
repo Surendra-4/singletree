@@ -45,6 +45,7 @@ OPEN_ROUTES = {
     "/healthz",
     "/readyz",
     "/metrics",
+    "/robots.txt",  # tells search engines to list nothing
     "/",  # where the API is, when no UI is built
     "/{path:path}",  # the files of the UI
 }

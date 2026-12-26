@@ -1,0 +1,13 @@
+# On top of docker-compose.yml: the scripted model answers and no model server runs. For a look
+# around, for a staging copy that only has to prove a deploy, and for CI:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.scripted.yml up -d
+
+services:
+  singletree:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+    environment:
+      SINGLETREE_ENDPOINTS: '[{"name": "default", "base_url": "http://unused", "model": "scripted:40tps", "backend": "scripted"}]'
+
+  llama: !reset null

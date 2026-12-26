@@ -1,6 +1,6 @@
 [project]
 name = "singletree"
-version = "0.1.0"
+dynamic = ["version"]
 description = "An agent harness server for small open models: grounded tool calls, scrubbable sessions, cache-aware scheduling."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -24,6 +24,7 @@ singletree = "singletree.cli:main"
 dev = [
   "pytest>=8.3",
   "pytest-asyncio>=0.24",
+  "pyyaml>=6.0",
   "hypothesis>=6.115",
   "ruff>=0.8",
   "mypy>=1.13",
@@ -34,6 +35,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/singletree/__init__.py"  # the only place the version is written
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/singletree"]

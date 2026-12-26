@@ -20,12 +20,14 @@ from pathlib import Path
 from singletree import __version__
 from singletree.backup import describe, restore_backup, write_backup
 from singletree.bench.cli import add_bench_commands
+from singletree.logs import configure_logging
 from singletree.protocols import EventStore, NotFound, SingletreeError
 from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
 from singletree.server import build_server
 from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
+from singletree.smoke import add_smoke_commands
 from singletree.store import open_store
 
 logger = logging.getLogger(__name__)
@@ -39,9 +41,7 @@ _INTERRUPTED = 130
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    configure_logging()
     handler: Handler = args.func
     try:
         result = handler(args)
@@ -141,6 +141,7 @@ _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_backup_commands,
     add_replay_commands,
     add_bench_commands,
+    add_smoke_commands,
 )
 
 
@@ -157,6 +158,7 @@ def _add_config_option(parser: argparse.ArgumentParser) -> None:
 
 async def _serve(args: argparse.Namespace) -> None:
     config = load_config(args.config)
+    configure_logging(config.log_level, config.log_format)
     if config.auth == "none" and config.host not in _LOOPBACK_HOSTS:
         logger.warning(
             "auth is 'none' and the server listens on %s: anyone who can reach it can run "
