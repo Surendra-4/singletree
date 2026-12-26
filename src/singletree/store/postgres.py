@@ -46,7 +46,7 @@ from singletree.protocols import (
     Tenant,
 )
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
-from singletree.store.migrations import load_migrations
+from singletree.store.migrations import load_migrations, outstanding
 
 _OVERLOADED_RETRY_S = 5.0  # what a caller that found every connection busy is told to wait
 _COMMAND_TIMEOUT_S = 30.0
@@ -219,6 +219,34 @@ def _event(session_id: str, row: asyncpg.Record) -> Event:
     )
 
 
+async def migrate_schema(
+    conn: asyncpg.Connection[asyncpg.Record] | PoolConnectionProxy[asyncpg.Record],
+    *,
+    upto: int | None = None,
+) -> None:
+    """Bring the schema to version `upto`, or to the newest one this build knows, as part of
+    the transaction the caller has open. Raises SchemaTooNew."""
+    migrations = await asyncio.to_thread(load_migrations, "postgres")
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK, timeout=_MIGRATION_TIMEOUT_S
+    )
+    await conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations ("
+        "version INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+        " applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp())"
+    )
+    rows = await conn.fetch("SELECT version FROM schema_migrations")
+    for migration in outstanding(migrations, {row["version"] for row in rows}):
+        if upto is not None and migration.version > upto:
+            break
+        await conn.execute(migration.sql, timeout=_MIGRATION_TIMEOUT_S)
+        await conn.execute(
+            "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)",
+            migration.version,
+            migration.name,
+        )
+
+
 class PostgresStore:
     def __init__(
         self, pool: asyncpg.Pool[asyncpg.Record], max_leased_per_tenant: int | None
@@ -266,27 +294,8 @@ class PostgresStore:
             return await conn.fetchrow(query, *args)
 
     async def migrate(self) -> None:
-        migrations = await asyncio.to_thread(load_migrations, "postgres")
         async with self._connection() as conn, conn.transaction():
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK, timeout=_MIGRATION_TIMEOUT_S
-            )
-            await conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_migrations ("
-                "version INTEGER PRIMARY KEY, name TEXT NOT NULL,"
-                " applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp())"
-            )
-            rows = await conn.fetch("SELECT version FROM schema_migrations")
-            applied = {row["version"] for row in rows}
-            for migration in migrations:
-                if migration.version in applied:
-                    continue
-                await conn.execute(migration.sql, timeout=_MIGRATION_TIMEOUT_S)
-                await conn.execute(
-                    "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)",
-                    migration.version,
-                    migration.name,
-                )
+            await migrate_schema(conn)
 
     # ---- tenants and keys
 
