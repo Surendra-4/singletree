@@ -1,1 +1,1 @@
-{"migrations": {"sqlite": 5, "postgres": 7}, "models": {}}
+{"migrations": {"sqlite": 4, "postgres": 6}, "models": {}}
