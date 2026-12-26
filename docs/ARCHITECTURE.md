@@ -705,7 +705,7 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 | `sessions_poisoned_total` | | sessions parked after five failed drives |
 | `sandboxes_running`, `sandboxes_max` | | the first is the driver's count: with Docker, the daemon's |
 | `store_overloaded_total` | | store operations given up for want of a connection |
-| `ready` | check | 1 or 0 for each part `/readyz` checks |
+| `ready` | check | 1 or 0 for each part `/readyz` checks, a model server with a fallback too |
 | `scheduler_stat` | stat | the scheduler's `stats()` |
 
 `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds` and their
@@ -714,10 +714,13 @@ configuration, never from a caller. `deploy/prometheus/alerts.yml` has alert rul
 names, and a test runs a session and fails when a rule asks for a metric, a label or a
 scheduler number that `/metrics` does not have.
 
-**Readiness.** `/readyz` is 200 when every check passes and 503 otherwise: `store`, `sandbox`
-(with the `docker` driver, whether the daemon lists its containers) and `model:<endpoint>`. Each
-part is asked at most once every five seconds, however many monitors ask, and counts as down when
-it has not answered in two. So a part that dies shows within seconds, and so does its return.
+**Readiness.** `/readyz` is 200 when every check passes: `store`, `sandbox` (with the `docker`
+driver, whether the daemon lists its containers) and `model:<endpoint>`. A model server that is
+down does not count while a fallback of its endpoint, followed along the chain, answers: its
+runs go there, and a proxy must not take the instance out of service. `checks` in the answer and
+the metric `ready` still say that it is down. Otherwise the answer is 503. Each part is asked at
+most once every five seconds, however many monitors ask, and counts as down when it has not
+answered in two. So a part that dies shows within seconds, and so does its return.
 Nothing but `/readyz` and `/metrics` waits for a check. The log has a line when a part stops
 answering and one when it answers again. `/healthz` is about the process alone: it is 503 only
 when its worker loop has died.
@@ -769,7 +772,17 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
 
 Migrations only go forward, and run when a process opens the store. A build that finds a schema
 version it does not know refuses to start (`SchemaTooNew`), so a rollback cannot write to a
-database it does not understand. The way back is the backup made before the upgrade: on SQLite
+database it does not understand.
+
+**A change to a stored shape ships with a migration**, in both stores, even when the tables stay
+as they are: then it is a file with only a comment. A session's config and the events are stored
+as JSON, and their models refuse a field they do not know. An older build would start on a
+database with a newer shape in it and answer 500 for the sessions that have it; with the
+migration it refuses to start and says why. A field that is written only when it is set changes
+the shape as well. `tests/store/stored_shapes.json` records the shapes next to the latest
+migrations, and a test fails when the first change without the second.
+
+The way back is the backup made before the upgrade: on SQLite
 with `restore --replace`, on PostgreSQL into a new, empty database, because the older build
 cannot tell the tables the newer one added from someone else's (`--replace` is then for the
 files, when `sandbox.root` stays the same).
