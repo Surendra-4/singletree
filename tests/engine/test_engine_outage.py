@@ -36,15 +36,19 @@ from singletree.events import (
 )
 from singletree.protocols import (
     Capabilities,
+    DeltaSink,
     ModelClient,
     ModelError,
+    ModelRequest,
+    ModelResult,
+    PreparedStep,
     Step,
     ToolContext,
     ToolOutput,
     TranscriptItem,
 )
 from singletree.scheduler import SlotScheduler
-from singletree.testing import NullModelClient, StaticModels
+from singletree.testing import NullModelClient, ScriptedStepRunner, StaticModels
 
 READ_A = call("r1", "read_file", path="a.py")
 READ_B = call("r2", "read_file", path="b.py")
@@ -57,6 +61,50 @@ def away(transcript: Sequence[TranscriptItem]) -> Step:
 class Unreachable(NullModelClient):
     async def capabilities(self) -> Capabilities:
         raise ModelError("connection", "The model server is unreachable", retryable=True)
+
+
+class AsksTheClient(ScriptedStepRunner):
+    """Has the step from the client of the endpoint that is called, as the real runner does."""
+
+    def __init__(self) -> None:
+        super().__init__(())
+
+    async def execute(self, prepared: PreparedStep, client: ModelClient, **options: object) -> Step:
+        result = await client.complete(prepared.request)
+        return Step(text=result.text, finish_reason=result.finish_reason, usage=result.usage)
+
+
+class Answers(NullModelClient):
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        return ModelResult(text="Done.")
+
+
+class Hangs(NullModelClient):
+    """Takes every call and answers none: each one ends when its time is up."""
+
+    kit: Kit  # whose clock the calls use up
+
+    def __init__(self, limit_s: float) -> None:
+        super().__init__()
+        self._limit_s = limit_s
+
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        await self.kit.pass_time(self._limit_s)
+        raise ModelError("timeout", "The model server did not answer", retryable=True)
+
+
+async def with_a_hung_server(own: EndpointConfig) -> Kit:
+    """A session whose endpoint takes calls and answers none of them, and which has been sent a
+    message. `backup` answers."""
+    client = Hangs(own.request_timeout_s)
+    registry = StaticModels({"default": (own, client), "backup": (endpoint("backup"), Answers())})
+    client.kit = await Kit(AsksTheClient(), models=registry).open()
+    await client.kit.say("go")
+    return client.kit
 
 
 def endpoint(name: str, *, fallback: str | None = None) -> EndpointConfig:
@@ -215,6 +263,29 @@ async def test_a_cancel_ends_the_wait_for_the_server_at_once() -> None:
     assert (await ending(kit))[0] == "cancelled"
     assert len(await kit.of(ModelRequested)) == 1
     assert list(await kit.bus.inflight(kit.session_id)) == []
+
+
+# ---- a server that takes calls and does not answer
+
+# With the defaults of an endpoint and of a run's budgets: 600 seconds a call, 1800 a run.
+HUNG = EndpointConfig(name="default", base_url="http://unused", model="test")
+
+
+async def test_a_server_that_hangs_is_given_up_for_the_fallback_with_time_left_to_work() -> None:
+    kit = await with_a_hung_server(HUNG.model_copy(update={"fallback": "backup"}))
+    await kit.drive()
+
+    assert await ending(kit) == ("completed", "Done.")
+    assert await asked(kit) == ["default", "backup"]
+    assert kit.clock.elapsed == 600
+
+
+async def test_without_a_fallback_a_server_that_hangs_is_asked_again_once() -> None:
+    kit = await with_a_hung_server(HUNG)
+    await kit.drive()
+
+    assert await ending(kit) == ("failed", "timeout")
+    assert kit.clock.elapsed == 1200.5
 
 
 # ---- the fallback
