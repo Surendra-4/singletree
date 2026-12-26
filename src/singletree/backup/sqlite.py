@@ -138,4 +138,6 @@ def _require_whole(db: sqlite3.Connection, manifest: Manifest) -> None:
 
 def _delete_sessions(db: sqlite3.Connection, session_ids: Collection[str]) -> None:
     db.execute("PRAGMA foreign_keys = ON")
+    # As the server deletes: overwritten, and not left readable in the restored file.
+    db.execute("PRAGMA secure_delete = ON").fetchall()
     db.executemany("DELETE FROM sessions WHERE id = ?", [(sid,) for sid in session_ids])
