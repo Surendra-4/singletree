@@ -138,7 +138,23 @@ Decision order, first match wins:
 and then 10 seconds, counted from the fault. The endpoint is given up when its faults in a row
 have lasted for its `retry_window_s` (default 60, longer than a restart takes) and at least 3
 retries were made, or as soon as the next pause would outlast the run's time budget. A cancel
-ends a pause at once. Then:
+ends a pause at once.
+
+A server that hangs takes the call and never answers, so each call lasts until its time is up:
+`first_token_timeout_s` where that is set, else `request_timeout_s` (600). A first call and three
+retries of that length are more than a run's `max_seconds` (1800). So after a fault of kind
+`timeout` one retry is enough. And where there is a fallback, the retry is left out when the
+time left to the run is no more than two such calls, so that the fallback can still do the work.
+With the defaults a hang from the start of a run is given up for the fallback after 600 seconds,
+and without one the run fails with the timeout after 1200. With `first_token_timeout_s = 120`
+both take 240. It is unset by default: a small machine reads a long prompt for minutes, longer
+when all its slots do, and a limit below that would fail calls that were going to be answered.
+
+A call that waits for a slot records no fault, whatever the calls ahead of it do, and the wait
+counts as the run's time. It asks the server itself once the calls that hold the slots have run
+out of time, so its own hang is found that much later, or the run's budget ends first.
+
+When an endpoint is given up:
 
 - With no `fallback` the run ends with `status="failed"` and the last fault as its error, whose
   message names the server: "The model server default is unreachable: ...".
@@ -519,6 +535,7 @@ Configuration options behind the above, with their defaults:
 |---|---|---|
 | `allowed_hosts` | unset | hosts a request may be addressed to; unset and empty as described above |
 | `api_docs` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `endpoints.first_token_timeout_s` | unset | seconds a call may take to its first token; unset it is `request_timeout_s` |
 | `endpoints.retry_window_s` | 60 | seconds that failed calls to an endpoint are tried again before a run gives it up |
 | `endpoints.fallback` | unset | the endpoint a run then turns to |
 | `sandbox.max_running` | 64 | sandboxes running at once |

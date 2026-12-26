@@ -544,6 +544,47 @@ async def test_the_endpoint_timeout_bounds_the_whole_call() -> None:
     assert stream.closed
 
 
+class PacedStream(httpx.AsyncByteStream):
+    """Sends each of these events after a pause."""
+
+    def __init__(self, *events: tuple[float, Event]) -> None:
+        self._events = events
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for pause_s, event in self._events:
+            await asyncio.sleep(pause_s)
+            yield f"data: {event if isinstance(event, str) else json.dumps(event)}\n\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("limits", "waited"),
+    [
+        ({"first_token_timeout_s": 0.02}, "0.02 s"),
+        ({"first_token_timeout_s": 60, "request_timeout_s": 0.03}, "0.03 s"),
+    ],
+)
+async def test_a_server_that_does_not_begin_its_answer_is_given_up_at_the_shorter_limit(
+    limits: dict[str, float], waited: str
+) -> None:
+    # A server may send the role before it has read the prompt. That is not an answer yet.
+    stream = PacedStream((0, chunk({"role": "assistant"})), (60, chunk({"content": "late"})))
+    server = FakeServer(httpx.Response(200, stream=stream))
+    client = server.client(ENDPOINT.model_copy(update=limits))
+
+    with pytest.raises(ModelError, match=f"did not answer within {waited}") as failure:
+        await client.complete(REQUEST)
+
+    assert (failure.value.kind, failure.value.retryable) == ("timeout", True)
+
+
+async def test_an_answer_that_has_begun_may_take_longer_than_its_first_token() -> None:
+    stream = PacedStream((0, TEXT_STREAM[0]), (0.6, TEXT_STREAM[1]), (0, TEXT_STREAM[2]))
+    server = FakeServer(httpx.Response(200, stream=stream))
+    client = server.client(ENDPOINT.model_copy(update={"first_token_timeout_s": 0.4}))
+
+    assert (await client.complete(REQUEST)).text == "ok"
+
+
 async def test_the_api_key_comes_from_the_environment_and_is_never_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

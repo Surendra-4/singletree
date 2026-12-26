@@ -512,6 +512,33 @@ Runs wait for it, and nothing has to be done if it is back within a minute.
 4. With no fallback the run fails: "The run failed. The model server default is unreachable: ...".
    The session is intact. The user sends the message again when the server is back.
 
+**A server that hangs** (a frozen process, a stuck GPU) takes much longer to notice. It accepts the
+call and never answers, so each call lasts until its time is up: 600 seconds by default
+(`request_timeout_s`). For a run that meets the hang at its start:
+
+| | with a `fallback` | without |
+|---|---|---|
+| defaults | turns to it after 10 minutes | fails after 20 minutes: "... did not answer within 600 s" |
+| `first_token_timeout_s = 120` | after 4 minutes | after 4 minutes |
+
+- **Set `first_token_timeout_s`** on the endpoint to shorten it. It limits only the wait for the
+  first token, not the answer. It is off by default because a CPU can take minutes to read a long
+  prompt, and more when all slots do so at once: 7,000 tokens at 20 tokens a second are 6 minutes.
+  Take a value well above the longest wait that is normal for your server.
+  `singletree_model_first_token_seconds` has those waits, for the calls that were answered.
+- **Restart the server, or stop it.** One that refuses connections is noticed at once and goes the
+  way above. Until then every new run waits for a call of its own to time out.
+- A run has 30 minutes in all (`max_seconds`). One that was already at work for 10 minutes when the
+  hang began (20 with a fallback) ends first, with "The run used all 1800 seconds."
+- Hung calls hold their slots. A run that waits for a slot has no fault to go by, and asks the
+  server only when it gets one. Of runs that start together, with the defaults and a fallback, as
+  many as there are slots turn to it after 10 minutes, as many again after 20, and the rest run out
+  of time.
+- `SingletreeNotReady` fires within minutes if the process is frozen. A server with a stuck GPU may
+  still answer that check, and then no alert is certain: `SingletreeModelErrors` needs calls that
+  keep failing for 5 minutes, and with the defaults hung ones fail every 10. Look for
+  `outcome="timeout"` in `singletree_model_calls_total`.
+
 A fallback should serve the same model, or one that works with the same settings: a session keeps
 those it was created with. **It is sent the whole conversation**, so a fallback that someone else
 runs is a decision about your users' data. The log of a session says which endpoint answered each

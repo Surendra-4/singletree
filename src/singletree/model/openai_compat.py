@@ -207,9 +207,11 @@ class OpenAICompatClient:
         timings: _Timings | None = None
         first_piece_at: float | None = None
         started = self._monotonic()
+        limit_s = self._endpoint.first_token_limit_s
+        ends_at = asyncio.get_running_loop().time() + self._endpoint.request_timeout_s
         try:
             async with (
-                asyncio.timeout(self._endpoint.request_timeout_s),
+                asyncio.timeout(limit_s) as deadline,
                 self._http.stream("POST", self._chat_url, json=body) as response,
             ):
                 if response.status_code != httpx.codes.OK:
@@ -230,6 +232,8 @@ class OpenAICompatClient:
                             delta.content or delta.reasoning_content or delta.tool_calls
                         ):
                             first_piece_at = self._monotonic()
+                            limit_s = self._endpoint.request_timeout_s
+                            deadline.reschedule(ends_at)
                         if delta.reasoning_content:
                             reasoning.append(delta.reasoning_content)
                             if on_delta is not None:
@@ -243,7 +247,7 @@ class OpenAICompatClient:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise ModelError(
                 "timeout",
-                f"{self._server} did not answer within {self._endpoint.request_timeout_s:g} s",
+                f"{self._server} did not answer within {limit_s:g} s",
                 retryable=True,
             ) from exc
         except httpx.TransportError as exc:

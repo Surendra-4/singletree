@@ -22,7 +22,7 @@ from engine_kit import (
 from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
-from singletree.engine.decide import CallModel, decide
+from singletree.engine.decide import CallModel, Effect, decide
 from singletree.events import (
     Appended,
     Budgets,
@@ -100,7 +100,7 @@ class Hangs(NullModelClient):
 async def with_a_hung_server(own: EndpointConfig) -> Kit:
     """A session whose endpoint takes calls and answers none of them, and which has been sent a
     message. `backup` answers."""
-    client = Hangs(own.request_timeout_s)
+    client = Hangs(own.first_token_limit_s)
     registry = StaticModels({"default": (own, client), "backup": (endpoint("backup"), Answers())})
     client.kit = await Kit(AsksTheClient(), models=registry).open()
     await client.kit.say("go")
@@ -286,6 +286,54 @@ async def test_without_a_fallback_a_server_that_hangs_is_asked_again_once() -> N
 
     assert await ending(kit) == ("failed", "timeout")
     assert kit.clock.elapsed == 1200.5
+
+
+async def test_a_limit_on_the_first_token_finds_a_hang_sooner_and_allows_a_retry() -> None:
+    own = HUNG.model_copy(update={"fallback": "backup", "first_token_timeout_s": 120})
+    kit = await with_a_hung_server(own)
+    await kit.drive()
+
+    assert await ending(kit) == ("completed", "Done.")
+    assert await asked(kit) == ["default", "default", "backup"]
+    assert kit.clock.elapsed == 240.5
+
+
+def test_late_in_a_run_the_fallback_gets_the_time_that_another_hang_would_take() -> None:
+    fault = ErrorInfo(kind="timeout", message="no answer", retryable=True)
+    state = then(running(), ModelFailed(call_id="g1", error=fault), after_s=1600)
+    own = HUNG.model_copy(update={"first_token_timeout_s": 120})
+    backed = own.model_copy(update={"fallback": "backup"})
+
+    def effect(endpoint: EndpointConfig) -> Effect:
+        return decide(state, now=T0 + timedelta(seconds=1600), specs=SPECS, endpoint=endpoint)
+
+    assert effect(own) == CallModel(backoff_s=0.5)
+    assert effect(backed) == CallModel(fallback="backup")
+
+
+async def test_a_run_that_waited_for_the_slot_of_a_hung_call_still_reaches_the_fallback() -> None:
+    own = HUNG.model_copy(update={"fallback": "backup", "slots": 1})
+    client = Hangs(own.first_token_limit_s)
+    registry = StaticModels({"default": (own, client), "backup": (endpoint("backup"), Answers())})
+    scheduler = SlotScheduler([own, endpoint("backup")], registry, max_queue=8)
+    kit = client.kit = await Kit(AsksTheClient(), models=registry, scheduler=scheduler).open()
+    await kit.say("go")
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        async with scheduler.lease(endpoint="default", session_id="other", tenant_id="t"):
+            driving = asyncio.create_task(kit.drive())
+            async with asyncio.timeout(1):
+                async for item in items:
+                    if isinstance(item, Delta) and item.text == "queued":
+                        break
+            await kit.pass_time(600)
+            # The wait is no fault of its own: nothing in the log says that the server hangs.
+            assert await kit.of(ModelFailed) == []
+        await asyncio.wait_for(driving, 1)
+
+    assert await ending(kit) == ("completed", "Done.")
+    assert await asked(kit) == ["default", "backup"]
+    assert kit.clock.elapsed == 1200
 
 
 # ---- the fallback

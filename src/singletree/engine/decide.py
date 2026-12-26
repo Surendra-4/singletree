@@ -44,6 +44,7 @@ BRIEF_TOOL = "list_files"
 # How long to wait before the next model call after one, two, ... faults in a row.
 _BACKOFF_S = (0.5, 1.0, 2.0, 4.0, 8.0, 10.0)
 _MODEL_RETRIES = 3  # made however short the endpoint's retry window is
+_TIMEOUT_RETRIES = 1  # the same after a call that ran out of time: each may take minutes
 _TOOL_ATTEMPTS = 3  # a call that was running at this many crashes is not tried again
 _CHECK_OUTPUT_CHARS = 2000  # how much of a failing check's output the model is shown
 
@@ -259,7 +260,10 @@ def _after_faults(
 ) -> Effect:
     """Call the model again after a pause, until its faults have lasted for the endpoint's
     retry window or the pause would outlast the run's time budget. Then turn to the endpoint's
-    fallback, or end the run."""
+    fallback, or end the run.
+
+    A server that hangs is the slow case: every call to it lasts until its time is up, and a
+    few of them are the whole budget."""
     if not faults.error.retryable:
         return Append(_end(run, now, "failed", error=faults.error))
     window_s = 0.0 if endpoint is None else endpoint.retry_window_s
@@ -271,7 +275,13 @@ def _after_faults(
     # after a while has not asked the server yet.
     lasted_s = (faults.latest - faults.since).total_seconds()
     left_s = state.config.budgets.max_seconds - _spent_s(run, now)
-    given_up = pause_s >= left_s or (faults.count > _MODEL_RETRIES and lasted_s >= window_s)
+    timed_out = faults.error.kind == "timeout"
+    retries = _TIMEOUT_RETRIES if timed_out else _MODEL_RETRIES
+    given_up = pause_s >= left_s or (faults.count > retries and lasted_s >= window_s)
+    if endpoint is not None and fallback is not None and timed_out:
+        # The next call may take as long again. The fallback is to have at least that much time
+        # for the work.
+        given_up = given_up or left_s <= 2 * endpoint.first_token_limit_s
     if fallback is not None and run.endpoint == state.config.model:
         # A run starts at the session's own endpoint. When the last answer came from a
         # fallback, one fault is enough to know that nothing has changed.

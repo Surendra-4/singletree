@@ -155,6 +155,38 @@ async def test_a_fallback_takes_over_from_a_server_that_stays_away(tmp_path: Pat
         await client.replays(session_id)
 
 
+async def test_a_fallback_takes_over_from_a_server_that_takes_calls_and_never_answers(
+    tmp_path: Path,
+) -> None:
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()  # until the caller hangs up
+        writer.close()
+
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as hung:
+        primary = EndpointConfig(
+            name=FAST,
+            base_url=f"http://127.0.0.1:{hung.sockets[0].getsockname()[1]}/v1",
+            model="m",
+            backend="openai",  # not asked for its /props
+            first_token_timeout_s=0.2,
+            retry_window_s=0,
+            fallback="backup",
+        )
+        backup = SCRIPTED.model_copy(update={"name": "backup"})
+        async with (
+            serving(config_for(tmp_path, endpoints=(primary, backup))) as server,
+            Client(server.url) as client,
+        ):
+            session_id = await client.create_session()
+            await client.ask(session_id, "!say hello")
+            events = await client.ask(session_id, "!say still here")
+
+            assert answered(events) == ["backup"] * 2
+            # Two calls of the first run, one of the second.
+            assert [failed.error.kind for failed in of(events, ModelFailed)] == ["timeout"] * 3
+            await client.replays(session_id)
+
+
 async def test_without_a_fallback_the_run_fails_and_says_which_server_is_away(
     tmp_path: Path,
 ) -> None:
