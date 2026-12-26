@@ -303,6 +303,12 @@ export interface SessionRecord {
   forked_at_seq: number | null;
 }
 
+/** How a run ended, as its `run.completed` says. */
+export interface RunEnding {
+  status: RunStatus;
+  verified: boolean | null;
+}
+
 /** One session of a family, from `GET /v1/sessions/{session_id}/family`. */
 export interface FamilyMember {
   id: string;
@@ -316,8 +322,12 @@ export interface FamilyMember {
   head_seq: number;
   /** The first message sent in the session itself, after its fork point. Cut to 200 characters. */
   first_message: string | null;
-  /** The last run that ended in the session itself. */
-  last_run: { status: RunStatus; verified: boolean | null } | null;
+  /** That message's place in the session's log. */
+  first_message_seq: number | null;
+  /** How the run that answered it ended. */
+  first_run: RunEnding | null;
+  /** Of a fork: how the run ended that its parent went on with from the fork point. */
+  left_run: RunEnding | null;
 }
 
 /** A session, every session forked from it, and the ones forked from those. */

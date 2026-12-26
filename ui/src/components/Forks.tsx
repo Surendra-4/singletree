@@ -5,7 +5,8 @@
 import { type KeyboardEvent, useMemo } from "react";
 import type { FamilyMember, SessionFamily } from "../api/types";
 import { useApp } from "../state/app";
-import { type Outcome, outcomeOf, ownOutcome, type TreeRow, treeRows } from "../state/family";
+import { type TreeRow, treeRows } from "../state/family";
+import { useFamily } from "../state/useFamily";
 import { useRoving } from "./files/keys";
 import { Icon } from "./Icon";
 import { outcomeWords, Pip } from "./Pip";
@@ -41,13 +42,13 @@ function Tree({
   openId: string | null;
   onOpen: (session: FamilyMember) => void;
 }) {
-  const own = useApp((s) => (s.open ? ownOutcome(s.open.transcript) : "none"));
   const rows = useMemo(() => treeRows(family), [family]);
   const roving = useRoving<HTMLDivElement>(
     rows.map((row) => row.session.id),
     openId,
   );
   const deepest = Math.max(...rows.map((row) => row.depth));
+  const firstTitle = rows[0]?.session.title;
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>, row: TreeRow, index: number) => {
     if (event.key === "Enter" || event.key === " ") onOpen(row.session);
@@ -63,10 +64,16 @@ function Tree({
   return (
     <div className="fork-tree" role="tree" aria-label="Sessions and their forks" ref={roving.list}>
       {rows.map((row, index) => {
-        const { session } = row;
+        const { session, outcome, attempt } = row;
         const current = session.id === openId;
-        const outcome: Outcome = current ? own : outcomeOf(session);
-        const words = session.first_message ?? (session.title || "Untitled session");
+        const { first_message: said, title } = session;
+        // Every fork has the title of the first session until it is given one of its own.
+        const named = title !== "" && title !== firstTitle;
+        const words = said ?? (named ? title : "No message yet");
+        const standing = [
+          attempt !== null && `attempt ${attempt}`,
+          (said !== null || named || outcome !== "none") && outcomeWords(outcome),
+        ].filter((part) => part !== false);
         return (
           <div
             key={session.id}
@@ -89,7 +96,7 @@ function Tree({
               </span>
             </span>
             <span className="words">{words}</span>
-            <span className="outcome">{outcomeWords(outcome)}</span>
+            <span className="outcome">{standing.join(", ")}</span>
           </div>
         );
       })}
@@ -98,7 +105,7 @@ function Tree({
 }
 
 export function Forks() {
-  const family = useApp((s) => s.family);
+  const family = useFamily();
   const openId = useApp((s) => s.open?.id ?? null);
   const error = useApp((s) => s.familyError);
   const refresh = useApp((s) => s.refreshFamily);
@@ -111,11 +118,17 @@ export function Forks() {
         kind="dialog"
         label="Forks"
         place="below-end"
+        scrim
         onToggle={(open) => {
           if (open) void refresh();
         }}
         trigger={(props) => (
-          <button type="button" className="tool" title="The forks of this session" {...props}>
+          <button
+            type="button"
+            className="tool"
+            title="The first session and all its forks"
+            {...props}
+          >
             <Icon name="fork" size={18} />
             <span className="words">Forks</span>
             <span className="count">
@@ -127,6 +140,7 @@ export function Forks() {
       >
         {(close) => (
           <>
+            <p className="panel-title">Forks</p>
             <Tree
               family={family}
               openId={openId}

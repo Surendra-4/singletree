@@ -15,6 +15,7 @@ import { attemptsIn } from "../../state/family";
 import { relationOf, useRewind } from "../../state/rewind";
 import { type Block, buildThread, type ForkBlock } from "../../state/thread";
 import { emptyTranscript, statusOf, type Transcript } from "../../state/transcript";
+import { useFamily } from "../../state/useFamily";
 import { Icon } from "../Icon";
 import { Ring } from "../Ring";
 import { AgentTurn } from "./AgentTurn";
@@ -140,7 +141,7 @@ function eventBefore(block: Block, { run, lastSeq }: Transcript): number | null 
 function Conversation({ sessionId }: { sessionId: string }) {
   const transcript = useApp((s) => s.open?.transcript ?? emptyTranscript);
   const outbox = useApp((s) => s.open?.outbox ?? NOTHING_SENT);
-  const family = useApp((s) => s.family);
+  const family = useFamily();
   const attempts = useMemo(() => attemptsIn(family, sessionId), [family, sessionId]);
   const built = useMemo(() => buildThread(transcript, outbox), [transcript, outbox]);
   const blocks = useMemo(() => {

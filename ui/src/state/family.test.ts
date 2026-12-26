@@ -1,9 +1,26 @@
 import { describe, expect, it } from "vitest";
-import type { FamilyMember, SessionFamily, SessionRecord } from "../api/types";
-import { attemptsIn, outcomeOf, ownOutcome, reread, treeRows, withFork, withList } from "./family";
+import type { EventData, FamilyMember, SessionFamily, SessionRecord } from "../api/types";
+import {
+  attemptsIn,
+  ownPart,
+  reread,
+  shownOutcome,
+  treeRows,
+  withFork,
+  withList,
+  withOwn,
+} from "./family";
 import { ev, foldEvents, log } from "./fixtures.test-util";
+import type { Transcript } from "./transcript";
 
-/** A session that ran and was verified. `from` is the session it was forked from, and where. */
+const VERIFIED = { status: "completed", verified: true } as const;
+const CHECK_FAILED = { status: "completed", verified: false } as const;
+const STOPPED = { status: "cancelled", verified: null } as const;
+
+/**
+ * A session in which one message was answered and verified. `from` is the session it was forked
+ * from, and where: the message comes right after that.
+ */
 function member(
   id: string,
   from: [parent: string, seq: number] | null = null,
@@ -19,10 +36,15 @@ function member(
     status: "idle",
     head_seq: 60,
     first_message: `asked in ${id}`,
-    last_run: { status: "completed", verified: true },
+    first_message_seq: (from?.[1] ?? 1) + 1,
+    first_run: VERIFIED,
+    left_run: from && VERIFIED,
     ...more,
   };
 }
+
+/** Nothing was said in it. */
+const SILENT = { first_message: null, first_message_seq: null, first_run: null } as const;
 
 const family = (...sessions: FamilyMember[]): SessionFamily => ({
   root_id: sessions[0]?.id ?? "",
@@ -35,11 +57,15 @@ const at = (minute: number) => ({ created_at: `2026-01-01T12:${minute}:00Z` });
 /** The attempts of every message of session `id` that has some: by the event before it. */
 const attempts = (of: SessionFamily, id: string) =>
   Object.fromEntries(
-    [...attemptsIn(of, id)].map(([seq, { sessions, current }]) => [
+    [...attemptsIn(of, id)].map(([seq, { attempts: all, current }]) => [
       seq,
-      sessions.map((session, index) => (index === current ? `[${session.id}]` : session.id)),
+      all.map(({ session }, index) => (index === current ? `[${session.id}]` : session.id)),
     ]),
   );
+const outcomes = (of: SessionFamily, id: string, seq: number) =>
+  attemptsIn(of, id)
+    .get(seq)
+    ?.attempts.map(({ outcome }) => outcome);
 
 describe("the attempts at a message", () => {
   const three = family(
@@ -103,30 +129,20 @@ describe("the attempts at a message", () => {
   });
 
   it("leave out a fork in which nothing was said, and a session that ended at the point", () => {
-    const quiet = { first_message: null, last_run: null };
-    expect(attempts(family(member("root"), member("fork", ["root", 18], quiet)), "root")).toEqual(
-      {},
-    );
+    const silent = family(member("root"), member("fork", ["root", 18], SILENT));
+    expect(attempts(silent, "root")).toEqual({});
     const ended = family(member("root", null, { head_seq: 18 }), member("fork", ["root", 18]));
     expect(attempts(ended, "fork")).toEqual({});
   });
 
-  it("have the open session among them, whatever the server had read of it", () => {
-    const quiet = { first_message: null, last_run: null };
-    const asking = family(member("root"), member("fork", ["root", 18], quiet));
-    expect(attempts(asking, "fork")).toEqual({ 18: ["root", "[fork]"] });
-    const goingOn = family(member("root", null, { head_seq: 18 }), member("fork", ["root", 18]));
-    expect(attempts(goingOn, "root")).toEqual({ 18: ["[root]", "fork"] });
-  });
-
-  it("take a fork whose parent was deleted for a first session", () => {
-    const orphans = family(
-      member("root"),
-      member("orphan", ["gone", 18]),
-      member("its fork", ["orphan", 30]),
-    );
-    expect(attempts(orphans, "orphan")).toEqual({ 30: ["[orphan]", "its fork"] });
-    expect(attempts(orphans, "root")).toEqual({});
+  it("leave out a fork from the middle of a run, whose message has a point of its own", () => {
+    // The run it was cut from is closed in it first, by events 19 and 20.
+    const cut = member("cut", ["root", 18], { first_message_seq: 21 });
+    expect(attempts(family(member("root"), cut), "root")).toEqual({});
+    const again = member("again", ["cut", 20], at(30));
+    expect(attempts(family(member("root"), cut, again), "again")).toEqual({
+      20: ["cut", "[again]"],
+    });
   });
 
   it("are none for a session that a cut family does not list, and before one is read", () => {
@@ -134,6 +150,39 @@ describe("the attempts at a message", () => {
     expect(attempts(cut, "past the end")).toEqual({});
     expect(attempts(cut, "root")).toEqual(attempts(three, "root"));
     expect(attemptsIn(null, "root").size).toBe(0);
+  });
+});
+
+describe("how an attempt ended", () => {
+  it("is how its own message was answered, whatever has come after", () => {
+    const answered = family(
+      // The first session has gone on, and is at work on something else by now.
+      member("root", null, { status: "running" }),
+      member("stopped", ["root", 18], { ...at(20), first_run: STOPPED, left_run: CHECK_FAILED }),
+      member("busy", ["root", 18], { ...at(30), status: "waiting" }),
+    );
+    expect(outcomes(answered, "stopped", 18)).toEqual(["check_failed", "cancelled", "verified"]);
+  });
+
+  it("is what the session is doing until its message is answered, or nothing yet", () => {
+    const open = { first_run: null };
+    const working = family(
+      member("root", null, { status: "running" }),
+      member("queued", ["root", 18], { ...at(20), ...open, left_run: null, status: "queued" }),
+      member("idle", ["root", 18], { ...at(30), ...open, left_run: null }),
+    );
+    expect(outcomes(working, "root", 18)).toEqual(["running", "queued", "none"]);
+  });
+
+  it("has no verdict where no fork tells how the session it was made of went on", () => {
+    // An early message of the parent, tried again from a fork that shares it.
+    const told = family(
+      member("root"),
+      member("fork", ["root", 40], at(20)),
+      member("again", ["fork", 18], at(30)),
+    );
+    expect(attempts(told, "root")).toMatchObject({ 18: ["[root]", "again"] });
+    expect(outcomes(told, "again", 18)).toEqual(["ended", "verified"]);
   });
 });
 
@@ -173,60 +222,118 @@ describe("the tree of a family", () => {
     ]);
   });
 
-  it("starts again at a fork whose parent was deleted", () => {
-    const orphans = family(
-      member("root"),
-      member("orphan", ["gone", 18]),
-      member("its fork", ["orphan", 30]),
+  it("numbers the attempts as the switcher does, and nothing else", () => {
+    const numbers = (of: SessionFamily) =>
+      Object.fromEntries(treeRows(of).map(({ session, attempt }) => [session.id, attempt]));
+    expect(
+      numbers(
+        family(
+          member("root"),
+          member("second", ["root", 18], at(20)),
+          member("third", ["root", 18], at(30)),
+          member("alone", ["third", 60], at(40)),
+          member("silent", ["root", 18], { ...at(50), ...SILENT }),
+          member("cut", ["root", 18], { ...at(55), first_message_seq: 21 }),
+        ),
+      ),
+    ).toEqual({ root: null, second: 2, third: 3, alone: null, silent: null, cut: null });
+    // The first session's row is an attempt too when it is its first message that was tried again.
+    expect(numbers(family(member("root"), member("second", ["root", 1])))).toEqual({
+      root: 1,
+      second: 2,
+    });
+  });
+
+  it("says what a session is doing, and at rest how the message that names it was answered", () => {
+    const rows = treeRows(
+      family(
+        member("root", null, { status: "waiting" }),
+        member("failed", ["root", 18], { ...at(20), first_run: CHECK_FAILED }),
+        member("silent", ["root", 18], { ...at(30), ...SILENT }),
+      ),
     );
-    expect(drawn(orphans)).toEqual([
-      ["root", 0, null, []],
-      ["orphan", 0, null, []],
-      ["its fork", 1, 1, []],
-    ]);
+    expect(rows.map(({ outcome }) => outcome)).toEqual(["waiting", "check_failed", "none"]);
   });
 });
 
-describe("how a session stands", () => {
-  const ended = (status: "completed" | "failed" | "cancelled" | "stalled" | "budget_exhausted") =>
-    outcomeOf(member("a", null, { last_run: { status, verified: null } }));
+describe("the open session's own log", () => {
+  const run = (n: number, status?: "failed" | "cancelled"): EventData[] => [
+    ev.user(`m${n}`, `ask ${n}`),
+    ev.runStarted(`r${n}`),
+    ev.delivered(`m${n}`),
+    ev.runCompleted(`r${n}`, status),
+  ];
+  const fold = (...events: EventData[]) => foldEvents(log(...events));
+  const own = (transcript: Transcript, texts: string[] = []) =>
+    ownPart({
+      id: "open",
+      transcript,
+      outbox: texts.map((text) => ({
+        messageId: "m",
+        text,
+        delivery: "after_turn",
+        failed: null,
+      })),
+    });
 
-  it("is how its last run ended", () => {
-    const completed = (verified: boolean | null) =>
-      outcomeOf(member("a", null, { last_run: { status: "completed", verified } }));
-    expect([true, false, null].map(completed)).toEqual(["verified", "check_failed", "completed"]);
-    expect(ended("failed")).toBe("failed");
-    expect(ended("stalled")).toBe("stalled");
-    expect(ended("cancelled")).toBe("cancelled");
-    expect(ended("budget_exhausted")).toBe("budget_exhausted");
+  it("tells how each message was answered, and not how the last one was", () => {
+    // Event 1 creates it. The messages are events 2, 6 and 10.
+    const asked = fold(ev.created(), ...run(1), ...run(2, "failed"), ev.user("m3", "ask 3"));
+    expect(shownOutcome(asked, 1, true)).toBe("completed");
+    expect(shownOutcome(asked, 5, true)).toBe("failed");
+    expect(shownOutcome(asked, 9, true)).toBe("queued");
   });
 
-  it("is what it is doing while it does something", () => {
-    for (const status of ["queued", "running", "waiting"] as const) {
-      expect(outcomeOf(member("a", null, { status }))).toBe(status);
-    }
+  it("tells of a session it was forked from only what the two share", () => {
+    const fork = fold(ev.created("root", 5), ...run(1), ...run(2, "failed"));
+    expect(shownOutcome(fork, 1, false)).toBe("completed");
+    // The second message is the fork's own.
+    expect(shownOutcome(fork, 5, false)).toBeNull();
+    expect(shownOutcome(fork, 5, true)).toBe("failed");
   });
 
-  it("is no run in a fork nothing was said in, though closing the run it was cut from is one", () => {
-    expect(outcomeOf(member("a", null, { last_run: null }))).toBe("none");
-    const cut = { first_message: null, last_run: { status: "cancelled", verified: null } } as const;
-    expect(outcomeOf(member("a", ["root", 18], cut))).toBe("none");
-  });
-
-  it("is read from the log for the open session, from its fork point on", () => {
-    const run = [
-      ev.user("m1", "go"),
+  it("does not take the end of an earlier run for the answer to a message sent into it", () => {
+    const into = [
+      ev.user("m1", "ask 1"),
       ev.runStarted("r1"),
       ev.delivered("m1"),
-      ev.runCompleted("r1"),
+      ev.user("m2", "ask 2"),
+      ev.runCompleted("r1", "failed"),
     ];
-    expect(ownOutcome(foldEvents(log(ev.created(), ...run)))).toBe("completed");
-    expect(ownOutcome(foldEvents(log(ev.created(), ...run.slice(0, -1))))).toBe("running");
-    // The same run came with the parent's log.
-    const fork = [ev.created("root", 5), ...run];
-    expect(ownOutcome(foldEvents(log(...fork)))).toBe("none");
-    const said = [...fork, ev.user("m2", "again"), ev.runStarted("r2"), ev.delivered("m2")];
-    expect(ownOutcome(foldEvents(log(...said, ev.runCompleted("r2", "failed"))))).toBe("failed");
+    const queued = fold(ev.created("root", 4), ...into);
+    expect(own(queued)).toMatchObject({ first_message: "ask 2", first_run: null });
+    const answered = fold(
+      ev.created("root", 4),
+      ...into,
+      ev.runStarted("r2"),
+      ev.delivered("m2"),
+      ev.runCompleted("r2"),
+    );
+    expect(own(answered).first_run).toEqual({ status: "completed", verified: null });
+  });
+
+  it("is ahead of the server on the session's own part of the family", () => {
+    const fork = fold(ev.created("root", 5), ...run(1), ...run(2));
+    expect(own(fork)).toEqual({
+      id: "open",
+      status: "idle",
+      head_seq: 6,
+      first_message: "ask 2",
+      first_message_seq: 6,
+      first_run: { status: "completed", verified: null },
+    });
+    // A message that is on its way is going to be the next event.
+    const silent = fold(ev.created("root", 5), ...run(1));
+    expect(own(silent)).toMatchObject({ first_message: null, first_message_seq: null });
+    expect(own(silent, ["ask"])).toMatchObject({
+      head_seq: 6,
+      first_message: "ask",
+      first_message_seq: 6,
+    });
+    const known = family(member("root"), member("open", ["root", 5], SILENT));
+    expect(attempts(withOwn(known, own(silent, ["ask"])), "open")).toEqual({
+      5: ["root", "[open]"],
+    });
   });
 });
 
@@ -234,24 +341,43 @@ describe("a family that changes while it is shown", () => {
   const record = (id: string, more: Partial<SessionRecord> = {}): SessionRecord => {
     const created = ev.created();
     if (created.type !== "session.created") throw new Error("the fixture changed");
-    const { first_message: _first, last_run: _last, ...kept } = member(id);
+    const {
+      first_message: _message,
+      first_message_seq: _seq,
+      first_run: _first,
+      left_run: _left,
+      ...kept
+    } = member(id);
     return { ...kept, tenant_id: "tenant_1", config: created.config, ...more };
   };
   const known = family(member("root"), member("fork", ["root", 18], { status: "running" }));
 
-  it("has a fork as soon as it is made, and keeps its message until the server has it too", () => {
-    const fork = record("new", { parent_id: "root", forked_at_seq: 18, head_seq: 18 });
-    const grown = withFork(known, fork, "Once more.");
-    expect(grown.sessions.at(-1)).toEqual(
-      member("new", ["root", 18], { first_message: "Once more.", last_run: null, head_seq: 18 }),
+  it("has a fork as soon as it is made, with how the session it left had gone on", () => {
+    const fork = record("new", { parent_id: "root", forked_at_seq: 1, head_seq: 1 });
+    const from = foldEvents(
+      log(
+        ev.created(),
+        ev.user("m1", "ask"),
+        ev.runStarted("r1"),
+        ev.delivered("m1"),
+        ev.runCompleted("r1", "failed"),
+      ),
     );
-    const early = member("new", ["root", 18], { first_message: null, last_run: null });
-    const read = reread(grown, family(member("root"), early));
-    expect(read.sessions.at(-1)?.first_message).toBe("Once more.");
-    // The run that was closed when the fork was cut is not how that message ended.
-    const closed = { status: "cancelled", verified: null } as const;
-    const cut = reread(grown, family(member("root"), { ...early, last_run: closed }));
-    expect(cut.sessions.map(outcomeOf)).toEqual(["verified", "none"]);
+    const grown = withFork(known, fork, "Once more.", from);
+    expect(grown.sessions.at(-1)).toEqual(
+      member("new", ["root", 1], {
+        head_seq: 1,
+        first_message: "Once more.",
+        first_run: null,
+        left_run: { status: "failed", verified: null },
+      }),
+    );
+    // The message is kept until the server has it too.
+    const read = reread(grown, family(member("root"), member("new", ["root", 1], SILENT)));
+    expect(read.sessions.at(-1)).toMatchObject({
+      first_message: "Once more.",
+      first_message_seq: 2,
+    });
     expect(reread(null, known)).toEqual(known);
   });
 

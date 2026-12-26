@@ -107,6 +107,8 @@ interface AppState {
   family: SessionFamily | null;
   /** Why the family could not be read the last time it was asked for. */
   familyError: string | null;
+  /** The session that comes on screen as soon as its log has been read: see `stepTo`. */
+  arriving: string | null;
   files: FilesPanel;
   /** A request is waiting to be tried again because the server said it is busy. */
   busy: boolean;
@@ -269,10 +271,14 @@ export const useApp = create<AppState>()((set, get) => {
   /**
    * The session that is about to take the place of the open one: a fork, or another attempt. Its
    * log is read out of sight and what is on screen stays, so that the thread, most of which is the
-   * same, does not go away and come back. `settled` is called once it is on screen, or once the
-   * user has gone somewhere else.
+   * same, does not go away and come back. What is read of its family meanwhile comes with it.
+   * `settled` is called once it is on screen, or once the user has gone somewhere else.
    */
-  let coming: { session: OpenSession; settled: () => void } | null = null;
+  let coming: {
+    session: OpenSession;
+    family: SessionFamily | null;
+    settled: () => void;
+  } | null = null;
   /** Counts the requests for a family. Only the newest one's answer is used. */
   let familyAsked = 0;
   /** Sessions from pages after the first. The poll refreshes only the first page. */
@@ -298,16 +304,17 @@ export const useApp = create<AppState>()((set, get) => {
     const { phase } = next.stream;
     const replayed = next.transcript.lastSeq >= next.historyEnd;
     if (replayed || phase === "failed" || phase === "reconnecting") {
-      show(next);
+      show(next, coming.family);
       settle();
     }
   };
 
   /** Puts another session on screen. */
-  const show = (session: OpenSession) => {
+  const show = (session: OpenSession, family: SessionFamily | null) => {
     const { visited, files } = get();
     set({
       open: session,
+      family,
       visited: [session.id, ...visited.filter((id) => id !== session.id)],
       files: { ...files, at: null, path: null },
     });
@@ -316,6 +323,7 @@ export const useApp = create<AppState>()((set, get) => {
   const settle = () => {
     const settled = coming?.settled;
     coming = null;
+    set({ arriving: null });
     settled?.();
   };
 
@@ -411,16 +419,23 @@ export const useApp = create<AppState>()((set, get) => {
 
   const openSession = (id: string) => {
     settle();
-    show(unread(id));
+    const { family } = get();
+    show(unread(id), family?.sessions.some((member) => member.id === id) ? family : null);
+    set({ familyError: null });
     read(id);
   };
 
   /** Goes to session `id` with what is on screen staying there meanwhile: see `coming`. */
-  const openQuietly = (id: string, landing: Landing | null): Promise<void> => {
+  const openQuietly = (
+    id: string,
+    landing: Landing | null,
+    family: SessionFamily | null,
+  ): Promise<void> => {
     settle();
     const settled = new Promise<void>((resolve) => {
-      coming = { session: unread(id, landing), settled: resolve };
+      coming = { session: unread(id, landing), family, settled: resolve };
     });
+    set({ arriving: id });
     read(id);
     get().navigate({ view: "session", id });
     return settled;
@@ -429,8 +444,6 @@ export const useApp = create<AppState>()((set, get) => {
   /** Reads session `id` from the start of its log, and its family. */
   const read = (id: string) => {
     closeStream();
-    const known = get().family?.sessions.some((member) => member.id === id);
-    if (!known) set({ family: null, familyError: null });
     void get().refreshFamily();
     api
       .getSession(id)
@@ -508,11 +521,9 @@ export const useApp = create<AppState>()((set, get) => {
     }
     saveChecks(record.id, checks ?? open.checks);
     const { sessions, family } = get();
-    set({
-      sessions: [record, ...sessions],
-      family: family && withFork(family, record, text ?? null),
-    });
-    const opened = openQuietly(record.id, null);
+    set({ sessions: [record, ...sessions] });
+    const grown = family && withFork(family, record, text ?? null, open.transcript);
+    const opened = openQuietly(record.id, null, grown);
     if (text !== undefined) sendIn(record.id, text, "after_turn");
     await opened;
     return null;
@@ -543,6 +554,7 @@ export const useApp = create<AppState>()((set, get) => {
     visited: [],
     family: null,
     familyError: null,
+    arriving: null,
     files: { open: false, at: null, tab: "changes", path: null },
     busy: false,
     keyRefused: false,
@@ -606,7 +618,7 @@ export const useApp = create<AppState>()((set, get) => {
     },
 
     stepTo: (id, landing) => {
-      if (coming?.session.id !== id) void openQuietly(id, landing);
+      if (coming?.session.id !== id) void openQuietly(id, landing, get().family);
     },
 
     refreshFamily: async () => {
@@ -616,9 +628,10 @@ export const useApp = create<AppState>()((set, get) => {
       const asked = familyAsked;
       try {
         const family = await api.family(id);
-        if (asked === familyAsked) {
-          set({ family: reread(get().family, family), familyError: null });
-        }
+        if (asked !== familyAsked) return;
+        set({ familyError: null });
+        if (coming) coming.family = reread(coming.family, family);
+        else set({ family: reread(get().family, family) });
       } catch (error) {
         // What was read before stays. Without it there is nothing to show, and nothing is said.
         if (asked === familyAsked) set({ familyError: describeError(error) });

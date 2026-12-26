@@ -4,6 +4,9 @@
 .forks {
   display: contents;
 }
+.forks :is(.scrim, .panel-title) {
+  display: none;
+}
 .forks .popup-panel {
   width: 460px;
   max-width: min(460px, 100vw - 24px);
@@ -93,17 +96,22 @@
 
 /* On a phone it is a sheet at the foot of the screen, over a page that is dimmed. */
 @media (max-width: 760px) {
+  .forks :is(.scrim, .panel-title) {
+    display: block;
+  }
+  .forks .scrim[inert] {
+    animation: popup-out 0.12s var(--ease) forwards;
+  }
   .forks .popup-panel {
     position: fixed;
     inset: auto 0 0;
-    z-index: 25;
+    z-index: 31;
     width: auto;
     max-width: none;
     max-height: 70dvh;
     padding: 10px 8px 16px;
     border-width: 1px 0 0;
     border-radius: var(--r-card) var(--r-card) 0 0;
-    box-shadow: 0 0 0 100vmax var(--scrim);
     animation-name: rise-in;
   }
   .forks .popup-panel[inert] {

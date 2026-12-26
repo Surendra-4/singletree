@@ -1122,16 +1122,34 @@ async function postFork(parent, req) {
 const MAX_FAMILY = 200;
 const FIRST_MESSAGE_CHARS = 200;
 
-/** One session of a family: what was said and how it ended is of its own part of the log. */
+/**
+ * The first message sent after event `seq`, and how the run ended that answered it: the first one
+ * to end after the message was delivered.
+ */
+function saidAfter(events, seq) {
+  const later = events.filter((event) => event.seq > seq);
+  const message = later.find(({ data }) => data.type === "user.message");
+  const delivered = later.findIndex(
+    ({ data }) => data.type === "message.delivered" && data.message_id === message?.data.message_id,
+  );
+  const run =
+    delivered === -1
+      ? undefined
+      : later.slice(delivered).find(({ data }) => data.type === "run.completed");
+  return { message, run: run ? { status: run.data.status, verified: run.data.verified } : null };
+}
+
+/** One session of a family: what was said in it is of its own part of the log. */
 function member(session) {
-  const own = session.events.filter((event) => event.seq > (session.forked_at_seq ?? 0));
-  const first = own.find((event) => event.data.type === "user.message");
-  const run = own.findLast((event) => event.data.type === "run.completed");
   const { tenant_id: _tenant, config: _config, ...kept } = record(session);
+  const { message, run } = saidAfter(session.events, session.forked_at_seq ?? 0);
+  const parent = sessions.get(session.parent_id);
   return {
     ...kept,
-    first_message: first?.data.text.slice(0, FIRST_MESSAGE_CHARS) ?? null,
-    last_run: run ? { status: run.data.status, verified: run.data.verified } : null,
+    first_message: message?.data.text.slice(0, FIRST_MESSAGE_CHARS) ?? null,
+    first_message_seq: message?.seq ?? null,
+    first_run: run,
+    left_run: parent ? saidAfter(parent.events, session.forked_at_seq).run : null,
   };
 }
 

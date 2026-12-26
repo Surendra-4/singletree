@@ -63,6 +63,13 @@ const calling = log(
   ev.modelRequested("c1", "r1", 1),
 );
 
+/** The session as its family has it, before anything was said in it. */
+function member(id: string, parent: string | null = null): FamilyMember {
+  const { tenant_id: _tenant, config: _config, ...kept } = record(id, parent);
+  const silent = { first_message: null, first_message_seq: null, first_run: null };
+  return { ...kept, ...silent, left_run: null };
+}
+
 const app = () => useApp.getState();
 const posted = (path: string) =>
   server.requests.filter((request) => request.method === "POST" && request.path === path);
@@ -230,12 +237,13 @@ describe("stepping to another attempt", () => {
     app().showFiles(12);
     app().stepTo("ses_2", landing);
     expect(app().route).toEqual({ view: "session", id: "ses_2" });
-    expect(app()).toMatchObject({ open: { id: "ses_1" }, files: { at: 12 } });
+    expect(app()).toMatchObject({ open: { id: "ses_1" }, files: { at: 12 }, arriving: "ses_2" });
     await vi.waitFor(() => {
       draw();
       expect(app().open?.id).toBe("ses_2");
     });
     expect(app().open).toMatchObject({ landing, transcript: { lastSeq: calling.length } });
+    expect(app().arriving).toBeNull();
     expect(app().files).toMatchObject({ open: true, at: null });
   });
 
@@ -257,10 +265,6 @@ describe("stepping to another attempt", () => {
 });
 
 describe("the family of the open session", () => {
-  const member = (id: string, parent: string | null = null): FamilyMember => {
-    const { tenant_id: _tenant, config: _config, ...kept } = record(id, parent);
-    return { ...kept, first_message: null, last_run: null };
-  };
   const answer = (id: string, ...sessions: FamilyMember[]) =>
     server.answers.set(`GET /v1/sessions/${id}/family`, () =>
       json(200, { root_id: "ses_1", truncated: false, sessions }),
@@ -303,10 +307,6 @@ describe("the family of the open session", () => {
 });
 
 describe("deleting a session with its forks", () => {
-  const member = (id: string, parent: string | null) => {
-    const { tenant_id: _tenant, config: _config, ...kept } = record(id, parent);
-    return { ...kept, first_message: null, last_run: null };
-  };
   /** The first session, two forks of it, and a fork of the second, as the server lists them. */
   const tree = [
     member("ses_1", null),

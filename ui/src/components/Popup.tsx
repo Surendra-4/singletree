@@ -31,6 +31,7 @@ export function Popup({
   place,
   trigger,
   onToggle,
+  scrim,
   children,
 }: {
   kind: "menu" | "dialog";
@@ -40,6 +41,11 @@ export function Popup({
   place: "above-start" | "above-end" | "below-start" | "below-end";
   trigger: (props: TriggerProps) => ReactNode;
   onToggle?: (open: boolean) => void;
+  /**
+   * Something lies between the panel and the page, for a panel that is a sheet over it on a phone.
+   * A press on it closes the panel and reaches nothing under it.
+   */
+  scrim?: boolean;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -132,6 +138,17 @@ export function Popup({
         "aria-controls": open ? id : undefined,
         onClick: () => set(!open),
       })}
+      {scrim && (open || fading) && (
+        // For the pointer. The keyboard has Escape.
+        <button
+          type="button"
+          className="scrim"
+          aria-label="Close"
+          tabIndex={-1}
+          inert={!open}
+          onClick={close}
+        />
+      )}
       {(open || fading) && (
         // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the role is menu or dialog, and both take a name
         <div

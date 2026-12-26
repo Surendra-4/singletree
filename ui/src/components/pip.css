@@ -36,3 +36,11 @@
   stroke: var(--bg);
   stroke-width: 1.3;
 }
+.pip .cross {
+  stroke-width: 1.6;
+}
+/* Six dashes. Round ends would close the gaps between them. */
+.pip .dashed {
+  stroke-dasharray: 2 1.665;
+  stroke-linecap: butt;
+}
