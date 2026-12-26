@@ -293,6 +293,24 @@ test("the reader's place is kept while output streams, and Jump to latest return
   await expect(log.getByRole("button", { name: "Copy answer" })).toBeInViewport();
 });
 
+test("a scroll back that starts slowly is not undone by the output that arrives meanwhile", async ({
+  page,
+}) => {
+  await startSession(page, "!slow");
+  const log = thread(page);
+  await expect(log.getByText(/This is paragraph 12 of/)).toBeVisible();
+  await log.hover();
+  // A few pixels at a time, each of them close enough to the end to count as being there.
+  for (let moves = 0; moves < 12; moves += 1) {
+    await page.mouse.wheel(0, -6);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+  }
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  await slowAnswerEnded(page);
+  await runEnded(page);
+  await expect(log.getByText(/This is paragraph 37 of/)).not.toBeInViewport();
+});
+
 test("a stream that is cut resumes without losing or repeating output @core", async ({
   page,
   request,

@@ -94,8 +94,8 @@ Playwright calls the browsers projects, and `npm run e2e -- --project=<name>` ru
 | `pictures` | a few screens against the pictures of them in `e2e/pictures.spec.ts-snapshots/` |
 
 They are not a real phone, a real Safari or a screen reader: those have to be tried by hand. CI
-runs `chromium` and `pictures` on every change of the interface. The `Browsers` workflow, started by hand and once
-a week, runs all of them.
+runs `chromium` and `pictures` on every change of the interface. The `Browsers` workflow, started
+by hand and once a week, runs all of them.
 
 Four tests run at once. A test resets the mock it uses, so every worker has a mock of its own
 and a `vite preview` server in front of it: worker n listens on 4173 + n, and its mock on
@@ -138,7 +138,7 @@ again, look at them and commit them:
 
 ```sh
 gh workflow run browsers.yml --ref <branch> -f args=--project=pictures -f update_snapshots=true
-gh run download <run-id> -n snapshots -D .
+gh run download <run-id> -n snapshots -D /tmp/snapshots && cp -R /tmp/snapshots/. .
 ```
 
 The page brings its own fonts, but the edges of the letters are smoothed by the machine: another
