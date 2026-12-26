@@ -3,6 +3,7 @@
 
 import type { Page } from "@playwright/test";
 import {
+  attempts,
   expect,
   filesButton,
   filesPanel,
@@ -190,7 +191,9 @@ test("Edit message sends the new words in a new session and leaves this one as i
   await runEnded(page);
   await expect(said(page, "Turn one.")).toBeVisible();
   await expect(said(page, "Turn two.")).toHaveCount(0);
-  await expect(forkMark(page)).toBeVisible();
+  // The new words are another attempt at the message. The switcher leads back, and no mark does.
+  await expect(attempts(page)).toContainText("Attempt 2 of 2");
+  await expect(forkMark(page)).toHaveCount(0);
 
   // The files are those of the first turn: the second turn's changes never happened here.
   await filesButton(page).click();

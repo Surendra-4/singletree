@@ -4,8 +4,11 @@
 
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import {
+  attempts,
   filesButton,
   filesPanel,
+  forksButton,
+  forkTree,
   heading,
   messageBox,
   rail,
@@ -320,6 +323,56 @@ test.describe("a server without keys", () => {
     await page.goto(parent);
     await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toHaveCount(2);
     await expect(log.getByText("You: !tool run")).toHaveCount(0);
+  });
+
+  test("Try again starts the message over in a session with the files as they were, and the tree has both", async ({
+    page,
+  }) => {
+    await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
+    await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
+    await runEnded(page);
+    // A command that can tell whether it has run on these files before.
+    const command = "test ! -e seen.txt && touch seen.txt && echo first time here";
+    await send(page, tool("run", { command }));
+    const work = thread(page).getByRole("button", { name: /^Ran test ! -e seen\.txt/ });
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    await expect(attempts(page)).toHaveCount(0);
+    await expect(forksButton(page)).toHaveCount(0);
+
+    const first = page.url();
+    await thread(page).getByRole("button", { name: "Try again" }).last().click();
+    await expect(page).not.toHaveURL(first);
+    await expect(attempts(page)).toContainText("Attempt 2 of 2");
+    await expect(answer(page, "Done. The tool returned: exit code 0")).toBeVisible();
+    await runEnded(page);
+    // It went through again, so the file of the first attempt was not there.
+    await work.first().click();
+    await work.nth(1).click();
+    await expect(thread(page).getByText(/first time here$/)).toBeVisible();
+
+    const second = page.url();
+    const names = async (listed: string[]) => {
+      for (const name of listed) {
+        await expect(attempts(page).getByRole("img", { name })).toBeVisible();
+      }
+    };
+    await names(["Attempt 1: completed", "Attempt 2: completed"]);
+    await attempts(page).getByRole("button", { name: "Previous attempt" }).click();
+    await expect(attempts(page)).toContainText("Attempt 1 of 2");
+    await expect(page).toHaveURL(first);
+    await names(["Attempt 1: completed", "Attempt 2: completed"]);
+
+    await expect(forksButton(page)).toHaveAccessibleName("Forks 1");
+    await forksButton(page).click();
+    const rows = forkTree(page).getByRole("treeitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAccessibleName(/^!tool write_file .+ completed$/);
+    await expect(rows.first()).toHaveAttribute("aria-current", "page");
+    await expect(rows.last()).toHaveAccessibleName(/^!tool run .+ completed$/);
+    await rows.last().click();
+    await expect(page).toHaveURL(second);
+    await expect(attempts(page)).toContainText("Attempt 2 of 2");
   });
 
   test("a deleted session is gone from the list, from the server, and so is its sandbox", async ({

@@ -1,0 +1,411 @@
+// The attempts at a message and the tree of a session's forks: trying a message again, stepping
+// between the attempts without losing one's place, what the marks say, the tree and its keyboard,
+// the forks in the session list, and the same on a phone.
+
+import type { Locator, Page } from "@playwright/test";
+import {
+  ATTEMPTS,
+  attempts,
+  expect,
+  expectNoSidewaysScroll,
+  filesButton,
+  forksButton,
+  forkTree,
+  heading,
+  messageBox,
+  openApp,
+  openAttempt,
+  openSession,
+  rail,
+  runEnded,
+  said,
+  send,
+  sendButton,
+  sessionRow,
+  startSession,
+  stopButton,
+  tabTo,
+  test,
+  thread,
+  tool,
+} from "./util";
+
+const LAYOUT = "Summarise the repo layout";
+
+test.beforeEach(async ({ page, mock }) => {
+  await openApp(page, mock);
+});
+
+const again = (page: Page) => thread(page).getByRole("button", { name: "Try again" });
+const previous = (page: Page) => attempts(page).getByRole("button", { name: "Previous attempt" });
+const next = (page: Page) => attempts(page).getByRole("button", { name: "Next attempt" });
+const pips = (page: Page) => attempts(page).getByRole("img");
+
+async function expectPips(page: Page, names: string[], current: number) {
+  await expect(pips(page)).toHaveCount(names.length);
+  for (const [at, name] of names.entries()) {
+    await expect(pips(page).nth(at)).toHaveAccessibleName(`Attempt ${at + 1}: ${name}`);
+  }
+  await expect(attempts(page)).toContainText(`Attempt ${current} of ${names.length}`);
+  await expect(attempts(page).getByRole("img", { name: `Attempt ${current}:` })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+}
+
+const topOf = async (target: Locator) => (await target.boundingBox())?.y ?? Number.NaN;
+
+test("Try again sends the message once more from the same files, and the first attempt stays", async ({
+  page,
+}) => {
+  await startSession(
+    page,
+    `${tool("write_file", { path: "a.txt", content: "as first written\n" })}\n!say Turn one.`,
+  );
+  await expect(said(page, "Turn one.")).toBeVisible();
+  await runEnded(page);
+  // The edit goes through only where the file is as it was before the message.
+  await send(
+    page,
+    `${tool("edit_file", { path: "a.txt", old_text: "as first written", new_text: "as changed" })}\n!say Turn two.`,
+  );
+  await expect(said(page, "Turn two.")).toBeVisible();
+  await runEnded(page);
+  await expect(attempts(page)).toHaveCount(0);
+  await expect(forksButton(page)).toHaveCount(0);
+
+  const first = page.url();
+  await expect(again(page).last()).toHaveAttribute(
+    "title",
+    "Try again. Sends the same message in a new session, with the files as they were before it. This attempt stays as it is.",
+  );
+  await again(page).last().click();
+  await expect(page).not.toHaveURL(first);
+  await expect(thread(page).getByRole("button", { name: /^Edited a\.txt · / })).toBeVisible();
+  await expect(said(page, "Turn two.")).toBeVisible();
+  await runEnded(page);
+  await expectPips(page, ["completed", "completed"], 2);
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 1");
+
+  // Once more from there is a third attempt at the same message.
+  await again(page).last().click();
+  await expect(attempts(page)).toContainText("Attempt 3 of 3");
+  await runEnded(page);
+
+  await previous(page).click();
+  await expect(attempts(page)).toContainText("Attempt 2 of 3");
+  await previous(page).click();
+  await expectPips(page, ["completed", "completed", "completed"], 1);
+  await expect(page).toHaveURL(first);
+  await expect(said(page, "Turn two.")).toBeVisible();
+});
+
+test("Try again keeps the completion checks of the message, and is there after a run that failed", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Add a completion check" }).click();
+  await page.getByRole("textbox", { name: "Check 1 command" }).fill("make it-fail");
+  await page.getByRole("button", { name: "Done" }).click();
+  await messageBox(page).fill("!say All done.");
+  await sendButton(page).click();
+  const failed = thread(page).getByRole("button", { name: "Check failed make it-fail" });
+  await expect(failed).toBeVisible();
+  await runEnded(page);
+  await again(page).click();
+  await expect(attempts(page)).toContainText("Attempt 2 of 2");
+  await expect(failed).toBeVisible();
+  await expectPips(page, ["check failed", "check failed"], 2);
+
+  await startSession(page, "!fail The model server did not answer in time");
+  await expect(thread(page).getByText(/^The run failed\./)).toBeVisible();
+  await again(page).click();
+  await expectPips(page, ["failed", "failed"], 2);
+});
+
+test("an attempt that is still at work says so from the other one", async ({ page }) => {
+  await startSession(page, tool("run", { command: "sleep 600" }));
+  await expect(thread(page).getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
+  // A run that is open can be stopped, not tried again.
+  await expect(again(page)).toHaveCount(0);
+  await stopButton(page).click();
+  await runEnded(page);
+  await again(page).click();
+  await expect(thread(page).getByRole("button", { name: /^Running sleep 600/ })).toBeVisible();
+  await expectPips(page, ["stopped", "running"], 2);
+  await previous(page).click();
+  await expect(thread(page).getByText("The run was stopped.")).toBeVisible();
+  await expectPips(page, ["stopped", "running"], 1);
+  // The words of the control say how the attempt it goes to stands.
+  await expect(next(page)).toHaveAttribute("title", "Attempt 2: running");
+  await next(page).click();
+  await stopButton(page).click();
+  await expectPips(page, ["stopped", "stopped"], 2);
+});
+
+test("stepping between attempts keeps the message in its place and the conversation on screen", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "first");
+  await expectPips(page, ["check failed", "verified", "stopped"], 1);
+  const bubble = thread(page).getByText(ATTEMPTS.message);
+  const place = await topOf(bubble);
+
+  // Count the frames that do not have the message on screen.
+  await page.evaluate((message) => {
+    const look = () => {
+      const shown = document.querySelector('[role="log"]')?.textContent?.includes(message);
+      if (!shown) document.title = "gone";
+      requestAnimationFrame(look);
+    };
+    look();
+  }, ATTEMPTS.message);
+
+  await next(page).click();
+  await expectPips(page, ["check failed", "verified", "stopped"], 2);
+  await expect(page).toHaveURL(ATTEMPTS.second);
+  await expect(thread(page).getByText(/^Bad input now raises/)).toBeVisible();
+  expect(Math.abs((await topOf(bubble)) - place)).toBeLessThanOrEqual(1);
+  // The way on and the way back are under the same finger.
+  await expect(next(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(attempts(page)).toContainText("Attempt 3 of 3");
+  expect(Math.abs((await topOf(bubble)) - place)).toBeLessThanOrEqual(1);
+  // At the last one it stops, and keeps the focus.
+  await expect(next(page)).toBeFocused();
+  await expect(next(page)).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(ATTEMPTS.third);
+
+  await previous(page).click();
+  await previous(page).click();
+  await expect(attempts(page)).toContainText("Attempt 1 of 3");
+  await expect(page).toHaveURL(ATTEMPTS.first);
+  expect(Math.abs((await topOf(bubble)) - place)).toBeLessThanOrEqual(1);
+  await expect(page).toHaveTitle(`${ATTEMPTS.title} · Singletree`);
+  await expect(previous(page)).toBeFocused();
+
+  // Whoever goes on from there sees what comes of it.
+  await send(page, "!slow");
+  await expect(thread(page).getByText(/This is paragraph 20 of/)).toBeInViewport();
+  await stopButton(page).click();
+  await runEnded(page);
+});
+
+test("stepping into the middle of a long session lands on the message, and its end is one press away", async ({
+  page,
+  request,
+  mock,
+}) => {
+  const added = await request.post(`${mock}/__mock/long-session`, { data: { turns: 120 } });
+  const { id } = (await added.json()) as { id: string };
+  await page.goto(`/#/s/${id}`);
+  const log = thread(page);
+  await expect(log.getByText("Answer 120 of 120.")).toBeInViewport();
+
+  // Go on from before an early message in other words.
+  const node = log.getByRole("button", {
+    name: "Rewind to before this message: Question 20 of 120",
+    exact: true,
+  });
+  await node.scrollIntoViewIfNeeded();
+  await node.click();
+  await messageBox(page).fill("!say Said differently.");
+  await messageBox(page).press("Enter");
+  await expect(said(page, "Said differently.")).toBeVisible();
+  await runEnded(page);
+  await expectPips(page, ["completed", "completed"], 2);
+  const place = await topOf(previous(page));
+
+  await previous(page).click();
+  await expect(page).toHaveURL(`/#/s/${id}`);
+  await expect(log.getByText("Question 20 of 120")).toBeInViewport();
+  await expect(log.getByText("Answer 20 of 120.")).toBeInViewport();
+  expect(Math.abs((await topOf(previous(page))) - place)).toBeLessThanOrEqual(1);
+  // The older messages are drawn above it meanwhile, and it stays.
+  await expect(log.getByText("Question 1 of 120", { exact: true })).toBeAttached();
+  expect(Math.abs((await topOf(previous(page))) - place)).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Jump to latest" }).click();
+  await expect(log.getByText("Answer 120 of 120.")).toBeInViewport();
+});
+
+test("a message sent in other words is another attempt, and a fork with nothing said is none", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "second");
+  await thread(page).getByRole("button", { name: "Edit message" }).last().click();
+  const editor = thread(page).getByRole("textbox", { name: "Edit message" });
+  await editor.fill("!say In other words.");
+  await editor.press("Enter");
+  await expect(said(page, "In other words.")).toBeVisible();
+  await runEnded(page);
+  // It was sent with the checks of the message it stands for.
+  await expectPips(page, ["check failed", "verified", "stopped", "verified"], 4);
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 4");
+
+  // A fork is an attempt once something is said in it.
+  await thread(page).getByRole("button", { name: "Fork from here" }).first().click();
+  await expect(thread(page).getByText(/^Forked from /)).toBeVisible();
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 5");
+  await expect(attempts(page)).toHaveCount(0);
+});
+
+test("a session that was not forked has neither a switcher nor a tree", async ({ page }) => {
+  await openSession(page, LAYOUT);
+  await expect(thread(page).getByRole("button", { name: "Copy answer" })).toBeVisible();
+  await expect(filesButton(page)).toBeVisible();
+  await expect(forksButton(page)).toHaveCount(0);
+  await expect(attempts(page)).toHaveCount(0);
+});
+
+test("the tree has a row for every session with its message and how it ended, and opens them", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "second");
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 3");
+  await forksButton(page).click();
+  const rows = forkTree(page).getByRole("treeitem");
+  await expect(rows).toHaveCount(4);
+  const wanted = [
+    [
+      "The date parser swaps day and month for 03/04/2024. Fix it and run the tests. check failed",
+      1,
+    ],
+    [`${ATTEMPTS.message} verified`, 2],
+    ["Write a short changelog entry for these fixes. completed", 3],
+    [`${ATTEMPTS.message} stopped`, 2],
+  ] as const;
+  for (const [at, [name, level]] of wanted.entries()) {
+    await expect(rows.nth(at)).toHaveAccessibleName(name);
+    await expect(rows.nth(at)).toHaveAttribute("aria-level", String(level));
+  }
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "page");
+
+  await rows.nth(2).click();
+  await expect(forkTree(page)).toHaveCount(0);
+  await expect(page).toHaveURL(ATTEMPTS.onwards);
+  await expect(thread(page).getByText(/^Added CHANGELOG\.md/)).toBeVisible();
+});
+
+test("the tree with the keyboard alone", async ({ page, mock }) => {
+  await openAttempt(page, mock, "second");
+  await tabTo(page, forksButton(page), "Shift+Tab");
+  await page.keyboard.press("Enter");
+  const rows = forkTree(page).getByRole("treeitem");
+  // It opens on the session one is in.
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(rows.nth(2)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(rows.nth(2)).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(rows.nth(3)).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(rows.nth(0)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(forkTree(page)).toHaveCount(0);
+  await expect(forksButton(page)).toBeFocused();
+  await expect(page).toHaveURL(ATTEMPTS.second);
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(ATTEMPTS.first);
+  await expect(messageBox(page)).toBeFocused();
+});
+
+test("a tree that cannot be read again stays and says so, until it can", async ({ page, mock }) => {
+  await openAttempt(page, mock, "second");
+  await expect(forksButton(page)).toBeVisible();
+  await page.route("**/family", (route) => route.abort());
+  await forksButton(page).click();
+  const forks = page.getByRole("dialog", { name: "Forks" });
+  await expect(forks.getByRole("status")).toHaveText(/^This list may be out of date\. Could not/);
+  await expect(forkTree(page).getByRole("treeitem")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await page.unroute("**/family");
+  await forksButton(page).click();
+  await expect(forkTree(page).getByRole("treeitem")).toHaveCount(4);
+  await expect(forks.getByRole("status")).toHaveCount(0);
+});
+
+test("a family that is too long for the server's list says how much of it is there", async ({
+  page,
+  mock,
+}) => {
+  await page.route("**/family", async (route) => {
+    const response = await route.fetch();
+    const family = (await response.json()) as { sessions: unknown[] };
+    await route.fulfill({
+      json: { ...family, truncated: true, sessions: family.sessions.slice(0, 3) },
+    });
+  });
+  await openAttempt(page, mock, "second");
+  await expect(forksButton(page)).toHaveAccessibleName("Forks 2+");
+  await forksButton(page).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Forks" })
+      .getByText("Only the first 3 sessions are listed here."),
+  ).toBeVisible();
+});
+
+test("the session list marks the forks, which stand by their last activity like the others", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "first");
+  await expect(sessionRow(page, ATTEMPTS.title)).toHaveCount(4);
+  const names = [
+    `${ATTEMPTS.title} Fork`,
+    `${ATTEMPTS.title} Fork`,
+    `${ATTEMPTS.title} Fork`,
+    ATTEMPTS.title,
+  ];
+  for (const [at, name] of names.entries()) {
+    await expect(sessionRow(page, ATTEMPTS.title).nth(at)).toHaveAccessibleName(name);
+  }
+  await expect(rail(page).getByRole("img", { name: "Fork" })).toHaveCount(3);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("the switcher fits under its message, and the tree is a sheet at the foot of the screen", async ({
+    page,
+    request,
+    mock,
+  }) => {
+    await request.post(`${mock}/__mock/attempts`);
+    await page.goto(ATTEMPTS.second);
+    await page.reload();
+    await expect(heading(page, ATTEMPTS.title)).toBeVisible();
+    await expect(attempts(page)).toBeInViewport();
+    await expectNoSidewaysScroll(page);
+    await previous(page).tap();
+    await expect(attempts(page)).toContainText("Attempt 1 of 3");
+    await next(page).tap();
+    await expect(attempts(page)).toContainText("Attempt 2 of 3");
+
+    await forksButton(page).tap();
+    const sheet = page.getByRole("dialog", { name: "Forks" });
+    await expect(sheet).toBeInViewport();
+    const box = await sheet.boundingBox();
+    expect(box?.x).toBe(0);
+    expect(box?.width).toBe(390);
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(844);
+    await expectNoSidewaysScroll(page);
+    // The page beside it closes it.
+    await page.touchscreen.tap(195, 200);
+    await expect(sheet).toHaveCount(0);
+    await forksButton(page).tap();
+    await forkTree(page).getByRole("treeitem").last().tap();
+    await expect(page).toHaveURL(ATTEMPTS.third);
+    await expect(attempts(page)).toContainText("Attempt 3 of 3");
+  });
+});

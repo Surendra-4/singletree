@@ -8,9 +8,15 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  ATTEMPTS,
+  attempts,
+  commandBar,
+  commandField,
   expect,
   filesButton,
   filesPanel,
+  forksButton,
+  forkTree,
   heading,
   messageBox,
   rail,
@@ -250,6 +256,30 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await log.getByRole("button", { name: "Edit message" }).click();
       await shot("52-edit-message");
       await log.getByRole("button", { name: "Cancel" }).click();
+
+      // A message with three attempts, the tree of the forks, how the rail marks them, and the
+      // command bar, before and after something is typed.
+      await request.post(`${mock}/__mock/attempts`);
+      await page.goto(ATTEMPTS.second);
+      await page.reload();
+      await expect(attempts(page)).toContainText("Attempt 2 of 3");
+      await page.mouse.move(0, 0);
+      await shot("55-attempts");
+      await forksButton(page).click();
+      await expect(forkTree(page)).toBeVisible();
+      await shot("56-tree");
+      await page.keyboard.press("Escape");
+      if (phone) {
+        await page.getByRole("button", { name: "Open the sidebar" }).click();
+        await shot("57-rail-forks");
+        await page.keyboard.press("Escape");
+      } else await shot("57-rail-forks");
+      await page.keyboard.press("Control+k");
+      await expect(commandBar(page)).toBeVisible();
+      await shot("58-command");
+      await commandField(page).fill("date");
+      await shot("59-command-filtered");
+      await page.keyboard.press("Escape");
 
       // A workspace that was not recorded, and the fork the server refuses.
       await startSession(
