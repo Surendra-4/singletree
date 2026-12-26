@@ -51,6 +51,26 @@ async def test_a_transaction_is_one_call_on_the_writer_thread(
     assert [event.seq for event in await store.read(session.id)] == [1, 2, 3, 4]
 
 
+async def test_a_key_is_written_once_a_day_and_not_at_every_request(
+    store: SqliteStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = await store.create_tenant("acme")
+    _, secret = await store.create_api_key(tenant.id)
+    writes: list[str] = []
+    write = store._write
+
+    async def noting_write(sql: str, *parameters: object) -> list[sqlite3.Row]:
+        writes.append(sql)
+        return await write(sql, *parameters)
+
+    monkeypatch.setattr(store, "_write", noting_write)
+
+    for _ in range(5):
+        assert await store.resolve_api_key(secret) is not None
+
+    assert len(writes) == 1
+
+
 async def test_a_cancelled_write_leaves_the_writer_usable_and_the_log_gapless(
     store: SqliteStore,
 ) -> None:

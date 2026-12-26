@@ -1,14 +1,14 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
 An operation is one statement and so one round trip, except `migrate`, an `append` that
-repeats a dedupe key and a `read` that finds nothing. `append` calls the SQL function
-`append_events` from the schema, which locks the session's row: appends to one session queue
-behind each other and seqs stay gapless, while appends to different sessions never wait for
-each other. `claim` calls `claim_sessions`: claims of different workers run one after the
-other, which keeps the cap on a tenant's leased sessions exact, and a claim skips a row an
-append has locked instead of waiting for it. Every
-time, lease expiry included, is read from the database clock, so processes whose clocks differ
-agree on who holds a lease.
+repeats a dedupe key, a `read` that finds nothing and the first use of a key in a day. `append`
+calls the SQL function `append_events` from the schema, which locks the session's row: appends
+to one session queue behind each other and seqs stay gapless, while appends to different
+sessions wait for each other only to count what their tenant used. `claim` calls
+`claim_sessions`: claims of different workers run one after the other, which keeps the cap on a
+tenant's leased sessions exact, and a claim skips a row an append has locked instead of waiting
+for it. Every time, lease expiry included, is read from the database clock, so processes whose
+clocks differ agree on who holds a lease.
 
 PostgreSQL cannot store the character U+0000 in text or jsonb, and tool output can contain it.
 It is stored as U+FFFD. jsonb also keeps the keys of an object in an order of its own, and the
@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator, Sequence
+from datetime import date, datetime
 
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
@@ -44,9 +45,11 @@ from singletree.protocols import (
     SessionRecord,
     SessionStatus,
     Tenant,
+    TenantUsage,
 )
 from singletree.store.keys import hash_secret, new_secret, secret_prefix
 from singletree.store.migrations import load_migrations
+from singletree.store.usage import counts_of
 
 _OVERLOADED_RETRY_S = 5.0  # what a caller that found every connection busy is told to wait
 _COMMAND_TIMEOUT_S = 30.0
@@ -119,6 +122,42 @@ FROM nearest CROSS JOIN LATERAL (
 ORDER BY depth, forked_at, nearest.created_at, nearest.id
 """
 
+_APPEND = "SELECT * FROM append_events($1, $2::text[], $3, $4, $5, $6)"
+# The same, and what the events add to the tenant's usage of the day they are stored on: $7 and
+# on are the fields of `usage.Counts` after `sessions`.
+_APPEND_AND_COUNT = """
+WITH appended AS MATERIALIZED (
+    SELECT * FROM append_events($1, $2::text[], $3, $4, $5, $6)
+), counted AS (
+    INSERT INTO tenant_usage AS used (tenant_id, day, runs, completed, failed, cancelled,
+        stalled, budget_exhausted, prompt_tokens, completion_tokens)
+    SELECT sessions.tenant_id, (appended.stamped_at AT TIME ZONE 'UTC')::date,
+        $7::bigint, $8::bigint, $9::bigint, $10::bigint, $11::bigint, $12::bigint,
+        $13::bigint, $14::bigint
+    FROM appended JOIN sessions ON sessions.id = $1
+    WHERE appended.outcome = 'appended'
+    ON CONFLICT (tenant_id, day) DO UPDATE SET
+        runs = used.runs + excluded.runs,
+        completed = used.completed + excluded.completed,
+        failed = used.failed + excluded.failed,
+        cancelled = used.cancelled + excluded.cancelled,
+        stalled = used.stalled + excluded.stalled,
+        budget_exhausted = used.budget_exhausted + excluded.budget_exhausted,
+        prompt_tokens = used.prompt_tokens + excluded.prompt_tokens,
+        completion_tokens = used.completion_tokens + excluded.completion_tokens
+)
+SELECT * FROM appended
+"""
+_READ_USAGE = """
+SELECT COALESCE(sum(sessions), 0)::bigint AS sessions, COALESCE(sum(runs), 0)::bigint AS runs,
+    COALESCE(sum(completed), 0)::bigint AS completed, COALESCE(sum(failed), 0)::bigint AS failed,
+    COALESCE(sum(cancelled), 0)::bigint AS cancelled, COALESCE(sum(stalled), 0)::bigint AS stalled,
+    COALESCE(sum(budget_exhausted), 0)::bigint AS budget_exhausted,
+    COALESCE(sum(prompt_tokens), 0)::bigint AS prompt_tokens,
+    COALESCE(sum(completion_tokens), 0)::bigint AS completion_tokens
+FROM tenant_usage WHERE tenant_id = $1 AND day BETWEEN $2 AND $3
+"""
+
 
 def _without_nul(text: str) -> str:
     return text.replace("\x00", "\ufffd")
@@ -171,6 +210,7 @@ def _api_key(row: asyncpg.Record) -> ApiKey:
         label=row["label"],
         prefix=row["prefix"],
         created_at=row["created_at"],
+        last_used_on=row["last_used_on"],
     )
 
 
@@ -307,6 +347,20 @@ class PostgresStore:
         )
         return None if row is None else _tenant(row)
 
+    async def list_tenants(self) -> list[Tenant]:
+        rows = await self._fetch("SELECT * FROM tenants ORDER BY created_at, id")
+        return [_tenant(row) for row in rows]
+
+    async def delete_tenant(self, tenant_id: str) -> None:
+        # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
+        deleted = await self._fetch(
+            "WITH usage AS (DELETE FROM tenant_usage WHERE tenant_id = $1)"
+            " DELETE FROM tenants WHERE id = $1 RETURNING id",
+            tenant_id,
+        )
+        if not deleted:
+            raise NotFound(f"tenant {tenant_id}")
+
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         secret = new_secret()
         try:
@@ -324,10 +378,22 @@ class PostgresStore:
         assert row is not None
         return _api_key(row), secret
 
+    async def get_api_key(self, key_id: str) -> ApiKey | None:
+        row = await self._fetchrow("SELECT * FROM api_keys WHERE id = $1", key_id)
+        return None if row is None else _api_key(row)
+
     async def resolve_api_key(self, secret: str) -> ApiKey | None:
         row = await self._fetchrow(
-            "SELECT * FROM api_keys WHERE secret_hash = $1", hash_secret(secret)
+            "SELECT *, (clock_timestamp() AT TIME ZONE 'UTC')::date AS today"
+            " FROM api_keys WHERE secret_hash = $1",
+            hash_secret(secret),
         )
+        if row is not None and row["last_used_on"] != row["today"]:
+            row = await self._fetchrow(
+                "UPDATE api_keys SET last_used_on = $2 WHERE id = $1 RETURNING *",
+                row["id"],
+                row["today"],
+            )
         return None if row is None else _api_key(row)
 
     async def revoke_api_key(self, key_id: str) -> None:
@@ -368,6 +434,10 @@ class PostgresStore:
             "INSERT INTO events (session_id, seq, ts, data)"
             " SELECT created.id, n, created.created_at, document::jsonb"
             " FROM created, unnest($7::text[]) WITH ORDINALITY AS incoming (document, n)"
+            "), counted AS ("
+            "INSERT INTO tenant_usage AS used (tenant_id, day, sessions)"
+            " SELECT tenant_id, (created_at AT TIME ZONE 'UTC')::date, 1 FROM created"
+            " ON CONFLICT (tenant_id, day) DO UPDATE SET sessions = used.sessions + 1"
             ") SELECT *, FALSE AS leased FROM created",
             session_id,
             tenant_id,
@@ -426,6 +496,18 @@ class PostgresStore:
         rows = await self._fetch(_LIST_FAMILY, tenant_id, session_id, limit, FIRST_MESSAGE_CHARS)
         return [_member(row) for row in rows]
 
+    async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
+        # No index: this is asked once an hour, and an index on `updated_at` would have to be
+        # written with every append.
+        rows = await self._fetch(
+            "SELECT id FROM sessions WHERE updated_at < $1 AND NOT pending"
+            " AND (lease_until IS NULL OR lease_until <= clock_timestamp())"
+            " ORDER BY updated_at LIMIT $2",
+            before,
+            limit,
+        )
+        return [row["id"] for row in rows]
+
     async def delete_session(self, session_id: str) -> None:
         await self._fetch("DELETE FROM sessions WHERE id = $1", session_id)
 
@@ -449,14 +531,16 @@ class PostgresStore:
         dedupe_key: str | None = None,
     ) -> list[Event]:
         storable = [_storable(data) for data in events]
+        counts = counts_of(events)
         row = await self._fetchrow(
-            "SELECT * FROM append_events($1, $2::text[], $3, $4, $5, $6)",
+            _APPEND if counts is None else _APPEND_AND_COUNT,
             session_id,
             [document for _, document in storable],
             expected_seq,
             writer,
             wake,
             dedupe_key,
+            *(counts or ())[1:],
         )
         assert row is not None
         match row["outcome"]:
@@ -547,3 +631,8 @@ class PostgresStore:
         assert row is not None
         active: int = row["active"]
         return active
+
+    async def read_usage(self, tenant_id: str, *, since: date, until: date) -> TenantUsage:
+        row = await self._fetchrow(_READ_USAGE, tenant_id, since, until)
+        assert row is not None
+        return TenantUsage(**dict(row.items()))

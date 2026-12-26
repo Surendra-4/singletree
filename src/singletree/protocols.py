@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Protocol
 
 from pydantic import Field, JsonValue
@@ -131,6 +131,25 @@ class ApiKey(Frozen):
     label: str
     prefix: str  # first characters of the secret, safe to show
     created_at: datetime
+    last_used_on: date | None = None  # the last day (UTC) a request came with it
+
+
+class TenantUsage(Frozen):
+    """What a tenant used over a number of days."""
+
+    sessions: int  # created, forks and imports included
+    runs: int  # started
+    # Runs that ended, by outcome. The run a fork cuts short is closed in the fork, so it is
+    # one more `cancelled` there without having been started there.
+    completed: int
+    failed: int
+    cancelled: int
+    stalled: int
+    budget_exhausted: int
+    # Of the model calls whose answers are in a log. What was copied by a fork or an import is
+    # not counted, and neither is the call that summarises a long context: no event has its usage.
+    prompt_tokens: int
+    completion_tokens: int
 
 
 class SessionRecord(Frozen):
@@ -190,11 +209,27 @@ class EventStore(Protocol):
         which raced to create a tenant all settle on the same one."""
         ...
 
+    async def list_tenants(self) -> list[Tenant]:
+        """Every tenant, oldest first."""
+        ...
+
+    async def delete_tenant(self, tenant_id: str) -> None:
+        """Delete the tenant with its keys and its usage. Raise NotFound when there is none.
+
+        Its sessions are not touched, because they have files that no store knows of:
+        `deletion.delete_tenant` deletes those first."""
+        ...
+
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         """Return the key record and the secret. Only a hash of the secret is stored."""
         ...
 
-    async def resolve_api_key(self, secret: str) -> ApiKey | None: ...
+    async def get_api_key(self, key_id: str) -> ApiKey | None: ...
+    async def resolve_api_key(self, secret: str) -> ApiKey | None:
+        """The key with this secret, which is noted as used today. Every request asks this, so
+        only the first of a day writes."""
+        ...
+
     async def revoke_api_key(self, key_id: str) -> None:
         """Raise NotFound when no key has this id."""
         ...
@@ -245,6 +280,11 @@ class EventStore(Protocol):
         The `limit` sessions nearest to the root are returned, fewest forks away first, then by
         `forked_at_seq`, `created_at` and id: a parent always comes before its forks. No log
         is read through for this, however long it is."""
+        ...
+
+    async def list_idle_sessions(self, before: datetime, *, limit: int) -> list[str]:
+        """Sessions of any tenant whose log last grew before this moment and that no worker has
+        or is due to take, the longest idle first."""
         ...
 
     async def delete_session(self, session_id: str) -> None: ...
@@ -298,6 +338,12 @@ class EventStore(Protocol):
 
     async def count_active(self, tenant_id: str) -> int:
         """Sessions of this tenant that are queued or running."""
+        ...
+
+    async def read_usage(self, tenant_id: str, *, since: date, until: date) -> TenantUsage:
+        """What the tenant used from one day to another, both included. Days are in UTC. It is
+        counted as events are stored, so it costs the days asked for and not the logs, and a
+        session that is deleted leaves its part."""
         ...
 
 

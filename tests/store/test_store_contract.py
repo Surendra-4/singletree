@@ -69,7 +69,9 @@ async def test_api_key_resolves_by_its_secret_only(backend: Backend) -> None:
     key, secret = await store.create_api_key(tenant.id, label="laptop")
 
     assert (key.tenant_id, key.label, key.prefix) == (tenant.id, "laptop", secret[:10])
-    assert await store.resolve_api_key(secret) == key
+    found = await store.resolve_api_key(secret)
+    assert found is not None
+    assert found == key.model_copy(update={"last_used_on": found.last_used_on})
     assert await store.resolve_api_key(secret + "x") is None
     assert await store.resolve_api_key(key.prefix) is None
 
@@ -100,8 +102,10 @@ async def test_revoked_api_key_stops_resolving(backend: Backend) -> None:
     await store.revoke_api_key(revoked.id)
 
     assert await store.resolve_api_key(revoked_secret) is None
-    assert await store.resolve_api_key(kept_secret) == kept
-    assert await store.list_api_keys(tenant.id) == [kept]
+    found = await store.resolve_api_key(kept_secret)
+    assert found is not None
+    assert found.id == kept.id
+    assert await store.list_api_keys(tenant.id) == [found]
 
 
 async def test_revoking_a_key_that_does_not_exist_is_an_error(backend: Backend) -> None:
