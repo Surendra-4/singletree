@@ -113,12 +113,12 @@ Both answer `GET` and `HEAD`, need no key, and answer whatever host name they ar
 | Path | 200 means | 503 means |
 |---|---|---|
 | `/healthz` | the process answers | its worker loop has died: it takes messages and works on none. Restart it. |
-| `/readyz` | everything below answers | the database (`store`), the Docker daemon (`sandbox`) or a model server (`model:<name>`) does not. The body says which. |
+| `/readyz` | the server can do its work | the database (`store`), the Docker daemon (`sandbox`) or a model server (`model:<name>`) with no working fallback does not answer. The body says which. |
 
 **Point an uptime monitor at `https://<your domain>/readyz`**, once a minute, from another machine.
-That covers the domain, the certificate and the proxy as well. Two things to know: `/readyz` is 503
-while any endpoint is down, even when its `fallback` serves in its place, and its body names your
-endpoints to whoever asks.
+That covers the domain, the certificate and the proxy as well. Two things to know: `/readyz` stays
+200 while a `fallback` serves in place of an endpoint that is down, so read its body or have the
+alert `SingletreeNotReady` tell you; and that body names your endpoints to whoever asks.
 
 The image has a Docker health check on `/healthz`. Docker marks the container `unhealthy` when it
 fails, but does not restart it. The alert `SingletreeWorkerStopped` is there to tell you.
@@ -223,7 +223,7 @@ files: 6 (272 bytes)
 Stop the server, restore, start it, check it:
 
 ```sh
-docker compose stop -t 60 singletree
+docker compose stop singletree
 docker compose run --rm --no-deps -v /srv/backups:/backups singletree restore /backups/2026-12-27 --replace
 docker compose up -d --no-build
 ```
@@ -294,7 +294,7 @@ again, on SQLite and on PostgreSQL (`tests/e2e/test_backup.py`).
    ```sh
    docker build -t singletree-sandbox:<IMAGE_TAG> -f deploy/sandbox.Dockerfile deploy
    docker compose build singletree
-   docker compose stop -t 60 singletree
+   docker compose stop singletree
    docker compose up -d --no-build
    ```
 4. Run the smoke check.
@@ -305,9 +305,10 @@ the same, so do not try the new image against the live database before the backu
 
 Clients reconnect by themselves and lose nothing. A run in progress gets 20 seconds to come to an
 end; one that needs longer is picked up again after the start. A command that was cut off is not run
-a second time: the model is told that it was interrupted. The `-t 60` matters: by default Compose
-kills the server after 10 seconds, and then its sessions wait until their lease runs out (`lease_s`,
-30 seconds).
+a second time: the model is told that it was interrupted. The compose file gives the server 60
+seconds for all this (`stop_grace_period`). Killed sooner, it leaves its sessions waiting until
+their lease runs out (`lease_s`, 30 seconds); a container you start with `docker run` needs
+`--stop-timeout 60`, because Docker kills after 10 seconds by default.
 
 With several processes on one database, stop all of them before you start the new version.
 
@@ -320,7 +321,7 @@ them.
 Set `IMAGE_TAG` in `deploy/.env` back to the version before, and:
 
 ```sh
-docker compose stop -t 60 singletree
+docker compose stop singletree
 docker compose up -d --no-build
 ```
 
@@ -353,12 +354,12 @@ version is enough.
 **An option the older version does not know.** It refuses to start and names the option. Take it out
 of your configuration.
 
-**A log or a session setting the older version does not know.** The schema check does not see these.
-An event with an unknown field makes that one session unreadable: requests for its log answer 500. A
-session with an unknown setting makes its tenant's whole session list answer 500. If that happens,
-go forward again or restore the backup. In the current code one event is known to do this to builds
-from before the fallback endpoint: a `model.failed` with the field `endpoint`, which is written only
-when a call to a fallback fails before it could be requested.
+**A log or a session setting the older version does not know.** A change to either raises the schema
+version too, so the older version refuses to start, as above. One change was made before that rule,
+and only builds from before the fallback endpoint meet it: a `model.failed` with the field
+`endpoint`, which is written when a call to a fallback fails before it could be requested. It makes
+that one session unreadable for them: requests for its log answer 500. Go forward again or restore
+the backup.
 
 ## A second instance, for staging
 
@@ -446,8 +447,8 @@ docker compose exec singletree singletree tenants delete <tenant id>
 It says how many sessions and keys there are and asks first; `--yes` skips the question. It revokes
 the keys, deletes every session with its container, workspace, snapshots and log, and then the
 tenant with its usage. The server may be running. If it fails half way, for example because Docker
-does not answer, run it again. A session that was at work leaves an error in the log, `drive failed`
-with `NotFound`, which is harmless. Backups still hold the tenant, and a restore brings it back:
+does not answer, run it again. A run that was in progress ends, and the log has the line
+`session deleted while it was at work`. Backups still hold the tenant, and a restore brings it back:
 delete it again.
 
 With `auth = "none"` there is one tenant, `local`. Restart the server after deleting it.
@@ -527,8 +528,8 @@ services:
         {"name": "spare", "base_url": "http://10.0.0.5:8080/v1", "model": "default"}]'
 ```
 
-While an endpoint is down, `/readyz` is 503, the smoke check fails at `readiness`, and the alert
-`SingletreeNotReady` fires, with or without a fallback.
+While an endpoint is down the alert `SingletreeNotReady` fires, with or without a fallback.
+`/readyz` is 503, and the smoke check fails at `readiness`, only when no fallback of it answers.
 
 ## Releases
 
