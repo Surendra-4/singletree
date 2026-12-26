@@ -20,11 +20,13 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import stat
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NamedTuple
@@ -42,6 +44,9 @@ _CHUNK = 1024 * 1024
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 # O_NONBLOCK: a file swapped for a FIFO must fail the regular-file test, not wait for a writer.
 _OPEN_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+_CREATE_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+_NOT_A_DIRECTORY = (errno.ENOTDIR, errno.ELOOP)  # a link counts as none: it is not followed
+_IN_USE = (errno.ENOTEMPTY, errno.EEXIST)
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,43 +189,68 @@ class SnapshotStore:
     def restore(self, snapshot_id: str | None, workspace: Path, heir: SnapshotStore) -> None:
         """Create `workspace` with a snapshot's files (empty for None) and give `heir` the history.
 
-        The files are copied, never linked, so the new workspace cannot change a blob. The
-        workspace appears in one rename, complete or not at all. `heir` gets every manifest and
-        blob of this store as hard links, so snapshot ids in a forked log still resolve.
+        The files are copied, never linked, so the new workspace cannot change a blob. `heir`
+        gets every manifest and blob of this store as hard links, so snapshot ids in a forked
+        log still resolve. A log with no snapshot in it needs no history.
+
+        Both are made to the end under other names and then get their own, or nothing is left of
+        them. Raises NotFound when this store does not have the snapshot, or is deleted before
+        all of it is copied.
         """
-        nodes = sorted(self._nodes(snapshot_id).items()) if snapshot_id is not None else []
-        workspace.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=".restore-", dir=workspace.parent))
+        made: list[Path] = []
         try:
-            for path, node in nodes:  # sorted: a directory comes before what it contains
-                target = staging / path
-                if node.kind == "dir":
-                    target.mkdir(mode=0o700)
-                elif node.kind == "symlink":
-                    os.symlink(node.target, target)
-                else:
-                    shutil.copyfile(self._blobs / node.blob, target)
-                    target.chmod(node.mode)
-            for path, node in reversed(nodes):  # modes last: a directory may be read-only
-                if node.kind == "dir":
-                    (staging / path).chmod(node.mode)
-            try:
-                os.rename(staging, workspace)
-            except OSError as error:
-                if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
-                    raise SandboxError(f"{workspace.name} already has a workspace.") from None
-                raise
+            files = _beside(workspace, made)
+            if snapshot_id is not None:
+                history = _beside(heir._directory, made)
+                try:
+                    self._write_files(self._nodes(snapshot_id), files)
+                    # The manifests first: those copied then have all their blobs, even when a
+                    # snapshot is taken meanwhile.
+                    for part in (self._manifests, self._blobs):
+                        (history / part.name).mkdir()
+                        for name in os.listdir(part):
+                            os.link(part / name, history / part.name / name)
+                except FileNotFoundError:
+                    raise NotFound(f"snapshot {snapshot_id}") from None
+                _name(history, heir._directory, made)
+            _name(files, workspace, made)
         except BaseException:
-            remove_tree(staging)
+            for unfinished in made:
+                remove_tree(unfinished)
             raise
-        for shared in (self._manifests, self._blobs):
-            if not shared.is_dir():
-                continue  # this store has never taken a snapshot
-            inherited = heir._directory / shared.name
-            inherited.mkdir(parents=True, exist_ok=True)
-            for item in shared.iterdir():
-                with contextlib.suppress(FileExistsError):
-                    os.link(item, inherited / item.name)
+
+    def _write_files(self, nodes: Mapping[str, _Node], workspace: Path) -> None:
+        """Write a snapshot into an empty directory. It goes from directory descriptor to
+        directory descriptor, because a path can be longer than the system takes in one piece."""
+        inside: defaultdict[str, list[tuple[str, _Node]]] = defaultdict(list)
+        for path, node in nodes.items():
+            parent, _, name = path.rpartition("/")
+            inside[parent].append((name, node))
+        root = os.open(workspace, _OPEN_DIR)
+        try:
+            self._write_directory(root, "", inside)
+        finally:
+            os.close(root)
+
+    def _write_directory(
+        self, fd: int, path: str, inside: Mapping[str, Sequence[tuple[str, _Node]]]
+    ) -> None:
+        for name, node in inside.get(path, ()):
+            if node.kind == "symlink":
+                os.symlink(node.target, name, dir_fd=fd)
+            elif node.kind == "file":
+                made = os.open(name, _CREATE_FILE, 0o600, dir_fd=fd)
+                with os.fdopen(made, "wb") as file, (self._blobs / node.blob).open("rb") as blob:
+                    shutil.copyfileobj(blob, file, _CHUNK)
+                    os.fchmod(made, node.mode)
+            else:
+                os.mkdir(name, 0o700, dir_fd=fd)
+                made = os.open(name, _OPEN_DIR, dir_fd=fd)
+                try:
+                    self._write_directory(made, f"{path}/{name}" if path else name, inside)
+                    os.fchmod(made, node.mode)  # last: the directory may be read-only
+                finally:
+                    os.close(made)
 
     def _scan(self, fd: int, prefix: str, depth: int, scan: _Scan) -> None:
         with os.scandir(fd) as found:
@@ -299,11 +329,11 @@ class SnapshotStore:
 
     def _nodes(self, snapshot_id: str) -> dict[str, _Node]:
         if not _ID.fullmatch(snapshot_id):
-            raise NotFound(f"no snapshot {snapshot_id!r}")
+            raise NotFound(f"snapshot {snapshot_id!r}")
         try:
             rows = json.loads((self._manifests / f"{snapshot_id}.json").read_bytes())
         except FileNotFoundError:
-            raise NotFound(f"no snapshot {snapshot_id}") from None
+            raise NotFound(f"snapshot {snapshot_id}") from None
         return {path: _Node(**row) for path, row in rows.items()}
 
     def _read_index(self) -> dict[str, _Seen]:
@@ -329,15 +359,99 @@ def _leaves(nodes: dict[str, _Node]) -> dict[str, _Node]:
     return {path: node for path, node in nodes.items() if node.kind != "dir"}
 
 
+def _beside(place: Path, made: list[Path]) -> Path:
+    """A new directory next to `place`, on the same filesystem, to be given its name later."""
+    place.parent.mkdir(parents=True, exist_ok=True)
+    made.append(Path(tempfile.mkdtemp(prefix=".restore-", dir=place.parent)))
+    return made[-1]
+
+
+def _name(directory: Path, name: Path, made: list[Path]) -> None:
+    """Give a finished directory its name, unless something else has it."""
+    try:
+        os.rename(directory, name)
+    except OSError as error:
+        if error.errno in _IN_USE:
+            raise SandboxError(f"{name.name} already has a workspace.") from None
+        raise
+    made[made.index(directory)] = name
+
+
+def remove_history(directory: Path) -> None:
+    """Delete a session's snapshots. A fork may be copying them at this moment: they lose their
+    name in one step first, so it gets all of them or fails, and never takes a part for the
+    whole."""
+    nameless = directory.with_name(f".deleted-{directory.name}")
+    remove_tree(nameless)  # of a deletion that was cut off here
+    with contextlib.suppress(FileNotFoundError):
+        os.rename(directory, nameless)
+    remove_tree(nameless)
+
+
 def remove_tree(path: Path) -> None:
-    """Delete a directory tree, including directories a command left without permissions."""
-    if not path.is_dir() or path.is_symlink():
-        path.unlink(missing_ok=True)
+    """Delete a directory tree, whatever a command made of it: directories without permissions,
+    links, and directories in each other that are deeper than a path can say or a process can
+    hold open. Another process may be deleting the same tree.
+
+    The tree is taken apart from the top. A directory inside a directory is moved up to the top
+    before anybody looks into it, so nothing is ever more than two levels down.
+    """
+    while (top := _open_own(path)) is not None:
+        try:
+            for name in os.listdir(top):
+                with contextlib.suppress(FileNotFoundError):  # the other process was faster
+                    _take_apart(top, name)
+        finally:
+            os.close(top)
+        with contextlib.suppress(FileNotFoundError):
+            _rmdir_if_empty(path)
+    path.unlink(missing_ok=True)  # it was no directory
+
+
+def _take_apart(top: int, name: str) -> None:
+    """Remove one entry of the directory `top`. The directories in it become entries of `top`."""
+    directory = _open_own(name, top)
+    if directory is None:
+        os.unlink(name, dir_fd=top)
         return
-    pending = [path]
-    while pending:
-        directory = pending.pop()
-        directory.chmod(0o700)
-        with os.scandir(directory) as found:
-            pending.extend(Path(e.path) for e in found if e.is_dir(follow_symlinks=False))
-    shutil.rmtree(path)
+    try:
+        for child in os.listdir(directory):
+            with contextlib.suppress(FileNotFoundError):
+                inner = _open_own(child, directory)
+                if inner is None:
+                    os.unlink(child, dir_fd=directory)
+                else:
+                    os.close(inner)
+                    up = f".moved-{secrets.token_hex(8)}"
+                    os.rename(child, up, src_dir_fd=directory, dst_dir_fd=top)
+    finally:
+        os.close(directory)
+    _rmdir_if_empty(name, top)
+
+
+def _rmdir_if_empty(name: str | Path, parent: int | None = None) -> None:
+    """Something may have been added since the directory was emptied: the next round sees to it."""
+    try:
+        os.rmdir(name, dir_fd=parent)
+    except OSError as error:
+        if error.errno not in _IN_USE:
+            raise
+
+
+def _open_own(name: str | Path, parent: int | None = None) -> int | None:
+    """Open a directory with every permission given to its owner, or None when there is none of
+    this name or it is something else. A link is something else, wherever it leads."""
+    try:
+        try:
+            directory = os.open(name, _OPEN_DIR, dir_fd=parent)
+        except PermissionError:  # so it is a directory: the flags refuse anything else first
+            os.chmod(name, 0o700, dir_fd=parent)
+            directory = os.open(name, _OPEN_DIR, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        if error.errno in _NOT_A_DIRECTORY:
+            return None
+        raise
+    os.fchmod(directory, 0o700)
+    return directory

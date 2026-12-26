@@ -43,6 +43,9 @@ _ROOT_LABEL = "singletree.root"
 _SPEC_LABEL = "singletree.spec"
 _CLI_WAIT_S = 60.0
 _GONE = (b"is not running", b"No such container")  # how the daemon says there is nothing to act on
+_BEING_REMOVED = b"is already in progress"  # and that somebody else has asked it to remove this
+_REMOVAL_WAIT_S = 0.2  # between two looks at a container that somebody else is removing
+_REMOVAL_LOOKS = 100
 
 # Prints what the self-test checks, one `name=value` per line.
 _PROBE = r"""
@@ -84,6 +87,17 @@ def _require(run: subproc.Completed, doing: str) -> None:
         raise _failure(run, doing)
 
 
+async def _remove(name: str, doing: str) -> None:
+    """Remove a container, and return once it is gone. Another process may be removing it too."""
+    for _ in range(_REMOVAL_LOOKS):
+        removed = await _docker("rm", "--force", name)
+        if _BEING_REMOVED not in removed.stderr:
+            _require(removed, doing)
+            return
+        await asyncio.sleep(_REMOVAL_WAIT_S)
+    raise _failure(removed, doing)
+
+
 def _touch(marker: Path, when: float) -> None:
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.touch()
@@ -119,8 +133,9 @@ class DockerSandbox(GuestSandbox):
         self.guests = 0  # guest runs of this process that are under way or about to start
         self._used = used
         self._room_for = room_for  # entered around bringing the container up; may refuse
-        self._starting = asyncio.Lock()
+        self._start_under_way: asyncio.Task[None] | None = None
         self._up = False
+        self._retired = False
         hardening = (
             *("--network", config.network),
             *("--cap-drop", "ALL"),
@@ -176,12 +191,29 @@ class DockerSandbox(GuestSandbox):
 
     async def _ensure_up(self) -> None:
         await asyncio.to_thread(self._used)
+        if self._retired:
+            raise SandboxUnavailable(f"The sandbox {self.name} has been removed.")
         if self._up:
             return
-        async with self._starting:
-            if not self._up:
-                await self._start()
-                self._up = True
+        if self._start_under_way is None:
+            self._start_under_way = asyncio.create_task(self._bring_up())
+            self._start_under_way.add_done_callback(_seen)
+        # The daemon may go on with what a command that is cut off had asked for. So a start
+        # goes on to its end when the caller is cancelled, and `retire` can wait for that.
+        await asyncio.shield(self._start_under_way)
+
+    async def _bring_up(self) -> None:
+        try:
+            await self._start()
+            self._up = True
+        finally:
+            self._start_under_way = None
+
+    async def retire(self) -> None:
+        """From when this returns, nothing done with this object brings the container up."""
+        self._retired = True
+        if self._start_under_way is not None:
+            await asyncio.wait({self._start_under_way})
 
     async def _start(self) -> None:
         """Bring the container up, whatever state this or another process left it in."""
@@ -203,8 +235,7 @@ class DockerSandbox(GuestSandbox):
             running, _, spec = state.stdout.decode().strip().partition(" ")
             if spec != self._spec:
                 # Made with other limits or another image: never reuse it as it is.
-                removed = await _docker("rm", "--force", self.name)
-                _require(removed, f"remove the outdated sandbox container {self.name}")
+                await _remove(self.name, f"remove the outdated sandbox container {self.name}")
                 continue
             if running != "true":
                 async with self._room_for(self.name):
@@ -225,6 +256,12 @@ class DockerSandbox(GuestSandbox):
             return True
         await self._abandon()
         return False
+
+
+def _seen(start: asyncio.Task[None]) -> None:
+    """Whoever still waits for a start is told how it ended. Nobody else has to be."""
+    if not start.cancelled():
+        start.exception()
 
 
 class DockerSandboxProvider(WorkspaceProvider):
@@ -365,9 +402,10 @@ class DockerSandboxProvider(WorkspaceProvider):
 
     async def destroy(self, session_id: str) -> None:
         marker = self._marker(session_id)
-        self._sandboxes.pop(session_id, None)
-        removed = await _docker("rm", "--force", _NAME_PREFIX + session_id)
-        _require(removed, f"remove the sandbox container of {session_id}")
+        sandbox = self._sandboxes.pop(session_id, None)
+        if sandbox is not None:
+            await sandbox.retire()
+        await _remove(_NAME_PREFIX + session_id, f"remove the sandbox container of {session_id}")
         await self._delete_files(session_id)
         await asyncio.to_thread(marker.unlink, missing_ok=True)
 
