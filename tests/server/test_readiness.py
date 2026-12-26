@@ -7,11 +7,12 @@ import logging
 
 import pytest
 
+from singletree.config import EndpointConfig
 from singletree.protocols import Capabilities, ModelError, SandboxUnavailable
 from singletree.runtime import Runtime
 from singletree.server import readiness
 from singletree.server.readiness import Readiness
-from singletree.testing import NullModelClient
+from singletree.testing import NullModelClient, StaticModels
 
 from .fakes import FakeSandboxes
 from .harness import make_runtime, models
@@ -109,6 +110,50 @@ async def test_a_docker_daemon_that_does_not_answer_is_not_ready(
     monkeypatch.setattr(sandboxes, "running", down)
     watched.now += 5
     assert await watched.not_ready() == ["sandbox"]
+
+
+@pytest.mark.parametrize(
+    ("down", "enough"),
+    [
+        ((), True),
+        (("large",), True),  # its runs turn to `small`
+        (("large", "small"), True),  # and on to `spare`
+        (("small", "spare"), False),  # `small` itself has nowhere left to turn
+        (("large", "small", "spare"), False),
+        (("alone",), False),
+    ],
+)
+async def test_a_model_server_can_be_missed_while_a_fallback_of_it_answers(
+    down: tuple[str, ...], enough: bool
+) -> None:
+    fallbacks = {"large": "small", "small": "spare", "spare": None, "alone": None}
+    servers = {name: ModelServer() for name in fallbacks}
+    registry = StaticModels(
+        {
+            name: (
+                EndpointConfig(name=name, base_url="http://x", model=name, fallback=fallback),
+                servers[name],
+            )
+            for name, fallback in fallbacks.items()
+        }
+    )
+    readiness = Readiness(make_runtime(registry=registry))
+    for name in down:
+        servers[name].up = False
+
+    found = await readiness.checks()
+
+    assert [name for name, ok in found.items() if not ok] == [f"model:{name}" for name in down]
+    assert readiness.enough(found) is enough
+
+
+@pytest.mark.parametrize("part", ["store", "sandbox"])
+async def test_nothing_stands_in_for_the_store_or_the_sandbox(part: str) -> None:
+    watched = Watched()
+    found = await watched.readiness.checks()
+
+    assert watched.readiness.enough(found)
+    assert not watched.readiness.enough({**found, part: False})
 
 
 async def test_an_outage_is_logged_when_it_starts_and_when_it_ends(

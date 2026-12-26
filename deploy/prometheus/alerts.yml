@@ -21,8 +21,10 @@ groups:
         annotations:
           summary: "{{ $labels.check }} does not answer {{ $labels.instance }}"
           description: >-
-            The server cannot do its work without it. `store` is the database, `sandbox` the
-            Docker daemon, and `model:NAME` the model server of that endpoint.
+            `store` is the database, `sandbox` the Docker daemon, and `model:NAME` the model
+            server of that endpoint. The server cannot do its work without it, with one
+            exception: while a fallback of the endpoint answers, its runs go there and /readyz
+            stays 200. Bring the model server back before the fallback fails too.
 
       - alert: SingletreeWorkerStopped
         expr: singletree_worker_failures_total{kind="crash"} > 0

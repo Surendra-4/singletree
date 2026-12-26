@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 from singletree.runtime import Runtime
 
@@ -40,6 +40,20 @@ class Readiness:
         for name, ok in found.items():
             self._runtime.metrics.ready.labels(name).set(ok)
         return found
+
+    def enough(self, found: Mapping[str, bool]) -> bool:
+        """Whether the server can do its work with the parts that were found to answer. It can
+        do without a model server for as long as a fallback of that endpoint answers, which is
+        where its runs then turn."""
+        models = self._runtime.models.names()
+        others = (ok for check, ok in found.items() if not check.startswith("model:"))
+        return all(others) and all(self._is_served(name, found) for name in models)
+
+    def _is_served(self, name: str, found: Mapping[str, bool]) -> bool:
+        if found[f"model:{name}"]:
+            return True
+        fallback = self._runtime.models.get(name)[0].fallback
+        return fallback is not None and self._is_served(fallback, found)
 
     async def _count_sandboxes(self) -> None:
         """The driver's count comes from what runs the sandboxes, so having it is the check."""

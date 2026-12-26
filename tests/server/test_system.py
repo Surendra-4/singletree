@@ -7,6 +7,7 @@ from pathlib import Path
 import anyio.to_thread
 import pytest
 
+from singletree.config import EndpointConfig
 from singletree.protocols import (
     Capabilities,
     EventStore,
@@ -20,7 +21,7 @@ from singletree.protocols import (
 from singletree.server import app as app_module
 from singletree.server import readiness, static
 from singletree.store.memory import MemoryStore
-from singletree.testing import NullModelClient
+from singletree.testing import NullModelClient, StaticModels
 
 from .harness import Harness, api_config, client_for, launch, models
 
@@ -122,6 +123,27 @@ async def test_readyz_is_503_while_a_model_does_not_answer(
         "status": "not_ready",
         "checks": {"store": True, "sandbox": True, "model:fast": True, "model:stuck": False},
     }
+
+
+async def test_readyz_is_200_and_names_what_is_down_while_a_fallback_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(readiness, "_PATIENCE_S", 0.01)
+    stuck = EndpointConfig(name="stuck", base_url="http://x", model="m", fallback="fast")
+    fast = EndpointConfig(name="fast", base_url="http://x", model="m")
+    registry = StaticModels(
+        {"stuck": (stuck, HangingModelClient()), "fast": (fast, NullModelClient())}
+    )
+    async with launch(registry=registry) as harness:
+        response = await harness.client.get("/readyz")
+        metrics = (await harness.client.get("/metrics")).text
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "checks": {"store": True, "sandbox": True, "model:stuck": False, "model:fast": True},
+    }
+    assert 'singletree_ready{check="model:stuck"} 0.0' in metrics
 
 
 async def test_readyz_is_503_while_the_store_does_not_answer() -> None:
