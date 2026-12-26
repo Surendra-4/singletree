@@ -15,13 +15,16 @@ import logging
 import os
 import sys
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from datetime import date
 from pathlib import Path
 
 from singletree import __version__
 from singletree.bench.cli import add_bench_commands
-from singletree.protocols import EventStore, NotFound, SingletreeError
+from singletree.deletion import delete_tenant
+from singletree.protocols import EventStore, NotFound, SingletreeError, TenantUsage
 from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
+from singletree.sandbox import open_sandbox_provider
 from singletree.server import build_server
 from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
@@ -80,6 +83,16 @@ def add_tenants_commands(subparsers: Subparsers) -> None:
     create.add_argument("name", metavar="NAME")
     _add_config_option(create)
     create.set_defaults(func=_create_tenant)
+    listing = commands.add_parser("list", help="print every tenant: id, name, creation time")
+    _add_config_option(listing)
+    listing.set_defaults(func=_list_tenants)
+    delete = commands.add_parser(
+        "delete", help="delete a tenant with its keys, its sessions and their files"
+    )
+    delete.add_argument("tenant_id", metavar="ID")
+    delete.add_argument("--yes", action="store_true", help="do not ask first")
+    _add_config_option(delete)
+    delete.set_defaults(func=_delete_tenant)
 
 
 def add_keys_commands(subparsers: Subparsers) -> None:
@@ -93,7 +106,8 @@ def add_keys_commands(subparsers: Subparsers) -> None:
     _add_config_option(create)
     create.set_defaults(func=_create_key)
     listing = commands.add_parser(
-        "list", help="print a tenant's keys: id, label, start of the secret, creation time"
+        "list",
+        help="print a tenant's keys: id, label, start of the secret, creation time, last day used",
     )
     listing.add_argument("--tenant", metavar="ID", required=True)
     _add_config_option(listing)
@@ -102,6 +116,28 @@ def add_keys_commands(subparsers: Subparsers) -> None:
     revoke.add_argument("key_id", metavar="ID")
     _add_config_option(revoke)
     revoke.set_defaults(func=_revoke_key)
+    rotate = commands.add_parser(
+        "rotate", help="replace an API key: print the secret of a new one and revoke the old"
+    )
+    rotate.add_argument("key_id", metavar="ID")
+    _add_config_option(rotate)
+    rotate.set_defaults(func=_rotate_key)
+
+
+def add_usage_commands(subparsers: Subparsers) -> None:
+    parser = subparsers.add_parser(
+        "usage", help="print what each tenant used: sessions, runs by outcome, tokens"
+    )
+    parser.add_argument("--tenant", metavar="ID", help="only this tenant")
+    days = "a day in UTC, as YYYY-MM-DD"
+    parser.add_argument(
+        "--since", metavar="DAY", type=_day, default=date.min, help=f"from this day on ({days})"
+    )
+    parser.add_argument(
+        "--until", metavar="DAY", type=_day, default=date.max, help="up to and including this day"
+    )
+    _add_config_option(parser)
+    parser.set_defaults(func=_usage)
 
 
 def add_export_commands(subparsers: Subparsers) -> None:
@@ -115,6 +151,7 @@ _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_serve_commands,
     add_tenants_commands,
     add_keys_commands,
+    add_usage_commands,
     add_export_commands,
     add_replay_commands,
     add_bench_commands,
@@ -161,6 +198,47 @@ async def _create_tenant(args: argparse.Namespace) -> None:
     sys.stdout.write(f"{tenant.id}\n")
 
 
+async def _list_tenants(args: argparse.Namespace) -> None:
+    """One tenant per line, tab-separated."""
+    async with _open_store(args) as store:
+        tenants = await store.list_tenants()
+    for tenant in tenants:
+        created = tenant.created_at.isoformat(timespec="seconds")
+        sys.stdout.write(f"{tenant.id}\t{tenant.name}\t{created}\n")
+
+
+async def _delete_tenant(args: argparse.Namespace) -> int:
+    """If it fails half way, for a Docker daemon that does not answer, say, the same command
+    goes on from there."""
+    async with _open_store(args) as store:
+        tenant = await store.get_tenant(args.tenant_id)
+        if tenant is None:
+            raise NotFound(f"tenant {args.tenant_id}")
+        if not args.yes:
+            sessions = await store.count_sessions(tenant.id)
+            keys = len(await store.list_api_keys(tenant.id))
+            sys.stderr.write(
+                f"This deletes tenant {tenant.id} ({tenant.name}) and its usage, its sessions "
+                f"({sessions}) with their files, and its keys ({keys}). It cannot be undone.\n"
+                "Go on? [y/N] "
+            )
+            sys.stderr.flush()
+            answer = await asyncio.to_thread(sys.stdin.readline)
+            if answer.strip().lower() not in ("y", "yes"):
+                sys.stderr.write("nothing was deleted\n")
+                return 1
+        sandboxes = open_sandbox_provider(load_config(args.config).sandbox)
+        try:
+            deleted = await delete_tenant(store, sandboxes, tenant.id)
+        finally:
+            await sandboxes.close()
+    sys.stderr.write(
+        f"deleted tenant {tenant.id} ({tenant.name}) and its usage, its sessions "
+        f"({deleted.sessions}) with their files, and its keys ({deleted.keys})\n"
+    )
+    return 0
+
+
 async def _create_key(args: argparse.Namespace) -> None:
     """The secret alone goes to stdout, so `KEY=$(singletree keys create ...)` captures it."""
     async with _open_store(args) as store:
@@ -177,7 +255,8 @@ async def _list_keys(args: argparse.Namespace) -> None:
         keys = await store.list_api_keys(args.tenant)
     for key in keys:
         created = key.created_at.isoformat(timespec="seconds")
-        sys.stdout.write(f"{key.id}\t{key.label}\t{key.prefix}...\t{created}\n")
+        used = key.last_used_on or "never"
+        sys.stdout.write(f"{key.id}\t{key.label}\t{key.prefix}...\t{created}\t{used}\n")
 
 
 async def _revoke_key(args: argparse.Namespace) -> None:
@@ -186,6 +265,49 @@ async def _revoke_key(args: argparse.Namespace) -> None:
     async with _open_store(args) as store:
         await store.revoke_api_key(args.key_id)
     sys.stderr.write(f"key {args.key_id} no longer works\n")
+
+
+async def _rotate_key(args: argparse.Namespace) -> None:
+    """The new key is printed before the old one is revoked: whatever goes wrong in between,
+    one of them works and is known."""
+    async with _open_store(args) as store:
+        old = await store.get_api_key(args.key_id)
+        if old is None:
+            raise NotFound(f"key {args.key_id}")
+        key, secret = await store.create_api_key(old.tenant_id, label=old.label)
+        sys.stderr.write(f"created key {key.id}; its secret is shown only this once:\n")
+        sys.stdout.write(f"{secret}\n")
+        sys.stdout.flush()
+        await store.revoke_api_key(old.id)
+    sys.stderr.write(f"key {old.id} no longer works\n")
+
+
+async def _usage(args: argparse.Namespace) -> None:
+    """A heading and one line per tenant, tab-separated. The outcomes are those of the runs that
+    have ended, so with runs still open they add up to less than `runs`."""
+    async with _open_store(args) as store:
+        if args.tenant is None:
+            tenants = await store.list_tenants()
+        else:
+            tenant = await store.get_tenant(args.tenant)
+            if tenant is None:
+                raise NotFound(f"tenant {args.tenant}")
+            tenants = [tenant]
+        used = [
+            await store.read_usage(tenant.id, since=args.since, until=args.until)
+            for tenant in tenants
+        ]
+    sys.stdout.write("\t".join(("tenant", "name", *TenantUsage.model_fields)) + "\n")
+    for tenant, usage in zip(tenants, used, strict=True):
+        numbers = (str(number) for number in usage.model_dump().values())
+        sys.stdout.write("\t".join((tenant.id, tenant.name, *numbers)) + "\n")
+
+
+def _day(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a day written YYYY-MM-DD") from None
 
 
 async def _export(args: argparse.Namespace) -> None:
