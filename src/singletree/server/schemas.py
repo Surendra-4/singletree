@@ -9,7 +9,7 @@ from pydantic import Field, JsonValue
 
 from singletree.config import Limits
 from singletree.events import Check, Delivery, Event, Frozen, SessionConfig
-from singletree.protocols import DirEntry, FileChange, LastRun, SessionRecord, SessionStatus
+from singletree.protocols import DirEntry, FileChange, RunOutcome, SessionRecord, SessionStatus
 
 _TITLE_CHARS = 200
 
@@ -39,9 +39,14 @@ class FamilySession(Frozen):
     updated_at: datetime
     status: SessionStatus
     head_seq: int
-    # Of the events after `forked_at_seq`: what was copied from the parent is not counted.
+    # The first message after `forked_at_seq`: what was copied from the parent is not counted.
     first_message: str | None
-    last_run: LastRun | None
+    first_message_seq: int | None
+    # How the run ended that answered it: the first `run.completed` after it was delivered.
+    first_run: RunOutcome | None
+    # The same for the first message after `forked_at_seq` in the log of the parent: how the
+    # session that this one was forked from went on.
+    left_run: RunOutcome | None
 
 
 class SessionFamily(Frozen):

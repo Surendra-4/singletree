@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from singletree.events import RunCompleted, SessionConfig
+from singletree.events import RunCompleted, SessionConfig, WorkspaceSnapshotted
 
 from .stack import Client, config_for, of, seq_of, serving, tool
 
@@ -36,7 +36,15 @@ async def test_a_family_shows_every_attempt_from_the_root_down_and_how_each_went
             listed = (await family(session_id))["sessions"]
             assert isinstance(listed, list)
             return [
-                (s["id"], s["parent_id"], s["forked_at_seq"], s["first_message"], s["last_run"])
+                (
+                    s["id"],
+                    s["parent_id"],
+                    s["forked_at_seq"],
+                    s["first_message"],
+                    s["first_message_seq"],
+                    s["first_run"],
+                    s["left_run"],
+                )
                 for s in listed
             ]
 
@@ -52,15 +60,17 @@ async def test_a_family_shows_every_attempt_from_the_root_down_and_how_each_went
         await alice.ask(second, "!say the second attempt", checks=PASSES)
         events = await alice.ask(third, "!say the third attempt", checks=FAILS)
         of_third = await fork(alice, third, seq_of(events, of(events, RunCompleted)[-1]))
+        # The first run did better than the last one of the same session.
+        await alice.ask(second, "!say one more thing", checks=FAILS)
 
         unverified = {"status": "completed", "verified": None}
         verified = {"status": "completed", "verified": True}
         failed = {"status": "completed", "verified": False}
         expected = [
-            (root, None, None, write, unverified),
-            (second, root, at, "!say the second attempt", verified),
-            (third, root, at, "!say the third attempt", failed),
-            (of_third, third, len(events), None, None),
+            (root, None, None, write, 2, verified, None),
+            (second, root, at, "!say the second attempt", at + 1, verified, unverified),
+            (third, root, at, "!say the third attempt", at + 1, failed, unverified),
+            (of_third, third, len(events), None, None, None, None),
         ]
         for session_id in (root, second, third, of_third):
             assert await told(session_id) == expected
@@ -69,7 +79,7 @@ async def test_a_family_shows_every_attempt_from_the_root_down_and_how_each_went
         # Without the session it was forked from, an attempt starts a family of its own.
         assert (await alice.http.delete(f"/v1/sessions/{third}")).status_code == 204
         assert await told(root) == expected[:2]
-        assert await told(of_third) == [(of_third, None, len(events), None, None)]
+        assert await told(of_third) == [(of_third, None, len(events), None, None, None, None)]
         assert (await alice.http.get(f"/v1/sessions/{third}/family")).status_code == 404
 
         record = (await alice.http.get(f"/v1/sessions/{root}")).json()
@@ -81,3 +91,26 @@ async def test_a_family_shows_every_attempt_from_the_root_down_and_how_each_went
         nearest = await told(root)
         assert nearest[:2] == expected[:2]
         assert [row[1:3] for row in nearest[2:]] == [(second, 1)] * 198
+
+
+async def test_a_message_to_a_fork_that_cut_a_run_short_is_answered_by_its_own_run(
+    client: Client,
+) -> None:
+    """Whether the message or the end of the copied run comes first in the log is up to the
+    worker. The answer is the same."""
+    root = await client.create_session()
+    write = tool("write_file", path="f.txt", content="1\n")
+    log = await client.ask(root, write, checks=PASSES)
+    middle = seq_of(log, of(log, WorkspaceSnapshotted)[0])
+    await client.ask(root, "!say on we go")
+    cut = await fork(client, root, middle)
+
+    await client.say(cut, "!say after all", checks=FAILS)
+    closed, answer = of(await client.finished(cut, runs=2), RunCompleted)
+
+    assert (closed.status, answer.status) == ("cancelled", "completed")
+    listed = (await client.http.get(f"/v1/sessions/{cut}/family")).json()["sessions"]
+    (found,) = [s for s in listed if s["id"] == cut]
+    assert found["first_message"] == "!say after all"
+    assert found["first_run"] == {"status": "completed", "verified": False}
+    assert found["left_run"] == {"status": "completed", "verified": None}

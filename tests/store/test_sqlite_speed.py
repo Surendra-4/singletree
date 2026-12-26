@@ -140,7 +140,7 @@ async def test_counting_a_tenants_sessions_reads_an_index_and_no_session(
     assert await store.count_sessions("tenant_1") == 2
 
 
-async def test_listing_a_family_goes_to_its_sessions_and_to_two_events_of_each(
+async def test_listing_a_family_goes_to_its_sessions_and_to_single_events_of_each(
     store: SqliteStore, tmp_path: Path
 ) -> None:
     """A session may hold 20,000 events and a tenant hundreds of sessions, and neither the
@@ -152,16 +152,22 @@ async def test_listing_a_family_goes_to_its_sessions_and_to_two_events_of_each(
         steps = db.execute(f"EXPLAIN QUERY PLAN {LIST_FAMILY}", ("tenant_1", root.id, 5, 5))
         plan = [row[-1] for row in steps]
 
-    searches = [step.partition(" USING INDEX ") for step in plan if step.startswith("SEARCH ")]
+    searches = [
+        step.replace("USING COVERING INDEX", "USING INDEX").partition(" USING INDEX ")
+        for step in plan
+        if step.startswith("SEARCH ") and "AUTOMATIC" not in step  # the query's own result
+    ]
     by_id = "sqlite_autoindex_sessions_1 (id=?)"
     assert {(table.removeprefix("SEARCH "), index) for table, _, index in searches} == {
         ("sessions", by_id),
         ("parent", "sessions_by_tenant (tenant_id=? AND id=?)"),
         ("s", by_id),
         ("fork", "sessions_by_parent (tenant_id=? AND parent_id=?)"),
+        ("message", "sqlite_autoindex_events_1 (session_id=? AND seq=?)"),
         ("events", "events_messages (session_id=? AND seq>?)"),
+        ("events", "events_deliveries (session_id=? AND <expr>=? AND seq>?)"),
         ("events", "events_run_ends (session_id=? AND seq>?)"),
     }, plan
     scanned = {step.split()[1] for step in plan if step.startswith("SCAN ")}
-    assert not scanned & {"sessions", "parent", "s", "fork", "events"}, plan
+    assert not scanned & {"sessions", "parent", "s", "fork", "message", "events"}, plan
     assert len(await store.list_family("tenant_1", root.id, limit=5)) == 2

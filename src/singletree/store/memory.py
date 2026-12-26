@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from datetime import UTC, datetime
 from singletree.events import (
     Event,
     EventData,
+    MessageDelivered,
     RunCompleted,
     SessionConfig,
     SessionCreated,
@@ -21,9 +23,9 @@ from singletree.protocols import (
     FIRST_MESSAGE_CHARS,
     ApiKey,
     FamilyMember,
-    LastRun,
     LeaseLost,
     NotFound,
+    RunOutcome,
     SeqConflict,
     SessionRecord,
     SessionStatus,
@@ -48,10 +50,27 @@ class _Session:
     lease_owner: str | None = None
     lease_until: float = 0.0
     dedupe: dict[str, tuple[int, int]] = field(default_factory=dict)
-    # Of the events after `forked_at_seq`, kept as they are stored so that `list_family` does
-    # not have to look for them.
-    first_message: UserMessage | None = None
-    last_run: RunCompleted | None = None
+    # What `list_family` looks for in the log, by seq, so that it does not read through it.
+    messages: list[tuple[int, UserMessage]] = field(default_factory=list)
+    deliveries: dict[str, list[tuple[int, MessageDelivered]]] = field(default_factory=dict)
+    run_ends: list[tuple[int, RunCompleted]] = field(default_factory=list)
+
+
+def _first_after[T](entries: Sequence[tuple[int, T]], seq: int) -> tuple[int, T] | None:
+    """The first of these entries, which are in the order of their seqs, that is after `seq`."""
+    at = bisect_right(entries, seq, key=lambda entry: entry[0])
+    return entries[at] if at < len(entries) else None
+
+
+def _answer(s: _Session, message: tuple[int, UserMessage] | None) -> RunOutcome | None:
+    """How the run ended that answered a message of this log: the first `run.completed` after
+    the message was delivered."""
+    if message is None:
+        return None
+    seq, data = message
+    delivered = _first_after(s.deliveries.get(data.message_id, ()), seq)
+    ended = _first_after(s.run_ends, delivered[0]) if delivered else None
+    return RunOutcome(status=ended[1].status, verified=ended[1].verified) if ended else None
 
 
 class MemoryStore:
@@ -157,12 +176,13 @@ class MemoryStore:
         s.events.extend(stored)
         s.updated_at = now
         for event in stored:
-            if event.seq <= (s.forked_at_seq or 0):
-                continue
-            if isinstance(event.data, UserMessage) and s.first_message is None:
-                s.first_message = event.data
-            elif isinstance(event.data, RunCompleted):
-                s.last_run = event.data
+            match event.data:
+                case UserMessage():
+                    s.messages.append((event.seq, event.data))
+                case MessageDelivered(message_id=message_id):
+                    s.deliveries.setdefault(message_id, []).append((event.seq, event.data))
+                case RunCompleted():
+                    s.run_ends.append((event.seq, event.data))
         return stored
 
     async def create_session(
@@ -229,14 +249,20 @@ class MemoryStore:
         while generation and len(family) < limit:
             family += sorted(generation, key=lambda s: (s.forked_at_seq or 0, s.created_at, s.id))
             generation = [fork for s in generation for fork in forks[s.id]]
-        return [self._member(s) for s in family[:limit]]
+        return [
+            self._member(s, owned.get(s.parent_id) if s.parent_id is not None else None)
+            for s in family[:limit]
+        ]
 
-    def _member(self, s: _Session) -> FamilyMember:
-        message, run = s.first_message, s.last_run
+    def _member(self, s: _Session, parent: _Session | None) -> FamilyMember:
+        forked_at = s.forked_at_seq or 0
+        message = _first_after(s.messages, forked_at)
         return FamilyMember(
             session=self._record(s),
-            first_message=message.text[:FIRST_MESSAGE_CHARS] if message else None,
-            last_run=LastRun(status=run.status, verified=run.verified) if run else None,
+            first_message=message[1].text[:FIRST_MESSAGE_CHARS] if message else None,
+            first_message_seq=message[0] if message else None,
+            first_run=_answer(s, message),
+            left_run=_answer(parent, _first_after(parent.messages, forked_at)) if parent else None,
         )
 
     async def delete_session(self, session_id: str) -> None:

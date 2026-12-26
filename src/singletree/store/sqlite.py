@@ -33,9 +33,9 @@ from singletree.protocols import (
     FIRST_MESSAGE_CHARS,
     ApiKey,
     FamilyMember,
-    LastRun,
     LeaseLost,
     NotFound,
+    RunOutcome,
     SeqConflict,
     SessionRecord,
     SessionStatus,
@@ -85,9 +85,14 @@ COUNT_SESSIONS = "SELECT count(*) FROM sessions WHERE tenant_id = ?"
 # query ORDER BY says which row is taken next and LIMIT how many are, so the walk down goes one
 # generation after the other and ends at the limit, however large the family is. SQLite keeps
 # the tables of a CROSS JOIN in the order they are written in; with a plain JOIN it read every
-# fork of the tenant at each step down. The conditions on `$.type` are those of the indexes
-# `events_messages` and `events_run_ends`, word for word: each of the two inner queries reads
-# one event of a log. A U+0000 in a message ends what `substr` returns of it.
+# fork of the tenant at each step down.
+#
+# `asked` names up to two logs for each member, its own and its parent's, and `told` says of
+# each what `FamilyMember` promises: the first message after the fork point, and the end of the
+# run that answered it. The conditions on `$.type` are those of the indexes `events_messages`,
+# `events_deliveries` and `events_run_ends`, word for word, and each leads to the one event that
+# is wanted. A U+0000 in a message ends what `substr` returns of it.
+#
 # Parameters: ?1 the tenant, ?2 the session, ?3 how many at most, ?4 FIRST_MESSAGE_CHARS.
 LIST_FAMILY = """
 WITH RECURSIVE ancestor (id, parent_id, height) AS (
@@ -96,7 +101,7 @@ WITH RECURSIVE ancestor (id, parent_id, height) AS (
     SELECT parent.id, parent.parent_id, height + 1
     FROM ancestor CROSS JOIN sessions AS parent ON parent.id = ancestor.parent_id
     WHERE parent.tenant_id = ?1
-), member (depth, forked_at, created_at, id) AS (
+), member (depth, forked_at, created_at, id) AS MATERIALIZED (
     SELECT * FROM (
         SELECT 0, coalesce(s.forked_at_seq, 0), s.created_at, s.id
         FROM ancestor CROSS JOIN sessions AS s ON s.id = ancestor.id
@@ -106,21 +111,42 @@ WITH RECURSIVE ancestor (id, parent_id, height) AS (
     SELECT depth + 1, coalesce(fork.forked_at_seq, 0), fork.created_at, fork.id
     FROM member CROSS JOIN sessions AS fork ON fork.tenant_id = ?1 AND fork.parent_id = member.id
     ORDER BY 1, 2, 3, 4 LIMIT ?3
-)
-SELECT s.*,
-    (
-        SELECT substr(json_extract(data, '$.text'), 1, ?4) FROM events
-        WHERE session_id = s.id AND json_extract(data, '$.type') = 'user.message'
-          AND seq > member.forked_at
+), asked (id, own, log_id, forked_at) AS (
+    SELECT id, 1, id, forked_at FROM member
+    UNION ALL
+    SELECT member.id, 0, parent.id, member.forked_at
+    FROM member CROSS JOIN sessions AS s ON s.id = member.id
+    CROSS JOIN sessions AS parent ON parent.id = s.parent_id AND parent.tenant_id = ?1
+), told (id, own, seq, text, run) AS MATERIALIZED (
+    SELECT asked.id, asked.own, message.seq,
+        substr(json_extract(message.data, '$.text'), 1, ?4),
+        (
+            SELECT json_extract(data, '$.status', '$.verified') FROM events
+            WHERE session_id = asked.log_id AND json_extract(data, '$.type') = 'run.completed'
+              AND seq > (
+                SELECT seq FROM events
+                WHERE session_id = asked.log_id
+                  AND json_extract(data, '$.type') = 'message.delivered'
+                  AND json_extract(data, '$.message_id')
+                      = json_extract(message.data, '$.message_id')
+                  AND seq > message.seq
+                ORDER BY seq LIMIT 1
+              )
+            ORDER BY seq LIMIT 1
+        )
+    FROM asked CROSS JOIN events AS message ON message.session_id = asked.log_id
+     AND message.seq = (
+        SELECT seq FROM events
+        WHERE session_id = asked.log_id AND json_extract(data, '$.type') = 'user.message'
+          AND seq > asked.forked_at
         ORDER BY seq LIMIT 1
-    ) AS first_message,
-    (
-        SELECT json_extract(data, '$.status', '$.verified') FROM events
-        WHERE session_id = s.id AND json_extract(data, '$.type') = 'run.completed'
-          AND seq > member.forked_at
-        ORDER BY seq DESC LIMIT 1
-    ) AS last_run
+     )
+)
+SELECT s.*, mine.text AS first_message, mine.seq AS first_message_seq,
+    mine.run AS first_run, theirs.run AS left_run
 FROM member CROSS JOIN sessions AS s ON s.id = member.id
+LEFT JOIN told AS mine ON mine.id = member.id AND mine.own = 1
+LEFT JOIN told AS theirs ON theirs.id = member.id AND theirs.own = 0
 ORDER BY depth, forked_at, s.created_at, s.id
 """
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -191,13 +217,21 @@ def _record(row: sqlite3.Row, now: int) -> SessionRecord:
     )
 
 
+def _outcome(status_and_verified: str | None) -> RunOutcome | None:
+    """From the JSON array that LIST_FAMILY gives for the end of a run."""
+    if status_and_verified is None:
+        return None
+    status, verified = json.loads(status_and_verified)
+    return RunOutcome(status=status, verified=verified)
+
+
 def _member(row: sqlite3.Row, now: int) -> FamilyMember:
-    last_run = None
-    if row["last_run"] is not None:
-        status, verified = json.loads(row["last_run"])
-        last_run = LastRun(status=status, verified=verified)
     return FamilyMember(
-        session=_record(row, now), first_message=row["first_message"], last_run=last_run
+        session=_record(row, now),
+        first_message=row["first_message"],
+        first_message_seq=row["first_message_seq"],
+        first_run=_outcome(row["first_run"]),
+        left_run=_outcome(row["left_run"]),
     )
 
 

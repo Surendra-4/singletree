@@ -496,14 +496,29 @@ waits its turn under the tenant's cap like any other session.
 A session's family is its root, found by going from parent to parent, and every session forked
 from that root, directly or through other forks. `GET /family` gives the same answer for each of
 them. Of a session it has `id`, `parent_id`, `forked_at_seq`, `title`, `created_at`,
-`updated_at`, `status` and `head_seq` as the session record does, and two fields that tell forks
-apart, since a fork starts with the title and the log of its parent:
+`updated_at`, `status` and `head_seq` as the session record does. A fork starts with the title
+and the log of its parent, so four more fields say what sets it apart:
 
 - `first_message`: the first 200 characters of the first user message after `forked_at_seq`, or
   null when there is none yet. For a session that is not a fork it is the first message.
-- `last_run`: `{status, verified}` of the last `run.completed` after `forked_at_seq`, or null
-  when no run has ended there. A fork taken in the middle of a run has that run closed as
-  `cancelled` (above), and until another run ends that is its last one.
+- `first_message_seq`: the seq of that message in the session's own log, or null without one.
+  When it is `forked_at_seq` + 1 the fork went on with a message of its own right where it left
+  its parent. In a fork from the middle of a run `cancel.requested` always comes in between.
+- `first_run`: `{status, verified}`, how the run ended that answered `first_message`.
+- `left_run`: `{status, verified}`, the same for the session the fork left: how the run ended
+  that answered the first user message after `forked_at_seq` in the log of the parent. It is
+  null for a session that is not a fork, and for one whose parent was deleted. The parent is
+  looked up among the tenant's own sessions, whatever a record names.
+
+`first_run` and `left_run` are what lets a reader compare the attempts at one message: what the
+parent made of it, and what each fork from just before it made of the message sent there
+instead. How a session's last run ended would not do, since the session may have gone on to
+other things. The run that answered a message is the one that ended in the first
+`run.completed` after the message was delivered (its own `message.delivered`). The first
+`run.completed` after the message itself can belong to a run that was still open when the
+message came: the copied run that a fork from the middle of a run has closed as `cancelled`
+(above), or one that the message had to wait for. While the message has not been delivered, or
+its run has not ended, the field is null.
 
 `sessions` is ordered by the number of forks between a session and the root, then by
 `forked_at_seq`, `created_at` and id. So a parent comes before its forks, and the forks of one
@@ -514,12 +529,13 @@ session that was asked about may not be in the list.
 Deleting a session leaves its forks, which have their own copy of the log. Each of them is from
 then on the root of a family of its own, no longer related to the others. In the family the
 root's `parent_id` is null, so every other `parent_id` names a session of the list; its
-`forked_at_seq` stays, and `first_message` and `last_run` still count from there. The session
+`forked_at_seq` stays, and `first_message` and `first_run` still count from there. The session
 record goes on naming the deleted parent.
 
 No log is read for this, however long it is. The stores keep an index of the sessions by parent
-and one each of the user messages and the `run.completed` events of a log, so that the answer
-takes at most two events from each session listed.
+and one each of the user messages, the deliveries and the `run.completed` events of a log. So
+the answer takes at most six events for each session listed: a message, its delivery and the
+end of its run, in the session's own log and in its parent's.
 
 Import never starts work. The session is created with the imported events, plus
 `cancel.requested` if they stop inside a run, and no worker is woken, whatever the log holds:
