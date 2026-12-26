@@ -239,6 +239,15 @@ already repaired and validated. The engine never sees raw model output.
 - **History rendering.** `native` uses assistant `tool_calls` and `tool` messages. `json` renders
   earlier steps as assistant JSON and tool outcomes as user messages starting `Tool result`.
   Harness notes are user messages starting `[harness]`.
+- **Only the harness writes `[harness]`.** The system prompt tells the model to obey the user
+  and lines that start with that mark. So where a tool result, the text of a note (it can quote
+  what a check printed), a summary or earlier text of the model has a line that starts with it,
+  the line is rendered as `[quoted] [harness] ...`, in both protocols. Letter case, wide forms,
+  colour codes and characters that do not show make no difference. The rest of the line and
+  every other mention of the word stay as they are, and the log keeps the original. A numbered
+  line of `read_file` and a search hit start with something else and need no mark. In the
+  request for a summary, the further lines of each entry are set in, so that a line of an
+  output cannot pass for an entry.
 - **Stable bytes.** Tool-call arguments are written with sorted keys in both protocols (the
   JSON action keeps `thought`, `tool`, `args` in that order). A store may return them in
   another key order (PostgreSQL JSONB does), and the rendered history must not change with it:
@@ -273,15 +282,6 @@ already repaired and validated. The engine never sees raw model output.
     table: accepted. Else the step runner asks the environment through the `exists(kind, value)`
     check the engine passes to `execute`, which answers for `file` and `dir` with
     `sandbox.stat` (false on a sandbox error and for every other kind): if it exists it is
-- **Only the harness writes `[harness]`.** The system prompt tells the model to obey the user
-  and lines that start with that mark. So where a tool result, the text of a note (it can quote
-  what a check printed), a summary or earlier text of the model has a line that starts with it,
-  the line is rendered as `[quoted] [harness] ...`, in both protocols. Letter case, wide forms,
-  colour codes and characters that do not show make no difference. The rest of the line and
-  every other mention of the word stay as they are, and the log keeps the original. A numbered
-  line of `read_file` and a search hit start with something else and need no mark. In the
-  request for a summary, the further lines of each entry are set in, so that a line of an
-  output cannot pass for an entry.
     accepted as written, with no repair note. Else, with `features.repair`, exactly one known
     value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
     with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
@@ -501,6 +501,7 @@ Configuration options behind the above, with their defaults:
 | `limits.max_streams_per_tenant` | 64 | event streams a tenant has open, per server process |
 | `limits.max_session_events` | 20000 | events one session's log may hold |
 | `limits.max_steps` | 400 | the most `budgets.max_steps` may be (default budget 40) |
+| `limits.max_tokens` | 4000000 | the most `budgets.max_tokens` may be (default budget 400000) |
 | `limits.max_run_seconds` | 18000 | the most `budgets.max_seconds` may be (default budget 1800) |
 | `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
@@ -547,7 +548,6 @@ and the log of its parent, so four more fields say what sets it apart:
 - `first_message`: the first 200 characters of the first user message after `forked_at_seq`, or
   null when there is none yet. For a session that is not a fork it is the first message.
 - `first_message_seq`: the seq of that message in the session's own log, or null without one.
-| `limits.max_tokens` | 4000000 | the most `budgets.max_tokens` may be (default budget 400000) |
   When it is `forked_at_seq` + 1 the fork went on with a message of its own right where it left
   its parent. In a fork from the middle of a run `cancel.requested` always comes in between.
 - `first_run`: `{status, verified}`, how the run ended that answered `first_message`.
@@ -605,6 +605,7 @@ stop, a cancel must not be what starts one.
   event type the engine produced instead, the fields that differ, or that the engine had
   nothing more to do. It exits with 0 when the replay is identical, 1 when it diverged and 2
   when the file is not a session log. A recorded session is a zero-token regression test.
+  Three of them are kept in `tests/replay/golden/` and replayed by the test suite.
 - `singletree bench run --config FILE` runs a task suite (each task: a prompt, workspace files,
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
