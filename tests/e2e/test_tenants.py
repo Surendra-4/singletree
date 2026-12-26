@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
-from .stack import Client, config_for, serving, tool
+import pytest
+
+from singletree.deletion import delete_tenant
+
+from .stack import LONG_ANSWER, SLOW, Client, config_for, eventually, serving, tool
 
 
 def every_request_on(session_id: str) -> list[tuple[str, str, dict[str, object] | None]]:
@@ -55,3 +60,36 @@ async def test_a_tenant_cannot_see_or_touch_a_session_of_another_tenant(tmp_path
         assert (await alice.file(hers, "secret.txt")).content == b"alice's\n"
         assert (await bob.file(his, "secret.txt")).content == b"bob's\n"
         assert (await alice.http.get(f"/v1/sessions/{his}")).status_code == 404
+
+
+async def test_deleting_a_tenant_at_work_ends_its_runs_and_raises_no_alarm(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="singletree")
+    async with (
+        serving(config_for(tmp_path, auth="api_key")) as server,
+        Client(server.url, await server.key("alice")) as alice,
+    ):
+        sessions = [await alice.create_session(model=SLOW) for _ in range(2)]
+        for session_id in sessions:
+            async with alice.stream(session_id) as stream:
+                await alice.say(session_id, LONG_ANSWER)
+                await stream.until_delta()
+        tenant_id = (await alice.http.get(f"/v1/sessions/{sessions[0]}")).json()["tenant_id"]
+
+        await delete_tenant(server.runtime.store, server.runtime.sandboxes, tenant_id)
+
+        async def ended() -> set[str]:
+            said = "session deleted while it was at work"
+            return {r.session_id for r in caplog.records if r.getMessage() == said}
+
+        await eventually(ended, lambda seen: seen == set(sessions))
+        failures = server.runtime.metrics.registry.get_sample_value(
+            "singletree_worker_failures_total", {"kind": "drive"}
+        )
+
+    assert failures == 0
+    alarms = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert {r.name for r in alarms if r.name.startswith("singletree")} == {
+        "singletree.sandbox.process"  # which says at the start that it isolates nothing
+    }

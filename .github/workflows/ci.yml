@@ -33,6 +33,10 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest -q -m "not postgres and not docker"
+      # The SQLite store stands on the sqlite3 module of the Python it runs on, and uv picks a
+      # newer one than 3.12 where nothing says otherwise.
+      - if: ${{ !cancelled() }}
+        run: uv run --isolated --frozen --python 3.14 pytest -q -m "not postgres" tests/store
 
   integration:
     runs-on: ubuntu-24.04

@@ -44,6 +44,29 @@ async def test_migrate_records_each_migration_once(database: Database) -> None:
         await store.close()
 
 
+async def test_a_migration_that_changes_no_table_is_applied_like_any_other(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a change to a stored shape ships with when the tables stay as they are. A comment
+    alone will not do: asyncpg fails on a text without a statement."""
+    nothing = "-- Budgets has a new field, max_cost.\nSELECT 1;\n"
+
+    def one_more(backend: str) -> list[Migration]:
+        known = load_migrations(backend)
+        return [*known, Migration(known[-1].version + 1, "only_a_shape", nothing)]
+
+    for module in (sqlite_store, postgres_store):
+        monkeypatch.setattr(module, "load_migrations", one_more)
+    store = await database.open()
+    try:
+        await store.migrate()
+        await store.migrate()
+
+        assert (await database.dump()).count("only_a_shape") == 1
+    finally:
+        await store.close()
+
+
 async def test_processes_that_start_together_migrate_once(database: Database) -> None:
     stores = await asyncio.gather(*(database.open() for _ in range(5)))
     try:

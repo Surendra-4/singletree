@@ -69,6 +69,11 @@ files = ["src/singletree"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+filterwarnings = [
+  # SQLite numbers `?1`, and Python takes it for a name: bound from a sequence it is a warning in
+  # 3.12 and is announced to be an error from 3.14 on. Use `?` or `:name`.
+  "error:Binding .* is a named parameter:DeprecationWarning",
+]
 markers = [
   "postgres: needs TEST_SINGLETREE_POSTGRES_URL",
   "docker: needs a Docker daemon",

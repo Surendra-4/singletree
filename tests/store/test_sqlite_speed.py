@@ -137,7 +137,8 @@ async def test_a_claim_reads_only_the_active_sessions(store: SqliteStore, tmp_pa
         await store.append(session.id, [message(n)], wake=n > 0)
 
     with contextlib.closing(sqlite3.connect(tmp_path / "singletree.db")) as db:
-        plan = [row[-1] for row in db.execute(f"EXPLAIN QUERY PLAN {CLAIM}", ("w", 0, 0, 1, 5))]
+        asked = {"worker": "w", "until": 0, "now": 0, "cap": 1, "limit": 5}
+        plan = [row[-1] for row in db.execute(f"EXPLAIN QUERY PLAN {CLAIM}", asked)]
 
     reads = [step for step in plan if step.startswith(("SCAN s", "SEARCH s"))]
     assert reads
@@ -169,8 +170,8 @@ async def test_listing_a_family_goes_to_its_sessions_and_to_single_events_of_eac
     await store.create_session("tenant_1", SessionConfig(), parent_id=root.id, forked_at_seq=1)
 
     with contextlib.closing(sqlite3.connect(tmp_path / "singletree.db")) as db:
-        steps = db.execute(f"EXPLAIN QUERY PLAN {LIST_FAMILY}", ("tenant_1", root.id, 5, 5))
-        plan = [row[-1] for row in steps]
+        asked = {"tenant": "tenant_1", "session": root.id, "limit": 5, "chars": 5}
+        plan = [row[-1] for row in db.execute(f"EXPLAIN QUERY PLAN {LIST_FAMILY}", asked)]
 
     searches = [
         step.replace("USING COVERING INDEX", "USING INDEX").partition(" USING INDEX ")

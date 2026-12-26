@@ -51,9 +51,10 @@ async def healthz(state: State) -> JSONResponse:
 
 @ops_router.api_route("/readyz", methods=["GET", "HEAD"])
 async def readyz(state: State) -> JSONResponse:
-    """Ready when the store, the sandbox driver and every model server answer."""
+    """Ready when the store, the sandbox driver and every model server answer. In place of a
+    model server a fallback of its endpoint will do; `checks` still says which one is down."""
     checks = await state.readiness.checks()
-    ready = all(checks.values())
+    ready = state.readiness.enough(checks)
     return JSONResponse(
         {"status": "ready" if ready else "not_ready", "checks": checks},
         status_code=200 if ready else 503,

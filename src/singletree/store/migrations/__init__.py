@@ -2,6 +2,11 @@
 
 A migration is applied once, in version order, inside the transaction that records it in
 `schema_migrations`. Released files are history: change the schema by adding a file.
+
+The version also speaks for what is stored as JSON, a session's config and the events. A change to
+one of their models adds a file as well, so that an older build refuses the database
+(`SchemaTooNew`) and does not fail on its rows. When no table changes the file holds a comment
+that names the change and `SELECT 1;`, because PostgreSQL's driver needs a statement.
 """
 
 from __future__ import annotations

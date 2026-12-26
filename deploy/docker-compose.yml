@@ -30,6 +30,10 @@ services:
         - ${IMAGE_PREFIX:-}singletree:latest
     image: ${IMAGE_PREFIX:-}singletree:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    # Told to stop, the server lets requests finish for up to 30 s and then runs for up to 20 s.
+    # Killed before that, which Docker does after 10 s by default, it leaves its sessions until
+    # their leases run out.
+    stop_grace_period: 60s
     depends_on:
       postgres:
         condition: service_healthy

@@ -6,7 +6,7 @@ import asyncio
 import logging
 
 from singletree.metrics import Metrics
-from singletree.protocols import Bus, DriveResult, EventStore, SessionDriver
+from singletree.protocols import Bus, DriveResult, EventStore, NotFound, SessionDriver
 
 _log = logging.getLogger(__name__)
 
@@ -35,7 +35,8 @@ class Worker:
         metrics: Metrics | None = None,
     ) -> None:
         """`grace_s` is how long `run` lets drives finish after `stop` before cancelling them.
-        The default fits inside the 30 s most process managers wait before they kill."""
+        Whatever manages the process has to wait longer than that, and than the requests take
+        that finish first, before it kills: `stop_grace_period` in deploy/docker-compose.yml."""
         self._store = store
         self._bus = bus
         self._engine = engine
@@ -112,20 +113,32 @@ class Worker:
             # queued and another worker resumes it.
             await self._release(session_id, seen_seq=0)
             raise
-        except Exception:
+        except Exception as error:
+            if isinstance(error, NotFound) and await self._was_deleted(session_id):
+                return
             _log.exception("drive failed", extra=self._fields(session_id))
             self._metrics.worker_failures.labels("drive").inc()
             await self._release_failed(session_id)
         else:
             if result is None:
-                # The session is another worker's now: nothing to release.
-                _log.warning("lease lost, drive cancelled", extra=self._fields(session_id))
+                # The session is another worker's now, or nobody's: nothing to release.
+                if not await self._was_deleted(session_id):
+                    _log.warning("lease lost, drive cancelled", extra=self._fields(session_id))
                 return
             self._failures.pop(session_id, None)
             if result.outcome != "lost_lease":
                 await self._release(
                     session_id, seen_seq=result.seen_seq, waiting=result.outcome == "waiting"
                 )
+
+    async def _was_deleted(self, session_id: str) -> bool:
+        """Whether the session is gone. Then its drive has ended as it should, and is no
+        failure: somebody deleted the session, or its tenant, while it was at work."""
+        if await self._store.get_session(session_id) is not None:
+            return False
+        self._failures.pop(session_id, None)
+        _log.info("session deleted while it was at work", extra=self._fields(session_id))
+        return True
 
     async def _drive(self, session_id: str) -> DriveResult | None:
         """Run the engine on the session while a heartbeat keeps its lease alive. None means
