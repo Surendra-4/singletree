@@ -35,7 +35,8 @@ class Worker:
         metrics: Metrics | None = None,
     ) -> None:
         """`grace_s` is how long `run` lets drives finish after `stop` before cancelling them.
-        The default fits inside the 30 s most process managers wait before they kill."""
+        Whatever manages the process has to wait longer than that, and than the requests take
+        that finish first, before it kills: `stop_grace_period` in deploy/docker-compose.yml."""
         self._store = store
         self._bus = bus
         self._engine = engine

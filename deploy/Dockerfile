@@ -56,5 +56,7 @@ VOLUME /var/lib/singletree/data
 EXPOSE 8642
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
     CMD python -c "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ.get('SINGLETREE_PORT', '8642') + '/healthz', timeout=2)"
+# SIGTERM, which `docker stop` sends, reaches the server itself and ends it in order. That takes
+# up to 60 s and Docker kills after 10: use `docker run --stop-timeout 60`.
 ENTRYPOINT ["singletree"]
 CMD ["serve"]
