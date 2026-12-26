@@ -435,6 +435,11 @@ describe("the status of a session in the list", () => {
     expect(status(again)).toBe("running");
   });
 
+  it("is “queued” while the run waits for a model server that is away", () => {
+    const bodies = [...calling.map((event) => event.data), ev.modelFailed("c1", "connection")];
+    expect(status(foldEvents(log(...bodies)))).toBe("queued");
+  });
+
   it("is the server's for a session that is not the open one, or not read yet", () => {
     expect(liveStatus(running, null)).toBe("running");
     expect(liveStatus({ ...running, id: "ses_2" }, app().open)).toBe("running");

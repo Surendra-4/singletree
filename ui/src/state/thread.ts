@@ -16,6 +16,7 @@ import {
   type RunItem,
   type Snapshot,
   type StepItem,
+  serverWait,
   slotWait,
   type ToolItem,
   type Transcript,
@@ -166,11 +167,12 @@ export interface Answer {
 /**
  * What an open run is doing. `preparing`: nothing is in flight, the harness is between steps.
  * `waiting_for_slot`: the model call waits for a slot of the model server, with `ahead` calls
- * before it when it began to. `thinking`: a model call is in flight and has written no answer
- * text. `running_tool` also covers a call that is about to start.
+ * before it when it began to. `waiting_for_server`: the model server failed the last call, and the
+ * harness waits to make the next one. `thinking`: a model call is in flight and has written no
+ * answer text. `running_tool` also covers a call that is about to start.
  */
 export type Status = (
-  | { kind: "preparing" | "thinking" | "writing" | "stopping" }
+  | { kind: "preparing" | "waiting_for_server" | "thinking" | "writing" | "stopping" }
   | { kind: "waiting_for_slot"; ahead: number }
   | { kind: "running_tool" | "waiting_for_approval"; call: ToolEntry }
   | { kind: "checking"; check: Check }
@@ -523,6 +525,7 @@ function statusOf(
 
   const ahead = slotWait(live);
   if (ahead !== null) return { kind: "waiting_for_slot", ahead, ...base };
+  if (serverWait(live)) return { kind: "waiting_for_server", ...base };
   const last = items.at(-1);
   if (last?.kind === "step" && last.streaming) {
     return { kind: last.text.trim() === "" ? "thinking" : "writing", ...base };

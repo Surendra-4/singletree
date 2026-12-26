@@ -284,6 +284,15 @@ for (const size of ["desktop", "phone"] as const) {
       await stopButton(page).click();
       await runEnded(page);
 
+      // A model server that is away.
+      await startSession(page, "!away\n!say Back again.");
+      await expect(
+        log.getByRole("button", { name: /^Waiting for the model server/ }),
+      ).toBeVisible();
+      await shot("45-waiting-for-server");
+      await stopButton(page).click();
+      await runEnded(page);
+
       // An answer while it streams.
       await startSession(page, "!slow");
       await expect(log.getByText(/This is paragraph 3 of/)).toBeVisible();

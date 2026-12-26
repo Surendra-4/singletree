@@ -194,6 +194,30 @@ test("a page that joins or comes back while a model call waits for a slot knows 
   await expect(log.getByText("The run was stopped.")).toBeVisible();
 });
 
+test("a run whose model server is away says that it waits for it, also after a reload, and goes on when it is back", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await startSession(page, "!away\n!say back again");
+  const log = thread(page);
+  const waiting = log.getByRole("button", { name: /^Waiting for the model server step 1 · / });
+  await expect(waiting).toBeVisible();
+  await expect(sessionRow(page, "!away")).toHaveAccessibleName("!away Queued");
+  await expect(stopButton(page)).toBeVisible();
+  await page.reload();
+  await expect(waiting).toBeVisible();
+  // The work says what happened to the call.
+  await waiting.click();
+  await expect(log.getByText("Model server unreachable")).toBeVisible();
+
+  await request.post(`${mock}/__mock/model-back`);
+  await expect(said(page, "back again")).toBeVisible();
+  await runEnded(page);
+  await expect(waiting).toHaveCount(0);
+  await expect(sessionRow(page, "!away")).toHaveAccessibleName("!away");
+});
+
 test("a message that could not be sent stays in the thread, to be discarded or sent again", async ({
   page,
 }) => {
@@ -218,7 +242,7 @@ test("a message that could not be sent stays in the thread, to be discarded or s
   await expect(log.getByText("You: !say second try")).toHaveCount(1);
 });
 
-test("the reader's place is kept while output streams, and Jump to latest returns to the end @core", async ({
+test("the reader's place is kept while output streams, and Jump to latest returns to the end @core @desk", async ({
   page,
   mock,
 }) => {

@@ -861,6 +861,27 @@ describe("the status of an open run", () => {
     expect(lastAgent(thread(log(...again))).status?.kind).toBe("thinking");
   });
 
+  it("is “waiting for the server” from a call that the model server failed until the next", () => {
+    const failed = [
+      ...opening(),
+      ev.modelRequested("c1", "r1", 1),
+      ev.modelFailed("c1", "connection"),
+    ];
+    const block = lastAgent(thread(log(...failed)));
+    expect(block.status).toEqual({ kind: "waiting_for_server", stepNo: 1, since: at(6) });
+    const again = [...failed, ev.modelRequested("c2", "r1", 1)];
+    expect(lastAgent(thread(log(...again))).status?.kind).toBe("thinking");
+  });
+
+  it("is “waiting for the server” also when no call could be requested yet", () => {
+    const events = log(...opening(), ev.modelFailed("c1", "timeout"));
+    expect(lastAgent(thread(events)).status).toEqual({
+      kind: "waiting_for_server",
+      stepNo: null,
+      since: at(5),
+    });
+  });
+
   it("names the tool call that is running, since it started", () => {
     const block = lastAgent(
       thread(

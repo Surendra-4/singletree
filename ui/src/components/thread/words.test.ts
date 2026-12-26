@@ -121,6 +121,12 @@ describe("the status line", () => {
     expect(statusRing({ ...waiting, ahead: 2 })).toBe("idle");
   });
 
+  it("says that the run waits for the model server, which nobody can speed up", () => {
+    const waiting = { kind: "waiting_for_server", stepNo: 1, since: null } as const;
+    expect(statusParts(waiting)).toEqual([{ text: "Waiting for the model server", code: false }]);
+    expect(statusRing(waiting)).toBe("idle");
+  });
+
   it("is live while the agent works and idle while it stops", () => {
     const thinking = block(ev.modelRequested("c1", "r1", 1)).status;
     const stopping = block(ev.modelRequested("c1", "r1", 1), ev.cancel()).status;
@@ -308,9 +314,12 @@ describe("a step that proposed no call", () => {
     expect(stepTitle(interrupted)).toBe("Model call stopped by your message");
     expect(stepProblem(interrupted)).toBe("A message you sent stopped this model call.");
 
-    const broken = step(ev.modelRequested("c1", "r1", 1), ev.modelFailed("c1", "connection"));
+    const broken = step(ev.modelRequested("c1", "r1", 1), ev.modelFailed("c1", "server_error"));
     expect(stepTitle(broken)).toBe("Model call failed");
-    expect(stepProblem(broken)).toBe("connection.");
+    expect(stepProblem(broken)).toBe("server_error.");
+
+    const away = step(ev.modelRequested("c1", "r1", 1), ev.modelFailed("c1", "connection"));
+    expect(stepTitle(away)).toBe("Model server unreachable");
   });
 
   it("is named “Said” when it only wrote text the agent went on from", () => {
