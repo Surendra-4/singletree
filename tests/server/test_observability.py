@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -9,11 +10,13 @@ from collections.abc import AsyncIterator, Callable, Iterator
 
 import pytest
 from starlette.responses import StreamingResponse
+from starlette.types import Message
 
 from singletree.logs import JsonFormatter
 from singletree.protocols import Sandbox
 
 from .harness import Harness, api_config, client_for, launch
+from .sse import get_scope
 
 Lines = Callable[[], list[dict[str, object]]]
 
@@ -219,32 +222,16 @@ async def test_an_answer_that_fails_half_way_is_cut_off_logged_and_counted(
         return StreamingResponse(half())
 
     harness.app.add_api_route("/half", broken)
-    sent: list[dict[str, object]] = []
+    sent: list[Message] = []
 
-    async def send(message: dict[str, object]) -> None:
+    async def send(message: Message) -> None:
         sent.append(message)
 
-    async def receive() -> dict[str, object]:
-        return {"type": "http.request", "body": b"", "more_body": False}
+    async def receive() -> Message:
+        await asyncio.Event().wait()  # the client stays connected
+        raise AssertionError("unreachable")
 
-    await harness.app(
-        {
-            "type": "http",
-            "asgi": {"version": "3.0", "spec_version": "2.4"},
-            "http_version": "1.1",
-            "method": "GET",
-            "path": "/half",
-            "raw_path": b"/half",
-            "query_string": b"",
-            "root_path": "",
-            "scheme": "http",
-            "headers": [],
-            "client": None,
-            "server": None,
-        },
-        receive,
-        send,
-    )
+    await harness.app(get_scope("/half", secret=None), receive, send)
 
     # No second answer inside the first, and no end that would make it look whole.
     assert [message["type"] for message in sent] == ["http.response.start", "http.response.body"]
@@ -252,6 +239,31 @@ async def test_an_answer_that_fails_half_way_is_cut_off_logged_and_counted(
     assert [line["message"] for line in log()] == ["unhandled error", "request"]
     metrics = (await harness.client.get("/metrics")).text
     assert "singletree_unhandled_errors_total 1.0" in metrics.splitlines()
+
+
+async def test_a_client_that_leaves_in_the_middle_of_an_upload_is_not_a_bug(
+    harness: Harness, log: Lines
+) -> None:
+    arriving: list[Message] = [
+        {"type": "http.request", "body": b'{"seq": 1', "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive() -> Message:
+        return arriving.pop(0)
+
+    async def send(message: Message) -> None:
+        return None
+
+    scope = get_scope(
+        "/v1/sessions/import",
+        secret=harness.secret,
+        headers={"Content-Type": "application/x-ndjson"},
+    )
+    await harness.app({**scope, "method": "POST"}, receive, send)
+
+    (line,) = log()
+    assert (line["message"], line["status"]) == ("request", 400)
 
 
 # ---- latency

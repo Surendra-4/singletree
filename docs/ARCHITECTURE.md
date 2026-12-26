@@ -573,7 +573,8 @@ and query strings of its own.
 **Bugs.** An exception no handler knows is logged once as `unhandled error` with its traceback
 and request id, counted in `singletree_unhandled_errors_total`, and answered with 500 `internal`,
 whose message names the request id. When the answer had already begun, the connection is closed
-in the middle of it.
+in the middle of it. A client that leaves in the middle of its request body is no bug: that is a
+400 in the log.
 
 **Metrics.** `Metrics` is made once per process and handed to the store, the model clients, the
 engine (`EngineDeps.metrics`) and the worker. A metric is one line in its constructor and one
