@@ -17,7 +17,6 @@ import pytest
 
 from singletree.events import SessionConfig, UserMessage
 from singletree.protocols import EventStore, SessionRecord
-from singletree.store import memory, postgres, sqlite
 from singletree.store.memory import MemoryStore
 from singletree.store.postgres import PostgresStore
 from singletree.store.sqlite import SqliteStore
@@ -168,8 +167,9 @@ async def add_tenants(store: EventStore, *tenant_ids: str) -> None:
     """Tenants whose ids a test can write down."""
     for tenant_id in tenant_ids:
         with pytest.MonkeyPatch.context() as patch:
-            for module in (memory, postgres, sqlite):
-                patch.setattr(module, "new_id", lambda _, tenant_id=tenant_id: tenant_id)
+            for kind in ("memory", "postgres", "sqlite"):
+                name = f"singletree.store.{kind}.new_id"
+                patch.setattr(name, lambda _, tenant_id=tenant_id: tenant_id)
             await store.create_tenant(tenant_id)
 
 

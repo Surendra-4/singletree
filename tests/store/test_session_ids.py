@@ -5,8 +5,8 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from server.harness import api_config, client_for, make_runtime
 
+from server.harness import api_config, client_for, make_runtime
 from singletree.protocols import NotFound, SessionRecord
 from singletree.server import create_app
 
