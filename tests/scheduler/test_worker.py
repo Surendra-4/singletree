@@ -11,7 +11,7 @@ import pytest
 from singletree.bus.memory import MemoryBus
 from singletree.events import SessionConfig, UserMessage
 from singletree.metrics import Metrics
-from singletree.protocols import DriveResult
+from singletree.protocols import DriveResult, NotFound
 from singletree.scheduler.worker import Worker
 from singletree.store.memory import MemoryStore
 
@@ -326,6 +326,71 @@ async def test_crashing_drive_is_logged_and_retried_and_the_loop_goes_on(
     assert record.exc_info is not None
     assert isinstance(record.exc_info[1], ValueError)
     assert rig.failures("drive") == 1
+
+
+@virtual_time
+async def test_a_session_deleted_while_it_is_driven_is_no_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="singletree.scheduler.worker")
+
+    async def body(session_id: str, head_seq: int) -> DriveResult:
+        await rig.store.delete_session(session_id)
+        await rig.store.read(session_id)
+        raise AssertionError("reading a deleted session raises")
+
+    rig = Rig(body)
+    session = await rig.store.queue_session()
+
+    await rig.run_for(1)
+
+    assert rig.driver.driven == [session]
+    (record,) = caplog.records
+    assert record.getMessage() == "session deleted while it was at work"
+    assert (record.levelname, record.session_id, record.exc_info) == ("INFO", session, None)
+    assert rig.failures("drive") == 0
+    assert rig.store.releases == []
+
+
+@virtual_time
+async def test_a_deletion_that_a_heartbeat_finds_first_is_no_lost_lease(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="singletree.scheduler.worker")
+    rig = Rig(works_for(100))
+    session = await rig.store.queue_session()
+    rig.start()
+
+    await asyncio.sleep(5)
+    await rig.store.delete_session(session)
+    await asyncio.sleep(10)
+
+    assert rig.driver.cancelled == [session]
+    assert [record.getMessage() for record in caplog.records] == [
+        "session deleted while it was at work"
+    ]
+    await rig.stop()
+
+
+@virtual_time
+async def test_something_else_that_is_not_found_is_a_failure_as_before(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    missing = [NotFound("endpoint large")]
+
+    async def body(session_id: str, head_seq: int) -> DriveResult:
+        if missing:
+            raise missing.pop()
+        return DriveResult(outcome="idle", seen_seq=head_seq)
+
+    rig = Rig(body)
+    session = await rig.store.queue_session()
+
+    await rig.run_for(1)
+
+    assert len(records_about(caplog, "drive failed")) == 1
+    assert rig.failures("drive") == 1
+    assert rig.store.releases == [(session, 0, False), (session, 2, False)]
 
 
 @virtual_time

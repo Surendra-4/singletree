@@ -402,7 +402,8 @@ the route needs no key.
 `lease_s / 3`, release with the driver's `seen_seq`. On `stop`: claim nothing new, give running
 drives a grace period, then cancel them and release with `seen_seq=0` so another worker resumes.
 A drive that raises is logged and its session queued again. Five failed drives of one session in
-a row park it as waiting at its head, so it runs again only when new input arrives.
+a row park it as waiting at its head, so it runs again only when new input arrives. A session
+that is deleted while it is driven just ends its drive: that is a line at `info`, not a failure.
 
 `claim` is where a tenant is held to `limits.max_active_sessions_per_tenant`. Whatever woke a
 session (a message, an approval, a cancel, a fork), a worker gets its lease only while the
