@@ -749,7 +749,8 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   snapshots vanish under the copy counts as deleted too. A fork made in the instant before the
   database was copied can lack snapshots it was still being given.
 - **SQLite** is copied with `VACUUM INTO`, one read transaction on a connection of its own: the
-  server goes on writing, and pages freed by a deletion stay out of the backup.
+  server goes on writing, and pages freed by a deletion stay out of the backup. `secure_delete`
+  is on for it and for the restore, so neither leaves text in its file that a deletion misses.
 - **PostgreSQL** is copied table by table with `COPY` in one `REPEATABLE READ` transaction, over
   the connection library the server already has. `pg_dump` would have to be installed wherever
   Singletree runs, in a version no older than the database server. The list of tables is read

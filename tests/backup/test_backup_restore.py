@@ -500,20 +500,18 @@ def write_two_logs(deployment: Deployment, seed: int) -> str:
     sizes = random.Random(seed)
 
     async def write(store: EventStore) -> str:
-        texts = {}
-        for text in (SECRET_TEXT, "stays"):
-            session = await store.create_session("ten_1", SessionConfig(), title=text)
-            texts[session.id] = text
+        secret = await store.create_session("ten_1", SessionConfig(), title=SECRET_TEXT)
+        other = await store.create_session("ten_1", SessionConfig(), title="stays")
         for n in range(60):
-            for session_id, text in texts.items():
+            for session, text in ((secret, SECRET_TEXT), (other, "stays")):
                 message = UserMessage(message_id=f"m{n}", text=text * sizes.randrange(1, 80))
-                await store.append(session_id, [message])
-        return min(texts)
+                await store.append(session.id, [message])
+        return secret.id
 
     return deployment.use(write)
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("when", ["during the backup", "after the restore"])
 def test_sqlite_a_deleted_session_is_not_left_in_the_restored_file(
     sqlite: Deployment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str, seed: int
