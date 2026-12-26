@@ -10,6 +10,7 @@ import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
 import { happenedBy, useRewind } from "../../state/rewind";
 import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
+import { useFocusHandOver } from "../focus";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
 import { callDetail } from "./detail";
@@ -71,10 +72,12 @@ function Row({
   );
 }
 
-function ToolDetail({ entry }: { entry: ToolEntry }) {
+function ToolDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
   const showFiles = useApp((s) => s.showFiles);
   const forkAt = useApp((s) => s.forkAt);
   const rewindTo = useRewind((s) => s.to);
+  const filesLink = useRef<HTMLButtonElement>(null);
+  const rewindLink = useFocusHandOver(filesLink);
   const { item, thought, afterSeq } = entry;
   const detail = callDetail(item);
   const problem = callProblem(entry);
@@ -126,14 +129,24 @@ function ToolDetail({ entry }: { entry: ToolEntry }) {
       )}
       {afterSeq !== null && (
         <div className="detail-links">
-          <button type="button" className="link" onClick={() => showFiles(afterSeq, path)}>
+          <button
+            ref={filesLink}
+            type="button"
+            className="link"
+            onClick={() => showFiles(afterSeq, path)}
+          >
             Files at this step
           </button>
           <button type="button" className="link" onClick={() => void forkAt(afterSeq)}>
             Fork from this step
           </button>
-          {entry.recorded && (
-            <button type="button" className="link" onClick={() => rewindTo(afterSeq)}>
+          {entry.recorded && !here && (
+            <button
+              ref={rewindLink}
+              type="button"
+              className="link"
+              onClick={() => rewindTo(afterSeq)}
+            >
               Rewind to here
             </button>
           )}
@@ -191,7 +204,7 @@ const ToolRow = memo(function ToolRow({
         }
         meta={ran && durationMs ? formatDuration(durationMs) : null}
       >
-        {() => <ToolDetail entry={entry} />}
+        {() => <ToolDetail entry={entry} here={here} />}
       </Row>
       {repairs.length > 0 && (
         <p className="note" data-future={future || undefined}>

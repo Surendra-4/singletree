@@ -436,16 +436,39 @@ test.describe("beside the conversation", () => {
   test("a message and an opened step offer the way to the point in words", async ({ page }) => {
     await twoTurns(page);
     const log = thread(page);
+    const ways = log.getByRole("button", { name: "Rewind to here" });
     await log.getByText(/^You: !tool edit_file/).hover();
-    await log.getByRole("button", { name: "Rewind to here" }).nth(1).click();
+    await ways.nth(1).click();
     await expect(bar(page)).toContainText("Rewound to the end of the first run");
+    // The view is there now, so that message does not offer to go there, and nor does its node.
+    await expect(ways).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await node(page, "!tool edit_file").hover();
+    await expect(label(page)).toHaveText('!tool edit_file {"path":"a.txt","old_text":"as…');
+    await node(page, "!tool write_file").hover();
+    await expect(label(page)).toContainText("Rewind to here");
     await bar(page).getByRole("button", { name: "Back to now" }).click();
+    await expect(ways).toHaveCount(2);
 
     await log.getByRole("button", { name: /^Edited a\.txt, wrote b\.txt · / }).click();
     await log.getByRole("button", { name: /^Edited a\.txt \d/ }).click();
     // After the two messages' own.
-    await log.getByRole("button", { name: "Rewind to here" }).nth(2).click();
+    await ways.nth(2).click();
     await expect(bar(page)).toContainText("Rewound to step 1 of the second run");
+    await expect(log.getByRole("button", { name: "Files at this step" })).toBeVisible();
+    await expect(ways).toHaveCount(2);
+    await bar(page).getByRole("button", { name: "Back to now" }).click();
+    await expect(ways).toHaveCount(3);
+
+    // Pressed from the keyboard they leave the focus on the control beside them.
+    await tabTo(page, ways.nth(2));
+    await page.keyboard.press("Enter");
+    await expect(ways).toHaveCount(2);
+    await expect(log.getByRole("button", { name: "Files at this step" })).toBeFocused();
+    await tabTo(page, ways.nth(1), "Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(bar(page)).toContainText("Rewound to the end of the first run");
+    await expect(log.getByRole("button", { name: "Edit message" }).nth(1)).toBeFocused();
   });
 
   test("a mark is labelled at once under the pointer and on the keyboard's focus, clear of what it stands for", async ({

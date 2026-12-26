@@ -189,7 +189,14 @@ function Conversation({ sessionId }: { sessionId: string }) {
     } else {
       const queued = block.state === "queued" && runOpen;
       rows.push(
-        <UserBubble key={block.key} block={block} next={next} runOpen={queued} future={future} />,
+        <UserBubble
+          key={block.key}
+          block={block}
+          next={next}
+          runOpen={queued}
+          future={future}
+          here={at !== null && block.editSeq === at}
+        />,
       );
     }
   }

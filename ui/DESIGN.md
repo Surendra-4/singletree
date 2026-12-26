@@ -527,7 +527,7 @@ Drawn on screens wider than 760 px, in the gutter left of the column.
 
 ### Rewind
 
-Pressing a node or a recorded tick rewinds the view, and so does "Rewind to here" on a message or in an opened step. Nothing in the session changes.
+Pressing a node or a recorded tick rewinds the view, and so does "Rewind to here" on a message or in an opened step. The words are not offered, there or on a mark's label, for the point the view is at already. Nothing in the session changes.
 
 - **In the conversation:** a row marks the point: the ring, and beside it in 13px Ink 3 "You are here. What follows has not happened at this point." Everything after it is dimmed to 60%, which leaves a message at 4.5:1 or more in both themes, and its part of the line is dashed; a node there is dashed too. Whatever the pointer or the keyboard is on comes back to full strength. A point inside a block puts the row under the block's work line, with the ticks done by then above it and the others below; when the work is unfolded the row stands among the steps, right after the one the view is rewound to. The work line then sums up only what had happened by the point, without a time, and what the run is doing now stands after the row with the rest. The jump button is not drawn: the bar is the way back to the end.
 - **Bar:** a raised, outlined strip with 12px corners in the dock above the composer, which rises in like the approval card: "Rewound to" and where in plain words, then a step back, a step forward, Replay (a pause sign while it plays) and a ghost button "Back to now" with its Esc cap. A bar less than 516 px wide has no Esc cap, and in a narrow pane the controls go under the words.

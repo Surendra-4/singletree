@@ -2,7 +2,7 @@ import { type FormEvent, type KeyboardEvent, memo, useLayoutEffect, useRef, useS
 import { useApp } from "../../state/app";
 import { useRewind } from "../../state/rewind";
 import type { UserBlock } from "../../state/thread";
-import { useFocusAfterEdit } from "../focus";
+import { useFocusAfterEdit, useFocusHandOver } from "../focus";
 import { Icon } from "../Icon";
 import { CopyButton } from "./CopyButton";
 import { useThread } from "./context";
@@ -97,6 +97,7 @@ export const UserBubble = memo(function UserBubble({
   next,
   runOpen,
   future,
+  here,
 }: {
   block: UserBlock;
   next: Next | undefined;
@@ -104,6 +105,8 @@ export const UserBubble = memo(function UserBubble({
   runOpen: boolean;
   /** The view is rewound to a point before this message. */
   future: boolean;
+  /** That point is the one right before it, which its node and its action rewind to. */
+  here: boolean;
 }) {
   const retry = useApp((s) => s.retrySend);
   const discard = useApp((s) => s.discardSend);
@@ -115,10 +118,11 @@ export const UserBubble = memo(function UserBubble({
   const bubble = useRef<HTMLDivElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   useFocusAfterEdit(editing, editButton);
+  const rewindButton = useFocusHandOver(editButton);
   const long = isLong(block.text);
   const { editSeq } = block;
   // A message the agent has is a node on the line. One the log does not hold yet is not.
-  const node = block.state === "delivered" && <Node seq={editSeq} text={block.text} />;
+  const node = block.state === "delivered" && <Node seq={editSeq} text={block.text} here={here} />;
 
   if (editing && editSeq !== null) {
     return (
@@ -172,8 +176,9 @@ export const UserBubble = memo(function UserBubble({
               </button>
             )}
             <CopyButton text={block.text} label="Copy message" />
-            {editSeq !== null && (
+            {editSeq !== null && !here && (
               <button
+                ref={rewindButton}
                 type="button"
                 className="icon-btn"
                 aria-label="Rewind to here"

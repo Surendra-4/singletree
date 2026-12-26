@@ -160,8 +160,11 @@ export const Ticks = memo(function Ticks({
   );
 });
 
-/** The node of a message. It rewinds to `seq`, the point before the message, when there is one. */
-export function Node({ seq, text }: { seq: number | null; text: string }) {
+/**
+ * The node of a message. It rewinds to `seq`, the point before the message, when there is one.
+ * `here`: the view is at that point.
+ */
+export function Node({ seq, text, here }: { seq: number | null; text: string; here: boolean }) {
   const to = useRewind((s) => s.to);
   if (seq === null) return <span className="node" aria-hidden="true" />;
   const words = firstWords(text);
@@ -170,7 +173,7 @@ export function Node({ seq, text }: { seq: number | null; text: string }) {
       type="button"
       className="node"
       aria-label={`Rewind to before this message: ${words}`}
-      {...labelled([{ text: words, code: false }], true)}
+      {...labelled([{ text: words, code: false }], !here)}
       onClick={() => to(seq)}
     />
   );
