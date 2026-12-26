@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cachedShare,
   dayOf,
+  formatAgo,
   formatDuration,
   formatElapsed,
   formatTokens,
@@ -49,6 +50,19 @@ describe("days", () => {
 
   it("counts a time ahead of the clock as today", () => {
     expect(dayOf(at(10, 9, 31), now)).toBe("today");
+    expect(formatAgo(at(10, 9, 31), now)).toBe("just now");
+  });
+
+  it("says how long ago a time was in the largest unit that fits", () => {
+    const ago = [at(10, 9, 29), at(10, 8, 31), at(10, 8, 30), at(9, 9, 31), at(9, 9), at(7, 9)];
+    expect(ago.map((iso) => formatAgo(iso, now))).toEqual([
+      "1 min ago",
+      "59 min ago",
+      "1 h ago",
+      "23 h ago",
+      "1 day ago",
+      "3 days ago",
+    ]);
   });
 });
 

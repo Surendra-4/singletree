@@ -66,6 +66,17 @@ export function dayOf(iso: string, now: number): Day {
   return at >= yesterday.getTime() ? "yesterday" : "earlier";
 }
 
+/** How long ago `iso` was, as seen from `now`: "12 min ago", in the largest unit that fits. */
+export function formatAgo(iso: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
 /** Share of prompt tokens the server did not have to process again, as a whole percentage. */
 export function cachedShare(cached: number, prompt: number): string | null {
   return prompt > 0 ? `${Math.round((cached / prompt) * 100)}%` : null;

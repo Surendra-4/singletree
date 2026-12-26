@@ -12,9 +12,11 @@ import type {
   PartialSessionConfig,
   RunStatus,
   SessionEvent,
+  SessionFamily,
   SessionRecord,
   SessionStatus,
 } from "../api/types";
+import { reread, withFork, withList } from "./family";
 import { createLoader } from "./loader";
 import {
   loadChecks,
@@ -29,8 +31,7 @@ import {
   applyEvents,
   emptyTranscript,
   markLiveStale,
-  slotWait,
-  statusOf,
+  shownStatusOf,
   type Transcript,
 } from "./transcript";
 import { workspaceOf } from "./workspace";
@@ -42,6 +43,16 @@ export interface OutboxMessage {
   text: string;
   delivery: Delivery;
   failed: string | null;
+}
+
+/** Where the thread of a session opens that was stepped to from another attempt at a message. */
+export interface Landing {
+  /** The event before the message. */
+  seq: number;
+  /** How far under the pane's top edge the message ended, in px. It ends there again. */
+  bottom: number;
+  /** The control that was pressed. The one in its place gets the focus. */
+  by: "previous" | "next";
 }
 
 export interface OpenSession {
@@ -59,6 +70,8 @@ export interface OpenSession {
    * the server has said where the log ended, everything counts as history.
    */
   historyEnd: number;
+  /** Null opens the thread at its end. */
+  landing: Landing | null;
 }
 
 export type FilesTab = "changes" | "all";
@@ -85,6 +98,10 @@ interface AppState {
   olderCursor: string | null;
   route: Route;
   open: OpenSession | null;
+  /** The open session's family. Null until it is read, and when the server cannot say. */
+  family: SessionFamily | null;
+  /** Why the family could not be read the last time it was asked for. */
+  familyError: string | null;
   files: FilesPanel;
   /** A request is waiting to be tried again because the server said it is busy. */
   busy: boolean;
@@ -107,6 +124,12 @@ interface AppState {
   navigate: (route: Route) => void;
   /** Open the current session's stream again after it failed for good. */
   reopen: () => void;
+  /**
+   * Go to another attempt at a message. What is on screen stays until the log of the other
+   * session is here, and the message stays where it is.
+   */
+  stepTo: (id: string, landing: Landing) => void;
+  refreshFamily: () => Promise<void>;
   refreshSessions: () => Promise<void>;
   loadOlderSessions: () => Promise<void>;
   startSession: (input: {
@@ -229,12 +252,47 @@ export const useApp = create<AppState>()((set, get) => {
   let pending: (SessionEvent | Delta)[] = [];
   let flushHandle: number | null = null;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
+  /**
+   * The session that is about to take the place of the open one: a fork, or another attempt. Its
+   * log is read out of sight and what is on screen stays, so that the thread, most of which is the
+   * same, does not go away and come back. `settled` is called once it is on screen, or once the
+   * user has gone somewhere else.
+   */
+  let coming: { session: OpenSession; settled: () => void } | null = null;
+  /** Counts the requests for a family. Only the newest one's answer is used. */
+  let familyAsked = 0;
   /** Sessions from pages after the first. The poll refreshes only the first page. */
   let older: SessionRecord[] = [];
 
-  const patchOpen = (id: string, patch: (open: OpenSession) => Partial<OpenSession>) => {
+  /** The session `id` as it is on screen, or as far as it has been read out of sight. */
+  const find = (id: string): OpenSession | null => {
+    if (coming?.session.id === id) return coming.session;
     const open = get().open;
-    if (open?.id === id) set({ open: { ...open, ...patch(open) } });
+    return open?.id === id ? open : null;
+  };
+
+  const patchOpen = (id: string, patch: (open: OpenSession) => Partial<OpenSession>) => {
+    const session = find(id);
+    if (!session) return;
+    const next = { ...session, ...patch(session) };
+    if (coming?.session !== session) {
+      set({ open: next });
+      return;
+    }
+    coming.session = next;
+    // It comes on screen with its history, or with what there is to say about why it has none.
+    const { phase } = next.stream;
+    const replayed = next.transcript.lastSeq >= next.historyEnd;
+    if (replayed || phase === "failed" || phase === "reconnecting") {
+      set({ open: next, files: { ...get().files, at: null, path: null } });
+      settle();
+    }
+  };
+
+  const settle = () => {
+    const settled = coming?.settled;
+    coming = null;
+    settled?.();
   };
 
   const fail = (error: unknown) => set({ notice: describeError(error) });
@@ -244,8 +302,8 @@ export const useApp = create<AppState>()((set, get) => {
     flushHandle = null;
     const batch = pending;
     pending = [];
-    const open = get().open;
-    if (open?.id !== id || batch.length === 0) return;
+    const open = find(id);
+    if (!open || batch.length === 0) return;
 
     let transcript = open.transcript;
     const fresh: SessionEvent[] = [];
@@ -277,12 +335,13 @@ export const useApp = create<AppState>()((set, get) => {
       at = end;
     }
     const said = announce(fresh, open.historyEnd, transcript);
-    set({
-      open: { ...open, transcript },
-      ...(said ? { announcement: said } : {}),
-    });
+    if (said) set({ announcement: said });
+    patchOpen(id, () => ({ transcript }));
     if (fresh.some((e) => e.data.type === "run.completed" || e.data.type === "run.started")) {
       void get().refreshSessions();
+    }
+    if (fresh.some((e) => e.data.type === "run.completed" && e.seq > open.historyEnd)) {
+      void get().refreshFamily();
     }
     if (skipped) {
       // The server's stream is gapless by contract. If it is not, stop instead of showing a log
@@ -311,28 +370,51 @@ export const useApp = create<AppState>()((set, get) => {
     flushHandle = null;
   };
 
-  const openSession = (id: string) => {
-    closeStream();
+  const unread = (id: string, landing: Landing | null = null): OpenSession => {
     const known = get().sessions.find((s) => s.id === id) ?? null;
-    set({
-      files: { ...get().files, at: null, path: null },
-      open: {
-        id,
-        record: known,
-        transcript: emptyTranscript,
-        stream: CONNECTING,
-        outbox: [],
-        checks: loadChecks(id),
-        historyEnd: known?.head_seq ?? Number.MAX_SAFE_INTEGER,
-      },
+    return {
+      id,
+      record: known,
+      transcript: emptyTranscript,
+      stream: CONNECTING,
+      outbox: [],
+      checks: loadChecks(id),
+      // The message to land on may be newer than the list, so the server is waited for.
+      historyEnd: landing ? Number.MAX_SAFE_INTEGER : (known?.head_seq ?? Number.MAX_SAFE_INTEGER),
+      landing,
+    };
+  };
+
+  const openSession = (id: string) => {
+    settle();
+    set({ files: { ...get().files, at: null, path: null }, open: unread(id) });
+    read(id);
+  };
+
+  /** Goes to session `id` with what is on screen staying there meanwhile: see `coming`. */
+  const openQuietly = (id: string, landing: Landing | null): Promise<void> => {
+    settle();
+    const settled = new Promise<void>((resolve) => {
+      coming = { session: unread(id, landing), settled: resolve };
     });
+    read(id);
+    get().navigate({ view: "session", id });
+    return settled;
+  };
+
+  /** Reads session `id` from the start of its log, and its family. */
+  const read = (id: string) => {
+    closeStream();
+    const known = get().family?.sessions.some((member) => member.id === id);
+    if (!known) set({ family: null, familyError: null });
+    void get().refreshFamily();
     api
       .getSession(id)
       .then((record) => patchOpen(id, () => ({ record, historyEnd: record.head_seq })))
       .catch((error: unknown) => {
         // A missing session or a refused key is reported by the stream, in its own state.
         const reported = error instanceof ApiError && (error.refused || error.status === 404);
-        if (reported || get().open?.id !== id) return;
+        if (reported || !find(id)) return;
         fail(error);
         // Where the log ended stays unknown: what the stream has brought by now is the history.
         patchOpen(id, (open) => ({ historyEnd: open.transcript.lastSeq }));
@@ -358,12 +440,12 @@ export const useApp = create<AppState>()((set, get) => {
 
   const post = async (id: string, message: OutboxMessage) => {
     try {
-      const open = get().open;
+      const checks = find(id)?.checks ?? [];
       await api.postMessage(id, {
         text: message.text,
         message_id: message.messageId,
         delivery: message.delivery,
-        checks: open?.id === id && open.checks.length > 0 ? open.checks : undefined,
+        checks: checks.length > 0 ? checks : undefined,
       });
       void get().refreshSessions();
     } catch (error) {
@@ -375,29 +457,52 @@ export const useApp = create<AppState>()((set, get) => {
     }
   };
 
-  /** Fork the open session and open the fork. Resolves to why not, when there is none. */
-  const fork = async (seq: number, checks?: Check[]): Promise<string | null> => {
+  const sendIn = (id: string, text: string, delivery: Delivery) => {
+    const message: OutboxMessage = {
+      messageId: `msg_${crypto.randomUUID().replaceAll("-", "")}`,
+      text,
+      delivery,
+      failed: null,
+    };
+    patchOpen(id, (open) => ({ outbox: [...open.outbox, message] }));
+    void post(id, message);
+  };
+
+  /**
+   * Fork the open session, send `text` in the fork if there is one, and open it. Resolves to why
+   * not, when there is no fork.
+   */
+  const fork = async (seq: number, text?: string, checks?: Check[]): Promise<string | null> => {
     const open = get().open;
     if (!open) return "No session is open.";
+    let record: SessionRecord;
     try {
-      const record = await api.fork(open.id, seq);
-      saveChecks(record.id, checks ?? open.checks);
-      set({ sessions: [record, ...get().sessions] });
-      get().navigate({ view: "session", id: record.id });
-      return null;
+      record = await api.fork(open.id, seq);
     } catch (error) {
       fail(error);
       return describeError(error);
     }
+    saveChecks(record.id, checks ?? open.checks);
+    const { sessions, family } = get();
+    set({
+      sessions: [record, ...sessions],
+      family: family && withFork(family, record, text ?? null),
+    });
+    const opened = openQuietly(record.id, null);
+    if (text !== undefined) sendIn(record.id, text, "after_turn");
+    await opened;
+    return null;
   };
 
   const applyRoute = (route: Route) => {
     set({ route, notice: null });
     if (route.view === "session") {
-      if (get().open?.id !== route.id) openSession(route.id);
+      if ((coming?.session ?? get().open)?.id !== route.id) openSession(route.id);
     } else {
       closeStream();
-      set({ open: null });
+      settle();
+      familyAsked += 1;
+      set({ open: null, family: null, familyError: null });
     }
   };
 
@@ -410,6 +515,8 @@ export const useApp = create<AppState>()((set, get) => {
     olderCursor: null,
     route: { view: "new" },
     open: null,
+    family: null,
+    familyError: null,
     files: { open: false, at: null, tab: "changes", path: null },
     busy: false,
     keyRefused: false,
@@ -442,6 +549,7 @@ export const useApp = create<AppState>()((set, get) => {
     setConnection: (next) => {
       saveConnection(next);
       closeStream();
+      settle();
       loader.clear();
       older = [];
       set({
@@ -451,6 +559,7 @@ export const useApp = create<AppState>()((set, get) => {
         sessionsLoad: { state: "loading" },
         olderCursor: null,
         open: null,
+        family: null,
       });
       applyRoute(get().route);
       get().connect();
@@ -469,6 +578,26 @@ export const useApp = create<AppState>()((set, get) => {
       if (open) openSession(open.id);
     },
 
+    stepTo: (id, landing) => {
+      if (coming?.session.id !== id) void openQuietly(id, landing);
+    },
+
+    refreshFamily: async () => {
+      const id = (coming?.session ?? get().open)?.id;
+      if (id === undefined) return;
+      familyAsked += 1;
+      const asked = familyAsked;
+      try {
+        const family = await api.family(id);
+        if (asked === familyAsked) {
+          set({ family: reread(get().family, family), familyError: null });
+        }
+      } catch (error) {
+        // What was read before stays. Without it there is nothing to show, and nothing is said.
+        if (asked === familyAsked) set({ familyError: describeError(error) });
+      }
+    },
+
     refreshSessions: async () => {
       try {
         const page = await api.listSessions();
@@ -485,6 +614,12 @@ export const useApp = create<AppState>()((set, get) => {
         const open = get().open;
         const record = open && sessions.find((s) => s.id === open.id);
         if (open && record) set({ open: { ...open, record } });
+        const known = get().family;
+        if (known) {
+          const { family, outdated } = withList(known, sessions, open?.id ?? null);
+          set({ family });
+          if (outdated) void get().refreshFamily();
+        }
       } catch (error) {
         // The list that is on screen stays; the rail says that it is no longer being updated.
         set({ sessionsLoad: { state: "error", message: describeError(error) } });
@@ -536,6 +671,7 @@ export const useApp = create<AppState>()((set, get) => {
         older = older.filter((s) => s.id !== id);
         set({ sessions: get().sessions.filter((s) => s.id !== id) });
         if (get().open?.id === id) get().navigate({ view: "new" });
+        else if (get().family?.sessions.some((s) => s.id === id)) void get().refreshFamily();
       } catch (error) {
         fail(error);
       }
@@ -543,15 +679,7 @@ export const useApp = create<AppState>()((set, get) => {
 
     send: (text, delivery) => {
       const open = get().open;
-      if (!open) return;
-      const message: OutboxMessage = {
-        messageId: `msg_${crypto.randomUUID().replaceAll("-", "")}`,
-        text,
-        delivery,
-        failed: null,
-      };
-      set({ open: { ...open, outbox: [...open.outbox, message] } });
-      void post(open.id, message);
+      if (open) sendIn(open.id, text, delivery);
     },
 
     retrySend: (messageId) => {
@@ -628,23 +756,14 @@ export const useApp = create<AppState>()((set, get) => {
 
     forkAt: (seq) => fork(seq),
 
-    forkAndSend: async (seq, text, checks) => {
-      const refused = await fork(seq, checks);
-      // The fork is the open session now, so this is its first message.
-      if (refused === null) get().send(text, "after_turn");
-      return refused;
-    },
+    forkAndSend: fork,
 
     dismissNotice: () => set({ notice: null }),
   };
 });
 
-/**
- * A session's status for display: the open session's log is fresher than the polled record. A run
- * whose model call waits for a slot is `running` to the server. Here it is queued: nothing works
- * on it yet.
- */
+/** A session's status for display: the open session's log is fresher than the polled record. */
 export function liveStatus(record: SessionRecord, open: OpenSession | null): SessionStatus {
   if (open?.id !== record.id || open.transcript.lastSeq === 0) return record.status;
-  return slotWait(open.transcript) === null ? statusOf(open.transcript) : "queued";
+  return shownStatusOf(open.transcript);
 }

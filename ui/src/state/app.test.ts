@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Check, Delta, SessionRecord } from "../api/types";
+import type { Check, Delta, FamilyMember, SessionRecord } from "../api/types";
 import { liveStatus, useApp } from "./app";
 import { ev, foldEvents, log } from "./fixtures.test-util";
 import { applyDeltas, applyEvents, slotWait } from "./transcript";
@@ -53,6 +53,15 @@ function record(id: string, parentId: string | null = null): SessionRecord {
     forked_at_seq: parentId === null ? null : 7,
   };
 }
+
+/** A session whose model call has been asked for and has not answered. */
+const calling = log(
+  ev.created(),
+  ev.user("m1", "go"),
+  ev.runStarted("r1"),
+  ev.delivered("m1"),
+  ev.modelRequested("c1", "r1", 1),
+);
 
 const app = () => useApp.getState();
 const posted = (path: string) =>
@@ -193,6 +202,105 @@ describe("a fork", () => {
   });
 });
 
+describe("stepping to another attempt", () => {
+  const landing = { seq: 7, bottom: 240, by: "next" } as const;
+  /** The log of ses_2, on a stream that stays open, once `head` says how long it is. */
+  function logOf(head: number) {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: () => void) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    server.answers.set("GET /v1/sessions/ses_2", () =>
+      json(200, { ...record("ses_2", "ses_1"), head_seq: head }),
+    );
+    server.answers.set("GET /v1/sessions/ses_2/stream", () => {
+      const events = calling.map((event) => `event: event\ndata: ${JSON.stringify(event)}\n\n`);
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(events.join(""))),
+      });
+      return new Response(body, { status: 200 });
+    });
+    return () => {
+      for (const frame of frames.splice(0)) frame();
+    };
+  }
+
+  it("leaves what is on screen there until the log of the other session is here", async () => {
+    const draw = logOf(calling.length);
+    app().showFiles(12);
+    app().stepTo("ses_2", landing);
+    expect(app().route).toEqual({ view: "session", id: "ses_2" });
+    expect(app()).toMatchObject({ open: { id: "ses_1" }, files: { at: 12 } });
+    await vi.waitFor(() => {
+      draw();
+      expect(app().open?.id).toBe("ses_2");
+    });
+    expect(app().open).toMatchObject({ landing, transcript: { lastSeq: calling.length } });
+    expect(app().files).toMatchObject({ open: true, at: null });
+  });
+
+  it("shows the other session without a log when there is none to read", async () => {
+    app().stepTo("ses_2", landing);
+    await vi.waitFor(() => expect(app().open?.id).toBe("ses_2"));
+    expect(app().open?.stream).toMatchObject({ phase: "failed", cause: "gone" });
+  });
+
+  it("is forgotten when the user goes somewhere else meanwhile", async () => {
+    const draw = logOf(calling.length);
+    app().stepTo("ses_2", landing);
+    app().navigate({ view: "session", id: "ses_3" });
+    expect(app().open?.id).toBe("ses_3");
+    await vi.waitFor(() => expect(app().open?.stream.phase).toBe("failed"));
+    draw();
+    expect(app().open).toMatchObject({ id: "ses_3", landing: null });
+  });
+});
+
+describe("the family of the open session", () => {
+  const member = (id: string, parent: string | null = null): FamilyMember => {
+    const { tenant_id: _tenant, config: _config, ...kept } = record(id, parent);
+    return { ...kept, first_message: null, last_run: null };
+  };
+  const answer = (id: string, ...sessions: FamilyMember[]) =>
+    server.answers.set(`GET /v1/sessions/${id}/family`, () =>
+      json(200, { root_id: "ses_1", truncated: false, sessions }),
+    );
+  const ids = () => app().family?.sessions.map((session) => session.id);
+
+  it("is read when a session opens, and stays while the next one is in it too", async () => {
+    answer("ses_4", member("ses_1"), member("ses_4", "ses_1"));
+    app().navigate({ view: "session", id: "ses_4" });
+    await vi.waitFor(() => expect(ids()).toEqual(["ses_1", "ses_4"]));
+    app().navigate({ view: "session", id: "ses_1" });
+    expect(ids()).toEqual(["ses_1", "ses_4"]);
+    app().navigate({ view: "session", id: "ses_9" });
+    expect(app().family).toBeNull();
+  });
+
+  it("has a fork with its message as soon as the server has made it", async () => {
+    answer("ses_1", member("ses_1"));
+    await app().refreshFamily();
+    server.answers.set("POST /v1/sessions/ses_1/fork", () => json(201, record("ses_2", "ses_1")));
+    await app().forkAndSend(7, "Once more.");
+    expect(app().family?.sessions).toMatchObject([
+      { id: "ses_1" },
+      { id: "ses_2", forked_at_seq: 7, first_message: "Once more." },
+    ]);
+  });
+
+  it("stays as it was read when it cannot be read again, which is said and forgotten", async () => {
+    answer("ses_1", member("ses_1"), member("ses_2", "ses_1"));
+    await app().refreshFamily();
+    server.answers.set("GET /v1/sessions/ses_1/family", () => refusal(500, "internal"));
+    await app().refreshFamily();
+    expect(ids()).toEqual(["ses_1", "ses_2"]);
+    expect(app()).toMatchObject({ familyError: "The server's own words.", notice: null });
+    answer("ses_1", member("ses_1"));
+    await app().refreshFamily();
+    expect(app().familyError).toBeNull();
+    expect(ids()).toEqual(["ses_1"]);
+  });
+});
+
 describe("a refused key", () => {
   it("is remembered from any request, and forgotten when the server answers the list again", async () => {
     server.answers.set("GET /v1/sessions", () => refusal(401, "unauthorized"));
@@ -217,14 +325,6 @@ describe("a refused key", () => {
   });
 });
 
-/** A session whose model call has been asked for and has not answered. */
-const calling = log(
-  ev.created(),
-  ev.user("m1", "go"),
-  ev.runStarted("r1"),
-  ev.delivered("m1"),
-  ev.modelRequested("c1", "r1", 1),
-);
 const queued: Delta = { type: "delta", kind: "status", call_id: "c1", text: "queued", ahead: 2 };
 const wrote = (text: string): Delta => ({ type: "delta", kind: "text", call_id: "c1", text });
 

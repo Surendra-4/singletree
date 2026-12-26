@@ -10,6 +10,7 @@ import type {
   FileChange,
   Meta,
   PartialSessionConfig,
+  SessionFamily,
   SessionRecord,
 } from "./types";
 
@@ -289,6 +290,7 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
     },
     fork: (id: string, atSeq: number) =>
       json<SessionRecord>("POST", url(`${session(id)}/fork`), { at_seq: atSeq }),
+    family: (id: string) => json<SessionFamily>("GET", url(`${session(id)}/family`)),
 
     // The workspace as it is now, or as the snapshot recorded it.
     listFiles: async (id: string, snapshot?: string, signal?: AbortSignal) =>

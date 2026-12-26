@@ -303,6 +303,31 @@ export interface SessionRecord {
   forked_at_seq: number | null;
 }
 
+/** One session of a family, from `GET /v1/sessions/{session_id}/family`. */
+export interface FamilyMember {
+  id: string;
+  /** Null for the first session, also when it is a fork whose parent was deleted. */
+  parent_id: string | null;
+  forked_at_seq: number | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  status: SessionStatus;
+  head_seq: number;
+  /** The first message sent in the session itself, after its fork point. Cut to 200 characters. */
+  first_message: string | null;
+  /** The last run that ended in the session itself. */
+  last_run: { status: RunStatus; verified: boolean | null } | null;
+}
+
+/** A session, every session forked from it, and the ones forked from those. */
+export interface SessionFamily {
+  root_id: string;
+  /** There are more sessions than the server lists. */
+  truncated: boolean;
+  sessions: FamilyMember[];
+}
+
 export interface DirEntry {
   path: string;
   is_dir: boolean;
