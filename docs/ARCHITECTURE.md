@@ -774,6 +774,11 @@ with `restore --replace`, on PostgreSQL into a new, empty database, because the 
 cannot tell the tables the newer one added from someone else's (`--replace` is then for the
 files, when `sandbox.root` stays the same).
 
+The schema version says nothing about the JSON in the rows. A build refuses an event or a session
+config with a field it does not know: the log of such a session cannot be read, and with an unknown
+setting neither can its tenant's list of sessions. So a new field stays out of the JSON while it is
+unset, as `model.failed.endpoint` does, or it takes the way back from every session that has it.
+
 ## Replay and bench (`replay/`, `bench/`)
 
 - `singletree export SESSION_ID` writes a session's log to stdout as JSON lines.

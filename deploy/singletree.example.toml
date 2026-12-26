@@ -50,8 +50,8 @@ auth = "api_key"
 # With auth = "none" every other origin is refused with 403, reads included; behind a reverse
 # proxy the proxy must then pass the browser's Host header on unchanged, because a page is the
 # server's own when its origin has the host and port of the Host header. A development server
-# that forwards the API under its own address, such as the UI's on http://127.0.0.1:5173, is
-# another origin too and is listed here.
+# that forwards the API under its own address is another origin too and is listed here. The UI's
+# own (`npm run dev`) is not: it forwards its page's origin as the server's.
 cors_origins = []
 
 # Whether to serve the generated API reference at /docs, /redoc and /openapi.json. It needs no
@@ -138,9 +138,10 @@ idle_stop_s = 900
 # Sandboxes that may run at once, over all sessions and tenants. When one more container is
 # needed, the one unused longest in which no command runs is stopped first, as if it had been
 # idle long enough. When a command runs in every one of them, a file request gets 503 with
-# Retry-After and a tool call fails as it does when the sandbox is unavailable. A worker
-# process runs the tool calls of up to worker_concurrency sessions at once: with that many
-# places for each worker process on this Docker host, tool calls never crowd each other out.
+# Retry-After, and a tool call or a completion check waits for up to a minute and then fails as
+# it does when the sandbox is unavailable. A worker process runs the tool calls of up to
+# worker_concurrency sessions at once: with that many places for each worker process on this
+# Docker host, tool calls never crowd each other out.
 max_running = 64
 # Workspaces larger than this many megabytes are not snapshotted: their files at that step
 # cannot be viewed or diffed later, and a fork from that step is refused.
