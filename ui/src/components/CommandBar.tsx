@@ -38,6 +38,7 @@ const ICONS: Record<Command["id"], IconName> = {
   show_files: "panel",
   hide_files: "panel",
   fork: "fork",
+  fork_here: "fork",
   stop: "stop",
   rename: "pencil",
   delete: "trash",
@@ -48,27 +49,34 @@ const ICONS: Record<Command["id"], IconName> = {
   connection: "plug",
 };
 
-/** The shortcuts of the commands that have one. `single`: one of the keys that can be off. */
-const SHORTCUT: Partial<Record<Command["id"], { keys: string[]; single?: true }>> = {
-  now: { keys: KEYS.now },
-  stop: { keys: KEYS.stop },
-  new: { keys: KEYS.new, single: true },
-  shortcuts: { keys: KEYS.shortcuts, single: true },
+/**
+ * The shortcuts of the commands that have one, as they are drawn and as `aria-keyshortcuts` has
+ * them. `single`: one of the keys that can be off.
+ */
+const SHORTCUT: Partial<Record<Command["id"], { keys: string[]; aria: string; single?: true }>> = {
+  now: { keys: KEYS.now, aria: "Escape" },
+  stop: { keys: KEYS.stop, aria: "Meta+. Control+." },
+  new: { keys: KEYS.new, aria: "N", single: true },
+  shortcuts: { keys: KEYS.shortcuts, aria: "?", single: true },
 };
 
 interface Option {
   id: string;
   run: () => void;
+  shortcut?: string;
   content: ReactNode;
 }
 
 export function CommandBar({
+  search,
   singleKeys,
   dark,
   onCommand,
   onSession,
   onClose,
 }: {
+  /** It was opened to find a session, so the sessions come first. */
+  search: boolean;
   /** The one-character shortcuts are on. */
   singleKeys: boolean;
   /** The dark theme is the one that is on. */
@@ -93,15 +101,17 @@ export function CommandBar({
 
   const groups = useMemo(() => {
     const command = (one: Command): Option => {
-      const shortcut = SHORTCUT[one.id];
+      const known = SHORTCUT[one.id];
+      const shortcut = known && (singleKeys || !known.single) ? known : undefined;
       return {
         id: one.id,
         run: () => onCommand(one),
+        shortcut: shortcut?.aria,
         content: (
           <>
             <Icon name={ICONS[one.id]} size={18} />
             <span className="title">{COMMAND_WORDS[one.id]}</span>
-            {shortcut && (singleKeys || !shortcut.single) && <KeyHint keys={shortcut.keys} />}
+            {shortcut && <KeyHint keys={shortcut.keys} />}
           </>
         ),
       };
@@ -120,16 +130,30 @@ export function CommandBar({
       ),
     });
     const own = open ? sessionCommands(open, at, filesOpen) : [];
-    return [
+    // An open session has enough of its own to offer to someone who has not asked for another.
+    const listed = search || open === null || query.trim() !== "";
+    const found = listed ? matchingSessions(sessions, visited, query, open?.id ?? null) : [];
+    const matches = { label: "Sessions", options: found.map(session) };
+    const commands = [
       { label: "This session", options: matchingCommands(own, query).map(command) },
       { label: "General", options: matchingCommands(generalCommands(dark), query).map(command) },
-      {
-        label: "Sessions",
-        // An open session has enough of its own to offer before anything is typed.
-        options: matchingSessions(sessions, visited, query, open === null).map(session),
-      },
-    ].filter((group) => group.options.length > 0);
-  }, [open, sessions, visited, filesOpen, at, query, dark, singleKeys, onCommand, onSession]);
+    ];
+    return (search ? [matches, ...commands] : [...commands, matches]).filter(
+      (group) => group.options.length > 0,
+    );
+  }, [
+    search,
+    open,
+    sessions,
+    visited,
+    filesOpen,
+    at,
+    query,
+    dark,
+    singleKeys,
+    onCommand,
+    onSession,
+  ]);
 
   const options = groups.flatMap((group) => group.options);
   const active = options.find((option) => option.id === marked) ?? options[0];
@@ -204,6 +228,9 @@ export function CommandBar({
         className="command-list"
         role="listbox"
         aria-label="Commands and sessions"
+        // The focus stays in the field, whatever is pressed here and however long the list is.
+        tabIndex={-1}
+        onMouseDown={(event) => event.preventDefault()}
       >
         {groups.map((group) => (
           // biome-ignore lint/a11y/useSemanticElements: a group of options, not of fields
@@ -220,6 +247,7 @@ export function CommandBar({
                 className="option"
                 role="option"
                 aria-selected={option === active}
+                aria-keyshortcuts={option.shortcut}
                 onPointerMove={() => setMarked(option.id)}
                 onClick={() => run(option)}
               >
@@ -229,14 +257,13 @@ export function CommandBar({
           </div>
         ))}
       </div>
-      {options.length === 0 && (
-        <p className="command-note" role="status">
-          Nothing is called “{query.trim()}”.
-          {more && " Older sessions can be loaded at the end of the list in the sidebar."}
-        </p>
-      )}
+      {/* It is there from the start, so that what it says is announced when it is said. */}
+      <p className="command-note" role="status">
+        {options.length === 0 &&
+          `No command or session matches “${query.trim()}”.${more ? " Older sessions can be loaded at the end of the list in the sidebar." : ""}`}
+      </p>
       <p className="command-foot" aria-hidden="true">
-        <span>Enter to run</span>
+        <span>Enter to choose</span>
         <span>Arrows to move</span>
         <span>Esc to close</span>
       </p>

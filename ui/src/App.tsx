@@ -29,7 +29,7 @@ import { statusOf } from "./state/transcript";
 
 type DialogState =
   // `key` tells the command bar from the one before, which may still be fading out.
-  | { kind: "commands"; key: number }
+  | { kind: "commands"; key: number; search: boolean }
   | { kind: "connection" | "shortcuts" }
   | { kind: "delete"; record: SessionRecord }
   | null;
@@ -139,8 +139,9 @@ export function App() {
     setDrawerOpen(false);
     setDialog(next);
   }, []);
+  /** `search`: it is opened to find a session. */
   const openCommands = useCallback(
-    () => openDialog({ kind: "commands", key: Date.now() }),
+    (search: boolean) => openDialog({ kind: "commands", key: Date.now(), search }),
     [openDialog],
   );
   // A dialog that says it has closed may have another one in its place already.
@@ -170,7 +171,7 @@ export function App() {
       // The command bar opens from anywhere but from a dialog that asks for something.
       if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (document.querySelector("dialog[open]") === null) openCommands();
+        if (document.querySelector("dialog[open]") === null) openCommands(false);
         else if (commandsOpen) setDialog(null);
         return;
       }
@@ -198,7 +199,7 @@ export function App() {
           startNew();
         } else if (event.key === "/") {
           event.preventDefault();
-          openCommands();
+          openCommands(true);
         } else if (event.key === "?") {
           event.preventDefault();
           setDialog({ kind: "shortcuts" });
@@ -226,6 +227,7 @@ export function App() {
         rewind.now();
         break;
       case "fork":
+      case "fork_here":
         void app.forkAt(command.seq);
         break;
       case "show_files":
@@ -271,7 +273,7 @@ export function App() {
           singleKeys={singleKeys}
           hideLabel={drawer ? "Close the sidebar" : "Hide the sidebar"}
           onHide={() => showRail(false)}
-          onSearch={openCommands}
+          onSearch={() => openCommands(true)}
           onNavigate={() => setDrawerOpen(false)}
           onConnection={() => openDialog({ kind: "connection" })}
           onDelete={(record) => openDialog({ kind: "delete", record })}
@@ -339,6 +341,7 @@ export function App() {
       {dialog?.kind === "commands" && (
         <CommandBar
           key={dialog.key}
+          search={dialog.search}
           singleKeys={singleKeys}
           dark={theme === "system" ? systemDark : theme === "dark"}
           onCommand={runCommand}

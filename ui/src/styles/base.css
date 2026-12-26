@@ -303,7 +303,8 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  *::backdrop {
     /* biome-ignore lint/complexity/noImportantStyles: holds for every animation, wherever it is declared */
     animation: none !important;
     /* biome-ignore lint/complexity/noImportantStyles: as above */

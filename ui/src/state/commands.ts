@@ -4,22 +4,23 @@
 import type { Check, SessionRecord } from "../api/types";
 import type { OpenSession } from "./app";
 import { faceOf, type SessionGroup } from "./groups";
-import { buildThread, type UserBlock } from "./thread";
+import { buildThread } from "./thread";
 import { statusOf } from "./transcript";
 
 export type Command =
   | { id: "retry"; seq: number; text: string; checks: Check[] }
-  | { id: "rewind" | "fork"; seq: number }
+  | { id: "rewind" | "fork" | "fork_here"; seq: number }
   | { id: "now" | "show_files" | "hide_files" | "stop" | "rename" | "delete" }
   | { id: "new" | "dark" | "light" | "shortcuts" | "connection" };
 
 export const COMMAND_WORDS: Record<Command["id"], string> = {
   retry: "Try the last message again",
-  rewind: "Rewind to the start of the last run",
+  rewind: "Rewind to before the last message",
   now: "Go back to now",
   show_files: "Show the files",
   hide_files: "Hide the files",
-  fork: "Fork from here",
+  fork: "Fork this session",
+  fork_here: "Fork from this point",
   stop: "Stop the run",
   rename: "Rename this session",
   delete: "Delete this session",
@@ -30,7 +31,10 @@ export const COMMAND_WORDS: Record<Command["id"], string> = {
   connection: "Connection",
 };
 
-/** `at` is the event the view is rewound to, or null for now. */
+/**
+ * What can be done with the open session, first what only changes the view: the first one is marked
+ * when the command bar opens. `at` is the event the view is rewound to, or null for now.
+ */
 export function sessionCommands(
   open: OpenSession,
   at: number | null,
@@ -39,24 +43,22 @@ export function sessionCommands(
   const { transcript } = open;
   const idle = statusOf(transcript) === "idle";
   const blocks = buildThread(transcript, open.outbox);
-  const message = blocks.findLast(
-    (block): block is UserBlock => block.kind === "user" && block.editSeq !== null,
-  );
-  const start = message?.editSeq ?? null;
-  // "Here" is where the view is. At now it is the end of the last run, once that is over.
-  const newest = blocks.findLast((block) => block.kind === "agent");
-  const here = at ?? (idle ? (newest?.forkSeq ?? null) : null);
+  // The last message, if there is a point in the log before it: not one that was sent into a run,
+  // nor one that has not reached the server.
+  const last = blocks.findLast((block) => block.kind === "user");
+  const before = last?.editSeq ?? null;
+  const ended = blocks.findLast((block) => block.kind === "agent")?.forkSeq ?? null;
 
   const commands: Command[] = [];
-  if (!idle && !transcript.cancelRequested) commands.push({ id: "stop" });
   if (at !== null) commands.push({ id: "now" });
-  if (message && start !== null) {
-    const { text, checks } = message;
-    if (idle) commands.push({ id: "retry", seq: start, text, checks });
-    if (at !== start) commands.push({ id: "rewind", seq: start });
-  }
-  if (here !== null) commands.push({ id: "fork", seq: here });
+  if (before !== null && before !== at) commands.push({ id: "rewind", seq: before });
   commands.push({ id: filesOpen ? "hide_files" : "show_files" });
+  if (!idle && !transcript.cancelRequested) commands.push({ id: "stop" });
+  if (idle && last && before !== null) {
+    commands.push({ id: "retry", seq: before, text: last.text, checks: last.checks });
+  }
+  if (at !== null) commands.push({ id: "fork_here", seq: at });
+  else if (idle && ended !== null) commands.push({ id: "fork", seq: ended });
   if (open.record !== null) commands.push({ id: "rename" }, { id: "delete" });
   return commands;
 }
@@ -93,18 +95,18 @@ export interface SessionMatch {
 /**
  * The groups with a session whose title contains what is typed, the most recent one first. Each
  * names the session its row in the rail does, unless only another one's title matches. With
- * nothing typed they are the latest ones to go back to, when `recent` asks for them.
+ * nothing typed they are the latest ones to go to, without the one that is open.
  */
 export function matchingSessions(
   groups: readonly SessionGroup[],
   visited: readonly string[],
   query: string,
-  recent: boolean,
+  openId: string | null,
 ): SessionMatch[] {
   const needle = query.trim().toLowerCase();
-  if (needle === "" && !recent) return [];
   return groups
     .flatMap((group) => {
+      if (needle === "" && group.sessions.some((one) => one.id === openId)) return [];
       const session = [faceOf(group, visited), ...group.sessions].find((one) =>
         one.title.toLowerCase().includes(needle),
       );

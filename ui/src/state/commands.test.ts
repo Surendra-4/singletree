@@ -46,13 +46,13 @@ const ids = (open: OpenSession, at: number | null = null, filesOpen = false) =>
   sessionCommands(open, at, filesOpen).map((command) => command.id);
 
 describe("what the command bar offers for the open session", () => {
-  it("is to try again, rewind and fork once a run is over", () => {
+  it("starts with what only changes the view, and has the rest once a run is over", () => {
     const open = opened(...run(1), ...run(2));
     expect(sessionCommands(open, null, false)).toEqual([
-      { id: "retry", seq: 5, text: "ask 2", checks: [] },
       { id: "rewind", seq: 5 },
-      { id: "fork", seq: 9 },
       { id: "show_files" },
+      { id: "retry", seq: 5, text: "ask 2", checks: [] },
+      { id: "fork", seq: 9 },
       { id: "rename" },
       { id: "delete" },
     ]);
@@ -60,7 +60,7 @@ describe("what the command bar offers for the open session", () => {
 
   it("is to stop a run that is open, and nothing that needs it to be over", () => {
     const running = [...run(1), ...ask(2), ev.delivered("m2")];
-    expect(ids(opened(...running))).toEqual(["stop", "rewind", "show_files", "rename", "delete"]);
+    expect(ids(opened(...running))).toEqual(["rewind", "show_files", "stop", "rename", "delete"]);
     const waiting = [
       ...running,
       ev.toolRequested(call("t1", "edit_file"), "ask"),
@@ -72,10 +72,30 @@ describe("what the command bar offers for the open session", () => {
 
   it("goes by the point in a view that is rewound", () => {
     const open = opened(...run(1), ...run(2));
-    // At the start of the last run already.
-    expect(ids(open, 5)).toEqual(["now", "retry", "fork", "show_files", "rename", "delete"]);
-    expect(sessionCommands(open, 1, false)).toContainEqual({ id: "fork", seq: 1 });
+    // Before the last message already.
+    expect(ids(open, 5)).toEqual(["now", "show_files", "retry", "fork_here", "rename", "delete"]);
+    expect(sessionCommands(open, 1, false)).toContainEqual({ id: "fork_here", seq: 1 });
     expect(ids(open, 1)).toContain("rewind");
+  });
+
+  it("does not go to an earlier message when there is no point before the last one", () => {
+    // The second message was sent into the run, and the last one has not reached the server.
+    const into = opened(
+      ...ask(1),
+      ev.delivered("m1"),
+      ev.user("m2", "ask 2", "next_step"),
+      ev.delivered("m2"),
+      ev.runCompleted("r1"),
+    );
+    expect(ids(into)).toEqual(["show_files", "fork", "rename", "delete"]);
+    const failed = {
+      messageId: "m2",
+      text: "ask 2",
+      delivery: "after_turn",
+      failed: "No.",
+    } as const;
+    const unsent = { ...opened(...run(1)), outbox: [failed] };
+    expect(ids(unsent)).toEqual(["show_files", "fork", "rename", "delete"]);
   });
 
   it("has only what is there: no last message, no record, files that are open", () => {
@@ -93,9 +113,10 @@ describe("finding a command", () => {
 
   it("goes by the beginnings of its words, in any order and case", () => {
     expect(find("th")).toEqual([
-      "Try the last message again",
-      "Rewind to the start of the last run",
+      "Rewind to before the last message",
       "Show the files",
+      "Try the last message again",
+      "Fork this session",
       "Rename this session",
       "Delete this session",
       "Use the light theme",
@@ -119,8 +140,10 @@ describe("finding a session", () => {
     record("c", "Find the slow query", 20),
     ...[1, 2, 3, 4].map((n) => record(`old ${n}`, `Older session ${n}`, n)),
   ];
-  const find = (query: string, recent = false, among = sessions, visited: string[] = []) =>
-    matchingSessions(groupSessions(among), visited, query, recent).map(({ session }) => session.id);
+  const find = (query: string, among = sessions, visited: string[] = [], openId?: string) =>
+    matchingSessions(groupSessions(among), visited, query, openId ?? null).map(
+      ({ session }) => session.id,
+    );
 
   it("goes by what the title contains, the most recent session first", () => {
     expect(find("the")).toEqual(["b", "c", "a"]);
@@ -134,16 +157,17 @@ describe("finding a session", () => {
       forkOf("a", record("renamed", "Raise ValueError", 40)),
       ...sessions,
     ];
-    expect(find("date", false, family)).toEqual(["retry"]);
-    expect(find("date", false, family, ["b", "a"])).toEqual(["a"]);
-    expect(find("the", false, family)).toEqual(["retry", "b", "c"]);
+    expect(find("date", family)).toEqual(["retry"]);
+    expect(find("date", family, ["b", "a"])).toEqual(["a"]);
+    expect(find("the", family)).toEqual(["retry", "b", "c"]);
     // A title that only one of them has finds that one.
-    expect(find("valueerror", false, family, ["a"])).toEqual(["renamed"]);
-    expect(find("", true, family)).toEqual(["retry", "b", "c", "old 4", "old 3"]);
+    expect(find("valueerror", family, ["a"])).toEqual(["renamed"]);
+    // The open one is not one to go to, and can be found by its title all the same.
+    expect(find("", family, ["a"], "a")).toEqual(["b", "c", "old 4", "old 3", "old 2"]);
+    expect(find("date", family, ["a"], "a")).toEqual(["a"]);
   });
 
-  it("starts from the latest ones where they are asked for, and from none elsewhere", () => {
-    expect(find("", true)).toEqual(["b", "c", "a", "old 4", "old 3"]);
-    expect(find("  ")).toEqual([]);
+  it("starts from the latest ones", () => {
+    expect(find("  ")).toEqual(["b", "c", "a", "old 4", "old 3"]);
   });
 });
