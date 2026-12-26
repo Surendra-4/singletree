@@ -122,7 +122,7 @@ uv run singletree keys create --tenant <tenant id>
 
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md) is the page for whoever runs a deployment: the first
 start, the smoke check after a deploy, uptime, logs and alerts, backup and a rehearsed restore,
-upgrade and rollback, a staging copy, a domain with TLS, and keys.
+upgrade and rollback, a staging copy, a domain with TLS, tenants and keys, usage and daily limits.
 [`docs/DATA.md`](docs/DATA.md) lists what is stored about the people who use it, where, for how
 long, and how it is deleted.
 

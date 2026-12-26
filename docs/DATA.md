@@ -12,9 +12,10 @@ what is kept. It describes what the code does. It is not legal advice.
 | What | Where | What is in it |
 |---|---|---|
 | Tenants | database, `tenants` | an id, the name the operator gave, the time it was created |
-| API keys | database, `api_keys` | an id, the tenant, the label the operator gave, the first 10 characters, a SHA-256 hash, the time it was created. The key itself is shown once and not stored. |
+| API keys | database, `api_keys` | an id, the tenant, the label the operator gave, the first 10 characters, a SHA-256 hash, the time it was created, the last day it was used. The key itself is shown once and not stored. |
 | Sessions | database, `sessions` | an id, the tenant, the title, the settings (an extra system prompt among them), times, which session it was forked from |
 | Session logs | database, `events` | everything that happened in a session, with its time: see below |
+| Usage | database, `tenant_usage` | for each tenant and day (UTC): how many sessions were created, how many runs were started and how they ended, and how many tokens they used. No text and no session ids. |
 | Message ids | database, `appends` | the id of each message, so that one sent twice is stored once |
 | Output in progress | PostgreSQL only, `bus_inflight` | the text of an answer while the model writes it. It is deleted when the call ends. |
 | Workspaces | `sandbox.root`, one directory per session | the files the session made or changed. Tool output that was too long for the log is there in full, under `.singletree/outputs/`. |
@@ -93,37 +94,34 @@ model from Hugging Face. That says nothing about your users.
 
 ## How long it is kept, and how it is deleted
 
-Nothing expires by itself. What is stored stays until someone deletes it.
-
-<!-- GAP(w/admin): optional retention of idle sessions (`retention_days`), and the usage table. -->
-> **Not on this page yet:** an option that deletes sessions nobody has used for a while is being
-> built.
+Nothing expires by itself unless the operator sets `retention_days`. Then the server deletes a
+session, with everything that belongs to it, once its log has not grown for that many days.
 
 | What | Kept until | How to delete it |
 |---|---|---|
-| A session with its log, workspace, snapshots and container | someone deletes it | **Delete** in the interface, or `DELETE /v1/sessions/{id}`. The interface deletes a session together with its forks and what it was forked from. The API deletes the one session, and its forks keep their own copies of the log and the files. |
-| An API key | it is revoked | `singletree keys revoke ID` deletes its row. Its sessions belong to the tenant and stay. |
-| A tenant | | see below |
+| A session with its log, workspace, snapshots and container | someone deletes it, or it has been idle for `retention_days` | **Delete** in the interface, or `DELETE /v1/sessions/{id}`. The interface deletes a session together with its forks and what it was forked from. The API deletes the one session, and its forks keep their own copies of the log and the files. |
+| An API key | it is revoked or rotated | `singletree keys revoke ID` deletes its row. Its sessions belong to the tenant and stay. |
+| Usage | its tenant is deleted. Deleting sessions does not change it. | with the tenant |
+| A tenant | the operator deletes it | `singletree tenants delete ID` deletes its keys, its sessions with all their files and containers, its usage and its name |
 | What a command left in `/tmp` | the container stops: after 15 minutes without use (`sandbox.idle_stop_s`), or earlier when another session needs the place | |
 | Logs | whatever keeps stderr drops them. The compose file sets no limit: Docker keeps a container's log until the container is replaced or removed. | remove the container, or set a limit for Docker's logging driver |
 | Backups | the operator deletes them | delete the directory |
 | Everything | | stop the server, then delete the database and `sandbox.root` |
 
-<!-- GAP(w/admin): `singletree tenants delete`, what it removes and what it leaves. -->
-> **Not on this page yet:** a command that deletes a tenant with its keys and sessions is being
-> built. Until then, delete the tenant's sessions with one of its keys and then revoke its keys. The
-> tenant's row, which has its name, stays.
-
-A user cannot delete a tenant. They can delete all of its sessions, and they can take a copy first:
-`GET /v1/sessions/{id}/export` gives the log of a session as JSON lines, and the files panel its
-files.
+A user can delete all their sessions but not the tenant itself: for that they have to ask the
+operator. They can take a copy first: `GET /v1/sessions/{id}/export` gives the log of a session as
+JSON lines, and the files panel its files.
 
 **What a deletion does not reach:**
 
 - Backups made before it. A restore brings back what was deleted since.
 - Copies of the log lines about it, which name the session by id.
-- For a while, the disk. SQLite can keep deleted rows in its file until it writes over them, and
-  PostgreSQL until it vacuums. A new backup does not contain them.
+- For a while, the disk. PostgreSQL keeps deleted rows in its files until it vacuums, which it does
+  by itself. SQLite overwrites them in the database file at once, but the `-wal` file beside it can
+  hold a copy until it is written over or the server stops. A new backup does not contain them.
+- In a SQLite file, what an earlier version deleted: overwriting began on 27 December 2026. Run
+  `VACUUM` once on a file that is older, with the server stopped:
+  `python3 -c "import sqlite3; sqlite3.connect('data/singletree.db').execute('VACUUM')"`
 - What a model server was sent. llama.cpp keeps the last prompt of each slot in memory; what someone
   else's server keeps is for them to say.
 

@@ -5,8 +5,9 @@ new version and back. What the sandbox protects and what it does not is in `docs
 is stored about your users is in `docs/DATA.md`.
 
 The compose commands on this page were run on a GitHub runner with the scripted model (26 December
-2026). Not tried: the llama.cpp service of the compose file, a certificate from a real authority, an
-Alertmanager, and the release workflow.
+2026), an upgrade from an older build and the way back among them. Not tried: the llama.cpp service
+of the compose file, a certificate from a real authority, Prometheus with an Alertmanager, a
+restored copy served on a second machine, and the release workflow.
 
 Run the commands from the repository root. They expect this variable, so that they need not name the
 compose file each time:
@@ -76,10 +77,6 @@ services:
 
 `docker compose up -d --no-build` applies a change. It replaces the container, and its old log goes
 with it. An option that does not exist stops the server at startup, and the log names it.
-
-<!-- GAP(w/admin): the daily quota per tenant and `singletree usage`. -->
-> **Not on this page yet:** a daily quota per tenant and a command that shows usage are being built.
-> Until then, a tenant is limited by the options under `[limits]`, none of which counts per day.
 
 ## After every deploy: the smoke check
 
@@ -202,9 +199,9 @@ docker compose run --rm --no-deps -v /srv/backups:/backups singletree backup /ba
 
 ```
 backed up to /backups/2026-12-27
-database: postgres, schema version 6
-rows: tenants 2, api_keys 2, sessions 1, events 16, appends 1
-files: 3 (136 bytes)
+database: postgres, schema version 7
+rows: tenants 2, api_keys 2, sessions 2, events 32, appends 2, tenant_usage 2
+files: 6 (272 bytes)
 ```
 
 - Name a new directory each time. The command refuses one that is not empty and exits with 1.
@@ -241,8 +238,8 @@ check.
   An older schema is brought up to date.
 - It needs room for a second copy of the files. A failure before the database changes over leaves
   everything as it was. If it fails while the files move in, run it again with `--replace`.
-- **A key that was revoked after the backup works again.** Revoke it again. Deleted sessions are
-  back too.
+- **A key that was revoked after the backup works again.** Revoke it again. Deleted sessions and
+  tenants are back too.
 - Runs that were open when the backup was made go on when the server starts.
 
 On a new machine, do the first start up to the sandbox image. Then build the server's image, start
@@ -303,8 +300,8 @@ again, on SQLite and on PostgreSQL (`tests/e2e/test_backup.py`).
 4. Run the smoke check.
 
 The new version brings the database schema up to date when it starts. It only goes forward. Any
-other command of the new version that opens the database (`tenants`, `keys`, `export`) does the
-same, so do not try the new image against the live database before the backup is made.
+other command of the new version that opens the database (`tenants`, `keys`, `usage`, `export`) does
+the same, so do not try the new image against the live database before the backup is made.
 
 Clients reconnect by themselves and lose nothing. A run in progress gets 20 seconds to come to an
 end; one that needs longer is picked up again after the start. A command that was cut off is not run
@@ -412,29 +409,48 @@ compress `/v1/sessions/*/stream`, allow bodies of 32 MiB, wait on a quiet stream
 Both examples ran in front of the real image with a self-signed certificate. Getting a certificate
 from a real authority was not tried.
 
-## Keys
+## Tenants and keys
+
+A tenant owns sessions, and a key gives access to all of its tenant's sessions. People who should
+not see each other's sessions need a tenant each. Give each person a key of their own, with a label
+that says whose it is.
 
 ```sh
+docker compose exec singletree singletree tenants create ann
+docker compose exec singletree singletree tenants list
 docker compose exec singletree singletree keys create --tenant <tenant id> --label "Ann, laptop"
 docker compose exec singletree singletree keys list --tenant <tenant id>
+docker compose exec singletree singletree keys rotate <key id>
 docker compose exec singletree singletree keys revoke <key id>
 ```
 
-`keys list` prints one line per key: id, label, the first 10 characters and when it was made. Give
-each person a key of their own, with a label that says whose it is. All keys of a tenant see the
-same sessions, so people who should not see each other's need a tenant each.
+`tenants list` prints id, name and creation time. `keys list` prints id, label, the first 10
+characters, creation time and the last day (UTC) the key was used on, or `never`.
 
-- **A lost key** cannot be shown again: only a hash is stored. Create a new one and revoke the old.
-- **A leaked key**: create a new one for its owner, find the old one by its first characters, revoke
-  it. It stops working at once; an event stream that is open ends within 15 seconds. A run it
-  started goes on, so look through the tenant's sessions and stop what should not be running.
-  Whoever had the key could read every session of the tenant.
-- After a restore, revoke again every key that was revoked since the backup.
+- **A lost key** cannot be shown again: only a hash is stored. `keys rotate` prints a new one for
+  the same tenant with the same label and then revokes the old one.
+- **A leaked key**: find it in `keys list` by its first characters and rotate it. The old one stops
+  working at once; an event stream that is open ends within 15 seconds. A run it started goes on, so
+  look through the tenant's sessions and stop what should not be running. Whoever had the key could
+  read every session of the tenant.
+- **Someone who leaves**: revoke their key, or delete their tenant.
+- After a restore, keys made since the backup are gone, and those revoked or rotated since then work
+  again. Revoke them again.
 
-<!-- GAP(w/admin): `singletree tenants list|delete` and `singletree keys rotate`. -->
-> **Not on this page yet:** commands to list and delete tenants, and to replace a key in one step,
-> are being built. Until then, write down the id that `tenants create` prints. The database has it
-> too: `docker compose exec postgres psql -U singletree -c 'SELECT id, name FROM tenants'`.
+**Deleting a tenant** cannot be undone:
+
+```sh
+docker compose exec singletree singletree tenants delete <tenant id>
+```
+
+It says how many sessions and keys there are and asks first; `--yes` skips the question. It revokes
+the keys, deletes every session with its container, workspace, snapshots and log, and then the
+tenant with its usage. The server may be running. If it fails half way, for example because Docker
+does not answer, run it again. A session that was at work leaves an error in the log, `drive failed`
+with `NotFound`, which is harmless. Backups still hold the tenant, and a restore brings it back:
+delete it again.
+
+With `auth = "none"` there is one tenant, `local`. Restart the server after deleting it.
 
 **The database password** is taken from `deploy/.env` only when the database is first created. To
 change it:
@@ -447,6 +463,40 @@ docker compose up -d --no-build
 
 **The key of a model server** is in the environment variable that `api_key_env` names, never in the
 configuration file. Change it there and restart.
+
+## Usage, daily limits and old sessions
+
+```sh
+docker compose exec singletree singletree usage
+docker compose exec singletree singletree usage --tenant <tenant id> --since 2026-12-01 --until 2026-12-31
+```
+
+It prints a line per tenant, tab-separated under a heading: sessions created, runs started, how the
+runs ended, prompt and completion tokens. The days are UTC, and both ends are included. Deleting a
+session takes nothing off. Counting began with the version that brought this command, so nothing
+earlier is in it. The model call that summarises a long conversation is not counted.
+
+**A daily limit per tenant** is off by default. Set one or both:
+
+- `limits.max_daily_tokens_per_tenant`: prompt and completion tokens together
+- `limits.max_daily_runs_per_tenant`
+
+Once a day's share is used up, every further message is answered with 429 `daily_quota_used`, and
+the interface shows the server's sentence: "This tenant has used 3 runs today and may use 3 a day;
+it can send messages again from 2026-12-27 00:00 UTC." The limit is checked when a message arrives.
+Runs in progress and messages that are already queued go on, so a tenant can end above it, by what
+those runs still use within their own budgets. The metric `singletree_quota_refusals_total` counts
+the refusals by `quota` (`tokens` or `runs`); no alert uses it. The smoke check counts as a run of
+its tenant.
+
+**Deleting old sessions** is off by default. With `retention_days = 90` the server deletes a
+session, with its files and snapshots, 90 days after its log last grew. It looks at its start and
+then every hour. Reading or renaming a session is not use. A session that is queued or running
+stays; one that waits for an approval does not count as running. The first start with this option
+can delete a lot, so make a backup before it.
+
+In compose, set these in your own compose file as `SINGLETREE_LIMITS__MAX_DAILY_TOKENS_PER_TENANT`,
+`SINGLETREE_LIMITS__MAX_DAILY_RUNS_PER_TENANT` and `SINGLETREE_RETENTION_DAYS`.
 
 ## When the model server is down
 
