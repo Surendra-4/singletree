@@ -21,7 +21,6 @@ import {
   statusRing,
   stepProblem,
   stepTitle,
-  tickTone,
   tickWords,
 } from "./words";
 
@@ -353,14 +352,13 @@ describe("a call's tick on the line", () => {
     );
   });
 
-  it("says in words what its colour says: that the call failed or was repaired", () => {
+  it("says that the call failed, or that the harness repaired it", () => {
     const broke = tool(
       ev.toolRequested(call("t1")),
       ev.toolStarted("t1"),
       failed("t1", "not_found", "a.py does not exist"),
     );
     expect(tickWords(broke, false)).toBe("Step 1: tried to read a.py (failed)");
-    expect(tickTone(broke)).toBe("bad");
 
     const repaired = tool(
       requestedWith(["tool name: Read_File -> read_file"]),
@@ -368,17 +366,15 @@ describe("a call's tick on the line", () => {
       ev.toolCompleted("t1", true),
     );
     expect(tickWords(repaired, false)).toBe("Step 1: read a.py (the harness repaired the call)");
-    expect(tickTone(repaired)).toBe("warn");
   });
 
-  it("is red for a repaired call that failed all the same, and has no colour when all went well", () => {
+  it("says only that it failed for a repaired call that failed all the same", () => {
     const both = tool(
       requestedWith(["arguments: removed a trailing comma"]),
       ev.toolStarted("t1"),
       failed("t1", "not_found", "a.py does not exist"),
     );
-    expect(tickTone(both)).toBe("bad");
-    expect(tickTone(tool(...edited))).toBeNull();
+    expect(tickWords(both, false)).toBe("Step 1: tried to read a.py (failed)");
   });
 
   it("says that the harness made the call when no step proposed it", () => {

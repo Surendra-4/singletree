@@ -211,21 +211,11 @@
   .tick[data-recorded]::before {
     width: 11px;
   }
-  .tick[data-tone="warn"]::before {
-    background: var(--warn);
-  }
-  .tick[data-tone="bad"]::before {
-    background: var(--bad);
-  }
-  .tick:hover::before {
+  .tick:is(:hover, :focus-visible, [aria-current])::before {
     width: 18px;
   }
-  button.tick:not([data-tone]):hover::before,
-  .tick[aria-current]:not([data-tone])::before {
+  button.tick:is(:hover, [aria-current])::before {
     background: var(--ink);
-  }
-  .tick[aria-current]::before {
-    width: 18px;
   }
   .tick:focus-visible {
     outline-offset: 1px;
@@ -241,6 +231,11 @@
     left: -48px;
     width: 24px;
     height: 26px;
+  }
+  /* A colour never stands alone: only beside its step, where the row has the word for a call that
+     did not go through, is a tick red. In a stack it is as grey as the others. */
+  .steps > [data-seq] > .tick[data-failed]::before {
+    background: var(--bad);
   }
   .agent > .ticks {
     transition: visibility 0s 0.2s;
@@ -354,7 +349,7 @@
     min-height: 0;
     margin: 0;
   }
-  .agent[data-at-work] .tick:not([data-tone])::before {
+  .agent[data-at-work] .tick::before {
     background: var(--running-tick);
   }
 

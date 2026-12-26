@@ -7,7 +7,7 @@ import { memo } from "react";
 import { useRewind } from "../../state/rewind";
 import type { Entry, ToolEntry } from "../../state/thread";
 import { Ring } from "../Ring";
-import { firstWords, tickTone, tickWords } from "./words";
+import { callMark, firstWords, tickWords } from "./words";
 
 /** From this many calls on, the ticks of a block stand closer together. */
 const DENSE_FROM = 21;
@@ -25,12 +25,17 @@ export const isClosedCall = (entry: Entry): entry is ToolEntry =>
  */
 export function Tick({ entry, here }: { entry: ToolEntry; here: boolean }) {
   const to = useRewind((s) => s.to);
-  const tone = tickTone(entry) ?? undefined;
+  const failed = callMark(entry)?.tone === "bad" || undefined;
   const { afterSeq } = entry;
   // Only a call the workspace was recorded after is a point the files can go back to.
   if (!entry.recorded || afterSeq === null) {
     return (
-      <span className="tick" data-tone={tone} title={tickWords(entry, false)} aria-hidden="true" />
+      <span
+        className="tick"
+        data-failed={failed}
+        title={tickWords(entry, false)}
+        aria-hidden="true"
+      />
     );
   }
   const name = tickWords(entry, true);
@@ -39,7 +44,7 @@ export function Tick({ entry, here }: { entry: ToolEntry; here: boolean }) {
       type="button"
       className="tick"
       data-recorded=""
-      data-tone={tone}
+      data-failed={failed}
       aria-label={name}
       aria-current={here || undefined}
       title={name}

@@ -188,7 +188,7 @@ export function callProblem(entry: ToolEntry): string | null {
 /**
  * A call as its tick on the line names it, "Step 3: edited parser.py", and as the button that
  * rewinds to it does, "Rewind to step 3: edited parser.py". What went wrong with the call, or
- * that the harness repaired it, follows in brackets: the tick says it by its colour alone.
+ * that the harness repaired it, follows in brackets.
  */
 export function tickWords(entry: ToolEntry, rewinds: boolean): string {
   const said = entry.label.map((part) => part.text).join("");
@@ -201,12 +201,6 @@ export function tickWords(entry: ToolEntry, rewinds: boolean): string {
   const which = entry.stepNo === null ? "a call by the harness" : `step ${entry.stepNo}`;
   const what = `${which}: ${said.charAt(0).toLowerCase()}${said.slice(1)}${aside}`;
   return rewinds ? `Rewind to ${what}` : `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
-}
-
-/** The colour of a call's tick: red for one that did not go through, amber for a repaired one. */
-export function tickTone(entry: ToolEntry): "bad" | "warn" | null {
-  if (callMark(entry)?.tone === "bad") return "bad";
-  return entry.item.repairs.length > 0 ? "warn" : null;
 }
 
 /** The start of a message, to tell it from the others in the name of a control. */
