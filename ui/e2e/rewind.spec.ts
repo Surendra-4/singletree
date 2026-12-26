@@ -47,13 +47,10 @@ const label = (page: Page) => page.getByRole("tooltip");
 
 /**
  * Whether what `target` shows is dimmed. Dimming is a look and has no role or name, so it is read
- * from the ink the element has: what is dimmed has the quietest one for everything.
+ * from the number that a part of the conversation mixes its colours by.
  */
 const isDim = (target: Locator) =>
-  target.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return style.getPropertyValue("--ink") === style.getPropertyValue("--ink-3");
-  });
+  target.evaluate((element) => getComputedStyle(element).getPropertyValue("--later") === "1");
 
 /** The same with the pointer out of the way: what it is on is not dimmed. */
 const dimmed = async (target: Locator) => {
@@ -100,7 +97,7 @@ const tooFaint = (page: Page) =>
     let texts = 0;
     for (const element of log.querySelectorAll("*")) {
       const style = getComputedStyle(element);
-      if (style.getPropertyValue("--ink") !== style.getPropertyValue("--ink-3")) continue;
+      if (style.getPropertyValue("--later") !== "1") continue;
       if (!element.checkVisibility({ visibilityProperty: true })) continue;
       const text = [...element.childNodes]
         .filter((node) => node instanceof Text)
@@ -121,15 +118,38 @@ const tooFaint = (page: Page) =>
     return { texts, found };
   });
 
-/** What a colour token stands for in the theme that is on. */
-const token = (page: Page, name: string) =>
-  page.evaluate((colour) => {
+/** Colours as they are painted: a mixed one is written in another way than one that is not. */
+const painted = (page: Page, colours: string[]) =>
+  page.evaluate((all) => {
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!canvas) throw new Error("no canvas to read colours with");
+    return all.map((colour) => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = colour;
+      canvas.fillRect(0, 0, 1, 1);
+      return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    });
+  }, colours);
+
+/** What a colour token stands for in the theme that is on, as it is painted. */
+async function token(page: Page, name: string) {
+  const colour = await page.evaluate((variable) => {
     const probe = document.body.appendChild(document.createElement("span"));
-    probe.style.color = `var(${colour})`;
+    probe.style.color = `var(${variable})`;
     const { color } = getComputedStyle(probe);
     probe.remove();
     return color;
   }, name);
+  return (await painted(page, [colour]))[0];
+}
+
+/** The colour of the text of `target`, as it is painted. */
+const textColour = async (target: Locator) =>
+  (
+    await painted(target.page(), [
+      await target.evaluate((element) => getComputedStyle(element).color),
+    ])
+  )[0];
 
 /** The box of something that is on the screen. */
 async function boxOf(target: Locator) {
@@ -634,9 +654,12 @@ test.describe("beside the conversation", () => {
     await openSession(page, DATES);
     const log = thread(page);
     // What a tick looks like has no role or name: the ticks are found by their class.
-    const colours = (ticks: Locator) =>
-      ticks.evaluateAll((all) =>
-        all.map((one) => getComputedStyle(one, "::before").backgroundColor),
+    const colours = async (ticks: Locator) =>
+      painted(
+        page,
+        await ticks.evaluateAll((all) =>
+          all.map((one) => getComputedStyle(one, "::before").backgroundColor),
+        ),
       );
     const grey = await token(page, "--ink-3");
     const red = await token(page, "--bad");
@@ -644,7 +667,7 @@ test.describe("beside the conversation", () => {
     const block = log.locator(".agent").filter({ has: line });
     const folded = await colours(block.locator(".ticks > .tick"));
     expect(folded.length).toBeGreaterThan(8);
-    expect(new Set(folded)).toEqual(new Set([grey]));
+    expect(folded).toEqual(folded.map(() => grey));
 
     await line.click();
     const steps = block.locator(".steps > [data-seq]").filter({ has: page.locator(".tick") });
@@ -652,7 +675,8 @@ test.describe("beside the conversation", () => {
     await expect(failed).toHaveCount(2);
     expect(await colours(failed.locator(".tick"))).toEqual([red, red]);
     const well = steps.filter({ hasNotText: /not valid|failed/ });
-    expect(new Set(await colours(well.locator(".tick")))).toEqual(new Set([grey]));
+    const grown = await colours(well.locator(".tick"));
+    expect(grown).toEqual(grown.map(() => grey));
   });
 
   test("all that is dimmed can still be read, and is at full strength under the pointer", async ({
@@ -672,18 +696,94 @@ test.describe("beside the conversation", () => {
       expect(texts).toBeGreaterThan(40);
       expect(found).toEqual([]);
       // What had not failed yet is not red.
-      expect(await failure.evaluate((element) => getComputedStyle(element).color)).toBe(
-        await token(page, "--ink-3"),
-      );
+      expect(await textColour(failure)).toEqual(await token(page, "--ink-3"));
     }
 
     // The pointer brings back all of it, and only where it is.
     await failure.hover();
     expect(await isDim(failure)).toBe(false);
-    expect(await failure.evaluate((element) => getComputedStyle(element).color)).toBe(
-      await token(page, "--bad"),
-    );
+    expect(await textColour(failure)).toEqual(await token(page, "--bad"));
     expect(await isDim(log.getByText("I did not touch"))).toBe(true);
+  });
+
+  test("the dimming fades, all of it in step, and a change of the theme does not set it off", async ({
+    page,
+  }) => {
+    await openSession(page, DATES);
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Read tests\/test_dates\.py, searched for/ }).click();
+    const answer = log.getByText("I did not touch");
+    const failure = log.getByText("failed", { exact: true }).first();
+    const [ink, red, grey] = [
+      await token(page, "--ink"),
+      await token(page, "--bad"),
+      await token(page, "--ink-3"),
+    ];
+    /** Press `button`, and stop what fades by it at 60 ms. Gives how far dimmed each part is then. */
+    const at60 = (button: Locator) =>
+      button.evaluate(async (element) => {
+        if (element instanceof HTMLElement) element.click();
+        await new Promise((done) => setTimeout(done));
+        const parts: string[] = [];
+        for (const one of document.getAnimations()) {
+          if (!(one instanceof CSSTransition) || one.transitionProperty !== "--later") continue;
+          one.pause();
+          one.currentTime = 60;
+          const { effect } = one;
+          if (effect instanceof KeyframeEffect && effect.target) {
+            parts.push(getComputedStyle(effect.target).getPropertyValue("--later"));
+          }
+        }
+        return parts;
+      });
+    const finish = () =>
+      page.evaluate(() => {
+        for (const one of document.getAnimations()) one.finish();
+      });
+
+    // Into the block: the steps after the point, what follows them and the turn after that.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const later = await at60(tick(page, "step 5: edited src/dates.py"));
+    expect(later.length).toBeGreaterThan(8);
+    expect(new Set(later).size).toBe(1);
+    expect(Number(later[0])).toBeGreaterThan(0.5);
+    expect(Number(later[0])).toBeLessThan(1);
+    for (const [text, from] of [
+      [answer, ink],
+      [failure, red],
+    ] as const) {
+      const between = await textColour(text);
+      expect(between).not.toEqual(from);
+      expect(between).not.toEqual(grey);
+    }
+    await finish();
+    expect(await textColour(answer)).toEqual(grey);
+    expect(await textColour(failure)).toEqual(grey);
+
+    // The colours of the other theme are there at once.
+    await page.evaluate(() => {
+      document.addEventListener("transitionrun", ({ propertyName }) => {
+        if (propertyName === "--later") document.body.dataset.faded = "";
+      });
+    });
+    await page.emulateMedia({ colorScheme: "dark" });
+    expect(await textColour(answer)).toEqual(await token(page, "--ink-3"));
+    await page.emulateMedia({ colorScheme: "light" });
+    expect(await textColour(answer)).toEqual(grey);
+    await expect(page.locator("body")).not.toHaveAttribute("data-faded");
+
+    // And back, by the same way.
+    const back = await at60(bar(page).getByRole("button", { name: "Back to now" }));
+    expect(back.length).toBeGreaterThan(0);
+    expect(new Set(back).size).toBe(1);
+    expect(Number(back[0])).toBeLessThan(0.5);
+    await finish();
+    expect(await textColour(answer)).toEqual(ink);
+
+    // Where nothing may move, it is there in one step.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await at60(tick(page, "step 5: edited src/dates.py"))).toEqual([]);
+    expect(await textColour(answer)).toEqual(grey);
   });
 
   test("the files come along only where the conversation keeps its width, and the Files button has them at the point", async ({
@@ -788,16 +888,16 @@ test.describe("beside the conversation", () => {
     await expect(heading(page, "New session")).toBeVisible();
     // The mark is decoration and has no role: it is found by its class and read by its colour.
     const mark = page.locator(".origin .ring");
-    const colour = () => mark.evaluate((element) => getComputedStyle(element).color);
+    const colour = () => textColour(mark);
     await expect(mark).toBeVisible();
     const atRest = await colour();
     const blue = await token(page, "--accent-mark");
-    expect(atRest).not.toBe(blue);
+    expect(atRest).not.toEqual(blue);
 
     await messageBox(page).fill("Count the words in README.md");
-    await expect.poll(colour).toBe(blue);
+    await expect.poll(colour).toEqual(blue);
     await messageBox(page).fill("");
-    await expect.poll(colour).toBe(atRest);
+    await expect.poll(colour).toEqual(atRest);
   });
 
   test("the tab's icon is the mark in ink, in blue while the session works and in amber while it waits", async ({

@@ -718,7 +718,7 @@
       {
         "name": "rewind",
         "value": "260ms",
-        "purpose": "The ring travelling along the line to the point a view is rewound to, and the bar rising into the dock. What follows the point takes its dimmed colours at once."
+        "purpose": "The ring travelling along the line to the point a view is rewound to, what follows the point fading to its dimmed colours, and the bar rising into the dock."
       },
       {
         "name": "ring-breathe",

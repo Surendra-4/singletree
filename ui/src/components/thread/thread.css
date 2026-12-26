@@ -140,6 +140,9 @@
 }
 .agent > .acts {
   margin: 8px 0 0 -6px;
+  transition:
+    opacity 0.12s,
+    --later 0.26s var(--ease);
 }
 /* The actions stay in view for as long as what one of them opened does. */
 .acts:has([aria-expanded="true"]) {
@@ -168,7 +171,10 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r-bubble);
   background: var(--raised);
-  transition: border-color 0.12s;
+  /* What follows the point of a rewound view fades by --later: see line.css. */
+  transition:
+    border-color 0.12s,
+    --later 0.26s var(--ease);
 }
 .edit:focus-within {
   border-color: var(--ink-3);

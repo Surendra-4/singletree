@@ -35,65 +35,78 @@
 }
 
 /* What had not happened at the point is there to be read, so it is dimmed by its colours and not
-   by how much of it shows through: all its text is Ink 3, whatever it says, and its fills,
-   hairlines and tints are three fifths of what they were. It is back at full strength under the
-   pointer or with the focus in it, except that a press on a message's node, which rewinds to
-   before the message, leaves both there. The node itself is not dimmed. In a block that is split by
-   the point it is all that comes after the row, or after the work list with the row in it. */
-.thread {
-  --later-surface: color-mix(in srgb, var(--surface) 60%, var(--bg));
-  --later-line: color-mix(in srgb, var(--line) 60%, var(--bg));
-  --later-line-2: color-mix(in srgb, var(--line-2) 60%, var(--bg));
-  --later-add-bg: color-mix(in srgb, var(--add-bg) 60%, var(--bg));
-  --later-del-bg: color-mix(in srgb, var(--del-bg) 60%, var(--bg));
+   by how much of it shows through: all its text is Ink 3, whatever it says, its fills, hairlines
+   and tints are three fifths of what they were, and what is drawn and not written, which is Ink 3
+   already, still stands out at 3:1.
+
+   How far a part is dimmed is one number, 0 or 1, and the part mixes its colours by it. The number
+   is what fades. It is not part of a theme, so a switch of the theme fades nothing. Every part
+   states its own, also a step inside a dimmed block, so that all of them fade in step. Without
+   @property the colours are the same and change at once. */
+@property --later {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
 }
-.thread > [data-future]:not(:has(:focus-visible:not(.node))) > :not(.node),
+.thread {
+  --full-ink: var(--ink);
+  --full-ink-2: var(--ink-2);
+  --full-bad: var(--bad);
+  --full-ok: var(--ok);
+  --full-warn: var(--warn);
+  --full-accent-mark: var(--accent-mark);
+  --full-surface: var(--surface);
+  --full-line: var(--line);
+  --full-line-2: var(--line-2);
+  --full-add-bg: var(--add-bg);
+  --full-del-bg: var(--del-bg);
+}
+/* The parts. Declared with no weight, so that one with a colour or a transition of its own keeps
+   it. Such a transition names the number too. */
+:where(.user > *, .agent > *, .steps > *, .facts, .fork-mark) {
+  --later: 0;
+  --grey: calc(var(--later) * 100%);
+  --pale: calc(var(--later) * 40%);
+  --ink: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-ink));
+  --ink-2: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-ink-2));
+  --bad: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-bad));
+  --ok: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-ok));
+  --warn: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-warn));
+  --accent-mark: color-mix(in srgb, var(--ink-3) var(--grey), var(--full-accent-mark));
+  --surface: color-mix(in srgb, var(--bg) var(--pale), var(--full-surface));
+  --line: color-mix(in srgb, var(--bg) var(--pale), var(--full-line));
+  --line-2: color-mix(in srgb, var(--bg) var(--pale), var(--full-line-2));
+  --add-bg: color-mix(in srgb, var(--bg) var(--pale), var(--full-add-bg));
+  --del-bg: color-mix(in srgb, var(--bg) var(--pale), var(--full-del-bg));
+  color: var(--ink);
+  transition: --later 0.26s var(--ease);
+}
+.thread :is(.icon, .ring, .tick) {
+  opacity: calc(1 - var(--later, 0) * 0.25);
+}
+/* A part is back at full strength under the pointer or with the focus in it, except that a press on
+   a message's node, which rewinds to before the message, leaves both there. The node itself is not
+   dimmed. In a block that is split by the point it is all that comes after the row, or after the
+   work list with the row in it. */
+.thread
+  > [data-future]:not(:has(:focus-visible:not(.node)))
+  :is(.user > :not(.node), .agent > *, .steps > *, .facts),
 .agent[data-split] > :not(.work, .here, .ticks:not([data-future]), :focus-within),
+.fork-mark[data-future]:not(:focus-within),
 .steps > [data-future]:not(:focus-within),
 .facts[data-future] {
-  --ink: var(--ink-3);
-  --ink-2: var(--ink-3);
-  --bad: var(--ink-3);
-  --ok: var(--ink-3);
-  --warn: var(--ink-3);
-  --accent-mark: var(--ink-3);
-  --surface: var(--later-surface);
-  --line: var(--later-line);
-  --line-2: var(--later-line-2);
-  --add-bg: var(--later-add-bg);
-  --del-bg: var(--later-del-bg);
-  --marks: 0.75;
+  --later: 1;
 }
 @media (hover: hover) {
-  .thread > [data-future]:hover:not(:has(> .node:hover)) > *,
+  .thread
+    > [data-future]:hover:not(:has(> .node:hover))
+    :is(.user > *, .agent > *, .steps > *, .facts),
   .agent[data-split] > :not(.work):hover,
+  .fork-mark[data-future]:hover,
   .steps > [data-future]:hover,
   .facts[data-future]:hover {
-    --ink: inherit;
-    --ink-2: inherit;
-    --bad: inherit;
-    --ok: inherit;
-    --warn: inherit;
-    --accent-mark: inherit;
-    --surface: inherit;
-    --line: inherit;
-    --line-2: inherit;
-    --add-bg: inherit;
-    --del-bg: inherit;
-    --marks: inherit;
+    --later: 0;
   }
-}
-/* Text with no colour of its own takes it here and not from the page, so that it is dimmed with
-   the rest. Declared with no weight, so that text which has one keeps it. */
-:where(.thread > :is(.user, .agent) > *, .steps > *) {
-  color: var(--ink);
-}
-/* What is drawn and not written is Ink 3 already. Dimmed, it still stands out at 3:1. */
-.thread :is(.icon, .ring, .tick) {
-  opacity: var(--marks, 1);
-}
-.fork-mark[data-future]::after {
-  background: var(--later-line);
 }
 
 /* A block's stack of ticks is its first child, and what comes next starts the block as it does
@@ -143,7 +156,7 @@
     bottom: 0;
     left: var(--line-x);
     width: 1px;
-    background: var(--line-2);
+    background: var(--full-line-2);
   }
   /* The line begins at the first message's node. */
   .thread > .user:first-child::before {
@@ -272,9 +285,13 @@
      did not go through, is a tick red. In a stack it is as grey as the others. */
   .steps > [data-seq] > .tick[data-failed]::before {
     background: var(--bad);
+    /* It takes no other colour, and one that fades must not trail behind the row's. */
+    transition-property: width;
   }
   .agent > .ticks {
-    transition: visibility 0s 0.2s;
+    transition:
+      visibility 0s 0.2s,
+      --later 0.26s var(--ease);
   }
   .agent[data-unfolded] > .ticks {
     visibility: hidden;
@@ -465,7 +482,7 @@
     width: 1px;
   }
   .thread > [data-future]::before {
-    background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
+    background: repeating-linear-gradient(to bottom, var(--full-line-2) 0 3px, transparent 3px 7px);
   }
   [data-future] > .node::before {
     border-style: dashed;
