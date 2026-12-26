@@ -1,0 +1,188 @@
+# Alert rules for Singletree, for the metrics its /metrics serves. `critical` means that users
+# are not served; `warning` means that they soon may not be, or that something needs a look.
+# The thresholds suit a small deployment: set them to what is normal for yours.
+groups:
+  - name: singletree
+    rules:
+      - alert: SingletreeDown
+        expr: up{job="singletree"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} does not answer"
+          description: The process is gone, stuck or cut off. Look at its log and restart it.
+
+      - alert: SingletreeNotReady
+        expr: singletree_ready == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.check }} does not answer {{ $labels.instance }}"
+          description: >-
+            The server cannot do its work without it. `store` is the database, `sandbox` the
+            Docker daemon, and `model:NAME` the model server of that endpoint.
+
+      - alert: SingletreeWorkerStopped
+        expr: singletree_worker_failures_total{kind="crash"} > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The worker of {{ $labels.instance }} has stopped
+          description: >-
+            The process still takes messages and works on none of them. Restart it; the log line
+            "the worker loop crashed" has the reason.
+
+      - alert: SingletreeServerErrors
+        expr: |
+          sum by (instance) (
+            rate(singletree_http_requests_total{status=~"5..", route!~"/healthz|/readyz"}[5m])
+          )
+          /
+          sum by (instance) (
+            rate(singletree_http_requests_total{route!~"/healthz|/readyz"}[5m])
+          )
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} fails {{ $value | humanizePercentage }} of its requests"
+          description: >-
+            A 500 is a bug and is in the log as "unhandled error". A 503 means overload, or a
+            sandbox that is not available.
+
+      - alert: SingletreeUnhandledError
+        expr: increase(singletree_unhandled_errors_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A request met a bug on {{ $labels.instance }}
+          description: The log has it as "unhandled error", with the traceback and the request id.
+
+      - alert: SingletreeSlowRequests
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (instance, le) (
+              rate(singletree_http_request_seconds_bucket{route!~"/healthz|/readyz|/metrics"}[5m])
+            )
+          )
+          > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "One request in twenty takes over {{ $value | humanizeDuration }} on {{ $labels.instance }}"
+          description: >-
+            Look at the server's CPU and at the database. The model does not count here: no
+            request waits for it.
+
+      - alert: SingletreeModelErrors
+        expr: |
+          sum by (instance, endpoint) (
+            rate(singletree_model_calls_total{outcome!~"ok|cancelled"}[5m])
+          )
+          /
+          sum by (instance, endpoint) (rate(singletree_model_calls_total[5m]))
+          > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the calls to {{ $labels.endpoint }} fail"
+          description: >-
+            singletree_model_calls_total has the kind of fault in its `outcome` label. Look at
+            the model server's log.
+
+      - alert: SingletreeModelSlowToStart
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (instance, endpoint, le) (
+              rate(singletree_model_first_token_seconds_bucket[10m])
+            )
+          )
+          > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.endpoint }} takes over {{ $value | humanizeDuration }} to its first token"
+          description: >-
+            The model server reads long prompts slowly or serves more than its slots. Waiting
+            for a slot is not part of this time.
+
+      - alert: SingletreeModelSlow
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (instance, endpoint, le) (rate(singletree_model_call_seconds_bucket[10m]))
+          )
+          > 180
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Calls to {{ $labels.endpoint }} take over {{ $value | humanizeDuration }}"
+          description: >-
+            Raise this threshold for a slow model with long answers. A call is given up after
+            the endpoint's request_timeout_s.
+
+      - alert: SingletreeQueueWait
+        expr: |
+          sum by (instance) (rate(singletree_scheduler_stat{stat=~".+[.]queue_wait_ms_total"}[5m]))
+          /
+          sum by (instance) (rate(singletree_scheduler_stat{stat=~".+[.]leases_granted"}[5m]))
+          > 30000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model calls wait {{ $value | humanize }} ms for a slot on {{ $labels.instance }}"
+          description: >-
+            More sessions work at once than the model server has slots for. Give it more slots,
+            or lower limits.max_active_sessions_per_tenant.
+
+      - alert: SingletreeWorkerFailures
+        expr: sum by (instance, kind) (increase(singletree_worker_failures_total[10m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The worker of {{ $labels.instance }} keeps failing ({{ $labels.kind }})"
+          description: >-
+            `drive` is a session that could not be driven, `loop`, `heartbeat` and `settle` are
+            the database. Each one is in the log with its traceback.
+
+      - alert: SingletreeSessionPoisoned
+        expr: increase(singletree_sessions_poisoned_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} gave up on a session"
+          description: >-
+            Driving it failed five times in a row, so it is parked until its user writes again.
+            The log line "session poisoned" has its id, and the "drive failed" lines before it
+            the reason.
+
+      - alert: SingletreeSandboxesFull
+        expr: singletree_sandboxes_running >= singletree_sandboxes_max
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: All {{ $value }} sandboxes of {{ $labels.instance }} are in use
+          description: >-
+            Each session that needs one now stops the container of another or waits for it. Raise
+            sandbox.max_running if the host has the memory, or lower sandbox.idle_stop_s.
+
+      - alert: SingletreeStoreOverloaded
+        expr: increase(singletree_store_overloaded_total[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} turns requests away: the database is too slow for it"
+          description: >-
+            No database connection came free in time, so callers got 503. Look at the load and
+            the slow queries of PostgreSQL.
