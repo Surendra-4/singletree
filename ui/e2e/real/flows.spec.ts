@@ -451,7 +451,8 @@ test.describe("a server without keys", () => {
 
     await expect(heading(page, "New session")).toBeVisible();
     await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
-    expect((await request.get(`/v1/sessions/${id}`)).status()).toBe(404);
+    // The row goes as soon as it is confirmed, and the server has some cleaning up to do.
+    await expect.poll(async () => (await request.get(`/v1/sessions/${id}`)).status()).toBe(404);
     await expect.poll(() => containers("open")).not.toContain(`st-${id}`);
   });
 
