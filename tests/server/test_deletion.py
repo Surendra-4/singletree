@@ -168,7 +168,7 @@ async def test_the_sweep_goes_on_after_one_that_failed(
             return await super().list_idle_sessions(before, limit=limit)
 
     store = Restarting()
-    old = await store.session(LONG_AGO)
+    await store.session(LONG_AGO)
     kept = await store.session(LONG_AGO + 3 * DAY)
     now = LONG_AGO + 10 * DAY
 
@@ -178,7 +178,7 @@ async def test_the_sweep_goes_on_after_one_that_failed(
         )
         for _ in range(1000):
             await asyncio.sleep(0.001)
-            if old not in await store.sessions():
+            if "deleted 1 sessions" in caplog.text:
                 break
         sweep.cancel()
         await asyncio.wait({sweep})
