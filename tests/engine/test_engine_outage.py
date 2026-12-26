@@ -4,9 +4,11 @@ meanwhile, and the fallback a run turns to when the server stays away."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import timedelta
 
+import pytest
 from engine_kit import (
     SPECS,
     T0,
@@ -22,7 +24,7 @@ from engine_kit import (
 from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
-from singletree.engine.decide import CallModel, decide
+from singletree.engine.decide import CallModel, Effect, decide
 from singletree.events import (
     Appended,
     Budgets,
@@ -36,15 +38,19 @@ from singletree.events import (
 )
 from singletree.protocols import (
     Capabilities,
+    DeltaSink,
     ModelClient,
     ModelError,
+    ModelRequest,
+    ModelResult,
+    PreparedStep,
     Step,
     ToolContext,
     ToolOutput,
     TranscriptItem,
 )
 from singletree.scheduler import SlotScheduler
-from singletree.testing import NullModelClient, StaticModels
+from singletree.testing import NullModelClient, ScriptedStepRunner, StaticModels
 
 READ_A = call("r1", "read_file", path="a.py")
 READ_B = call("r2", "read_file", path="b.py")
@@ -57,6 +63,56 @@ def away(transcript: Sequence[TranscriptItem]) -> Step:
 class Unreachable(NullModelClient):
     async def capabilities(self) -> Capabilities:
         raise ModelError("connection", "The model server is unreachable", retryable=True)
+
+
+class AsksTheClient(ScriptedStepRunner):
+    """Has the step from the client of the endpoint that is called, as the real runner does."""
+
+    def __init__(self) -> None:
+        super().__init__(())
+
+    async def execute(self, prepared: PreparedStep, client: ModelClient, **options: object) -> Step:
+        result = await client.complete(prepared.request)
+        return Step(text=result.text, finish_reason=result.finish_reason, usage=result.usage)
+
+
+class Answers(NullModelClient):
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        return ModelResult(text="Done.")
+
+
+def no_answer() -> ModelError:
+    return ModelError("timeout", "The model server did not answer", retryable=True, hung=True)
+
+
+class Hangs(NullModelClient):
+    """Takes every call and answers none: each one ends when its time is up."""
+
+    kit: Kit  # whose clock the calls use up
+
+    def __init__(self, limit_s: float) -> None:
+        super().__init__()
+        self._limit_s = limit_s
+
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        await self.kit.pass_time(self._limit_s)
+        raise no_answer()
+
+
+async def with_a_hung_server(own: EndpointConfig) -> tuple[Kit, SlotScheduler]:
+    """A session whose endpoint takes calls and answers none of them, and which has been sent a
+    message. `backup` answers."""
+    client = Hangs(own.first_token_limit_s)
+    spare = endpoint("backup")
+    registry = StaticModels({"default": (own, client), "backup": (spare, Answers())})
+    scheduler = SlotScheduler([own, spare], registry, max_queue=8)
+    kit = client.kit = await Kit(AsksTheClient(), models=registry, scheduler=scheduler).open()
+    await kit.say("go")
+    return kit, scheduler
 
 
 def endpoint(name: str, *, fallback: str | None = None) -> EndpointConfig:
@@ -215,6 +271,83 @@ async def test_a_cancel_ends_the_wait_for_the_server_at_once() -> None:
     assert (await ending(kit))[0] == "cancelled"
     assert len(await kit.of(ModelRequested)) == 1
     assert list(await kit.bus.inflight(kit.session_id)) == []
+
+
+# ---- a server that takes calls and does not answer
+
+# With the defaults of an endpoint and of a run's budgets: 600 seconds a call, 1800 a run.
+HUNG = EndpointConfig(name="default", base_url="http://unused", model="test")
+
+
+async def test_a_server_that_hangs_is_given_up_for_the_fallback_with_time_left_to_work() -> None:
+    kit, _ = await with_a_hung_server(HUNG.model_copy(update={"fallback": "backup"}))
+    await kit.drive()
+
+    assert await ending(kit) == ("completed", "Done.")
+    assert await asked(kit) == ["default", "backup"]
+    assert kit.clock.elapsed == 600
+
+
+async def test_without_a_fallback_a_server_that_hangs_is_asked_again_once() -> None:
+    kit, _ = await with_a_hung_server(HUNG)
+    await kit.drive()
+
+    assert await ending(kit) == ("failed", "timeout")
+    assert kit.clock.elapsed == 1200.5
+
+
+async def test_a_limit_on_the_first_token_finds_a_hang_sooner_and_allows_a_retry() -> None:
+    own = HUNG.model_copy(update={"fallback": "backup", "first_token_timeout_s": 120})
+    kit, _ = await with_a_hung_server(own)
+    await kit.drive()
+
+    assert await ending(kit) == ("completed", "Done.")
+    assert await asked(kit) == ["default", "default", "backup"]
+    assert kit.clock.elapsed == 240.5
+
+
+def test_late_in_a_run_the_fallback_gets_the_time_that_another_hang_would_take() -> None:
+    fault = ErrorInfo(kind="timeout", message="no answer", retryable=True)
+    state = then(running(), ModelFailed(call_id="g1", error=fault), after_s=1600)
+    own = HUNG.model_copy(update={"first_token_timeout_s": 120})
+    backed = own.model_copy(update={"fallback": "backup"})
+
+    def effect(endpoint: EndpointConfig) -> Effect:
+        return decide(state, now=T0 + timedelta(seconds=1600), specs=SPECS, endpoint=endpoint)
+
+    assert effect(own) == CallModel(backoff_s=0.5)
+    assert effect(backed) == CallModel(fallback="backup")
+
+
+@pytest.mark.parametrize(
+    ("fallback", "called", "end", "after_s"),
+    [
+        ("backup", ["default", "backup"], ("completed", "Done."), 600),
+        (None, ["default"] * 2, ("failed", "timeout"), 1200.5),
+    ],
+)
+async def test_a_run_that_waits_behind_a_hung_call_learns_of_it_when_that_call_does(
+    fallback: str | None, called: list[str], end: tuple[str, str], after_s: float
+) -> None:
+    """So it ends, or turns to the fallback, as early as a run that got a slot at once."""
+    own = HUNG.model_copy(update={"fallback": fallback, "slots": 1})
+    kit, scheduler = await with_a_hung_server(own)
+
+    async with kit.bus.subscribe(kit.session_id) as items:
+        with contextlib.suppress(ModelError):
+            async with scheduler.lease(endpoint="default", session_id="other", tenant_id="t"):
+                driving = asyncio.create_task(kit.drive())
+                async with asyncio.timeout(1):
+                    async for item in items:
+                        if isinstance(item, Delta) and item.text == "queued":
+                            break
+                await kit.pass_time(600)
+                raise no_answer()
+        await asyncio.wait_for(driving, 1)
+
+    assert await ending(kit) == end
+    assert await asked(kit) == called
+    assert kit.clock.elapsed == after_s
 
 
 # ---- the fallback

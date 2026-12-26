@@ -28,6 +28,15 @@ class Answers(NullModelClient):
         return self._answer
 
 
+def test_the_outcomes_that_tell_a_hang_are_there_before_the_first_call() -> None:
+    metrics = Metrics()
+    MeteredClient(NullModelClient(), "local", metrics)
+
+    for outcome in ("ok", "timeout"):
+        labels = {"endpoint": "local", "outcome": outcome}
+        assert metrics.registry.get_sample_value("singletree_model_calls_total", labels) == 0
+
+
 async def test_a_completed_call_is_timed_and_its_tokens_are_counted() -> None:
     metrics = Metrics()
     result = ModelResult(

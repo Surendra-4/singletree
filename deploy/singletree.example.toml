@@ -107,9 +107,14 @@ backend = "auto"
 max_output_tokens = 1024
 # Seconds before a model request is given up.
 request_timeout_s = 600.0
+# Seconds a request may take to its first token. A server that hangs is found that much sooner.
+# Left out it is request_timeout_s, because a CPU can take minutes to read a long prompt. Set it
+# well above the longest wait that is normal for yours.
+# first_token_timeout_s = 120.0
 # How long a run puts up with this server failing its calls (not reachable, still loading, too
 # busy), in seconds. Until then it calls again, after pauses that grow to 10 seconds. Set it
-# longer than the server takes to restart. At least 3 retries are made, also with 0.
+# longer than the server takes to restart. At least 3 retries are made, also with 0, or 1 when
+# the request ran out of time.
 retry_window_s = 60.0
 # Name of another endpoint that a run turns to when this one has failed for that long. The run
 # stays there until it ends; the next one tries this endpoint once and returns to the fallback

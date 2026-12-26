@@ -138,7 +138,26 @@ Decision order, first match wins:
 and then 10 seconds, counted from the fault. The endpoint is given up when its faults in a row
 have lasted for its `retry_window_s` (default 60, longer than a restart takes) and at least 3
 retries were made, or as soon as the next pause would outlast the run's time budget. A cancel
-ends a pause at once. Then:
+ends a pause at once.
+
+A server that hangs takes the call and never answers, so each call lasts until its time is up:
+`first_token_timeout_s` where that is set, else `request_timeout_s` (600). A first call and three
+retries of that length are more than a run's `max_seconds` (1800). So after a fault of kind
+`timeout` one retry is enough. And where there is a fallback, the retry is left out when the
+time left to the run is no more than two such calls, so that the fallback can still do the work.
+With the defaults a hang from the start of a run is given up for the fallback after 600 seconds,
+and without one the run fails with the timeout after 1200. With `first_token_timeout_s = 120`
+both take 240. It is unset by default: a small machine reads a long prompt for minutes, longer
+when all its slots do, and a limit below that would fail calls that were going to be answered.
+
+Calls that wait for a slot of a hung server learn of it with the call that finds out: the
+scheduler fails them with the same `timeout`, so their runs go by the same times as one that
+got a slot at once. A server counts as hung (`ModelError.hung`) when a call ran out of time and
+no call of this process was given any part of an answer since it began, this one included. A
+long answer that is cut off, or one that times out while others are being answered, fails
+nobody else.
+
+When an endpoint is given up:
 
 - With no `fallback` the run ends with `status="failed"` and the last fault as its error, whose
   message names the server: "The model server default is unreachable: ...".
@@ -388,6 +407,9 @@ snapshot into a new session's workspace, which is how fork restores files.
   affinity), else the free slot whose last session was used longest ago;
 - more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
   records it as a retryable model fault and calls the model again after its backoff;
+- when a call ends with a `ModelError` that says the server is hung, every call that waits for
+  the endpoint fails with the same fault. A failed call is out of the queue at once, was never
+  served as far as fairness goes, and joins the queue anew if its run calls again;
 - a call that has to queue tells its caller once, through `on_queued`, how many calls were
   waiting before it. That is where the engine's `queued` status comes from.
 
@@ -519,6 +541,7 @@ Configuration options behind the above, with their defaults:
 |---|---|---|
 | `allowed_hosts` | unset | hosts a request may be addressed to; unset and empty as described above |
 | `api_docs` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `endpoints.first_token_timeout_s` | unset | seconds a call may take to its first token; unset it is `request_timeout_s` |
 | `endpoints.retry_window_s` | 60 | seconds that failed calls to an endpoint are tried again before a run gives it up |
 | `endpoints.fallback` | unset | the endpoint a run then turns to |
 | `sandbox.max_running` | 64 | sandboxes running at once |

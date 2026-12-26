@@ -20,6 +20,8 @@ class MeteredClient:
         self.client = client
         self._endpoint = endpoint
         self._metrics = metrics
+        for outcome in ("ok", "timeout"):  # an alert on an increase misses one that starts at 1
+            metrics.model_calls.labels(endpoint, outcome)
 
     async def complete(
         self, request: ModelRequest, *, on_delta: DeltaSink | None = None

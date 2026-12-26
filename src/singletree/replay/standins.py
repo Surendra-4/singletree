@@ -68,8 +68,9 @@ class RecordedModel:
     it. So before each model call the window is set to the largest one under which the engine
     compacts exactly where the recording did.
 
-    Nor does it say how long the endpoint's faults were put up with, or what its fallback was.
-    Both are read off what the run did next.
+    Nor does it say how long the endpoint's faults were put up with, what its fallback was, or
+    how long a call to it could take. The first two are read off what the run did next. The
+    last only decides how soon a run turns to a fallback, so here it is always soon enough.
     """
 
     def __init__(self, log: ReplayLog) -> None:
@@ -126,6 +127,7 @@ class RecordedModel:
             name=name,
             base_url="replay:",
             model=request.model if request is not None else name,
+            request_timeout_s=_UNLIMITED,
             retry_window_s=_UNLIMITED if following == name else 0,
             fallback=following if following != name else None,
         )
