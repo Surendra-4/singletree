@@ -28,7 +28,7 @@
   }
 }
 .ring[data-size="large"][data-state="live"] {
-  border-color: color-mix(in srgb, currentColor 24%, transparent);
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
   border-top-color: currentColor;
   animation: ring-turn 0.9s linear infinite;
 }
