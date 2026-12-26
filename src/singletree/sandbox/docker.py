@@ -354,6 +354,10 @@ class DockerSandboxProvider(WorkspaceProvider):
                 idle.append(name)
         await self._stop_unless_busy(idle)
 
+    async def stop_all(self) -> None:
+        """Stop every running container of this root, whatever runs in it."""
+        await self._stop(await self._running())
+
     async def destroy(self, session_id: str) -> None:
         marker = self._marker(session_id)
         self._sandboxes.pop(session_id, None)

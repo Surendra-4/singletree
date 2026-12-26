@@ -12,8 +12,9 @@ import pytest
 from singletree.protocols import Overloaded
 from singletree.store import open_store
 from singletree.store import postgres as postgres_store
+from singletree.store import sqlite as sqlite_store
 from singletree.store.memory import MemoryStore
-from singletree.store.migrations import load_migrations
+from singletree.store.migrations import Migration, SchemaTooNew, load_migrations
 from singletree.store.postgres import PostgresStore
 from singletree.store.sqlite import SqliteStore
 
@@ -52,6 +53,35 @@ async def test_processes_that_start_together_migrate_once(database: Database) ->
         assert (await database.dump()).count("initial") == 1
     finally:
         await asyncio.gather(*(store.close() for store in stores))
+
+
+async def test_a_build_older_than_the_schema_refuses_to_start_and_changes_nothing(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = await database.open()
+    try:
+        await store.migrate()
+        before = await database.dump()
+        latest: list[int] = []
+
+        def one_fewer(backend: str) -> list[Migration]:
+            migrations = load_migrations(backend)
+            latest[:] = [migrations[-1].version]
+            return migrations[:-1]
+
+        for module in (sqlite_store, postgres_store):
+            monkeypatch.setattr(module, "load_migrations", one_fewer)
+
+        with pytest.raises(SchemaTooNew) as refused:
+            await store.migrate()
+
+        message = str(refused.value)
+        assert f"has schema version {latest[0]}" in message
+        assert f"knows versions up to {latest[0] - 1}" in message
+        assert "Start the newer build again, or go back to a backup" in message
+        assert await database.dump() == before
+    finally:
+        await store.close()
 
 
 async def test_data_and_leases_survive_a_restart(database: Database) -> None:
