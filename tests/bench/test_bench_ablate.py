@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -12,22 +12,25 @@ from singletree.bench.ablate import (
     BASELINE,
     RESAMPLES,
     AblationReport,
+    SwitchResult,
     Variant,
     analyse,
+    configurations,
+    decisions,
     profile_from,
     render_markdown,
-    run_ablation,
     variant_of,
     variants,
     with_variant,
 )
-from singletree.bench.runner import AttemptRecord
+from singletree.bench.runner import AttemptRecord, Inconclusive, run_tasks
 from singletree.bench.stats import paired_difference
 from singletree.bench.tasks import Task
 from singletree.events import Features, SessionConfig
 
 TASKS = 30
 REPEATS = 3
+TASK_IDS = [f"task-{task:02d}" for task in range(TASKS)]
 
 
 def record(config: str, task: int, repeat: int, passed: bool, *, steps: int = 8) -> AttemptRecord:
@@ -76,7 +79,32 @@ def report() -> AblationReport:
         *records_for("grounding=validate", 26),
         *records_for("env_brief=false", 20),
     ]
-    return analyse(records, CHANGED, model="org/tiny-4b")
+    return analyse(records, CHANGED, model="org/tiny-4b", tasks=TASK_IDS, repeats=REPEATS)
+
+
+def without_the_switches_that_help(report: AblationReport) -> AblationReport:
+    kept = tuple(switch for switch in report.switches if switch.verdict != "helps")
+    return report.model_copy(update={"switches": kept})
+
+
+def spoil(
+    records: list[AttemptRecord],
+    config: str,
+    which: Callable[[int], bool],
+    reason: Inconclusive = "no_model_step",
+) -> list[AttemptRecord]:
+    """The records with some attempts of one configuration inconclusive, picked by their place
+    among that configuration's records."""
+    places = {
+        id(record): place
+        for place, record in enumerate(record for record in records if record.config == config)
+    }
+    return [
+        record.model_copy(update={"inconclusive": reason, "passed": False})
+        if record.config == config and which(places[id(record)])
+        else record
+        for record in records
+    ]
 
 
 def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
@@ -110,6 +138,9 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
 def test_a_named_variant_is_checked_against_the_switch_and_the_baseline() -> None:
     assert variant_of(Features(), "grounding", "off") == Variant(field="grounding", value="off")
     assert variant_of(Features(), "repair", "false") == Variant(field="repair", value=False)
+    final = variant_of(Features(), "final_on_stall", "false")
+    assert final == Variant(field="final_on_stall", value=False)
+    assert not with_variant(SessionConfig(), final).features.final_on_stall
     with pytest.raises(ValueError, match="not a switch: turbo"):
         variant_of(Features(), "turbo", "on")
     with pytest.raises(ValueError, match="grounding"):
@@ -131,31 +162,41 @@ def test_with_variant_changes_only_that_switch() -> None:
 def test_report_gives_rates_differences_and_costs_per_switch(report: AblationReport) -> None:
     assert (report.model, report.tasks, report.repeats) == ("org/tiny-4b", TASKS, REPEATS)
     base = report.baseline
+    assert (base.label, base.attempts, base.conclusive, base.inconclusive) == (BASELINE, 90, 90, {})
+    assert base.pass_rate is not None
     assert base.pass_rate.value == pytest.approx(2 / 3)
     assert base.pass_rate.low < 2 / 3 < base.pass_rate.high
     assert (base.pass_at_k, base.pass_hat_k) == (pytest.approx(2 / 3), pytest.approx(2 / 3))
     assert (base.steps, base.tokens, base.seconds) == (8.0, 8000.0, 20.0)
 
-    by_label = {switch.label: switch for switch in report.switches}
-    assert list(by_label) == [variant.label for variant in CHANGED]
+    labels = [variant.label for variant in CHANGED]
+    assert [switch.label for switch in report.switches] == labels
+    assert [result.label for result in report.variants] == labels
+    assert {switch.pairs for switch in report.switches} == {report.pairs} == {90}
+    hurt, helped, _, same = report.switches
 
-    hurt = by_label["repair=false"]
-    assert hurt.pass_rate.value == pytest.approx(1 / 3)
+    rate = report.variants[0].pass_rate
+    assert rate is not None
+    assert rate.value == pytest.approx(1 / 3)
+    assert hurt.difference is not None
     assert hurt.difference.value == pytest.approx(-1 / 3)
     assert hurt.difference.high < 0
-    assert not hurt.helps
+    assert hurt.verdict == "hurts"
+    assert hurt.steps is not None
     assert (hurt.steps.low, hurt.steps.value, hurt.steps.high) == (2.0, 2.0, 2.0)
+    assert hurt.tokens is not None
     assert hurt.tokens.value == 2000.0
+    assert hurt.seconds is not None
     assert hurt.seconds.value == 5.0
 
-    helped = by_label["grounding=off"]
+    assert helped.difference is not None
     assert helped.difference.value == pytest.approx(1 / 3)
     assert helped.difference.low > 0
-    assert helped.helps
+    assert helped.verdict == "helps"
 
-    same = by_label["env_brief=false"]
+    assert same.difference is not None
     assert (same.difference.low, same.difference.value, same.difference.high) == (0.0, 0.0, 0.0)
-    assert not same.helps
+    assert same.verdict == "no clear difference"
 
 
 def test_intervals_hold_jointly_over_all_the_comparisons(report: AblationReport) -> None:
@@ -165,6 +206,7 @@ def test_intervals_hold_jointly_over_all_the_comparisons(report: AblationReport)
     expected = paired_difference(baseline, variant, confidence=each, resamples=RESAMPLES, seed=0)
     alone = paired_difference(baseline, variant, confidence=0.95, resamples=RESAMPLES, seed=0)
     found = next(s for s in report.switches if s.label == "grounding=validate").difference
+    assert found is not None
     assert found == expected
     assert found.low < alone.low
     assert found.high > alone.high
@@ -174,6 +216,7 @@ def test_detectable_difference_falls_with_more_tasks_and_not_with_more_repeats_h
     report: AblationReport,
 ) -> None:
     found = report.detectable
+    assert found is not None
     assert 0 < found.twice_the_tasks < found.now < 1
     assert found.twice_the_repeats == found.now  # these tasks never disagree with themselves
 
@@ -184,70 +227,190 @@ def test_profile_keeps_only_what_helped_and_the_better_of_two_values(
     profile = profile_from(report)
     assert profile.model == "org/tiny-4b"
     assert profile.switches == {"grounding": "off"}
-    nothing = report.model_copy(
-        update={"switches": tuple(s for s in report.switches if not s.helps)}
-    )
-    assert profile_from(nothing).switches == {}
+    assert decisions(report) == [
+        "repair=false: hurts (90 of 90 pairs), left at the default",
+        "grounding=off: helps (90 of 90 pairs), set",
+        "grounding=validate: helps (90 of 90 pairs), not set, another value of the switch "
+        "helped more",
+        "env_brief=false: no clear difference (90 of 90 pairs), left at the default",
+    ]
+    assert profile_from(without_the_switches_that_help(report)).switches == {}
 
 
 def test_report_round_trips_through_json_and_renders_as_markdown(report: AblationReport) -> None:
     assert AblationReport.model_validate_json(report.model_dump_json()) == report
     markdown = render_markdown(report)
     assert markdown.startswith("# Switch ablation for `org/tiny-4b`\n")
-    assert "30 tasks, 3 repeats of each" in markdown
-    assert "pass rate 66.7%" in markdown
-    assert "pass@3 66.7%, pass^3 66.7%" in markdown
+    assert "30 tasks, 3 repeats of each, per configuration, with seed 0." in markdown
+    assert "Baseline: pass rate 66.7% (95% interval " in markdown
+    assert "over 90 conclusive attempts of 90, pass@3 66.7%, pass^3 66.7%." in markdown
     assert "jointly at 95% over the 4 comparisons (each alone is a 98.75% interval)" in markdown
+    assert "less than 80% of its 90 pairs gets no verdict" in markdown
+    assert "still running" not in markdown
+    assert "Inconclusive attempts" not in markdown
     rows = [line for line in markdown.splitlines() if line.startswith("| `")]
-    assert len(rows) == len(CHANGED)
-    assert rows[0].startswith("| `repair=false` | 33.3% | -33.3 (")
+    configurations, switches = rows[: len(CHANGED) + 1], rows[len(CHANGED) + 1 :]
+    assert configurations[1].startswith("| `repair=false` | 90 of 90 | 33.3% (")
+    assert configurations[1].endswith(" | not recorded | not recorded |")
+    assert len(switches) == len(CHANGED)
+    assert switches[0].startswith("| `repair=false` | 90 of 90 | -33.3 (")
     costs = "| +2.0 (+2.0 to +2.0) | +2,000 (+2,000 to +2,000) | +5.0 (+5.0 to +5.0) | hurts |"
-    assert rows[0].endswith(costs)
-    assert rows[1].endswith("| helps |")
-    assert rows[3] == (
-        "| `env_brief=false` | 66.7% | +0.0 (+0.0 to +0.0) | +0.0 (+0.0 to +0.0) "
+    assert switches[0].endswith(costs)
+    assert switches[1].endswith("| helps |")
+    assert switches[3] == (
+        "| `env_brief=false` | 90 of 90 | +0.0 (+0.0 to +0.0) | +0.0 (+0.0 to +0.0) "
         "| +0 (+0 to +0) | +0.0 (+0.0 to +0.0) | no clear difference |"
     )
     assert "Profile: `grounding = off`." in markdown
-    nothing = report.model_copy(
-        update={"switches": tuple(s for s in report.switches if not s.helps)}
+    for decision in decisions(report):
+        assert f"- {decision}." in markdown
+    nothing = render_markdown(without_the_switches_that_help(report))
+    assert "Profile: no change helped; the defaults stand." in nothing
+
+
+HELPFUL = [Variant(field="grounding", value="off")]
+
+
+def ablation_of(records: list[AttemptRecord], min_pairs: float = 0.8) -> AblationReport:
+    return analyse(
+        records, HELPFUL, model="m", tasks=TASK_IDS, repeats=REPEATS, min_pairs=min_pairs
     )
-    assert "Profile: no change helped; the defaults stand." in render_markdown(nothing)
 
 
-def test_a_report_written_part_way_names_what_is_pending_and_keeps_the_final_intervals(
+def only_switch(report: AblationReport) -> SwitchResult:
+    (switch,) = report.switches
+    return switch
+
+
+def test_a_pair_with_an_inconclusive_side_is_in_no_statistic() -> None:
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+    # Repeat 0 of the first five tasks is lost on one side, repeat 1 of the first two on the
+    # other: seven pairs in all.
+    spoiled = spoil(records, BASELINE, lambda place: place < 15 and place % 3 == 0)
+    spoiled = spoil(spoiled, "grounding=off", lambda place: place in (1, 4), "wall_clock")
+
+    report = ablation_of(spoiled)
+
+    switch = only_switch(report)
+    assert (switch.pairs, report.pairs) == (83, 90)
+    assert (report.baseline.conclusive, report.variants[0].conclusive) == (85, 88)
+    assert report.baseline.inconclusive == {
+        "no_model_step": tuple(f"task-{task:02d}.0" for task in range(5))
+    }
+    assert report.variants[0].inconclusive == {"wall_clock": ("task-00.1", "task-01.1")}
+    # Every configuration is as consistent as before, so losing pairs moves no rate.
+    whole = ablation_of(records)
+    assert switch.difference == only_switch(whole).difference
+    assert report.baseline.pass_rate is not None
+    assert report.baseline.pass_rate.value == pytest.approx(2 / 3)
+    # pass@k goes by the 25 tasks that kept all three repeats, 15 of them solved.
+    assert report.baseline.pass_at_k == pytest.approx(15 / 25)
+
+    markdown = render_markdown(report)
+    assert (
+        "over 85 conclusive attempts of 90, pass@3 60.0%, pass^3 60.0% (over the tasks with "
+        "every repeat conclusive)."
+    ) in markdown
+    assert "| `baseline` | 85 of 90 |" in markdown
+    assert "| `grounding=off` | 83 of 90 | +33.3 (" in markdown
+    assert "Inconclusive attempts, which `--resume` makes again:" in markdown
+    assert (
+        "- `baseline`: no model step completed (5): task-00.0, task-01.0, task-02.0, "
+        "task-03.0, task-04.0"
+    ) in markdown
+    assert "- `grounding=off`: stopped by the wall clock (2): task-00.1, task-01.1" in markdown
+
+
+@pytest.mark.parametrize(("lost", "verdict"), [(18, "helps"), (19, "not enough conclusive pairs")])
+def test_a_comparison_needs_its_share_of_pairs_for_a_verdict_and_a_place_in_the_profile(
+    lost: int, verdict: str
+) -> None:
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+
+    report = ablation_of(spoil(records, "grounding=off", lambda place: place < lost))
+
+    switch = only_switch(report)
+    assert (switch.pairs, switch.verdict) == (90 - lost, verdict)
+    assert switch.difference is not None
+    assert switch.difference.low > 0  # the interval alone would have said that it helps
+    enough = verdict == "helps"
+    assert profile_from(report).switches == ({"grounding": "off"} if enough else {})
+    assert (report.detectable is not None) is enough
+    markdown = render_markdown(report)
+    assert markdown.count("A true difference under") == int(enough)
+    assert f"| {verdict} |" in markdown
+    if not enough:
+        assert decisions(report) == [
+            "grounding=off: not enough conclusive pairs (71 of 90 pairs), left at the default"
+        ]
+        assert f"- {decisions(report)[0]}." in markdown
+        assert "Profile: no change helped; the defaults stand." in markdown
+
+
+def test_the_share_of_pairs_can_be_set() -> None:
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+    half = spoil(records, "grounding=off", lambda place: place % 2 == 0)
+    assert only_switch(ablation_of(half)).verdict == "not enough conclusive pairs"
+    assert only_switch(ablation_of(half, min_pairs=0.5)).verdict == "helps"
+    for share in (0.0, 1.1):
+        with pytest.raises(ValueError, match="min_pairs"):
+            ablation_of(half, min_pairs=share)
+
+
+def test_a_comparison_without_any_pair_is_reported_and_not_an_error() -> None:
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+
+    report = ablation_of(spoil(records, "grounding=off", lambda place: True))
+
+    switch = only_switch(report)
+    assert (switch.pairs, switch.difference, switch.steps) == (0, None, None)
+    assert switch.verdict == "not enough conclusive pairs"
+    assert report.variants[0].pass_rate is None
+    assert AblationReport.model_validate_json(report.model_dump_json()) == report
+    markdown = render_markdown(report)
+    assert "| `grounding=off` | 0 of 90 | - | not recorded | not recorded |" in markdown
+    assert "| `grounding=off` | 0 of 90 | - | - | - | - | not enough conclusive pairs |" in markdown
+
+
+def test_the_last_try_of_an_attempt_counts() -> None:
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+    first_tries = [
+        record.model_copy(update={"inconclusive": "wall_clock", "passed": False})
+        for record in records
+    ]
+    assert ablation_of([*first_tries, *records]) == ablation_of(records)
+
+
+def test_a_report_written_part_way_says_so_and_gives_no_early_verdict(
     report: AblationReport,
 ) -> None:
-    records = [*records_for(BASELINE, 20), *records_for("repair=false", 10, steps=10)]
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+    so_far = [record for record in records if record.task < "task-15"]
 
-    partial = analyse(records, CHANGED[:1], model="org/tiny-4b", pending=CHANGED[1:])
+    partial = analyse(so_far, HELPFUL, model="m", tasks=TASK_IDS, repeats=REPEATS)
 
-    assert partial.pending == ("grounding=off", "grounding=validate", "env_brief=false")
-    assert partial.switches == report.switches[:1]
+    assert partial.missing == 90
+    assert only_switch(partial).pairs == 45
+    assert only_switch(partial).verdict == "not enough conclusive pairs"
     markdown = render_markdown(partial)
-    assert "jointly at 95% over the 4 comparisons (each alone is a 98.75% interval)" in markdown
-    assert (
-        "The ablation was still running when this was written. Not run yet: `grounding=off`, "
-        "`grounding=validate`, `env_brief=false`."
-    ) in markdown
-    assert "Not run yet" not in render_markdown(report)
+    assert "still running when this was written: 90 of 180 attempts are recorded." in markdown
+    assert "Profile: written when the ablation ends." in markdown
+    assert "| `baseline` | 45 of 45 |" in markdown
+
+    first_block = analyse(so_far[:1], HELPFUL, model="m", tasks=TASK_IDS, repeats=REPEATS)
+    assert only_switch(first_block).pairs == 0
+    render_markdown(first_block)
 
 
-def test_analyse_refuses_records_that_are_not_paired() -> None:
-    baseline = records_for(BASELINE, 20)
-    variant = records_for("repair=false", 10)
-    changed = [Variant(field="repair", value=False)]
-    with pytest.raises(ValueError, match="no records for: repair=false"):
-        analyse(baseline, changed, model="m")
-    with pytest.raises(ValueError, match=r"not the same tasks and repeats.*repair=false"):
-        analyse([*baseline, *variant[1:]], changed, model="m")
-    with pytest.raises(ValueError, match="two records for the same task and repeat"):
-        analyse([*baseline, baseline[0], *variant], changed, model="m")
+def test_records_outside_the_planned_tasks_and_repeats_are_ignored() -> None:
+    records = [*records_for(BASELINE, 20), *records_for("grounding=off", 30)]
+    others = [record("repair=false", 0, 0, True), record(BASELINE, 0, REPEATS, True)]
+    assert ablation_of([*others, *records]) == ablation_of(records)
     with pytest.raises(ValueError, match="at least one variant"):
-        analyse(baseline, [], model="m")
+        analyse(records, [], model="m", tasks=TASK_IDS, repeats=REPEATS)
 
 
-async def test_run_ablation_runs_every_variant_on_the_baselines_tasks_and_repeats(
+async def test_an_ablation_runs_every_variant_on_the_baselines_tasks_and_repeats(
     tmp_path: Path,
 ) -> None:
     tasks = micro_suite(tmp_path / "suite", 4)
@@ -257,25 +420,12 @@ async def test_run_ablation_runs_every_variant_on_the_baselines_tasks_and_repeat
 
     runtime, driver = fake_runtime(tmp_path, tasks, solves=solves)
     changed = variants(Features(), ["stall_guard", "repair"])
-    finished: list[tuple[int, list[str]]] = []
-
-    async def on_variant(so_far: Sequence[AttemptRecord], done: Sequence[Variant]) -> None:
-        finished.append((len(so_far), [variant.label for variant in done]))
-
-    records = await run_ablation(
-        runtime,
-        tasks,
-        SessionConfig(seed=11),
-        changed,
-        repeats=2,
-        concurrency=3,
-        on_variant=on_variant,
-    )
-
-    assert finished == [(16, ["repair=false"]), (24, ["repair=false", "stall_guard=false"])]
-
+    configs = configurations(SessionConfig(seed=11), changed)
     labels = [BASELINE, "repair=false", "stall_guard=false"]
-    assert sorted({record.config for record in records}) == labels
+    assert list(configs) == labels
+
+    records = await run_tasks(runtime, tasks, configs, repeats=2, concurrency=3)
+
     design = {
         label: sorted((r.task, r.repeat) for r in records if r.config == label) for label in labels
     }
@@ -291,7 +441,7 @@ async def test_run_ablation_runs_every_variant_on_the_baselines_tasks_and_repeat
         '{"stall_guard":false}': {11, 12},
     }
 
-    report = analyse(records, changed, model="tiny")
-    verdicts = {switch.label: (switch.difference.value, switch.helps) for switch in report.switches}
-    assert verdicts == {"repair=false": (0.0, False), "stall_guard=false": (1.0, True)}
+    report = analyse(records, changed, model="tiny", tasks=[t.id for t in tasks], repeats=2)
+    verdicts = {switch.label: switch.verdict for switch in report.switches}
+    assert verdicts == {"repair=false": "no clear difference", "stall_guard=false": "helps"}
     assert profile_from(report).switches == {"stall_guard": False}

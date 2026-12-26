@@ -71,9 +71,7 @@ def failing(error: Exception) -> Callable[[Sequence[TranscriptItem]], NoReturn]:
 async def one_attempt(tmp_path: Path, steps: Sequence[ScriptedStep]) -> AttemptRecord:
     tasks = micro_suite(tmp_path / "suite", 1)
     runtime = engine_runtime(tmp_path, tasks, ScriptedStepRunner(steps))
-    (record,) = await run_tasks(
-        runtime, tasks, SessionConfig(), label="x", repeats=1, concurrency=1
-    )
+    (record,) = await run_tasks(runtime, tasks, {"x": SessionConfig()}, repeats=1, concurrency=1)
     return record
 
 
@@ -87,7 +85,7 @@ async def test_steps_end_a_looping_model_in_every_task_of_the_suite_without_the_
     runtime = engine_runtime(tmp_path, tasks, steps)
     config = SessionConfig(features=Features(stall_guard=False))
 
-    records = await run_tasks(runtime, tasks, config, label="x", repeats=1, concurrency=4)
+    records = await run_tasks(runtime, tasks, {"x": config}, repeats=1, concurrency=4)
 
     assert {record.task: record.steps for record in records} == allowed
     assert max(allowed.values()) <= 25
@@ -100,7 +98,7 @@ async def test_tokens_end_a_model_that_writes_a_lot_without_the_clock(tmp_path: 
     runtime = engine_runtime(tmp_path, tasks, ScriptedStepRunner([something_new(600)] * 2))
     config = SessionConfig(budgets=Budgets(max_tokens=1000))
 
-    (record,) = await run_tasks(runtime, tasks, config, label="x", repeats=1, concurrency=1)
+    (record,) = await run_tasks(runtime, tasks, {"x": config}, repeats=1, concurrency=1)
 
     assert (record.run_status, record.error_kind) == ("budget_exhausted", "max_tokens")
     assert (record.steps, record.inconclusive) == (2, None)
