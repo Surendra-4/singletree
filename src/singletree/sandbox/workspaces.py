@@ -14,6 +14,12 @@ from singletree.config import SandboxConfig
 from singletree.protocols import FileChange
 from singletree.sandbox.snapshots import SnapshotStore, remove_tree
 
+# What every command finds set besides HOME, in both drivers. Python and pytest leave caches
+# next to the code they run. In a workspace every snapshot would record them, the interface
+# would show them as changed files and a fork would carry them along, so they are switched
+# off at the source.
+COMMAND_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTEST_ADDOPTS": "-p no:cacheprovider"}
+
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 

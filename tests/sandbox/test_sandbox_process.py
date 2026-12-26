@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,20 @@ async def test_exec_does_not_pass_the_servers_environment(
 
     assert "hunter2" not in result.stdout
     assert f"HOME={workspace}" in result.stdout.splitlines()
+
+
+async def test_running_python_leaves_no_cache_in_the_workspace(
+    sandbox: Sandbox, workspace: Path
+) -> None:
+    """A cache would be recorded by every snapshot and shown as a changed file."""
+    (workspace / "mod.py").write_text("X = 1\n")
+
+    result = await sandbox.exec(
+        f"{sys.executable} -c 'import mod; print(mod.X)'; echo $PYTEST_ADDOPTS", timeout_s=30
+    )
+
+    assert result.stdout.splitlines() == ["1", "-p no:cacheprovider"]
+    assert os.listdir(workspace) == ["mod.py"]
 
 
 async def test_exec_replaces_bytes_that_are_not_text(sandbox: Sandbox) -> None:

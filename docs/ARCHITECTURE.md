@@ -285,6 +285,10 @@ Sandbox drivers implement `SandboxProvider`:
   so a symlink planted by a command cannot reach a host path.
 - `unsafe-process`: commands run as the server's user in the workspace directory with a timeout.
   For development and tests only; its name is the warning.
+- Both drivers run commands with `PYTHONDONTWRITEBYTECODE=1` and
+  `PYTEST_ADDOPTS=-p no:cacheprovider`, so running Python or pytest leaves no cache in the
+  workspace. A cache there would be recorded by every snapshot, shown as changed files and
+  carried into forks.
 - At most `sandbox.max_running` sandboxes (default 64) run at once, over all sessions and
   tenants. When the `docker` driver needs one more container, to create it or to start a
   stopped one, it first stops the running container that was unused longest and in which no
