@@ -64,9 +64,9 @@ test("Fork from here opens a new session with the conversation so far and a mark
   const log = thread(page);
   await expect(log.getByText("The repository is a small Python package:")).toBeVisible();
   await expect(forkMark(page)).toBeVisible();
-  // Both sessions are in the list, and the fork is the open one.
-  await expect(sessionRow(page, LAYOUT)).toHaveCount(2);
-  await expect(sessionRow(page, LAYOUT).first()).toHaveAttribute("aria-current", "page");
+  // Both sessions have one row in the list.
+  await expect(sessionRow(page, LAYOUT)).toHaveCount(1);
+  await expect(sessionRow(page, LAYOUT)).toHaveAttribute("aria-current", "page");
 
   // The fork goes its own way.
   await send(page, "!say said in the fork");

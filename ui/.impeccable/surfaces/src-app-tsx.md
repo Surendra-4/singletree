@@ -55,13 +55,14 @@ on the line: what came after dims, the files show as they were, they step or rep
 they type next continues from there in a new session, leaving the first as it is.
 
 FIRST VIEWPORT: At 1440 x 900: a 264 px rail on the page's own ground behind a hairline (mark
-and name, New session, Search, sessions by day); a 52 px bar with the title and the Files
-button; a conversation column up to 736 px, centred, user bubbles on the right and answers as
-plain text; in the 44 px gutter on the column's left a 1 px line from the first message to now,
-a small hollow node level with each message, a short tick for each step of the work, and the
-ring at its end; the composer docked under the column with Send, the primary action, at its
-right end. On a new session a hairline crosses the pane with the ring on it above the heading
-"What should the agent do?" and the composer mid-page. Under 760 px there is no line.
+and name, New session, Search, sessions by day, a session and its forks in one row); a 52 px bar
+with the title and the Files button; a conversation column up to 736 px, centred, user bubbles
+on the right and answers as plain text; in the 44 px gutter on the column's left a 1 px line
+from the first message to now, a small hollow node level with each message, a short tick for
+each step of the work, and the ring at its end; the composer docked under the column with Send,
+the primary action, at its right end. On a new session a hairline crosses the pane with the ring
+on it above the heading "What should the agent do?" and the composer mid-page. Under 760 px
+there is no line.
 
 FORM: The category standard, played straight, plus one signature of the product's own. seed:
 none (pinned): "the frontend doesn't look like a chat interface at all, too cluttered and a

@@ -9,6 +9,7 @@ import {
   sessionCommands,
 } from "./commands";
 import { call, ev, foldEvents, log } from "./fixtures.test-util";
+import { groupSessions } from "./groups";
 
 const created = ev.created();
 if (created.type !== "session.created") throw new Error("the fixture changed");
@@ -111,19 +112,34 @@ describe("finding a command", () => {
 });
 
 describe("finding a session", () => {
+  const forkOf = (parent: string, session: SessionRecord) => ({ ...session, parent_id: parent });
   const sessions = [
     record("a", "Fix the date parser", 10),
     record("b", "Draft the release notes", 30),
     record("c", "Find the slow query", 20),
     ...[1, 2, 3, 4].map((n) => record(`old ${n}`, `Older session ${n}`, n)),
   ];
-  const find = (query: string, recent = false) =>
-    matchingSessions(sessions, query, recent).map((session) => session.id);
+  const find = (query: string, recent = false, among = sessions, visited: string[] = []) =>
+    matchingSessions(groupSessions(among), visited, query, recent).map(({ session }) => session.id);
 
   it("goes by what the title contains, the most recent session first", () => {
     expect(find("the")).toEqual(["b", "c", "a"]);
     expect(find(" DATE ")).toEqual(["a"]);
     expect(find("zebra")).toEqual([]);
+  });
+
+  it("has a session and its forks as one result, which opens the one that was open last", () => {
+    const family = [
+      forkOf("a", record("retry", "Fix the date parser", 50)),
+      forkOf("a", record("renamed", "Raise ValueError", 40)),
+      ...sessions,
+    ];
+    expect(find("date", false, family)).toEqual(["retry"]);
+    expect(find("date", false, family, ["b", "a"])).toEqual(["a"]);
+    expect(find("the", false, family)).toEqual(["retry", "b", "c"]);
+    // A title that only one of them has finds that one.
+    expect(find("valueerror", false, family, ["a"])).toEqual(["renamed"]);
+    expect(find("", true, family)).toEqual(["retry", "b", "c", "old 4", "old 3"]);
   });
 
   it("starts from the latest ones where they are asked for, and from none elsewhere", () => {

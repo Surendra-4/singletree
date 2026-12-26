@@ -6,7 +6,7 @@ conversation the files as they are now or as they were after any recorded step. 
 be tried again or edited and sent again, and a new session can be forked from a recorded step or
 from the end of an answer. All of these leave the session they start from as it is: a switcher
 under the message steps between its attempts, and a tree in the bar shows every session that was
-forked. A command bar (Ctrl-K or Cmd-K) finds a session or an action.
+forked. In the sidebar a session and its forks are one row, and are deleted together. A command bar (Ctrl-K or Cmd-K) finds a session or an action.
 
 Vite, React 19 and TypeScript in strict mode. State is one zustand store. The thread draws its
 newest blocks first and the older ones a few at a time, and leaves the ones off screen to the
@@ -129,6 +129,7 @@ SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 | `src/state/app.ts` | the store: connection, session list, the open session and its stream |
 | `src/state/rewind.ts` | the view rewound to an earlier point: the points of a log, their names, and the store that steps and replays between them |
 | `src/state/family.ts` | the sessions forked from one another: the attempts at a message, the tree, and how each session stands |
+| `src/state/groups.ts` | the rows of the session list: a session together with its forks, which of them a row opens and what it is doing |
 | `src/state/commands.ts` | what the command bar offers for the open session as it stands, and what matches the typed words |
 | `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks, whether the sidebar is shown, single-key shortcuts |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |

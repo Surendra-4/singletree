@@ -17,6 +17,7 @@ import type {
   SessionStatus,
 } from "../api/types";
 import { reread, withFork, withList } from "./family";
+import { groupSessions } from "./groups";
 import { createLoader } from "./loader";
 import {
   loadChecks,
@@ -94,10 +95,14 @@ interface AppState {
   metaLoad: Load;
   sessions: SessionRecord[];
   sessionsLoad: Load;
+  /** The sessions that are being deleted. They are out of the list already. */
+  deleting: ReadonlySet<string>;
   /** Where the next page of older sessions starts; null when everything is listed. */
   olderCursor: string | null;
   route: Route;
   open: OpenSession | null;
+  /** The sessions that have been open since the page was loaded, the last one first. */
+  visited: readonly string[];
   /** The open session's family. Null until it is read, and when the server cannot say. */
   family: SessionFamily | null;
   /** Why the family could not be read the last time it was asked for. */
@@ -139,7 +144,16 @@ interface AppState {
     text: string;
   }) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<void>;
-  deleteSession: (id: string) => Promise<void>;
+  /**
+   * The ids of a session and all sessions forked from the same first one, as the server has them:
+   * each before the one it was forked from, and the first one last.
+   */
+  wholeFamily: (id: string) => Promise<string[]>;
+  /**
+   * Delete sessions one after the other, in the order given. It ends at the first one that cannot
+   * be deleted, and the notice says so: that one and the ones after it are listed again.
+   */
+  deleteSessions: (ids: readonly string[]) => Promise<void>;
   send: (text: string, delivery: Delivery) => void;
   retrySend: (messageId: string) => void;
   discardSend: (messageId: string) => void;
@@ -284,9 +298,19 @@ export const useApp = create<AppState>()((set, get) => {
     const { phase } = next.stream;
     const replayed = next.transcript.lastSeq >= next.historyEnd;
     if (replayed || phase === "failed" || phase === "reconnecting") {
-      set({ open: next, files: { ...get().files, at: null, path: null } });
+      show(next);
       settle();
     }
+  };
+
+  /** Puts another session on screen. */
+  const show = (session: OpenSession) => {
+    const { visited, files } = get();
+    set({
+      open: session,
+      visited: [session.id, ...visited.filter((id) => id !== session.id)],
+      files: { ...files, at: null, path: null },
+    });
   };
 
   const settle = () => {
@@ -387,7 +411,7 @@ export const useApp = create<AppState>()((set, get) => {
 
   const openSession = (id: string) => {
     settle();
-    set({ files: { ...get().files, at: null, path: null }, open: unread(id) });
+    show(unread(id));
     read(id);
   };
 
@@ -512,9 +536,11 @@ export const useApp = create<AppState>()((set, get) => {
     metaLoad: { state: "loading" },
     sessions: [],
     sessionsLoad: { state: "loading" },
+    deleting: new Set(),
     olderCursor: null,
     route: { view: "new" },
     open: null,
+    visited: [],
     family: null,
     familyError: null,
     files: { open: false, at: null, tab: "changes", path: null },
@@ -559,6 +585,7 @@ export const useApp = create<AppState>()((set, get) => {
         sessionsLoad: { state: "loading" },
         olderCursor: null,
         open: null,
+        visited: [],
         family: null,
       });
       applyRoute(get().route);
@@ -664,17 +691,42 @@ export const useApp = create<AppState>()((set, get) => {
       }
     },
 
-    deleteSession: async (id) => {
+    wholeFamily: async (id) => {
+      const family = await api.family(id);
+      if (!family.truncated) return family.sessions.map((session) => session.id).reverse();
+      // The server leaves out the ones that are the most forks away. The last ones it lists may
+      // have forks among those, so the family is read from the list of all sessions instead.
+      const all: SessionRecord[] = [];
+      let before: string | undefined;
+      do {
+        const page = await api.listSessions(before);
+        all.push(...page.sessions);
+        before = page.next_before ?? undefined;
+      } while (before !== undefined);
+      const group = groupSessions(all).find(({ sessions }) => sessions.some((s) => s.id === id));
+      return group?.sessions.map((session) => session.id) ?? [id];
+    },
+
+    deleteSessions: async (ids) => {
+      set({ deleting: new Set([...get().deleting, ...ids]) });
+      if (ids.includes(get().open?.id ?? "")) get().navigate({ view: "new" });
+      let deleted = 0;
       try {
-        await api.deleteSession(id);
-        saveChecks(id, []);
-        older = older.filter((s) => s.id !== id);
-        set({ sessions: get().sessions.filter((s) => s.id !== id) });
-        if (get().open?.id === id) get().navigate({ view: "new" });
-        else if (get().family?.sessions.some((s) => s.id === id)) void get().refreshFamily();
+        for (const id of ids) {
+          await api.deleteSession(id).catch((error: unknown) => {
+            // It is gone already.
+            if (!(error instanceof ApiError && error.status === 404)) throw error;
+          });
+          deleted += 1;
+          saveChecks(id, []);
+          older = older.filter((s) => s.id !== id);
+          set({ sessions: get().sessions.filter((s) => s.id !== id) });
+        }
       } catch (error) {
-        fail(error);
+        const some = `Only ${deleted} of ${ids.length} sessions could be deleted. `;
+        set({ notice: `${deleted > 0 ? some : ""}${describeError(error)}` });
       }
+      set({ deleting: new Set([...get().deleting].filter((id) => !ids.includes(id))) });
     },
 
     send: (text, delivery) => {

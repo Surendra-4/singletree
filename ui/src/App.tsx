@@ -342,7 +342,7 @@ export function App() {
           singleKeys={singleKeys}
           dark={theme === "system" ? systemDark : theme === "dark"}
           onCommand={runCommand}
-          onSession={(record) => useApp.getState().navigate({ view: "session", id: record.id })}
+          onSession={(id) => useApp.getState().navigate({ view: "session", id })}
           onClose={closeDialog}
         />
       )}

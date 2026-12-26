@@ -272,8 +272,9 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
     getSession: (id: string) => json<SessionRecord>("GET", url(session(id))),
     renameSession: (id: string, title: string) =>
       json<SessionRecord>("PATCH", url(session(id)), { title }),
+    // A busy server has not deleted anything, so asking again is safe.
     deleteSession: async (id: string) => {
-      await send("DELETE", url(session(id)));
+      await send("DELETE", url(session(id)), undefined, true);
     },
 
     // The message id makes the server ignore a repeat, so posting again is safe.

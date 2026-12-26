@@ -328,6 +328,7 @@ test.describe("a server without keys", () => {
 
   test("Try again starts the message over in a session with the files as they were, and the tree has both", async ({
     page,
+    request,
   }) => {
     await startSession(page, tool("write_file", { path: "notes.txt", content: "v1\n" }));
     await expect(answer(page, /^Done\. The tool returned: Wrote notes\.txt/)).toBeVisible();
@@ -374,6 +375,24 @@ test.describe("a server without keys", () => {
     await rows.last().click();
     await expect(page).toHaveURL(second);
     await expect(attempts(page)).toContainText("Attempt 2 of 2");
+
+    // The two are one row of the list, and are deleted as one.
+    await expect(rail(page).getByRole("listitem")).toHaveCount(1);
+    await page.reload();
+    await expect(rail(page).getByRole("listitem")).toHaveCount(1);
+    await page.getByRole("button", { name: "Session menu" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page
+      .getByRole("dialog", { name: "Delete this session and its one fork?" })
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
+    await expect
+      .poll(async () => {
+        const listed = await request.get("/v1/sessions");
+        return ((await listed.json()) as { sessions: unknown[] }).sessions.length;
+      })
+      .toBe(0);
   });
 
   test("a fork from a step has no result in the tree until it has a run of its own", async ({

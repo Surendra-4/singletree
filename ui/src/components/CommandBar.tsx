@@ -10,7 +10,6 @@ import {
   useRef,
   useState,
 } from "react";
-import type { SessionRecord } from "../api/types";
 import { formatAgo } from "../format";
 import { useApp } from "../state/app";
 import {
@@ -19,14 +18,16 @@ import {
   generalCommands,
   matchingCommands,
   matchingSessions,
+  type SessionMatch,
   sessionCommands,
 } from "../state/commands";
 import { useRewind } from "../state/rewind";
+import { useGroups } from "../state/useGroups";
 import { useModal } from "./Dialog";
 import { stepTo } from "./files/keys";
 import { Icon, type IconName } from "./Icon";
 import { KeyHint } from "./KeyHint";
-import { ForkSign, Presence, titleOf } from "./Rail";
+import { Presence, titleOf } from "./Rail";
 import { KEYS } from "./ShortcutsDialog";
 import "./command.css";
 
@@ -73,11 +74,12 @@ export function CommandBar({
   /** The dark theme is the one that is on. */
   dark: boolean;
   onCommand: (command: Command) => void;
-  onSession: (record: SessionRecord) => void;
+  onSession: (id: string) => void;
   onClose: () => void;
 }) {
   const open = useApp((s) => s.open);
-  const sessions = useApp((s) => s.sessions);
+  const sessions = useGroups();
+  const visited = useApp((s) => s.visited);
   const more = useApp((s) => s.olderCursor !== null);
   const filesOpen = useApp((s) => s.files.open);
   const at = useRewind((s) => s.at);
@@ -104,17 +106,16 @@ export function CommandBar({
         ),
       };
     };
-    const session = (record: SessionRecord): Option => ({
-      id: record.id,
-      run: () => onSession(record),
+    const session = ({ group, session }: SessionMatch): Option => ({
+      id: group.id,
+      run: () => onSession(session.id),
       content: (
         <>
           <span className="presence">
-            <Presence record={record} idle />
+            <Presence sessions={group.sessions} idle />
           </span>
-          <span className="title">{titleOf(record)}</span>
-          <ForkSign record={record} />
-          <span className="ago">{formatAgo(record.updated_at, Date.now())}</span>
+          <span className="title">{titleOf(session)}</span>
+          <span className="ago">{formatAgo(group.latest.updated_at, Date.now())}</span>
         </>
       ),
     });
@@ -125,10 +126,10 @@ export function CommandBar({
       {
         label: "Sessions",
         // An open session has enough of its own to offer before anything is typed.
-        options: matchingSessions(sessions, query, open === null).map(session),
+        options: matchingSessions(sessions, visited, query, open === null).map(session),
       },
     ].filter((group) => group.options.length > 0);
-  }, [open, sessions, filesOpen, at, query, dark, singleKeys, onCommand, onSession]);
+  }, [open, sessions, visited, filesOpen, at, query, dark, singleKeys, onCommand, onSession]);
 
   const options = groups.flatMap((group) => group.options);
   const active = options.find((option) => option.id === marked) ?? options[0];

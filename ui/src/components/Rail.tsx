@@ -1,10 +1,13 @@
 // The session rail: the brand, new session, the way to the command bar, the tenant's sessions by
-// day of last activity, and at the foot the connection and the settings.
+// day of last activity, a session and its forks in one row, and at the foot the connection and the
+// settings.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SessionRecord, SessionStatus } from "../api/types";
 import { type Day, dayOf } from "../format";
 import { liveStatus, useApp } from "../state/app";
+import { faceOf, groupStatus } from "../state/groups";
+import { useGroups } from "../state/useGroups";
 import { useFocusAfterEdit } from "./focus";
 import { Icon } from "./Icon";
 import { KeyHint } from "./KeyHint";
@@ -28,30 +31,33 @@ const PRESENCE: Record<SessionStatus, { state: RingState; label: string } | null
 
 export const titleOf = (record: SessionRecord) => record.title || "Untitled session";
 
-/** What the session is doing. `idle` draws the ring of one that is doing nothing, too. */
-export function Presence({ record, idle }: { record: SessionRecord; idle?: boolean }) {
-  const presence = useApp((s) => PRESENCE[liveStatus(record, s.open)]);
+/** What the sessions of a row are doing. `idle` draws a ring when that is nothing, too. */
+export function Presence({
+  sessions,
+  idle,
+}: {
+  sessions: readonly SessionRecord[];
+  idle?: boolean;
+}) {
+  const presence = useApp(
+    (s) => PRESENCE[groupStatus(sessions.map((session) => liveStatus(session, s.open)))],
+  );
   if (presence) return <Ring state={presence.state} label={presence.label} />;
   return idle ? <Ring state="idle" /> : null;
 }
 
-/** Marks a session that was forked from another one, whose title it was given. */
-export function ForkSign({ record }: { record: SessionRecord }) {
-  if (record.parent_id === null) return null;
-  return (
-    <span className="fork-sign" role="img" aria-label="Fork" title="Forked from another session">
-      <Icon name="fork" size={14} />
-    </span>
-  );
-}
-
 function SessionRow({
   record,
+  sessions,
   current,
   onOpen,
   onDelete,
 }: {
+  /** The session that the row names and opens. */
   record: SessionRecord;
+  /** That one and the ones it shares the row with: its forks, and what it was forked from. */
+  sessions: readonly SessionRecord[];
+  /** One of them is open. */
   current: boolean;
   onOpen: () => void;
   onDelete: () => void;
@@ -86,8 +92,7 @@ function SessionRow({
         onClick={onOpen}
       >
         <span className="title">{title}</span>
-        <ForkSign record={record} />
-        <Presence record={record} />
+        <Presence sessions={sessions} />
       </button>
       <Popup
         kind="menu"
@@ -194,7 +199,7 @@ export function Rail({
   onDelete: (record: SessionRecord) => void;
   settings: ReactNode;
 }) {
-  const sessions = useApp((s) => s.sessions);
+  const visited = useApp((s) => s.visited);
   const load = useApp((s) => s.sessionsLoad);
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
@@ -210,6 +215,8 @@ export function Rail({
     return () => clearInterval(timer);
   }, []);
 
+  const groups = useGroups();
+  const openId = route.view === "session" ? route.id : null;
   const go = (id: string | null) => {
     navigate(id ? { view: "session", id } : { view: "new" });
     onNavigate();
@@ -251,7 +258,7 @@ export function Rail({
       </div>
 
       <div className="sessions">
-        {load.state === "loading" && sessions.length === 0 && (
+        {load.state === "loading" && groups.length === 0 && (
           <div className="skeleton" role="status" aria-busy="true" aria-label="Loading sessions">
             {[62, 78, 54, 70].map((width) => (
               <span key={width} style={{ width: `${width}%` }} />
@@ -259,38 +266,42 @@ export function Rail({
           </div>
         )}
         {load.state === "error" && (
-          <div className="rail-note" role={sessions.length === 0 ? "alert" : "status"}>
-            {sessions.length > 0 && "This list is not being updated. "}
+          <div className="rail-note" role={groups.length === 0 ? "alert" : "status"}>
+            {groups.length > 0 && "This list is not being updated. "}
             {load.message}
             <button type="button" className="link" onClick={() => void refresh()}>
               Try again
             </button>
           </div>
         )}
-        {load.state === "ready" && sessions.length === 0 && (
+        {load.state === "ready" && groups.length === 0 && (
           <p className="rail-note">
             No sessions yet. Each task you give the agent becomes a session here, with its full
             history.
           </p>
         )}
         {GROUPS.map(({ day, label }) => {
-          const records = sessions.filter((record) => dayOf(record.updated_at, now) === day);
-          if (records.length === 0) return null;
+          const ofDay = groups.filter(({ latest }) => dayOf(latest.updated_at, now) === day);
+          if (ofDay.length === 0) return null;
           return (
             <section key={day} aria-labelledby={`group-${day}`}>
               <h2 className="group" id={`group-${day}`}>
                 {label}
               </h2>
               <ul>
-                {records.map((record) => (
-                  <SessionRow
-                    key={record.id}
-                    record={record}
-                    current={route.view === "session" && route.id === record.id}
-                    onOpen={() => go(record.id)}
-                    onDelete={() => onDelete(record)}
-                  />
-                ))}
+                {ofDay.map((group) => {
+                  const record = faceOf(group, visited);
+                  return (
+                    <SessionRow
+                      key={group.id}
+                      record={record}
+                      sessions={group.sessions}
+                      current={group.sessions.some((session) => session.id === openId)}
+                      onOpen={() => go(record.id)}
+                      onDelete={() => onDelete(record)}
+                    />
+                  );
+                })}
               </ul>
             </section>
           );

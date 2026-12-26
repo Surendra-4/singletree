@@ -3,6 +3,7 @@
 
 import type { Check, SessionRecord } from "../api/types";
 import type { OpenSession } from "./app";
+import { faceOf, type SessionGroup } from "./groups";
 import { buildThread, type UserBlock } from "./thread";
 import { statusOf } from "./transcript";
 
@@ -79,23 +80,36 @@ export function matchingCommands(commands: readonly Command[], query: string): C
   });
 }
 
-/** How many sessions are offered before anything is typed, and at most. */
+/** How many groups of sessions are offered before anything is typed, and at most. */
 const RECENT = 5;
 const MOST = 50;
 
+/** A session and its forks as one result, and the session of them that it names and opens. */
+export interface SessionMatch {
+  group: SessionGroup;
+  session: SessionRecord;
+}
+
 /**
- * The sessions whose title contains what is typed, the most recent first. With nothing typed they
- * are the latest ones to go back to, when `recent` asks for them.
+ * The groups with a session whose title contains what is typed, the most recent one first. Each
+ * names the session its row in the rail does, unless only another one's title matches. With
+ * nothing typed they are the latest ones to go back to, when `recent` asks for them.
  */
 export function matchingSessions(
-  sessions: readonly SessionRecord[],
+  groups: readonly SessionGroup[],
+  visited: readonly string[],
   query: string,
   recent: boolean,
-): SessionRecord[] {
+): SessionMatch[] {
   const needle = query.trim().toLowerCase();
   if (needle === "" && !recent) return [];
-  return sessions
-    .filter((session) => session.title.toLowerCase().includes(needle))
-    .sort((one, other) => other.updated_at.localeCompare(one.updated_at))
+  return groups
+    .flatMap((group) => {
+      const session = [faceOf(group, visited), ...group.sessions].find((one) =>
+        one.title.toLowerCase().includes(needle),
+      );
+      return session ? [{ group, session }] : [];
+    })
+    .sort((one, other) => other.group.latest.updated_at.localeCompare(one.group.latest.updated_at))
     .slice(0, needle === "" ? RECENT : MOST);
 }

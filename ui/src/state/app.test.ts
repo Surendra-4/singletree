@@ -71,6 +71,7 @@ beforeEach(() => {
   app().navigate({ view: "new" });
   useApp.setState({
     sessions: [],
+    visited: [],
     notice: null,
     files: { open: false, at: null, tab: "changes", path: null },
   });
@@ -298,6 +299,87 @@ describe("the family of the open session", () => {
     await app().refreshFamily();
     expect(app().familyError).toBeNull();
     expect(ids()).toEqual(["ses_1"]);
+  });
+});
+
+describe("deleting a session with its forks", () => {
+  const member = (id: string, parent: string | null) => {
+    const { tenant_id: _tenant, config: _config, ...kept } = record(id, parent);
+    return { ...kept, first_message: null, last_run: null };
+  };
+  /** The first session, two forks of it, and a fork of the second, as the server lists them. */
+  const tree = [
+    member("ses_1", null),
+    member("ses_2", "ses_1"),
+    member("ses_3", "ses_1"),
+    member("ses_4", "ses_2"),
+  ];
+  const listed = ["ses_4", "ses_3", "ses_2", "ses_1", "ses_0"];
+  const answers = (truncated: boolean) =>
+    server.answers.set("GET /v1/sessions/ses_3/family", () =>
+      json(200, { root_id: "ses_1", truncated, sessions: tree }),
+    );
+  const deletions = () =>
+    server.requests.filter(({ method }) => method === "DELETE").map(({ path }) => path.slice(13));
+  const gone = (...ids: string[]) => {
+    for (const id of ids) {
+      server.answers.set(`DELETE /v1/sessions/${id}`, () => new Response(null, { status: 204 }));
+    }
+  };
+
+  beforeEach(() => {
+    const parents = new Map(tree.map((one) => [one.id, one.parent_id]));
+    useApp.setState({ sessions: listed.map((id) => record(id, parents.get(id) ?? null)) });
+  });
+
+  it("takes each fork before the session it came from, and the first session last", async () => {
+    answers(false);
+    gone(...listed);
+    const ids = await app().wholeFamily("ses_3");
+    expect(ids).toEqual(["ses_4", "ses_3", "ses_2", "ses_1"]);
+    const done = app().deleteSessions(ids);
+    // The open session was one of them, and none of them is listed from here on.
+    expect(app().route).toEqual({ view: "new" });
+    expect([...app().deleting]).toEqual(ids);
+    await done;
+    expect(deletions()).toEqual(ids);
+    expect(app().sessions.map((session) => session.id)).toEqual(["ses_0"]);
+    expect(app()).toMatchObject({ notice: null });
+    expect(app().deleting.size).toBe(0);
+  });
+
+  it("reads the whole session list when the server's family is cut short", async () => {
+    answers(true);
+    const pages = [
+      { sessions: [record("ses_5", "ses_4"), record("ses_4", "ses_2")], next_before: "ses_4" },
+      {
+        sessions: [record("ses_3", "ses_1"), record("ses_2", "ses_1"), record("ses_1")],
+        next_before: null,
+      },
+    ];
+    server.answers.set("GET /v1/sessions", () => json(200, pages.shift()));
+    expect(await app().wholeFamily("ses_3")).toEqual(["ses_5", "ses_4", "ses_3", "ses_2", "ses_1"]);
+  });
+
+  it("ends at the first one that cannot be deleted, and lists the rest again", async () => {
+    gone("ses_4", "ses_1");
+    // The third was deleted somewhere else already.
+    server.answers.set("DELETE /v1/sessions/ses_2", () => refusal(500, "internal"));
+    await app().deleteSessions(["ses_4", "ses_3", "ses_2", "ses_1"]);
+    expect(deletions()).toEqual(["ses_4", "ses_3", "ses_2"]);
+    expect(app().sessions.map((session) => session.id)).toEqual(["ses_2", "ses_1", "ses_0"]);
+    expect(app().deleting.size).toBe(0);
+    expect(app().notice).toBe("Only 2 of 4 sessions could be deleted. The server's own words.");
+  });
+});
+
+describe("the sessions that have been open", () => {
+  it("are remembered with the last one first", () => {
+    app().navigate({ view: "session", id: "ses_2" });
+    app().navigate({ view: "session", id: "ses_3" });
+    app().navigate({ view: "session", id: "ses_2" });
+    app().navigate({ view: "new" });
+    expect(app().visited).toEqual(["ses_2", "ses_3", "ses_1"]);
   });
 });
 

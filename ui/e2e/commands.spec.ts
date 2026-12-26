@@ -197,7 +197,7 @@ test("the files, the title, a fork and the deletion of the open session", async 
   await expect(thread(page).getByText(/^Forked from Repo tour/)).toBeVisible();
 
   await command(page, "delete");
-  const dialog = page.getByRole("dialog", { name: "Delete this session?" });
+  const dialog = page.getByRole("dialog", { name: "Delete this session and its one fork?" });
   await expect(dialog.getByRole("button", { name: "Keep" })).toBeFocused();
   // It asks for an answer first: the command bar does not open over it.
   await page.keyboard.press("Control+k");

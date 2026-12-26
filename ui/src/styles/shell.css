@@ -137,11 +137,6 @@
 .row:is(:hover, :focus-visible) .key-hint {
   opacity: 1;
 }
-/* What a session's row says at its end, by a mark: that it is a fork, what it is doing. */
-.fork-sign {
-  flex: none;
-  color: var(--ink-3);
-}
 
 .sessions {
   flex: 1;
