@@ -390,6 +390,7 @@ rebinding or by a plain cross-site request.
 | `POST /v1/sessions/{id}/approvals` | `{call_id, decision, scope?, note?}` | 202 |
 | `POST /v1/sessions/{id}/cancel` | | 202 |
 | `POST /v1/sessions/{id}/fork` | `{at_seq}` | 201 `SessionRecord` of the new session |
+| `GET /v1/sessions/{id}/family` | | `{root_id, truncated, sessions}`: the sessions forked from one another, see below |
 | `GET /v1/sessions/{id}/files` | `snapshot?` | `{entries: DirEntry[]}` |
 | `GET /v1/sessions/{id}/files/content` | `path`, `snapshot?` | file bytes |
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
@@ -491,6 +492,34 @@ workspace was over the size limit, or recording failed), the fork is refused wit
 `workspace_not_recorded`, so a fork never starts from files older than the point it claims.
 A fork that had to append `cancel.requested` is woken, so that the engine closes the run; it
 waits its turn under the tenant's cap like any other session.
+
+A session's family is its root, found by going from parent to parent, and every session forked
+from that root, directly or through other forks. `GET /family` gives the same answer for each of
+them. Of a session it has `id`, `parent_id`, `forked_at_seq`, `title`, `created_at`,
+`updated_at`, `status` and `head_seq` as the session record does, and two fields that tell forks
+apart, since a fork starts with the title and the log of its parent:
+
+- `first_message`: the first 200 characters of the first user message after `forked_at_seq`, or
+  null when there is none yet. For a session that is not a fork it is the first message.
+- `last_run`: `{status, verified}` of the last `run.completed` after `forked_at_seq`, or null
+  when no run has ended there. A fork taken in the middle of a run has that run closed as
+  `cancelled` (above), and until another run ends that is its last one.
+
+`sessions` is ordered by the number of forks between a session and the root, then by
+`forked_at_seq`, `created_at` and id. So a parent comes before its forks, and the forks of one
+parent are in the order of the points they were forked at. One answer holds at most 200
+sessions, the first 200 in that order; `truncated` says that there are more, and then the
+session that was asked about may not be in the list.
+
+Deleting a session leaves its forks, which have their own copy of the log. Each of them is from
+then on the root of a family of its own, no longer related to the others. In the family the
+root's `parent_id` is null, so every other `parent_id` names a session of the list; its
+`forked_at_seq` stays, and `first_message` and `last_run` still count from there. The session
+record goes on naming the deleted parent.
+
+No log is read for this, however long it is. The stores keep an index of the sessions by parent
+and one each of the user messages and the `run.completed` events of a log, so that the answer
+takes at most two events from each session listed.
 
 Import never starts work. The session is created with the imported events, plus
 `cancel.requested` if they stop inside a run, and no worker is woken, whatever the log holds:
