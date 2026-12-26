@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SessionRecord } from "./api/types";
+import { CommandBar } from "./components/CommandBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { DeleteDialog } from "./components/DeleteDialog";
 import { FilesPanel } from "./components/files/FilesPanel";
+import { hasOverlay } from "./components/focus";
 import { NewSession } from "./components/NewSession";
 import { Rail, titleOf } from "./components/Rail";
 import { Session } from "./components/Session";
@@ -12,6 +14,7 @@ import { TopBar } from "./components/TopBar";
 import { favicon } from "./favicon";
 import { TIGHT } from "./layout";
 import { useApp } from "./state/app";
+import type { Command } from "./state/commands";
 import { useRewind } from "./state/rewind";
 import {
   loadRailOpen,
@@ -25,7 +28,9 @@ import {
 import { statusOf } from "./state/transcript";
 
 type DialogState =
-  { kind: "connection" } | { kind: "shortcuts" } | { kind: "delete"; record: SessionRecord } | null;
+  | { kind: "commands" | "connection" | "shortcuts" }
+  | { kind: "delete"; record: SessionRecord }
+  | null;
 
 function useMedia(query: string): boolean {
   return useSyncExternalStore(
@@ -63,14 +68,15 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [singleKeys, setSingleKeys] = useState(loadSingleKeys);
+  const [renaming, setRenaming] = useState(false);
   const rail = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const search = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   const narrow = useMedia("(max-width: 760px)");
   const tight = useMedia(`(max-width: ${TIGHT}px)`);
+  const systemDark = useMedia("(prefers-color-scheme: dark)");
   const files = sessionId !== null && filesOpen ? (narrow ? "sheet" : "column") : "closed";
   // The rail is a column while there is room for it beside the conversation and the files.
   const drawer = narrow || (tight && files === "column");
@@ -126,17 +132,42 @@ export function App() {
     [drawer],
   );
 
+  // A dialog opened from the drawer replaces it instead of stacking on top of it.
+  const openDialog = useCallback((next: DialogState) => {
+    setDrawerOpen(false);
+    setDialog(next);
+  }, []);
+  const closeDialog = () => setDialog(null);
+
+  const startNew = useCallback(() => {
+    setDrawerOpen(false);
+    useApp.getState().navigate({ view: "new" });
+    requestAnimationFrame(() => input.current?.focus());
+  }, []);
+
+  const chooseTheme = (next: Theme) => {
+    saveTheme(next);
+    setTheme(next);
+  };
+
   // Escape goes to the innermost thing that has the focus and a use for it, which then keeps
-  // the key to itself: a dialog or a popup, a field edited in place (a title, the search, a
-  // message), the files panel. What is left arrives here and closes what lies on top: the
+  // the key to itself: the command bar or another dialog, a popup, a field edited in place (a
+  // title, a message), the files panel. What is left arrives here and closes what lies on top: the
   // drawer, then the files sheet under it. With neither open it brings a rewound view back to
   // now, and only when the view is at now it is the approval card's key.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open], .popup-panel")) return;
+      const mod = event.metaKey || event.ctrlKey;
+      // The command bar opens from anywhere but from a dialog that asks for something.
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (dialog === null) openDialog({ kind: "commands" });
+        else if (dialog.kind === "commands") setDialog(null);
+        return;
+      }
+      if (hasOverlay()) return;
       const app = useApp.getState();
       const rewind = useRewind.getState();
-      const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key === ".") {
         event.preventDefault();
         if (app.open && statusOf(app.open.transcript) !== "idle") void app.stop();
@@ -155,13 +186,10 @@ export function App() {
       } else if (singleKeys && !isTyping(event.target) && !mod && !event.altKey) {
         if (event.key === "n" || event.key === "N") {
           event.preventDefault();
-          setDrawerOpen(false);
-          app.navigate({ view: "new" });
-          requestAnimationFrame(() => input.current?.focus());
+          startNew();
         } else if (event.key === "/") {
           event.preventDefault();
-          showRail(true);
-          requestAnimationFrame(() => search.current?.focus());
+          openDialog({ kind: "commands" });
         } else if (event.key === "?") {
           event.preventDefault();
           setDialog({ kind: "shortcuts" });
@@ -173,14 +201,50 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer, drawerOpen, files, singleKeys, showRail]);
+  }, [dialog, drawer, drawerOpen, files, singleKeys, openDialog, startNew]);
 
-  // A dialog opened from the drawer replaces it instead of stacking on top of it.
-  const openDialog = (next: DialogState) => {
-    setDrawerOpen(false);
-    setDialog(next);
+  const runCommand = (command: Command) => {
+    const app = useApp.getState();
+    const rewind = useRewind.getState();
+    switch (command.id) {
+      case "retry":
+        void app.forkAndSend(command.seq, command.text, command.checks);
+        break;
+      case "rewind":
+        rewind.to(command.seq);
+        break;
+      case "now":
+        rewind.now();
+        break;
+      case "fork":
+        void app.forkAt(command.seq);
+        break;
+      case "show_files":
+        app.showFiles(rewind.at);
+        break;
+      case "hide_files":
+        app.closeFiles();
+        break;
+      case "stop":
+        void app.stop();
+        break;
+      case "rename":
+        setRenaming(true);
+        break;
+      case "delete":
+        if (app.open?.record) openDialog({ kind: "delete", record: app.open.record });
+        break;
+      case "new":
+        startNew();
+        break;
+      case "dark":
+      case "light":
+        chooseTheme(command.id);
+        break;
+      default:
+        openDialog({ kind: command.id });
+    }
   };
-  const closeDialog = () => setDialog(null);
 
   return (
     <div
@@ -195,20 +259,17 @@ export function App() {
       </button>
       <aside ref={rail} className="rail" inert={!railShown}>
         <Rail
-          searchRef={search}
           singleKeys={singleKeys}
           hideLabel={drawer ? "Close the sidebar" : "Hide the sidebar"}
           onHide={() => showRail(false)}
+          onSearch={() => openDialog({ kind: "commands" })}
           onNavigate={() => setDrawerOpen(false)}
           onConnection={() => openDialog({ kind: "connection" })}
           onDelete={(record) => openDialog({ kind: "delete", record })}
           settings={
             <Settings
               theme={theme}
-              onTheme={(next) => {
-                saveTheme(next);
-                setTheme(next);
-              }}
+              onTheme={chooseTheme}
               singleKeys={singleKeys}
               onSingleKeys={(on) => {
                 saveSingleKeys(on);
@@ -240,6 +301,8 @@ export function App() {
           menuRef={menuButton}
           menu={railShown ? null : drawer ? "drawer" : "column"}
           onMenu={() => showRail(true)}
+          renaming={renaming}
+          onRenaming={setRenaming}
           onDelete={(record) => setDialog({ kind: "delete", record })}
         />
         {sessionId !== null ? (
@@ -264,6 +327,16 @@ export function App() {
         {announcement}
       </p>
 
+      {dialog?.kind === "commands" && (
+        <CommandBar
+          singleKeys={singleKeys}
+          dark={theme === "system" ? systemDark : theme === "dark"}
+          onCommand={runCommand}
+          onSession={(record) => useApp.getState().navigate({ view: "session", id: record.id })}
+          // What it was asked for may be another dialog, which has taken its place by then.
+          onClose={() => setDialog((now) => (now?.kind === "commands" ? null : now))}
+        />
+      )}
       {dialog?.kind === "connection" && <ConnectionDialog onClose={closeDialog} />}
       {dialog?.kind === "shortcuts" && (
         <ShortcutsDialog singleKeys={singleKeys} onClose={closeDialog} />

@@ -1,11 +1,23 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { Icon } from "./Icon";
 import "./dialog.css";
 
 /**
- * A modal built on the platform's <dialog>: focus is kept inside and Escape closes it. Focus
- * starts on the element marked `data-autofocus`, or else on the first control.
+ * Opens a <dialog> over the page for as long as it is drawn. Focus starts on the element marked
+ * `data-autofocus`, or else on the first control, and goes back to where it was at the end.
  */
+export function useModal(dialog: RefObject<HTMLDialogElement | null>): void {
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) {
+      element.showModal();
+      element.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
+    return () => element?.close();
+  }, [dialog]);
+}
+
+/** A modal built on the platform's <dialog>: focus is kept inside and Escape closes it. */
 export function Dialog({
   title,
   onClose,
@@ -16,15 +28,7 @@ export function Dialog({
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (element && !element.open) {
-      element.showModal();
-      element.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    }
-    return () => element?.close();
-  }, []);
+  useModal(dialog);
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the click closes on the backdrop only; Escape is the dialog's own key

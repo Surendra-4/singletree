@@ -1,11 +1,12 @@
 // A button and the panel it opens beside itself: a menu of choices or a small dialog of
-// settings. It closes on Escape, on a click outside and when focus leaves it.
+// settings. It closes on Escape, on a click outside and when focus leaves it, and fades out.
 
 import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -42,15 +43,22 @@ export function Popup({
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [fading, setFading] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  /** What the panel shows. As it fades out it goes on showing what it did. */
+  const content = useRef<ReactNode>(null);
   const id = useId();
 
-  const set = (next: boolean) => {
-    setOpen(next);
-    onToggle?.(next);
-  };
+  const set = useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      setFading(!next && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+      onToggle?.(next);
+    },
+    [onToggle],
+  );
   const close = () => {
     set(false);
     button.current?.focus();
@@ -58,25 +66,22 @@ export function Popup({
 
   useEffect(() => {
     if (!open) return;
+    const first = (selector: string) => panel.current?.querySelector<HTMLElement>(selector);
     const start =
       kind === "menu"
-        ? (panel.current?.querySelector<HTMLElement>(`${ITEMS}[aria-checked="true"]`) ??
-          panel.current?.querySelector<HTMLElement>(ITEMS))
-        : panel.current?.querySelector<HTMLElement>(FIELDS);
+        ? (first(`${ITEMS}[aria-checked="true"]`) ?? first(ITEMS))
+        : (first("[data-autofocus]") ?? first(FIELDS));
     (start ?? panel.current)?.focus();
   }, [open, kind]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) {
-        setOpen(false);
-        onToggle?.(false);
-      }
+      if (event.target instanceof Node && !root.current?.contains(event.target)) set(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open, onToggle]);
+  }, [open, set]);
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (!open) return;
@@ -115,6 +120,8 @@ export function Popup({
     if (open && left) set(false);
   };
 
+  if (open) content.current = children(close);
+
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it hears the keys and the focus of the controls inside it and is not one itself
     <span ref={root} className="popup" onKeyDown={onKeyDown} onBlur={onBlur}>
@@ -125,7 +132,7 @@ export function Popup({
         "aria-controls": open ? id : undefined,
         onClick: () => set(!open),
       })}
-      {open && (
+      {(open || fading) && (
         // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the role is menu or dialog, and both take a name
         <div
           ref={panel}
@@ -134,8 +141,12 @@ export function Popup({
           role={kind}
           aria-label={label}
           tabIndex={-1}
+          inert={!open}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setFading(false);
+          }}
         >
-          {children(close)}
+          {content.current}
         </div>
       )}
     </span>

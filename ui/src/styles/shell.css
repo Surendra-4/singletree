@@ -116,7 +116,6 @@
   color: var(--ink-3);
 }
 .row:hover,
-.row.search:focus-within,
 .row[aria-current="page"] {
   background: var(--surface);
   color: var(--ink);
@@ -131,38 +130,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.row kbd {
+.row .key-hint {
   margin-left: auto;
   opacity: 0;
 }
-.row:hover kbd,
-.row:focus-within kbd {
+.row:is(:hover, :focus-visible) .key-hint {
   opacity: 1;
 }
-
-/* Search is a row that is a text field. */
-.row.search {
-  cursor: text;
-}
-.row.search input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-}
-.row.search input::placeholder {
-  color: var(--ink-2);
-  opacity: 1;
-}
-.row.search input::-webkit-search-cancel-button {
-  display: none;
-}
-.row.search:has(input:focus-visible) {
-  outline: 2px solid var(--accent-mark);
-  outline-offset: -2px;
+/* What a session's row says at its end, by a mark: that it is a fork, what it is doing. */
+.fork-sign {
+  flex: none;
+  color: var(--ink-3);
 }
 
 .sessions {

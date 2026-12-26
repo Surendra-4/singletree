@@ -1,0 +1,116 @@
+/* The tree of a session's forks: a row for each session, its mark on the line that leaves the
+   session it was forked from. The words of all rows start at one edge. */
+
+.forks {
+  display: contents;
+}
+.forks .popup-panel {
+  width: 460px;
+  max-width: min(460px, 100vw - 24px);
+}
+.fork-tree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fork-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--r-md);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.fork-row:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.fork-row:focus-visible {
+  outline-offset: -2px;
+}
+.fork-row[aria-current] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.fork-row .words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fork-row .outcome {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* A line stands 8 px from the start of its generation, and a mark is centred on it. */
+.fork-lines {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+}
+.fork-lines > * {
+  position: absolute;
+  margin-left: 8px;
+}
+.fork-point {
+  top: calc(50% - 5px);
+  display: flex;
+  transform: translateX(-4.5px);
+}
+.fork-lines > .past,
+.fork-lines > .on {
+  width: 1px;
+  background: var(--line-2);
+}
+.fork-lines > .past {
+  top: 0;
+  bottom: 0;
+}
+.fork-lines > .on {
+  top: calc(50% + 7px);
+  bottom: 0;
+}
+.fork-lines > .from {
+  top: 0;
+  width: 9px;
+  height: calc(50% + 0.5px);
+  border: solid var(--line-2);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 7px;
+}
+.fork-note {
+  padding: 6px 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* On a phone it is a sheet at the foot of the screen, over a page that is dimmed. */
+@media (max-width: 760px) {
+  .forks .popup-panel {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 25;
+    width: auto;
+    max-width: none;
+    max-height: 70dvh;
+    padding: 10px 8px 16px;
+    border-width: 1px 0 0;
+    border-radius: var(--r-card) var(--r-card) 0 0;
+    box-shadow: 0 0 0 100vmax var(--scrim);
+    animation-name: rise-in;
+  }
+  .forks .popup-panel[inert] {
+    animation-name: popup-out;
+  }
+  .fork-row {
+    height: 44px;
+    font-size: 14px;
+  }
+}

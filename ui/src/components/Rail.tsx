@@ -1,7 +1,7 @@
-// The session rail: the brand, new session, search, the tenant's sessions by day of last
-// activity, and at the foot the connection and the settings.
+// The session rail: the brand, new session, the way to the command bar, the tenant's sessions by
+// day of last activity, and at the foot the connection and the settings.
 
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SessionRecord, SessionStatus } from "../api/types";
 import { type Day, dayOf } from "../format";
 import { liveStatus, useApp } from "../state/app";
@@ -10,6 +10,7 @@ import { Icon } from "./Icon";
 import { KeyHint } from "./KeyHint";
 import { Popup } from "./Popup";
 import { Ring, type RingState } from "./Ring";
+import { KEYS } from "./ShortcutsDialog";
 import { TitleInput } from "./TitleInput";
 
 const GROUPS: { day: Day; label: string }[] = [
@@ -27,6 +28,23 @@ const PRESENCE: Record<SessionStatus, { state: RingState; label: string } | null
 
 export const titleOf = (record: SessionRecord) => record.title || "Untitled session";
 
+/** What the session is doing. `idle` draws the ring of one that is doing nothing, too. */
+export function Presence({ record, idle }: { record: SessionRecord; idle?: boolean }) {
+  const presence = useApp((s) => PRESENCE[liveStatus(record, s.open)]);
+  if (presence) return <Ring state={presence.state} label={presence.label} />;
+  return idle ? <Ring state="idle" /> : null;
+}
+
+/** Marks a session that was forked from another one, whose title it was given. */
+export function ForkSign({ record }: { record: SessionRecord }) {
+  if (record.parent_id === null) return null;
+  return (
+    <span className="fork-sign" role="img" aria-label="Fork" title="Forked from another session">
+      <Icon name="fork" size={14} />
+    </span>
+  );
+}
+
 function SessionRow({
   record,
   current,
@@ -39,7 +57,6 @@ function SessionRow({
   onDelete: () => void;
 }) {
   const renameSession = useApp((s) => s.renameSession);
-  const presence = useApp((s) => PRESENCE[liveStatus(record, s.open)]);
   const [renaming, setRenaming] = useState(false);
   const row = useRef<HTMLButtonElement>(null);
   const title = titleOf(record);
@@ -69,7 +86,8 @@ function SessionRow({
         onClick={onOpen}
       >
         <span className="title">{title}</span>
-        {presence && <Ring state={presence.state} label={presence.label} />}
+        <ForkSign record={record} />
+        <Presence record={record} />
       </button>
       <Popup
         kind="menu"
@@ -154,21 +172,22 @@ function Connection({ onOpen }: { onOpen: () => void }) {
 }
 
 export function Rail({
-  searchRef,
   singleKeys,
   hideLabel,
   onHide,
+  onSearch,
   onNavigate,
   onConnection,
   onDelete,
   settings,
 }: {
-  searchRef: RefObject<HTMLInputElement | null>;
   /** The one-character shortcuts are on, so the rows show them. */
   singleKeys: boolean;
   /** What the button beside the brand does here: hide the sidebar, or close the drawer. */
   hideLabel: string;
   onHide: () => void;
+  /** Opens the command bar. */
+  onSearch: () => void;
   /** A session or the new-session screen was chosen. */
   onNavigate: () => void;
   onConnection: () => void;
@@ -182,7 +201,6 @@ export function Rail({
   const refresh = useApp((s) => s.refreshSessions);
   const olderCursor = useApp((s) => s.olderCursor);
   const loadOlder = useApp((s) => s.loadOlderSessions);
-  const [query, setQuery] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -192,8 +210,6 @@ export function Rail({
     return () => clearInterval(timer);
   }, []);
 
-  const needle = query.trim().toLowerCase();
-  const shown = needle ? sessions.filter((s) => s.title.toLowerCase().includes(needle)) : sessions;
   const go = (id: string | null) => {
     navigate(id ? { view: "session", id } : { view: "new" });
     onNavigate();
@@ -218,27 +234,20 @@ export function Rail({
         >
           <Icon name="plus" size={18} />
           New session
-          {singleKeys && <KeyHint>N</KeyHint>}
+          {singleKeys && <KeyHint keys={KEYS.new} />}
         </button>
-        <label className="row search">
+        <button
+          type="button"
+          className="row"
+          aria-haspopup="dialog"
+          aria-keyshortcuts={`Meta+K Control+K${singleKeys ? " /" : ""}`}
+          title="Search the sessions, or run a command"
+          onClick={onSearch}
+        >
           <Icon name="search" size={18} />
-          <input
-            ref={searchRef}
-            type="search"
-            aria-label="Search sessions by title"
-            aria-keyshortcuts={singleKeys ? "/" : undefined}
-            placeholder="Search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.stopPropagation();
-              setQuery("");
-              event.currentTarget.blur();
-            }}
-          />
-          {singleKeys && query === "" && <KeyHint>/</KeyHint>}
-        </label>
+          Search
+          <KeyHint keys={KEYS.commands} />
+        </button>
       </div>
 
       <div className="sessions">
@@ -264,16 +273,8 @@ export function Rail({
             history.
           </p>
         )}
-        {sessions.length > 0 && shown.length === 0 && (
-          <div className="rail-note">
-            No session title contains “{query.trim()}”.
-            <button type="button" className="link" onClick={() => setQuery("")}>
-              Clear the search
-            </button>
-          </div>
-        )}
         {GROUPS.map(({ day, label }) => {
-          const records = shown.filter((record) => dayOf(record.updated_at, now) === day);
+          const records = sessions.filter((record) => dayOf(record.updated_at, now) === day);
           if (records.length === 0) return null;
           return (
             <section key={day} aria-labelledby={`group-${day}`}>
@@ -294,7 +295,7 @@ export function Rail({
             </section>
           );
         })}
-        {olderCursor !== null && needle === "" && (
+        {olderCursor !== null && (
           <button
             type="button"
             className="link rail-more"

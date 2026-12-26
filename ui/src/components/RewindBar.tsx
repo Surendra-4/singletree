@@ -7,6 +7,7 @@ import { pointsOf, stepFrom, useRewind, whereOf } from "../state/rewind";
 import type { Transcript } from "../state/transcript";
 import { Icon } from "./Icon";
 import { KeyHint } from "./KeyHint";
+import { KEYS } from "./ShortcutsDialog";
 import "./rewind.css";
 
 export function RewindBar({
@@ -90,7 +91,8 @@ export function RewindBar({
           <Icon name={playing ? "pause" : "play"} />
         </button>
         <button type="button" className="btn ghost" aria-keyshortcuts="Escape" onClick={now}>
-          Back to now<KeyHint>Esc</KeyHint>
+          Back to now
+          <KeyHint keys={KEYS.now} />
         </button>
       </div>
     </section>
