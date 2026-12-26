@@ -6,21 +6,25 @@ import type { SessionRecord } from "../api/types";
 import { type OpenSession, useApp, workspace } from "../state/app";
 import { changesAt } from "../state/points";
 import { useRewind } from "../state/rewind";
-import { useResource } from "../state/useResource";
+import { useSettled } from "./files/hooks";
 import { useFocusAfterEdit } from "./focus";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
 import { titleOf } from "./Rail";
 import { TitleInput } from "./TitleInput";
 
-/** How many files the session has changed so far. Null while that is not known. */
-function useChangedCount(open: OpenSession): number | null {
-  const changes = changesAt(open.transcript, null);
-  const loaded = useResource(
+/**
+ * How many files the session has changed by event `at`, or so far when `at` is null. Null while
+ * that is not known.
+ */
+function useChangedCount(open: OpenSession, at: number | null): number | null {
+  const changes = changesAt(open.transcript, at);
+  const { result } = useSettled(
     changes.state === "range" ? workspace.changes(open.id, changes.from, changes.to) : null,
+    null,
   );
   if (changes.state === "unchanged") return 0;
-  return loaded?.state === "ready" ? loaded.data.length : null;
+  return result?.state === "ready" ? result.data.length : null;
 }
 
 function SessionBar({
@@ -38,7 +42,9 @@ function SessionBar({
   const renameSession = useApp((s) => s.renameSession);
   const [renaming, setRenaming] = useState(false);
   const titleButton = useRef<HTMLButtonElement>(null);
-  const changed = useChangedCount(open);
+  // A view that is rewound has its files, and how many of them had changed, at its point.
+  const at = useRewind((s) => s.at);
+  const changed = useChangedCount(open, at);
   useFocusAfterEdit(renaming, titleButton);
 
   return (
@@ -63,8 +69,7 @@ function SessionBar({
         type="button"
         className="tool"
         aria-pressed={filesOpen}
-        // A view that is rewound has its files at the point it is rewound to.
-        onClick={() => (filesOpen ? closeFiles() : showFiles(useRewind.getState().at))}
+        onClick={() => (filesOpen ? closeFiles() : showFiles(at))}
       >
         <Icon name="panel" size={18} />
         <span className="words">Files</span>

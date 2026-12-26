@@ -6,7 +6,7 @@ import { formatDuration, formatElapsed } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
 import { happenedBy } from "../../state/rewind";
-import type { AgentBlock, Status } from "../../state/thread";
+import { type AgentBlock, type Status, summarize } from "../../state/thread";
 import { Icon } from "../Icon";
 import { Ring } from "../Ring";
 import { After } from "./After";
@@ -109,8 +109,15 @@ export const AgentTurn = memo(function AgentTurn({
   // that stands where that was, level with the last line of what is being written.
   const atWork = status === null || !atNow ? undefined : answering ? "answer" : "status";
   // The point a view is rewound to stands among the steps when they are in view, and under the
-  // line that sums them up when they are not.
+  // line that sums them up when they are not. The line then sums up what had happened by the
+  // point, and what the run is doing now comes after it with the rest that had not.
   const hereInList = hereSeq !== null && open && entries.length > 0;
+  const told = useMemo(
+    () =>
+      hereSeq === null ? summary : summarize(entries.filter((entry) => happenedBy(entry, hereSeq))),
+    [summary, entries, hereSeq],
+  );
+  const doing = hereSeq === null ? status : null;
   // The block's ticks on the line: the newest above the ring of a status line, the ones up to
   // the row that marks a rewound view before it and the others after.
   const ticks = useMemo(() => {
@@ -133,20 +140,20 @@ export const AgentTurn = memo(function AgentTurn({
     if (event.target instanceof Element && event.target.matches(LAST_TO_SETTLE)) setSettling(false);
   };
 
-  const line = status ? (
-    <StatusWords status={status} />
+  const line = doing ? (
+    <StatusWords status={doing} />
   ) : (
     <>
       <Icon name="chevron" size={14} />
       <span>
-        {summary ? <Worded parts={summary.parts} /> : "Details"}
-        {block.elapsedMs !== null && (
+        {told ? <Worded parts={told.parts} /> : "Details"}
+        {block.elapsedMs !== null && hereSeq === null && (
           <span className="t"> · {formatDuration(block.elapsedMs)}</span>
         )}
       </span>
     </>
   );
-  const lineClass = status ? "status" : "work-line";
+  const lineClass = doing ? "status" : "work-line";
   const fold = (
     <div className="fold" id={foldId} inert={!open}>
       <div>
@@ -202,6 +209,11 @@ export const AgentTurn = memo(function AgentTurn({
       )}
       {hereSeq !== null && !hereInList && <Here />}
       {hereSeq !== null && <Ticks calls={ticks.after} of={ticks.of} here={null} future />}
+      {hereSeq !== null && status && !answering && (
+        <div className="status">
+          <StatusWords status={status} />
+        </div>
+      )}
       {answer && (
         <div className="answer" data-streaming={answer.streaming || undefined}>
           <Markdown source={answer.text} />

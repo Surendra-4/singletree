@@ -37,17 +37,15 @@
 /* What had not happened at the point. A message keeps its node at full strength, and whatever
    has the focus can be read, except that a press on the button which rewinds to before a message
    leaves the focus in that message. In a block that is split by the point it is all that comes after
-   the row, or after the work list with the row in it, and what the block is doing now. */
+   the row, or after the work list with the row in it. */
 .thread > [data-future] > :not(.node),
 .agent[data-split] > :not(.work, .here, .ticks:not([data-future])),
-.agent[data-split] .status,
 .steps > [data-future],
 .facts[data-future] {
   filter: opacity(0.34);
 }
 .thread > [data-future]:has(:focus-visible:not(.node)) > *,
 .agent[data-split] > :not(.work):focus-within,
-.agent[data-split] .status:focus-visible,
 .steps > [data-future]:focus-within {
   filter: none;
 }

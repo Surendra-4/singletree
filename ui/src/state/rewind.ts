@@ -119,7 +119,9 @@ export function relationOf(block: Block, seq: number): "past" | "future" | "spli
   }
   if (block.kind === "fork") return block.atSeq <= seq ? "past" : "future";
   if (block.seqStart === null || block.seqStart > seq) return "future";
-  return block.seqEnd !== null && block.seqEnd <= seq ? "past" : "split";
+  // What a block at work is doing now comes after every point, though all it has logged may not.
+  if (block.status !== null || block.seqEnd === null) return "split";
+  return block.seqEnd <= seq ? "past" : "split";
 }
 
 /**

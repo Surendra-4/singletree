@@ -227,6 +227,29 @@ describe("how a block lies to the point a view is rewound to", () => {
     expect(relations(32)).toEqual(["past", "past", "past", "split"]);
   });
 
+  it("is split for a block at work, also when all it has logged lies before the point", () => {
+    // The step's call is recorded at event 10, and then a message is queued for the next step.
+    const working = foldEvents(
+      log(
+        ev.created(),
+        ev.user("m1", "go"),
+        ev.runStarted("r1"),
+        ev.delivered("m1"),
+        ev.modelRequested("c1", "r1", 1),
+        ev.modelCompleted("c1", ""),
+        ev.toolRequested(call("t1", "edit_file")),
+        ev.toolStarted("t1"),
+        ev.toolCompleted("t1", true),
+        ev.snapshot("snap_1", "t1"),
+        ev.user("m2", "wait", "next_step"),
+      ),
+    );
+    const block = buildThread(working, []).find((one) => one.kind === "agent");
+    if (block?.kind !== "agent") throw new Error("the run has no block");
+    expect(block.seqEnd).toBe(10);
+    expect(relationOf(block, 10)).toBe("split");
+  });
+
   it("is future for a message the log does not hold yet", () => {
     const outbox: OutboxMessage[] = [
       { messageId: "m9", text: "next", delivery: "after_turn", failed: null },
