@@ -54,6 +54,12 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   bus keeps the `queued` status of a call for as long as it waits, so a reader that opens the
   stream later is sent it with the in-flight output; a reader that is sent no status for an
   open model call can take it that the call has its slot.
+- A model call that is held back because the model server failed the one before it publishes
+  `Delta(kind="status", text="retrying")` when the pause begins and `text="started"` when it is
+  over (`done` if the run was cancelled meanwhile). It has the `call_id` that the call's
+  `model.requested` then gets (another, if a message arrives during the pause), and the bus
+  keeps it for a late reader like `queued`. The log says the same: an open run whose last event
+  is a `model.failed` with `error.retryable` set is waiting for the model server.
 
 ## The engine (`state.py`, `engine/`)
 
@@ -123,10 +129,38 @@ Decision order, first match wins:
      budget, compact (below) and prepare again.
    - append `model.requested`, take a scheduler lease, `steps.execute(...)`, append
      `model.completed` plus one `tool.requested` per proposed call with the permission decision.
-   - a model fault raises: append `model.failed`. Retryable faults are retried up to 3 times with
-     backoff; then `run.completed(status="failed")`. Model faults are `ModelError` and
-     `QueueFull`, which is retryable. Any other exception is a bug in the harness: it is not
-     recorded as a fault, it ends the drive (see the worker's poison rule).
+   - a model fault raises: append `model.failed`. After a retryable fault the model is called
+     again (below); after any other, `run.completed(status="failed")`. Model faults are
+     `ModelError` and `QueueFull`, which is retryable. Any other exception is a bug in the
+     harness: it is not recorded as a fault, it ends the drive (see the worker's poison rule).
+
+**When the model server is away.** After a retryable fault the next call waits 0.5, 1, 2, 4, 8
+and then 10 seconds, counted from the fault. The endpoint is given up when its faults in a row
+have lasted for its `retry_window_s` (default 60, longer than a restart takes) and at least 3
+retries were made, or as soon as the next pause would outlast the run's time budget. A cancel
+ends a pause at once. Then:
+
+- With no `fallback` the run ends with `status="failed"` and the last fault as its error, whose
+  message names the server: "The model server default is unreachable: ...".
+- With one, the model is called at that endpoint, which has a retry window, and may have a
+  fallback, of its own. The run stays there until it ends, so its prompt cache is of use. The
+  next run starts at the session's own endpoint again; while the session's last answer is from
+  a fallback, one fault there is enough to return to it. `load_config` refuses a fallback that
+  is not configured and fallbacks that go in a circle.
+
+`model.requested.endpoint` and `.model` say which endpoint a call went to, and so which one
+answered. A call to a fallback that failed before it could be requested has the name in
+`model.failed.endpoint`. The fold keeps the run's endpoint and its faults from these events, so
+a resume and a fork go on where the log stops. A log holds neither the window nor the fallback:
+a replay reads both off what the run did next.
+
+The scheduler sees a call to a fallback as any other call to that endpoint: it takes one of its
+slots, waits in its queue and is fair to its other tenants. The request is made for the
+fallback's context window (the transcript is compacted when it is smaller) and, with
+`protocol = "auto"`, in the protocol it can enforce. The session's `features` stay as they are:
+a profile is applied when a session is created, and the log does not keep which fields the
+request had set, so the fallback's own profile cannot be put in their place. `bench` ignores
+fallbacks: a result must be of the model that is measured.
 
 **External input while working.** The driver subscribes to the bus. On `Appended` beyond its head
 it reloads. The bus may lose items, so while a model call, a tool or a check is in flight the
@@ -415,9 +449,10 @@ the server replays the log after the cursor, then sends the in-flight deltas, th
 bus. Reconnecting with `Last-Event-ID` never loses or repeats a durable event.
 
 A delta is `{"type": "delta", "kind": "text" | "reasoning" | "status", "call_id", "text"}`. A
-status delta's `text` is `queued`, `started` or `done`, and a `queued` one also has `ahead`, a
-number. The in-flight deltas are, per open model call, its `queued` status if it is still
-waiting for a slot, and the text and reasoning it has streamed so far, each as one delta.
+status delta's `text` is `queued`, `retrying`, `started` or `done`, and a `queued` one also has
+`ahead`, a number. The in-flight deltas are, per model call, its `queued` or `retrying` status
+if it is still waiting, and the text and reasoning it has streamed so far, each as one delta.
+A `retrying` call has no `model.requested` in the log yet.
 
 A stream outlives the request that opened it, so its key is looked up again at every ping, and
 every 15 seconds while output leaves no pause for a ping. When the key has been revoked the
@@ -459,6 +494,8 @@ Configuration options behind the above, with their defaults:
 |---|---|---|
 | `allowed_hosts` | unset | hosts a request may be addressed to; unset and empty as described above |
 | `api_docs` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `endpoints.retry_window_s` | 60 | seconds that failed calls to an endpoint are tried again before a run gives it up |
+| `endpoints.fallback` | unset | the endpoint a run then turns to |
 | `sandbox.max_running` | 64 | sandboxes running at once |
 | `limits.max_sessions_per_tenant` | 500 | sessions a tenant keeps, in any state |
 | `limits.max_streams_per_tenant` | 64 | event streams a tenant has open, per server process |

@@ -16,7 +16,7 @@ from typing import get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
-from singletree.config import ServerConfig
+from singletree.config import EndpointConfig, ServerConfig
 from singletree.protocols import SingletreeError
 
 ENV_PREFIX = "SINGLETREE_"
@@ -53,6 +53,7 @@ def _between_options(config: ServerConfig) -> list[str]:
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
         problems.append(f"endpoints: more than one is named {', '.join(repeated)}")
+    problems += _fallback_problems(config.endpoints)
     # Half a server needs its other half in another process, on a store both can open.
     if config.role != "all" and config.database_url.startswith(_SINGLE_PROCESS_STORES):
         problems.append(
@@ -60,6 +61,24 @@ def _between_options(config: ServerConfig) -> list[str]:
             "another process, which a SQLite or memory database_url cannot serve; use role "
             '"all", or a postgresql:// database_url'
         )
+    return problems
+
+
+def _fallback_problems(endpoints: Sequence[EndpointConfig]) -> list[str]:
+    """A fallback has to exist, and following fallbacks has to come to an end."""
+    fallbacks = {endpoint.name: endpoint.fallback for endpoint in endpoints}
+    problems = [
+        f"endpoints: the fallback of {name} is {fallback}, and no endpoint has that name"
+        for name, fallback in fallbacks.items()
+        if fallback is not None and fallback not in fallbacks
+    ]
+    for name in fallbacks:
+        chain = [name]
+        while (following := fallbacks.get(chain[-1])) is not None and following not in chain:
+            chain.append(following)
+        if following == name == min(chain):  # each circle is reported once
+            circle = " -> ".join([*chain, name])
+            problems.append(f"endpoints: the fallbacks go in a circle: {circle}")
     return problems
 
 

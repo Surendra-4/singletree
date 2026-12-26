@@ -36,13 +36,19 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(ablate, "RESAMPLES", 500)  # nothing here depends on the far tails
     tasks = micro_suite(tmp_path / "suite", 4)
     config = tmp_path / "server.toml"
-    config.write_text('database_url = "postgresql://prod/db"\n')
+    config.write_text(
+        'database_url = "postgresql://prod/db"\n'
+        '[[endpoints]]\nname = "default"\nbase_url = "http://a"\nmodel = "a"\nfallback = "b"\n'
+        '[[endpoints]]\nname = "b"\nbase_url = "http://b"\nmodel = "b"\n'
+    )
 
     def solves(task: Task, session: SessionConfig) -> bool:
         return not session.features.stall_guard
 
     async def build_runtime(server: ServerConfig) -> Runtime:
         assert server.database_url == "memory://"
+        # A fallback would have another model finish an attempt of the one that is measured.
+        assert [endpoint.fallback for endpoint in server.endpoints] == [None, None]
         runtime, _ = fake_runtime(tmp_path / "runtime", tasks, solves=solves)
         return runtime
 

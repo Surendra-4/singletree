@@ -7,6 +7,7 @@ against, so input that arrives in between is noticed, folded in and decided on a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -80,6 +81,7 @@ from singletree.state import Entry, SessionState, advance, elided, summarized
 logger = logging.getLogger(__name__)
 
 Sleep = Callable[[float], Awaitable[None]]
+StatusText = Literal["queued", "retrying", "started", "done"]
 _PAGE = 500  # events read from the store at a time
 
 
@@ -166,7 +168,8 @@ class _Drive:
     async def _loop(self) -> Literal["idle", "waiting"]:
         while True:
             self._stale = False
-            effect = decide(self._state, now=self._deps.now(), specs=self._specs)
+            endpoint = self._endpoint()
+            effect = decide(self._state, now=self._deps.now(), specs=self._specs, endpoint=endpoint)
             match effect:
                 case Idle():
                     return "idle"
@@ -191,8 +194,9 @@ class _Drive:
                     await self._run_tool(call, attempt)
                 case RunCheck(check):
                     await self._run_check(check)
-                case CallModel(backoff_s):
-                    await self._call_model(backoff_s)
+                case CallModel(backoff_s, fallback):
+                    own = self._state.config.model if endpoint is None else endpoint.name
+                    await self._call_model(fallback or own, backoff_s)
 
     # ---- the log
 
@@ -402,29 +406,38 @@ class _Drive:
 
     # ---- the model
 
-    async def _call_model(self, backoff_s: float) -> None:
-        if backoff_s > 0:
-            slept = await self._watch(self._sleep(backoff_s), _cancelled)
-            if slept is _Watch.ABORTED:
-                return
-        name = self._state.config.model
+    def _endpoint(self) -> EndpointConfig | None:
+        """Where the next model call goes unless `decide` turns to a fallback: where the run's
+        last one went, or the session's own endpoint when that one is not configured any more."""
+        own = self._state.config.model
+        run = self._state.run
+        for name in (own if run is None else run.endpoint, own):
+            with contextlib.suppress(NotFound):
+                return self._deps.models.get(name)[0]
+        return None
+
+    async def _call_model(self, name: str, backoff_s: float) -> None:
+        call_id = self._deps.new_id("model")
+        if backoff_s > 0 and not await self._hold_back(call_id, backoff_s):
+            return
         try:
             endpoint, client = self._deps.models.get(name)
         except NotFound:
             await self._model_unavailable(
-                ErrorInfo(kind="unknown_model", message=f"No model endpoint is named {name}.")
+                call_id,
+                name,
+                ErrorInfo(kind="unknown_model", message=f"No model endpoint is named {name}."),
             )
             return
         try:
             capabilities = await client.capabilities()
         except ModelError as exc:
-            await self._model_unavailable(self._fault(exc))
+            await self._model_unavailable(call_id, name, self._fault(exc))
             return
-        prepared = await self._fit(endpoint, client, capabilities)
+        prepared = await self._fit(call_id, endpoint, client, capabilities)
         run = self._state.run
         if prepared is None or run is None or self._stale:
             return
-        call_id = self._deps.new_id("model")
         requested = ModelRequested(
             call_id=call_id,
             run_id=run.run_id,
@@ -446,8 +459,7 @@ class _Drive:
                 self._generate(prepared, endpoint, client, call_id), _cancelled_or_interrupted
             )
         finally:
-            done = Delta(kind="status", call_id=call_id, text="done")
-            await self._deps.bus.publish(self._session_id, done)
+            await self._say(call_id, "done")
         if outcome is _Watch.ABORTED:
             return  # the call stays open in the log; `decide` closes it for the right reason
         if isinstance(outcome, ErrorInfo):
@@ -457,6 +469,23 @@ class _Drive:
         completed = _completed(call_id, step, lease, capabilities)
         while not await self._try_append([completed, *self._requests(step, call_id)]):
             pass
+
+    async def _hold_back(self, call_id: str, seconds: float) -> bool:
+        """Wait before calling a model server that failed the last call, and say so on the
+        stream. False when the run was cancelled meanwhile: then the call is not made."""
+        end: StatusText = "done"
+        await self._say(call_id, "retrying")
+        try:
+            if await self._watch(self._sleep(seconds), _cancelled) is not _Watch.ABORTED:
+                end = "started"
+        finally:
+            await self._say(call_id, end)
+        return end == "started"
+
+    async def _say(self, call_id: str, status: StatusText, *, ahead: int | None = None) -> None:
+        """Tell whoever follows the stream where a model call stands. See `Delta`."""
+        delta = Delta(kind="status", call_id=call_id, text=status, ahead=ahead)
+        await self._deps.bus.publish(self._session_id, delta)
 
     def _requests(self, step: Step, call_id: str) -> list[ToolRequested]:
         return [
@@ -485,14 +514,12 @@ class _Drive:
         async def queued(ahead: int) -> None:
             nonlocal waited
             waited = True
-            status = Delta(kind="status", call_id=call_id, text="queued", ahead=ahead)
-            await self._deps.bus.publish(self._session_id, status)
+            await self._say(call_id, "queued", ahead=ahead)
 
         try:
             async with self._lease(endpoint, queued) as lease:
                 if waited:
-                    started = Delta(kind="status", call_id=call_id, text="started")
-                    await self._deps.bus.publish(self._session_id, started)
+                    await self._say(call_id, "started")
                 step = await self._deps.steps.execute(
                     prepared,
                     client,
@@ -522,10 +549,11 @@ class _Drive:
             return False
         return entry is not None and entry.is_dir == (kind == "dir")
 
-    async def _model_unavailable(self, error: ErrorInfo) -> None:
+    async def _model_unavailable(self, call_id: str, endpoint: str, error: ErrorInfo) -> None:
         """Record a model call that could not even be requested. `decide` then retries or ends
         the run from the log, as it does for any other fault."""
-        await self._record(ModelFailed(call_id=self._deps.new_id("model"), error=error))
+        fallback = endpoint if endpoint != self._state.config.model else None
+        await self._record(ModelFailed(call_id=call_id, error=error, endpoint=fallback))
 
     def _fault(self, exc: ModelError | QueueFull) -> ErrorInfo:
         """A fault of the model server or its queue, as the log records it. Anything else
@@ -574,7 +602,11 @@ class _Drive:
         return run is not None and run.forced_answer == "due"
 
     async def _fit(
-        self, endpoint: EndpointConfig, client: ModelClient, capabilities: Capabilities
+        self,
+        call_id: str,
+        endpoint: EndpointConfig,
+        client: ModelClient,
+        capabilities: Capabilities,
     ) -> PreparedStep | None:
         """Prepare the next request, compacting the transcript first when it has grown past
         the budget. None means no request can be made now and the driver must decide again."""
@@ -599,13 +631,15 @@ class _Drive:
                 prepared = await self._elide(endpoint, capabilities, prepared, keep)
         if prepared.est_prompt_tokens > budget:
             await self._model_unavailable(
+                call_id,
+                endpoint.name,
                 ErrorInfo(
                     kind="context_overflow",
                     message=(
                         f"The prompt needs about {prepared.est_prompt_tokens} tokens and the "
                         f"model has room for {budget}."
                     ),
-                )
+                ),
             )
             return None
         return prepared

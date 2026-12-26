@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,7 +34,14 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
-from singletree.protocols import DeltaSink, ModelRequest, ModelResult, RawToolCall, SandboxError
+from singletree.protocols import (
+    DeltaSink,
+    ModelError,
+    ModelRequest,
+    ModelResult,
+    RawToolCall,
+    SandboxError,
+)
 from singletree.replay import Divergence, RecordingError, replay
 from singletree.runtime import Runtime, build_runtime
 from singletree.tools import files
@@ -85,21 +92,24 @@ async def until(holds: Callable[[], Awaitable[bool]]) -> None:
         await asyncio.sleep(0.01)
 
 
+def scripted(name: str = "default", **fields: object) -> EndpointConfig:
+    return EndpointConfig(
+        name=name, base_url="http://unused", model="scripted", backend="scripted", **fields
+    )
+
+
 @contextlib.asynccontextmanager
 async def recording(
-    directory: Path, config: SessionConfig | None = None, *, context_window: int | None = None
+    directory: Path,
+    config: SessionConfig | None = None,
+    *,
+    endpoints: Sequence[EndpointConfig] = (),
+    context_window: int | None = None,
 ) -> AsyncIterator[Recorder]:
-    endpoint = EndpointConfig(
-        name="default",
-        base_url="http://unused",
-        model="scripted",
-        backend="scripted",
-        context_window=context_window,
-    )
     runtime = await build_runtime(
         ServerConfig(
             database_url="memory://",
-            endpoints=(endpoint,),
+            endpoints=tuple(endpoints) or (scripted(context_window=context_window),),
             sandbox=SandboxConfig(driver="unsafe-process", root=directory / "workspaces"),
         )
     )
@@ -426,6 +436,52 @@ async def test_a_snapshot_that_could_not_be_taken_replays_identically(
     report = await replay(events)
 
     assert report.identical, report.describe()
+
+
+@pytest.mark.parametrize(
+    ("endpoints", "faults", "called", "status"),
+    [
+        ([scripted()], 7, ["default"] * 8, "completed"),
+        ([scripted(retry_window_s=0)], 4, ["default"] * 4, "failed"),
+        (
+            [scripted(retry_window_s=0, fallback="backup"), scripted("backup")],
+            5,
+            ["default"] * 4 + ["backup", "default", "backup"],
+            "completed",
+        ),
+    ],
+    ids=["waited out", "given up", "with a fallback"],
+)
+async def test_an_outage_of_the_model_server_replays_identically(
+    tmp_path: Path, endpoints: list[EndpointConfig], faults: int, called: list[str], status: str
+) -> None:
+    """A log holds neither the retry window nor the name of the fallback, only what came of
+    them. With a fallback there is a second run, which asks its own endpoint once."""
+    left = faults
+
+    async def away(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        nonlocal left
+        if left == 0:
+            return await answer(request, on_delta=on_delta)
+        left -= 1
+        raise ModelError("connection", "The model server is unreachable", retryable=True)
+
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    async with recording(tmp_path, endpoints=endpoints) as recorder:
+        _, client = recorder.runtime.models.get("default")
+        answer, client.complete = client.complete, away
+        recorder.runtime.engine._sleep = no_wait
+        for text in ("!say hello", "!say again")[: len(endpoints)]:
+            await recorder.run(text)
+        events = await recorder.log()
+    assert [e.data.endpoint for e in events if isinstance(e.data, ModelRequested)] == called
+    assert events[-1].data.status == status
+
+    for length in range(1, len(events) + 1):
+        report = await replay(events[:length])
+        assert report.identical, f"{length} events: {report.describe()}"
 
 
 def text_file(lines: int) -> str:

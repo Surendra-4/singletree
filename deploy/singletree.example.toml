@@ -95,6 +95,14 @@ backend = "auto"
 max_output_tokens = 1024
 # Seconds before a model request is given up.
 request_timeout_s = 600.0
+# How long a run puts up with this server failing its calls (not reachable, still loading, too
+# busy), in seconds. Until then it calls again, after pauses that grow to 10 seconds. Set it
+# longer than the server takes to restart. At least 3 retries are made, also with 0.
+retry_window_s = 60.0
+# Name of another endpoint that a run turns to when this one has failed for that long. The run
+# stays there until it ends; the next one tries this endpoint once and returns to the fallback
+# if it still fails. Left out, the run fails.
+# fallback = "backup"
 
 [sandbox]
 # How tool commands are isolated.
@@ -148,17 +156,17 @@ max_session_events = 20000
 # A request that asks for more gets 422. Each is ten times what a session gets by default; set
 # one below that default and sessions that do not say otherwise get the lower value.
 #   max_steps              model steps in one run                  (default budget: 40)
+#   max_tokens             prompt and output tokens in one run     (default budget: 400000)
 #   max_run_seconds        seconds one run may take                (default budget: 1800)
 #   max_tool_timeout_s     seconds one tool call may take          (default budget: 120)
 #   max_tool_output_chars  characters of a tool's output kept      (default budget: 12000)
 #   max_check_timeout_s    seconds one completion check may take   (default: 120)
 max_steps = 400
+max_tokens = 4000000
 max_run_seconds = 18000
 max_tool_timeout_s = 1200.0
 max_tool_output_chars = 120000
-#   max_tokens             prompt and output tokens in one run     (default budget: 400000)
 max_check_timeout_s = 1200.0
 # Completion checks one message may bring. The server runs each of them once per check round.
 # A message with more gets 422.
 max_checks_per_message = 8
-max_tokens = 4000000

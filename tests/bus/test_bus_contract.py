@@ -127,6 +127,17 @@ async def test_inflight_says_that_a_call_waits_for_a_slot_until_it_gets_one(bus:
     await inflight_becomes(bus, session_id, [text("c1", "Hello"), text("c2", "World")])
 
 
+async def test_inflight_says_that_a_call_is_held_back_until_it_is_made(bus: Bus) -> None:
+    session_id = new_id("ses")
+    retrying = Delta(kind="status", call_id="c1", text="retrying")
+    await bus.publish(session_id, retrying)
+    await inflight_becomes(bus, session_id, [retrying])
+
+    await bus.publish(session_id, started("c1"))
+
+    assert list(await bus.inflight(session_id)) == []
+
+
 async def test_inflight_forgets_a_queued_call_that_ends_without_a_slot(bus: Bus) -> None:
     session_id = new_id("ses")
     await bus.publish(session_id, queued("c1", 0))

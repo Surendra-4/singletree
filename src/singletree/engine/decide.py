@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
+from singletree.config import EndpointConfig
 from singletree.engine import guards, permissions
 from singletree.events import (
     ApprovalRequested,
@@ -28,12 +29,21 @@ from singletree.events import (
     ToolCompleted,
 )
 from singletree.protocols import ToolSpec
-from singletree.state import Answer, OpenRun, PendingCall, SessionState, approval, describe
+from singletree.state import (
+    Answer,
+    Faults,
+    OpenRun,
+    PendingCall,
+    SessionState,
+    approval,
+    describe,
+)
 
 BRIEF_TOOL = "list_files"
 
-_MODEL_RETRIES = 3
-_BACKOFF_BASE_S = 0.5
+# How long to wait before the next model call after one, two, ... faults in a row.
+_BACKOFF_S = (0.5, 1.0, 2.0, 4.0, 8.0, 10.0)
+_MODEL_RETRIES = 3  # made however short the endpoint's retry window is
 _TOOL_ATTEMPTS = 3  # a call that was running at this many crashes is not tried again
 _CHECK_OUTPUT_CHARS = 2000  # how much of a failing check's output the model is shown
 
@@ -92,13 +102,22 @@ class RunCheck:
 @dataclass(frozen=True, slots=True)
 class CallModel:
     backoff_s: float = 0.0  # wait this long first: the previous call failed
+    fallback: str | None = None  # call this endpoint and stay with it: the run's own is away
 
 
 Effect = Idle | Wait | Append | StartRun | Brief | RunTool | RunCheck | CallModel
 
 
-def decide(state: SessionState, *, now: datetime, specs: Mapping[str, ToolSpec]) -> Effect:
-    """The next effect. `specs` are the tools this session may use, by name."""
+def decide(
+    state: SessionState,
+    *,
+    now: datetime,
+    specs: Mapping[str, ToolSpec],
+    endpoint: EndpointConfig | None = None,
+) -> Effect:
+    """The next effect. `specs` are the tools this session may use, by name. `endpoint` is the
+    one the run's model calls go to, whose settings say how long its faults are put up with;
+    None when it is not configured (any more)."""
     run = state.run
     if run is None:
         if state.queued:
@@ -121,7 +140,7 @@ def decide(state: SessionState, *, now: datetime, specs: Mapping[str, ToolSpec])
         return _next_call(state, run, specs)
     if run.answer is not None:
         return _conclude(state, run, run.answer, now)
-    return _toward_model(state, run, now, specs)
+    return _toward_model(state, run, now, specs, endpoint)
 
 
 def _next_call(state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec]) -> Effect:
@@ -188,7 +207,11 @@ def _conclude(state: SessionState, run: OpenRun, answer: Answer, now: datetime) 
 
 
 def _toward_model(
-    state: SessionState, run: OpenRun, now: datetime, specs: Mapping[str, ToolSpec]
+    state: SessionState,
+    run: OpenRun,
+    now: datetime,
+    specs: Mapping[str, ToolSpec],
+    endpoint: EndpointConfig | None,
 ) -> Effect:
     """Everything that has to be settled before the next model call, then the call."""
     features = state.config.features
@@ -222,12 +245,41 @@ def _toward_model(
         stalled = guards.stall(run, final_on_stall=features.final_on_stall)
     if stalled is not None:
         return _act_on(stalled, run, now, "stalled")
-    fault = run.last_fault
-    if fault is None:
-        return CallModel()
-    if not fault.retryable or run.fault_streak > _MODEL_RETRIES:
-        return Append(_end(run, now, "failed", error=fault))
-    return CallModel(backoff_s=_BACKOFF_BASE_S * 2 ** (run.fault_streak - 1))
+    if run.faults is not None:
+        return _after_faults(state, run, run.faults, now, endpoint)
+    return CallModel()
+
+
+def _after_faults(
+    state: SessionState,
+    run: OpenRun,
+    faults: Faults,
+    now: datetime,
+    endpoint: EndpointConfig | None,
+) -> Effect:
+    """Call the model again after a pause, until its faults have lasted for the endpoint's
+    retry window or the pause would outlast the run's time budget. Then turn to the endpoint's
+    fallback, or end the run."""
+    if not faults.error.retryable:
+        return Append(_end(run, now, "failed", error=faults.error))
+    window_s = 0.0 if endpoint is None else endpoint.retry_window_s
+    fallback = None if endpoint is None else endpoint.fallback
+    # The pause counts from the fault: input that came meanwhile does not start it again.
+    pause_s = _BACKOFF_S[min(faults.count, len(_BACKOFF_S)) - 1]
+    pause_s -= (now - faults.latest).total_seconds()
+    lasted_s = (now - faults.since).total_seconds()
+    given_up = (
+        faults.count > _MODEL_RETRIES and lasted_s >= window_s
+    ) or pause_s >= state.config.budgets.max_seconds - _spent_s(run, now)
+    if fallback is not None and run.endpoint == state.config.model:
+        # A run starts at the session's own endpoint. When the last answer came from a
+        # fallback, one fault is enough to know that nothing has changed.
+        given_up = given_up or state.answered_by not in (None, run.endpoint)
+    if not given_up:
+        return CallModel(backoff_s=max(pause_s, 0.0))
+    if fallback is not None:
+        return CallModel(fallback=fallback)
+    return Append(_end(run, now, "failed", error=faults.error))
 
 
 def _act_on(
@@ -275,11 +327,16 @@ def _used_up(run: OpenRun, budgets: Budgets, now: datetime) -> ErrorInfo | None:
         return ErrorInfo(
             kind="max_tokens", message=f"The run used {tokens} of {budgets.max_tokens} tokens."
         )
-    if (now - run.started_at).total_seconds() - run.waited_s >= budgets.max_seconds:
+    if _spent_s(run, now) >= budgets.max_seconds:
         return ErrorInfo(
             kind="max_seconds", message=f"The run used all {budgets.max_seconds} seconds."
         )
     return None
+
+
+def _spent_s(run: OpenRun, now: datetime) -> float:
+    """How much of its time budget the run has used: waiting for an approval does not count."""
+    return (now - run.started_at).total_seconds() - run.waited_s
 
 
 def _failed(pending: PendingCall, error: ErrorInfo) -> ToolCompleted:
