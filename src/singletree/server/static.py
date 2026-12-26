@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import mimetypes
+import os.path
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -86,7 +87,8 @@ def _read_under(root: Path, name: str) -> tuple[bytes, str] | None:
     if "\x00" in name:
         return None
     file = (root / name).resolve()
-    if not (file.is_relative_to(root) and file.is_file()):
+    # Not `file.is_file()`: in Python 3.12 that raises for a name longer than a file may have.
+    if not (file.is_relative_to(root) and os.path.isfile(file)):
         return None
     content = file.read_bytes()
     return content, f'"{hashlib.sha256(content).hexdigest()}"'
