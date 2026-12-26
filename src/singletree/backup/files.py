@@ -41,6 +41,7 @@ class Tally:
     files: int = 0
     size: int = 0
     left_out: int = 0
+    deleted: bool = False  # what it had recorded vanished during the copy
 
 
 def sessions_in(root: Path) -> set[str]:
@@ -68,9 +69,12 @@ def copy_sessions(source: Path, target: Path, session_ids: Iterable[str]) -> dic
     for session_id in session_ids:
         tallies[session_id] = tally = Tally()
         _copy_children(source, target, [session_id], tally)
-        for part in _RECORDED:
-            where = Path(_SNAPSHOTS, session_id, part)
-            _copy_recorded(source / where, target / where, shared, tally)
+        try:
+            for part in _RECORDED:
+                where = Path(_SNAPSHOTS, session_id, part)
+                _copy_recorded(source / where, target / where, shared, tally)
+        except FileNotFoundError:  # unlike a workspace, this shrinks only when a session goes
+            tally.deleted = True
     return tallies
 
 
@@ -88,6 +92,7 @@ def replace_sessions(root: Path, incoming: Path) -> None:
 
 
 def _copy_recorded(source: Path, target: Path, shared: dict[str, Path], tally: Tally) -> None:
+    """Raises FileNotFoundError when the directory, or a file it listed, is deleted meanwhile."""
     if not source.is_dir():
         return
     target.mkdir(mode=0o700, parents=True)
@@ -103,9 +108,8 @@ def _copy_recorded(source: Path, target: Path, shared: dict[str, Path], tally: T
     _copy_children(source, target, alone, tally)
     for name in alone:
         copy = target / name
-        with contextlib.suppress(FileNotFoundError):  # left out, or deleted meanwhile
-            if (source / name).stat().st_nlink > 1 and copy.is_file():
-                shared[name] = copy
+        if (source / name).stat().st_nlink > 1 and copy.is_file():  # it may have been left out
+            shared[name] = copy
 
 
 def _copy_children(source: Path, target: Path, names: Iterable[str], tally: Tally) -> None:

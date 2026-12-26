@@ -745,10 +745,12 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   session that is at work may be a few steps newer than its log, as after a crash, and one that
   is being written may be caught half-written; its snapshots are whole. Two kinds of session
   can miss files. One that is deleted while the backup is made is named in `deleted_meanwhile`,
-  and a restore leaves it out. A fork made in the instant before the database was copied can
-  lack snapshots it was still being given.
+  and a restore leaves it out. A deletion takes the files before the row, so a session whose
+  snapshots vanish under the copy counts as deleted too. A fork made in the instant before the
+  database was copied can lack snapshots it was still being given.
 - **SQLite** is copied with `VACUUM INTO`, one read transaction on a connection of its own: the
-  server goes on writing, and pages freed by a deletion stay out of the backup.
+  server goes on writing, and pages freed by a deletion stay out of the backup. `secure_delete`
+  is on for it and for the restore, so neither leaves text in its file that a deletion misses.
 - **PostgreSQL** is copied table by table with `COPY` in one `REPEATABLE READ` transaction, over
   the connection library the server already has. `pg_dump` would have to be installed wherever
   Singletree runs, in a version no older than the database server. The list of tables is read
@@ -759,8 +761,9 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   session in `left_out`; it never fails the backup, or one tenant could keep every other from
   being backed up. Holes in files stay holes. Snapshot files that forks share stay hard links.
 - **A restore changes nothing until it can finish.** It refuses a backup of the other kind of
-  store or of a newer schema, and a target that holds data unless `--replace` is given, which in
-  turn is refused while a server has the database open. It copies the files into
+  store or of a newer schema, a target that holds data unless `--replace` is given, and any
+  database that a server has open, an empty one too: its workers would take up the restored runs
+  before the files are in place. It copies the files into
   `sandbox.root` beside those that are there, loads the database in one step (a new file moved
   into place, or one transaction), and then moves the files in. An older schema is loaded as it
   was and then goes through the migrations. With the `docker` driver it first stops the

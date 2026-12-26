@@ -30,8 +30,8 @@ class Manifest(Frozen):
     # Session id -> how many entries of its files are not in the backup: special files, what
     # the server's user cannot read, and what is nested too deep.
     left_out: dict[str, int]
-    # Sessions that were deleted between the copy of the database and that of their files. The
-    # database in the backup still has them; a restore does not bring them back.
+    # Sessions whose deletion began between the copy of the database and the end of that of the
+    # files. The database in the backup still has them; a restore does not bring them back.
     deleted_meanwhile: tuple[str, ...]
 
 
@@ -59,8 +59,8 @@ class Database(Protocol):
         ...
 
     def require_free(self, *, replace: bool) -> None:
-        """Raise BackupError unless a backup may be loaded: the database holds no data, or it
-        may be replaced and no server is using it."""
+        """Raise BackupError unless a backup may be loaded: the database holds no data or may be
+        replaced, and no server is using it."""
         ...
 
     def load(self, directory: Path, manifest: Manifest, *, replace: bool) -> None:
