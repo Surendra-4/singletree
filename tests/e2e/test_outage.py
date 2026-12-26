@@ -155,6 +155,45 @@ async def test_a_fallback_takes_over_from_a_server_that_stays_away(tmp_path: Pat
         await client.replays(session_id)
 
 
+async def test_a_fallback_takes_over_from_a_server_that_takes_calls_and_never_answers(
+    tmp_path: Path,
+) -> None:
+    taken = 0
+
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal taken
+        taken += (await reader.readline()).startswith(b"POST")
+        await reader.read()  # until the caller hangs up
+        writer.close()
+
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as hung:
+        primary = EndpointConfig(
+            name=FAST,
+            base_url=f"http://127.0.0.1:{hung.sockets[0].getsockname()[1]}/v1",
+            model="m",
+            backend="openai",  # not asked for its /props
+            slots=1,
+            first_token_timeout_s=1,
+            retry_window_s=0,
+            fallback="backup",
+        )
+        backup = SCRIPTED.model_copy(update={"name": "backup"})
+        async with (
+            serving(config_for(tmp_path, endpoints=(primary, backup))) as server,
+            Client(server.url) as client,
+        ):
+            sessions = [await client.create_session() for _ in range(3)]
+            logs = await asyncio.gather(*(client.ask(s, "!say hello") for s in sessions))
+
+            assert [answered(events) for events in logs] == [["backup"]] * 3
+            faults = [failed.error.kind for events in logs for failed in of(events, ModelFailed)]
+            assert set(faults) == {"timeout"}
+            # The runs that waited for the one slot did not each have to find out by themselves.
+            assert taken < len(faults)
+            for session_id in sessions:
+                await client.replays(session_id)
+
+
 async def test_without_a_fallback_the_run_fails_and_says_which_server_is_away(
     tmp_path: Path,
 ) -> None:

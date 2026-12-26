@@ -21,7 +21,7 @@ RULES = Path(__file__).parents[2] / "deploy" / "prometheus" / "alerts.yml"
 SCRAPE = RULES.with_name("prometheus.example.yml")
 
 # The words of PromQL the rules use. Every other name in an expression has to be a metric.
-_PROMQL = {"sum", "by", "rate", "increase", "histogram_quantile"}
+_PROMQL = {"sum", "by", "rate", "increase", "histogram_quantile", "unless"}
 _FROM_PROMETHEUS = {"instance", "job"}  # labels it adds to every sample
 _SELECTOR = re.compile(r"([a-z_:][a-z0-9_:]*)(?:\{([^}]*)\})?")
 _MATCHER = re.compile(r'(\w+)\s*(=~|!~|!=|=)\s*"([^"]*)"')
@@ -57,7 +57,7 @@ def problems(expr: str, samples: list[Sample]) -> list[str]:
         for label, operator, value in _MATCHER.findall(matchers):
             if label not in series[0]:
                 found.append(f"{name} has no label {label}")
-            elif label in ("stat", "kind") and not any(
+            elif label in ("stat", "kind", "outcome") and not any(
                 re.fullmatch(value, labelled[label]) for labelled in series
             ):
                 found.append(f"{name} has no {label}{operator}{value}")

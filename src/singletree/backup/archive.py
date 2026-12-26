@@ -117,7 +117,9 @@ def _write(config: ServerConfig, database: Database, directory: Path) -> Manifes
     created_at = datetime.now(UTC)
     dump = database.dump(directory / _DATABASE)
     tallies = copy_sessions(config.sandbox.root.resolve(), directory / _FILES, dump.session_ids)
+    # A deletion takes the files first, so the row of a session may outlast them.
     deleted = set(dump.session_ids) - database.session_ids()
+    deleted.update(session_id for session_id, tally in tallies.items() if tally.deleted)
     copied = _total(tally for session_id, tally in tallies.items() if session_id not in deleted)
     manifest = Manifest(
         created_at=created_at,

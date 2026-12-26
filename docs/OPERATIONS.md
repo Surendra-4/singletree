@@ -177,6 +177,7 @@ deployment, not taken from a real one: change them to what is normal for yours.
 | `StoreOverloaded` | critical | no database connection came free in time, callers got 503 | the load and slow queries of PostgreSQL |
 | `UnhandledError` | warning | a request met a bug | the traceback in the log, by request id |
 | `SlowRequests` | warning | 1 request in 20 takes over 2 seconds to begin its answer | the server's CPU and the database, not the model |
+| `ModelHangs` | critical | calls to an endpoint time out and none was answered for 15 minutes | restart the model server; see "When the model server is down" |
 | `ModelSlowToStart` | warning | first token after more than 30 seconds for 1 call in 20 | long prompts, or more slots than the machine can feed |
 | `ModelSlow` | warning | 1 call in 20 takes over 3 minutes | raise the threshold if the model is just slow |
 | `QueueWait` | warning | calls wait over 30 seconds for a slot on average | more slots, or a lower `limits.max_active_sessions_per_tenant` |
@@ -233,9 +234,9 @@ check.
 
 - `--replace` overwrites what is there. Leave it out on a new machine: the command then refuses to
   touch a database or a workspace directory that holds data.
-- It refuses to replace data while a server is connected. It refuses a backup that is unfinished or
-  damaged, one of the other kind of database, and one with a newer schema than this version knows.
-  An older schema is brought up to date.
+- It refuses to run while a server is connected, also when the database is still empty. It refuses
+  a backup that is unfinished or damaged, one of the other kind of database, and one with a newer
+  schema than this version knows. An older schema is brought up to date.
 - It needs room for a second copy of the files. A failure before the database changes over leaves
   everything as it was. If it fails while the files move in, run it again with `--replace`.
 - **A key that was revoked after the backup works again.** Revoke it again. Deleted sessions and
@@ -523,6 +524,30 @@ Runs wait for it, and nothing has to be done if it is back within a minute.
    ends. The next run tries its own endpoint once and goes back to the fallback if that fails.
 4. With no fallback the run fails: "The run failed. The model server default is unreachable: ...".
    The session is intact. The user sends the message again when the server is back.
+
+**A server that hangs** (a frozen process, a stuck GPU) takes much longer to notice. It accepts the
+call and never answers, so each call lasts until its time is up: 600 seconds by default
+(`request_timeout_s`). For a run that meets the hang at its start:
+
+| | with a `fallback` | without |
+|---|---|---|
+| defaults | turns to it after 10 minutes | fails after 20 minutes: "... did not answer within 600 s" |
+| `first_token_timeout_s = 120` | after 4 minutes | after 4 minutes |
+
+- **Set `first_token_timeout_s`** on the endpoint to shorten it. It limits only the wait for the
+  first token, not the answer. It is off by default because a CPU can take minutes to read a long
+  prompt, and more when all slots do so at once: 7,000 tokens at 20 tokens a second are 6 minutes.
+  Take a value well above the longest wait that is normal for your server.
+  `singletree_model_first_token_seconds` has those waits, for the calls that were answered.
+- **Restart the server, or stop it.** One that refuses connections is noticed at once and goes the
+  way above. Until then every new run waits for a call of its own to time out.
+- A run has 30 minutes in all (`max_seconds`). One that was already at work for 10 minutes when the
+  hang began (20 with a fallback) ends first, with "The run used all 1800 seconds."
+- Runs that wait for a slot behind hung calls keep to the same times. When a call times out and the
+  server has answered nobody since it began, all calls that wait for that server fail with it.
+- `SingletreeNotReady` fires within minutes if the process is frozen. A server with a stuck GPU may
+  still answer that check. Then `SingletreeModelHangs` fires, once a call has timed out and nothing
+  has been answered for 15 minutes. If you change `request_timeout_s`, change that window too.
 
 A fallback should serve the same model, or one that works with the same settings: a session keeps
 those it was created with. **It is sent the whole conversation**, so a fallback that someone else

@@ -135,19 +135,17 @@ async def _check_free(conn: _Connection, replace: bool) -> None:
             "a newer build of Singletree has used this database, and this build does not know "
             "everything that one added, so it cannot clear it. Restore to a new, empty database"
         ) from error
-    if version is None:
-        return
     held = []
-    for table in _kept_tables(version):
+    for table in _kept_tables(version or 0):
         if await conn.fetchval(f"SELECT EXISTS (SELECT FROM {table})"):  # noqa: S608 - ours
             held.append(table)
-    if not held:
-        return
-    if not replace:
+    if held and not replace:
         raise BackupError(
             f"the database already holds data ({', '.join(held)}). Restore to an empty "
             "database, or add --replace to overwrite what is there"
         )
+    # Also when the database is empty: its workers would take up the restored runs before the
+    # files of their sessions are in place.
     if await conn.fetchval(
         "SELECT count(*) FROM pg_stat_activity"
         " WHERE datname = current_database() AND application_name = $1",

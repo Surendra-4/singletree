@@ -77,12 +77,16 @@ class Overloaded(SingletreeError):
 
 
 class ModelError(SingletreeError):
-    """A model call failed. `retryable` says whether the same call may succeed if sent again."""
+    """A model call failed. `retryable` says whether the same call may succeed if sent again.
 
-    def __init__(self, kind: str, message: str, *, retryable: bool) -> None:
+    `hung` says that the call ran out of time and the server gave no part of an answer to this
+    or any other call while it lasted. The scheduler then fails the calls that wait for a slot."""
+
+    def __init__(self, kind: str, message: str, *, retryable: bool, hung: bool = False) -> None:
         super().__init__(message)
         self.kind = kind
         self.retryable = retryable
+        self.hung = hung
 
 
 class SandboxError(SingletreeError):
@@ -732,7 +736,8 @@ class InferenceScheduler(Protocol):
         on_queued: QueueNotice | None = None,
     ) -> AbstractAsyncContextManager[SlotLease]:
         """Wait for a slot on the endpoint, fairly across tenants, preferring the slot this
-        session used last. Raises QueueFull when too many calls are already waiting.
+        session used last. Raises QueueFull when too many calls are already waiting, and
+        ModelError when a call that held a slot ended with one that says the server is hung.
 
         `on_queued` is called once, and only for a call that finds no slot free and joins the
         queue. The slot can be granted while it runs."""

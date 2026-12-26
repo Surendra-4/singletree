@@ -25,10 +25,18 @@ class EndpointConfig(Frozen):
     context_window: int | None = None  # None asks the server; set it when the server cannot say
     max_output_tokens: int = 1024
     request_timeout_s: float = 600
+    # how long a call may take to its first token; None leaves it the whole request_timeout_s,
+    # because a small machine can read a long prompt for minutes before it answers
+    first_token_timeout_s: float | None = Field(default=None, gt=0)
     # how long calls that this server fails are made again before a run gives it up: longer
     # than the server takes to restart
     retry_window_s: float = Field(default=60, ge=0)
     fallback: str | None = None  # the endpoint a run then turns to; None ends the run
+
+    @property
+    def first_token_limit_s(self) -> float:
+        """How long a call to a server that does not answer lasts."""
+        return min(self.first_token_timeout_s or self.request_timeout_s, self.request_timeout_s)
 
 
 class SandboxConfig(Frozen):

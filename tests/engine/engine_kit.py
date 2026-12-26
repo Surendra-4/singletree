@@ -273,7 +273,10 @@ class Kit:
 
     async def _sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
-        # A worker renews the lease while its drive waits.
+        await self.pass_time(seconds)
+
+    async def pass_time(self, seconds: float) -> None:
+        """Move the clock during a drive. A worker renews the lease while its drive waits."""
         await self.store.heartbeat(self.session_id, self._worker_id, lease_s=seconds + 30)
         self.clock.elapsed += seconds
 

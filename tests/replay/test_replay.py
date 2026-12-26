@@ -439,21 +439,36 @@ async def test_a_snapshot_that_could_not_be_taken_replays_identically(
 
 
 @pytest.mark.parametrize(
-    ("endpoints", "faults", "called", "status"),
+    ("endpoints", "kind", "faults", "called", "status"),
     [
-        ([scripted()], 7, ["default"] * 8, "completed"),
-        ([scripted(retry_window_s=0)], 4, ["default"] * 4, "failed"),
+        ([scripted()], "connection", 7, ["default"] * 8, "completed"),
+        ([scripted(retry_window_s=0)], "connection", 4, ["default"] * 4, "failed"),
         (
             [scripted(retry_window_s=0, fallback="backup"), scripted("backup")],
+            "connection",
             5,
             ["default"] * 4 + ["backup", "default", "backup"],
             "completed",
         ),
+        ([scripted(retry_window_s=0)], "timeout", 2, ["default"] * 2, "failed"),
+        (
+            # Half of a run's budget: after one such call there is no time for another.
+            [scripted(request_timeout_s=900, fallback="backup"), scripted("backup")],
+            "timeout",
+            2,
+            ["default", "backup"] * 2,
+            "completed",
+        ),
     ],
-    ids=["waited out", "given up", "with a fallback"],
+    ids=["waited out", "given up", "with a fallback", "hung", "hung, with a fallback"],
 )
 async def test_an_outage_of_the_model_server_replays_identically(
-    tmp_path: Path, endpoints: list[EndpointConfig], faults: int, called: list[str], status: str
+    tmp_path: Path,
+    endpoints: list[EndpointConfig],
+    kind: str,
+    faults: int,
+    called: list[str],
+    status: str,
 ) -> None:
     """A log holds neither the retry window nor the name of the fallback, only what came of
     them. With a fallback there is a second run, which asks its own endpoint once."""
@@ -464,7 +479,7 @@ async def test_an_outage_of_the_model_server_replays_identically(
         if left == 0:
             return await answer(request, on_delta=on_delta)
         left -= 1
-        raise ModelError("connection", "The model server is unreachable", retryable=True)
+        raise ModelError(kind, "The model server is away", retryable=True)
 
     async def no_wait(seconds: float) -> None:
         return None

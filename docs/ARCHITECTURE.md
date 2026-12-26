@@ -138,7 +138,26 @@ Decision order, first match wins:
 and then 10 seconds, counted from the fault. The endpoint is given up when its faults in a row
 have lasted for its `retry_window_s` (default 60, longer than a restart takes) and at least 3
 retries were made, or as soon as the next pause would outlast the run's time budget. A cancel
-ends a pause at once. Then:
+ends a pause at once.
+
+A server that hangs takes the call and never answers, so each call lasts until its time is up:
+`first_token_timeout_s` where that is set, else `request_timeout_s` (600). A first call and three
+retries of that length are more than a run's `max_seconds` (1800). So after a fault of kind
+`timeout` one retry is enough. And where there is a fallback, the retry is left out when the
+time left to the run is no more than two such calls, so that the fallback can still do the work.
+With the defaults a hang from the start of a run is given up for the fallback after 600 seconds,
+and without one the run fails with the timeout after 1200. With `first_token_timeout_s = 120`
+both take 240. It is unset by default: a small machine reads a long prompt for minutes, longer
+when all its slots do, and a limit below that would fail calls that were going to be answered.
+
+Calls that wait for a slot of a hung server learn of it with the call that finds out: the
+scheduler fails them with the same `timeout`, so their runs go by the same times as one that
+got a slot at once. A server counts as hung (`ModelError.hung`) when a call ran out of time and
+no call of this process was given any part of an answer since it began, this one included. A
+long answer that is cut off, or one that times out while others are being answered, fails
+nobody else.
+
+When an endpoint is given up:
 
 - With no `fallback` the run ends with `status="failed"` and the last fault as its error, whose
   message names the server: "The model server default is unreachable: ...".
@@ -392,6 +411,9 @@ the log has a warning with their number. A deletion has no such limit.
   affinity), else the free slot whose last session was used longest ago;
 - more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
   records it as a retryable model fault and calls the model again after its backoff;
+- when a call ends with a `ModelError` that says the server is hung, every call that waits for
+  the endpoint fails with the same fault. A failed call is out of the queue at once, was never
+  served as far as fairness goes, and joins the queue anew if its run calls again;
 - a call that has to queue tells its caller once, through `on_queued`, how many calls were
   waiting before it. That is where the engine's `queued` status comes from.
 
@@ -524,6 +546,7 @@ Configuration options behind the above, with their defaults:
 |---|---|---|
 | `allowed_hosts` | unset | hosts a request may be addressed to; unset and empty as described above |
 | `api_docs` | `false` | serve `/docs`, `/redoc` and `/openapi.json` |
+| `endpoints.first_token_timeout_s` | unset | seconds a call may take to its first token; unset it is `request_timeout_s` |
 | `endpoints.retry_window_s` | 60 | seconds that failed calls to an endpoint are tried again before a run gives it up |
 | `endpoints.fallback` | unset | the endpoint a run then turns to |
 | `sandbox.max_running` | 64 | sandboxes running at once |
@@ -773,10 +796,12 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   session that is at work may be a few steps newer than its log, as after a crash, and one that
   is being written may be caught half-written; its snapshots are whole. Two kinds of session
   can miss files. One that is deleted while the backup is made is named in `deleted_meanwhile`,
-  and a restore leaves it out. A fork made in the instant before the database was copied can
-  lack snapshots it was still being given.
+  and a restore leaves it out. A deletion takes the files before the row, so a session whose
+  snapshots vanish under the copy counts as deleted too. A fork made in the instant before the
+  database was copied can lack snapshots it was still being given.
 - **SQLite** is copied with `VACUUM INTO`, one read transaction on a connection of its own: the
-  server goes on writing, and pages freed by a deletion stay out of the backup.
+  server goes on writing, and pages freed by a deletion stay out of the backup. `secure_delete`
+  is on for it and for the restore, so neither leaves text in its file that a deletion misses.
 - **PostgreSQL** is copied table by table with `COPY` in one `REPEATABLE READ` transaction, over
   the connection library the server already has. `pg_dump` would have to be installed wherever
   Singletree runs, in a version no older than the database server. The list of tables is read
@@ -787,8 +812,9 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   session in `left_out`; it never fails the backup, or one tenant could keep every other from
   being backed up. Holes in files stay holes. Snapshot files that forks share stay hard links.
 - **A restore changes nothing until it can finish.** It refuses a backup of the other kind of
-  store or of a newer schema, and a target that holds data unless `--replace` is given, which in
-  turn is refused while a server has the database open. It copies the files into
+  store or of a newer schema, a target that holds data unless `--replace` is given, and any
+  database that a server has open, an empty one too: its workers would take up the restored runs
+  before the files are in place. It copies the files into
   `sandbox.root` beside those that are there, loads the database in one step (a new file moved
   into place, or one transaction), and then moves the files in. An older schema is loaded as it
   was and then goes through the migrations. With the `docker` driver it first stops the

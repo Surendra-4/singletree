@@ -23,6 +23,7 @@ from pydantic import JsonValue
 from singletree.config import EndpointConfig
 from singletree.protocols import (
     ModelClient,
+    ModelError,
     ModelRegistry,
     NotFound,
     QueueFull,
@@ -143,11 +144,12 @@ class _Pool:
                 if on_queued is not None:
                     await on_queued(waiting)
                 grant = await waiter.granted
-            except BaseException:  # cancelled, or the notice failed: this call will not run
-                if waiter.granted.done() and not waiter.granted.cancelled():
+            except BaseException:  # cancelled, or something failed: this call will not run
+                granted = waiter.granted
+                if granted.done() and not granted.cancelled() and granted.exception() is None:
                     # Granted before the call could take it, at the latest in the turn of
                     # the loop that cancelled it: pass the slot on.
-                    self._vacate(waiter.granted.result().slot)
+                    self._vacate(granted.result().slot)
                 else:
                     self._forget(waiter)
                 raise
@@ -166,6 +168,16 @@ class _Pool:
         slot.cached_session, slot.released_tick = slot.holder.session_id, self._tick
         self._service_s.append(self._monotonic() - slot.holder.granted_at)
         self._vacate(index)
+
+    def fail_waiting(self, fault: ModelError) -> None:
+        """Fail every queued call with this fault. Like a cancelled one, such a call no longer
+        counts from now on, and leaves the queue when its task next runs."""
+        for queue in self._queues.values():
+            for waiter in queue:
+                if not waiter.granted.done():
+                    waiter.granted.set_exception(
+                        ModelError(fault.kind, str(fault), retryable=fault.retryable)
+                    )
 
     def stats(self) -> dict[str, JsonValue]:
         """Tenants are counted and never named: these numbers are served as metrics, to
@@ -189,8 +201,8 @@ class _Pool:
         return any(slot.holder is None for slot in self._slots)
 
     def _waiting(self) -> dict[str, int]:
-        """Live waiters per tenant. A cancelled waiter stays queued until its task next runs,
-        so it is filtered out here instead of being counted until then."""
+        """Live waiters per tenant. A cancelled or failed waiter stays queued until its task
+        next runs, so it is filtered out here instead of being counted until then."""
         counts = {
             tenant_id: sum(not waiter.granted.done() for waiter in queue)
             for tenant_id, queue in self._queues.items()
@@ -237,7 +249,7 @@ class _Pool:
             waiter = queue.popleft()
             if not queue:
                 del self._queues[tenant_id]
-            if not waiter.granted.done():  # else cancelled, and its task has yet to clean up
+            if not waiter.granted.done():  # else cancelled or failed, and yet to clean up
                 waiter.granted.set_result(self._grant(waiter.session_id, tenant_id))
 
     def _forget(self, waiter: _Waiter) -> None:
@@ -283,6 +295,10 @@ class SlotScheduler:
         slot, queue_ms = await pool.acquire(session_id, tenant_id, on_queued)
         try:
             yield SlotLease(slot_id=slot if pool.pins_slots else None, queue_ms=queue_ms)
+        except ModelError as fault:
+            if fault.hung:  # a slot is of no use to the calls that wait for one
+                pool.fail_waiting(fault)
+            raise
         finally:
             pool.release(slot)
 

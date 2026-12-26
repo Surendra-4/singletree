@@ -98,6 +98,26 @@ groups:
             singletree_model_calls_total has the kind of fault in its `outcome` label. Look at
             the model server's log.
 
+      # A hung server fails few calls, each after minutes, which is too seldom for the rule above.
+      - alert: SingletreeModelHangs
+        expr: |
+          sum by (instance, endpoint) (
+            increase(singletree_model_calls_total{outcome="timeout"}[15m])
+          ) > 0
+          unless
+          sum by (instance, endpoint) (
+            increase(singletree_model_calls_total{outcome="ok"}[15m])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.endpoint }} takes calls and has answered none for 15 minutes"
+          description: >-
+            Calls to it ran out of time. The model server hangs, or is too slow to finish one
+            answer in time. Restart it. The 15 minutes suit the default request_timeout_s of
+            600: keep them at least 5 minutes longer than yours. With first_token_timeout_s set,
+            5 minutes more than that will do.
+
       - alert: SingletreeModelSlowToStart
         expr: |
           histogram_quantile(
