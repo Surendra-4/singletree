@@ -2,6 +2,10 @@
 
 A migration is applied once, in version order, inside the transaction that records it in
 `schema_migrations`. Released files are history: change the schema by adding a file.
+
+The version also speaks for what is stored as JSON, a session's config and the events. A change to
+one of their models adds a file as well, with only a comment when no table changes, so that an
+older build refuses the database (`SchemaTooNew`) and does not fail on its rows.
 """
 
 from __future__ import annotations

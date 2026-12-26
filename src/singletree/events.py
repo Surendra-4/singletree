@@ -1,6 +1,7 @@
 """The session log schema: every durable fact about a session is one of these events.
 
-Events are history. Fields may be added with defaults, never renamed, removed or re-typed.
+Events are history. Fields may be added with defaults, never renamed, removed or re-typed. A
+change to a model here ships with a migration in both stores: see `store/migrations`.
 The JSON form is the same in the store, on the SSE stream and in exported sessions.
 """
 
