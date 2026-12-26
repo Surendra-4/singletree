@@ -1,0 +1,40 @@
+name: Audit
+
+# Known vulnerabilities in the locked dependencies, and secrets anywhere in the history. It is
+# not part of CI: a vulnerability published today says nothing about today's change.
+on:
+  push:
+    branches: [main, w/ship]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Secrets in the history
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --verbose --no-banner
+      # It knows no severities, so any known vulnerability fails. One that cannot be fixed and
+      # does not apply here is let through with --ignore-vuln and a comment that says why.
+      - name: Python dependencies
+        if: "!cancelled()"
+        run: |
+          uv export --frozen --no-emit-project --all-groups --quiet --output-file "$RUNNER_TEMP/locked.txt"
+          uvx pip-audit==2.10.1 --requirement "$RUNNER_TEMP/locked.txt" --require-hashes --disable-pip
+      - name: UI dependencies
+        if: "!cancelled()"
+        working-directory: ui
+        run: npm audit --audit-level=high

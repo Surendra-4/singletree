@@ -627,10 +627,11 @@ stop, a cancel must not be what starts one.
   not passed. It pushes `ghcr.io/<owner>/singletree:<version>` and
   `ghcr.io/<owner>/singletree-sandbox:<version>` (linux/amd64) and makes a GitHub release.
 - **Checks.** `ci.yml` runs on every push that changes more than text: the Python and UI suites,
-  the browser suites, and the built image under the compose file with a smoke check. `audit.yml`
-  looks for known vulnerabilities in the locked dependencies and for secrets in the whole
-  history, on every push and once a week. The Dockerfiles pin their base images by digest, and
-  Dependabot (`dependabot.yml`) moves those and the other dependencies once a week.
+  the built image under the compose file with a smoke check, and on `main` the browser suites.
+  `audit.yml` looks for known vulnerabilities in the locked dependencies and for secrets in the
+  whole history, on every push to `main` and once a week. The Dockerfiles pin their base images
+  by digest, and Dependabot (`dependabot.yml`) moves those and the other dependencies once a
+  week.
 
 ## Engineering rules
 

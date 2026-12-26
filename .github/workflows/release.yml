@@ -1,0 +1,50 @@
+name: Release
+
+# Push a tag `v<version>` on a commit of main that CI has passed. The version is the one in
+# src/singletree/__init__.py.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  actions: read
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the tag against the version, and that CI passed on this commit
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          if ! grep -qxF "__version__ = \"$version\"" src/singletree/__init__.py; then
+            echo "::error::the tag is $GITHUB_REF_NAME, and src/singletree/__init__.py has another version"
+            exit 1
+          fi
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            echo "::error::CI has not passed on $GITHUB_SHA; run it with: gh workflow run ci.yml, then run this again"
+            exit 1
+          fi
+          {
+            echo "VERSION=$version"
+            echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" # an image name is in lower case
+          } >> "$GITHUB_ENV"
+      - run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+      - name: Build and push the images
+        run: |
+          labels=(
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+            --label "org.opencontainers.image.version=$VERSION"
+          )
+          docker build "${labels[@]}" -t "$REGISTRY/singletree:$VERSION" -f deploy/Dockerfile .
+          docker build "${labels[@]}" -t "$REGISTRY/singletree-sandbox:$VERSION" -f deploy/sandbox.Dockerfile deploy
+          docker push "$REGISTRY/singletree:$VERSION"
+          docker push "$REGISTRY/singletree-sandbox:$VERSION"
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
