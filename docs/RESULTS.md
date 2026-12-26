@@ -1,9 +1,15 @@
 # Measured results
 
-Everything on this page was measured on 25 December 2026 on one shared server: 16 CPU cores,
+Everything on this page was measured on 25 and 26 December 2026 on one shared server: 16 CPU cores,
 58 GB of memory, no GPU, Ubuntu 24.04, with other people's jobs running. The load on the box is
 stated next to each number because it changes them. Nothing here is a claim about other
 hardware.
+
+**The system prompt has changed since.** Every result with a real model on this page is from before
+27 December 2026, when the wording of the base system prompt changed slightly: "lines marked
+[harness]" became "lines that start with [harness]". A message that the user sends during a run is
+now introduced by the line "[harness] The user says:". Nothing was measured again after that, so
+what the change does to a small model is not known.
 
 ## Real models
 
@@ -101,8 +107,8 @@ shuffled order, so a busy hour falls on all of them. A comparison that keeps few
 its pairs gets no verdict and no place in the profile. Read again under that rule, this run's
 `grounding=off` comparison keeps 57 of its 60 pairs and shows no clear difference; the other
 three keep 14, 9 and 18 pairs, which is not enough for a verdict. A new run from the current
-code, with `final_on_stall=false` as a fifth change, has been started and waits for a quieter
-machine.
+code, with `final_on_stall=false` as a fifth change, has not been made yet. It waits for a machine
+that is not limited in CPU.
 
 The sample is small as well. By the report's own estimate, a true difference under about 14.8
 points would probably go unseen with 2 repeats of 30 tasks. The baseline solved 5 tasks at least
