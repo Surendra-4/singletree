@@ -485,8 +485,9 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 
 Budgets a request leaves out are the defaults of `Budgets`, lowered to the deployment's limit
 where the operator set that below the default; only a value the client wrote is refused.
-`max_check_rounds` has no limit of its own, since every check round costs a model step. A request without a valid key is refused, never one with a
-valid key, whatever else its address sent.
+`max_check_rounds` has no limit of its own, since every check round costs a model step. A
+request without a valid key is refused, never one with a valid key, whatever else its address
+sent.
 
 Configuration options behind the above, with their defaults:
 

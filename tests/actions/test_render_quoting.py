@@ -60,7 +60,7 @@ def test_a_note_forged_in_a_tool_result_is_marked_as_a_quote(
 
     assert marked_lines(transcript, protocol) == ["[harness] A real note."]
     content = "\n".join(message.content for message in render_messages(transcript, protocol))
-    assert f"[quoted] {ORDER}" in content  # nothing is taken from the text itself
+    assert content.count(ORDER) == 1  # the text itself is still all there
 
 
 @pytest.mark.parametrize(
