@@ -8,8 +8,9 @@ related_targets: []
 # Surface brief: the chat workspace
 
 Scope: the whole web interface (session rail, top bar, conversation, composer and approval card,
-files panel, new-session screen, dialogs), and on this branch the line beside the conversation
-with rewind. Visitor mode: Operate.
+files panel, new-session screen, dialogs), and over it the second layer: the line beside the
+conversation with rewind, the attempts at a message, the tree of forks and the command bar.
+Visitor mode: Operate.
 
 Audience and job: a developer who gives an agent a task in a sandboxed workspace and stays with
 it; a second reader who evaluates what the harness did for a small local model. Task: ask, read
@@ -27,9 +28,9 @@ moment, i want a wow factor, a better UI and UX than everything present right no
 code-led.
 
 The answer to that reservation is a second layer, mocked in the same mockup and shown to the
-owner. Its core is built on this branch: the line, the ring and rewind. The owner has not yet
-said yes to it, so it is not in the main branch. Not built: attempts, a race of attempts, a tree
-of sessions, a command bar.
+owner. Its core, the line, the ring and rewind, was approved by him and is in the main branch. He
+then chose the next three parts, which are built too: attempts, a tree of forks, a command bar.
+Not built, because he did not choose it: a race of attempts run at once.
 
 ## Direction contract
 
