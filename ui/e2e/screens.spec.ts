@@ -290,8 +290,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Session menu" }).click();
       await page.getByRole("menuitem", { name: "Delete" }).click();
-      const deletion = page.getByRole("dialog", { name: "Delete this session and its 4 forks?" });
-      await expect(deletion.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
+      const deletion = page.getByRole("dialog", { name: "Delete all 5 sessions?" });
+      await expect(deletion.getByRole("button", { name: "Delete 5 sessions" })).toBeEnabled();
       await shot("67-delete-family");
       await page.keyboard.press("Escape");
 

@@ -383,8 +383,8 @@ test.describe("a server without keys", () => {
     await page.getByRole("button", { name: "Session menu" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page
-      .getByRole("dialog", { name: "Delete this session and its one fork?" })
-      .getByRole("button", { name: "Delete", exact: true })
+      .getByRole("dialog", { name: "Delete both sessions?" })
+      .getByRole("button", { name: "Delete 2 sessions" })
       .click();
     await expect(rail(page).getByText(/^No sessions yet\./)).toBeVisible();
     await expect

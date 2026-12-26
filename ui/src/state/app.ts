@@ -736,8 +736,11 @@ export const useApp = create<AppState>()((set, get) => {
           set({ sessions: get().sessions.filter((s) => s.id !== id) });
         }
       } catch (error) {
-        const some = `Only ${deleted} of ${ids.length} sessions could be deleted. `;
-        set({ notice: `${deleted > 0 ? some : ""}${describeError(error)}` });
+        const much =
+          deleted === 0
+            ? "No session was deleted."
+            : `Only ${deleted} of ${ids.length} sessions could be deleted.`;
+        set({ notice: `${much} ${describeError(error)}` });
       }
       set({ deleting: new Set([...get().deleting].filter((id) => !ids.includes(id))) });
     },

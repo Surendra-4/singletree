@@ -147,8 +147,15 @@
   margin: 0 4px 0 6px;
 }
 .attempts .place {
+  display: grid;
   margin-left: 6px;
   white-space: nowrap;
+}
+.attempts .place > * {
+  grid-area: 1 / 1;
+}
+.attempts .place > [aria-hidden="true"] {
+  visibility: hidden;
 }
 /* Under a finger each step takes 44 px, on a line that is as high as before. The message is padded
    by what that reaches past it, since it paints and hears nothing outside itself. */

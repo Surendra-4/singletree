@@ -13,8 +13,8 @@ import {
 import { formatAgo } from "../format";
 import { useApp } from "../state/app";
 import {
-  COMMAND_WORDS,
   type Command,
+  commandWords,
   generalCommands,
   matchingCommands,
   matchingSessions,
@@ -22,6 +22,7 @@ import {
   sessionCommands,
 } from "../state/commands";
 import { useRewind } from "../state/rewind";
+import { useFamily } from "../state/useFamily";
 import { useGroups } from "../state/useGroups";
 import { useModal } from "./Dialog";
 import { stepTo } from "./files/keys";
@@ -88,6 +89,7 @@ export function CommandBar({
   const open = useApp((s) => s.open);
   const sessions = useGroups();
   const visited = useApp((s) => s.visited);
+  const family = useFamily();
   const more = useApp((s) => s.olderCursor !== null);
   const filesOpen = useApp((s) => s.files.open);
   const at = useRewind((s) => s.at);
@@ -110,7 +112,7 @@ export function CommandBar({
         content: (
           <>
             <Icon name={ICONS[one.id]} size={18} />
-            <span className="title">{COMMAND_WORDS[one.id]}</span>
+            <span className="title">{commandWords(one)}</span>
             {shortcut && <KeyHint keys={shortcut.keys} />}
           </>
         ),
@@ -129,7 +131,11 @@ export function CommandBar({
         </>
       ),
     });
-    const own = open ? sessionCommands(open, at, filesOpen) : [];
+    // Only the server has all that is related to a session. The list has what is loaded of it.
+    const related = sessions.find((group) => group.sessions.some((one) => one.id === open?.id));
+    const count = family && !family.truncated ? family.sessions.length : null;
+    const alone = !family && (related?.sessions.length ?? 1) === 1;
+    const own = open ? sessionCommands(open, at, filesOpen, alone ? 1 : count) : [];
     // An open session has enough of its own to offer to someone who has not asked for another.
     const listed = search || open === null || query.trim() !== "";
     const found = listed ? matchingSessions(sessions, visited, query, open?.id ?? null) : [];
@@ -144,6 +150,7 @@ export function CommandBar({
   }, [
     search,
     open,
+    family,
     sessions,
     visited,
     filesOpen,

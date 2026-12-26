@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { EventData, SessionRecord } from "../api/types";
 import type { OpenSession } from "./app";
 import {
-  COMMAND_WORDS,
+  type Command,
+  commandWords,
+  deleteWords,
   generalCommands,
   matchingCommands,
   matchingSessions,
@@ -42,19 +44,21 @@ const ask = (n: number) => [ev.user(`m${n}`, `ask ${n}`), ev.runStarted(`r${n}`)
 /** Events 2 to 5, and 6 to 9 for the second run. */
 const run = (n: number) => [...ask(n), ev.delivered(`m${n}`), ev.runCompleted(`r${n}`)];
 
+const commandsFor = (open: OpenSession, at: number | null = null, filesOpen = false): Command[] =>
+  sessionCommands(open, at, filesOpen, 1);
 const ids = (open: OpenSession, at: number | null = null, filesOpen = false) =>
-  sessionCommands(open, at, filesOpen).map((command) => command.id);
+  commandsFor(open, at, filesOpen).map((command) => command.id);
 
 describe("what the command bar offers for the open session", () => {
   it("starts with what only changes the view, and has the rest once a run is over", () => {
     const open = opened(...run(1), ...run(2));
-    expect(sessionCommands(open, null, false)).toEqual([
+    expect(commandsFor(open)).toEqual([
       { id: "rewind", seq: 5 },
       { id: "show_files" },
       { id: "retry", seq: 5, text: "ask 2", checks: [] },
       { id: "fork", seq: 9 },
       { id: "rename" },
-      { id: "delete" },
+      { id: "delete", sessions: 1 },
     ]);
   });
 
@@ -74,7 +78,7 @@ describe("what the command bar offers for the open session", () => {
     const open = opened(...run(1), ...run(2));
     // Before the last message already.
     expect(ids(open, 5)).toEqual(["now", "show_files", "retry", "fork_here", "rename", "delete"]);
-    expect(sessionCommands(open, 1, false)).toContainEqual({ id: "fork_here", seq: 1 });
+    expect(commandsFor(open, 1)).toContainEqual({ id: "fork_here", seq: 1 });
     expect(ids(open, 1)).toContain("rewind");
   });
 
@@ -106,10 +110,9 @@ describe("what the command bar offers for the open session", () => {
 
 describe("finding a command", () => {
   const find = (query: string) =>
-    matchingCommands(
-      [...sessionCommands(opened(...run(1)), null, false), ...generalCommands(true)],
-      query,
-    ).map((command) => COMMAND_WORDS[command.id]);
+    matchingCommands([...commandsFor(opened(...run(1))), ...generalCommands(true)], query).map(
+      commandWords,
+    );
 
   it("goes by the beginnings of its words, in any order and case", () => {
     expect(find("th")).toEqual([
@@ -124,6 +127,15 @@ describe("finding a command", () => {
     expect(find("AGAIN try")).toEqual(["Try the last message again"]);
     expect(find("heme")).toEqual([]);
     expect(find("  ")).toHaveLength(10);
+  });
+
+  it("says that deleting takes all that is related to the session", () => {
+    expect([1, 2, 5, null].map(deleteWords)).toEqual([
+      "Delete this session",
+      "Delete both sessions",
+      "Delete all 5 sessions",
+      "Delete all its sessions",
+    ]);
   });
 
   it("offers the theme that is not on", () => {

@@ -2,22 +2,26 @@ import { useEffect, useState } from "react";
 import { describeError } from "../api/client";
 import type { SessionRecord } from "../api/types";
 import { useApp } from "../state/app";
+import { deleteWords } from "../state/commands";
 import { groupSessions } from "../state/groups";
 import { Dialog } from "./Dialog";
 import { titleOf } from "./Rail";
 
 /**
- * A session is deleted together with its forks, as they are one row of the list. That cannot be
- * undone, so it is asked for once more, with the number of sessions the server has at that moment.
+ * A session is deleted together with all it is related to, its forks and what it was forked from,
+ * as they are one row of the list. That cannot be undone, so it is asked for once more, with the
+ * number of sessions the server has at that moment.
  */
 export function DeleteDialog({ record, onClose }: { record: SessionRecord; onClose: () => void }) {
   const wholeFamily = useApp((s) => s.wholeFamily);
   const deleteSessions = useApp((s) => s.deleteSessions);
+  const openId = useApp((s) => s.open?.id);
   // What the list knows is the first guess, so that the words do not change in most cases.
-  const [loaded] = useState(
+  const [listed] = useState(
     () =>
-      groupSessions(useApp.getState().sessions).find((group) => group.sessions.includes(record))
-        ?.sessions.length ?? 1,
+      groupSessions(useApp.getState().sessions)
+        .find((group) => group.sessions.some((session) => session.id === record.id))
+        ?.sessions.map((session) => session.id) ?? [record.id],
   );
   const [ids, setIds] = useState<string[] | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
@@ -33,20 +37,24 @@ export function DeleteDialog({ record, onClose }: { record: SessionRecord; onClo
     };
   }, [wholeFamily, record.id]);
 
-  const forks = (ids?.length ?? loaded) - 1;
-  const title =
-    forks === 0
-      ? "Delete this session?"
-      : `Delete this session and its ${forks === 1 ? "one fork" : `${forks} forks`}?`;
+  // The first session is the last to go.
+  const all = ids ?? listed;
+  const open = all.indexOf(openId ?? "");
+  const forks = all.length - 1;
 
   return (
-    <Dialog title={title} onClose={onClose}>
+    <Dialog title={`${deleteWords(all.length)}?`} onClose={onClose}>
       <div className="dialog-body">
-        <p>
-          {forks === 0
-            ? `“${titleOf(record)}” is removed with its log and its sandbox. This cannot be undone.`
-            : `“${titleOf(record)}” is removed with every attempt and fork made from it, and with their logs and sandboxes. This cannot be undone.`}
-        </p>
+        {forks === 0 ? (
+          <p>“{titleOf(record)}” is removed with its log and its sandbox. This cannot be undone.</p>
+        ) : (
+          <p>
+            The first session and its {forks === 1 ? "one fork" : `${forks} forks`} are removed,
+            with their logs and sandboxes. This cannot be undone.
+            {open !== -1 && open < forks && " The session you have open is one of the forks."}
+            {open === -1 && ` They are listed as “${titleOf(record)}”.`}
+          </p>
+        )}
         {unread !== null && (
           <p className="probe" role="alert" data-state="error">
             Its forks could not be read, so nothing can be deleted now. {unread}
@@ -65,7 +73,7 @@ export function DeleteDialog({ record, onClose }: { record: SessionRecord; onClo
               onClose();
             }}
           >
-            Delete
+            {forks === 0 ? "Delete" : `Delete ${all.length} sessions`}
           </button>
         </footer>
       </div>

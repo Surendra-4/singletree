@@ -370,6 +370,8 @@ describe("deleting a session with its forks", () => {
     expect(app().sessions.map((session) => session.id)).toEqual(["ses_2", "ses_1", "ses_0"]);
     expect(app().deleting.size).toBe(0);
     expect(app().notice).toBe("Only 2 of 4 sessions could be deleted. The server's own words.");
+    await app().deleteSessions(["ses_2"]);
+    expect(app().notice).toBe("No session was deleted. The server's own words.");
   });
 });
 

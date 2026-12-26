@@ -33,7 +33,8 @@ export function AttemptSwitch({ attempts: { seq, attempts, current } }: { attemp
 
   /** What is on screen under the message is the open session's own, so its log has the word. */
   const words = attempts.map(({ outcome }, at) => (at === current && own ? own : outcome));
-  const place = `Attempt ${current + 1} of ${attempts.length}`;
+  const placeOf = (at: number) => `${at + 1} of ${attempts.length}`;
+  const place = `Attempt ${placeOf(current)}`;
 
   const coming = attempts.findIndex(({ session }) => session.id === arriving);
   const [late, setLate] = useState(false);
@@ -106,7 +107,11 @@ export function AttemptSwitch({ attempts: { seq, attempts, current } }: { attemp
           ))}
         </span>
       )}
-      <span className="place">{late ? `Opening attempt ${coming + 1}` : place}</span>
+      {/* Both words are there and one shows, so that the steps stay where they are. */}
+      <span className="place">
+        <span aria-hidden={late}>{place}</span>
+        <span aria-hidden={!late}>Opening {placeOf(coming === -1 ? current : coming)}</span>
+      </span>
       {step("next")}
     </div>
   );

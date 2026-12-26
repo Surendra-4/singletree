@@ -10,10 +10,11 @@ import { statusOf } from "./transcript";
 export type Command =
   | { id: "retry"; seq: number; text: string; checks: Check[] }
   | { id: "rewind" | "fork" | "fork_here"; seq: number }
-  | { id: "now" | "show_files" | "hide_files" | "stop" | "rename" | "delete" }
+  | { id: "now" | "show_files" | "hide_files" | "stop" | "rename" }
+  | { id: "delete"; sessions: number | null }
   | { id: "new" | "dark" | "light" | "shortcuts" | "connection" };
 
-export const COMMAND_WORDS: Record<Command["id"], string> = {
+const WORDS: Record<Exclude<Command["id"], "delete">, string> = {
   retry: "Try the last message again",
   rewind: "Rewind to before the last message",
   now: "Go back to now",
@@ -23,7 +24,6 @@ export const COMMAND_WORDS: Record<Command["id"], string> = {
   fork_here: "Fork from this point",
   stop: "Stop the run",
   rename: "Rename this session",
-  delete: "Delete this session",
   new: "New session",
   dark: "Use the dark theme",
   light: "Use the light theme",
@@ -32,13 +32,28 @@ export const COMMAND_WORDS: Record<Command["id"], string> = {
 };
 
 /**
+ * What deleting takes: a session goes with its forks and with what it was forked from. Null is more
+ * than one session, without knowing how many.
+ */
+export function deleteWords(sessions: number | null): string {
+  if (sessions === null) return "Delete all its sessions";
+  if (sessions === 1) return "Delete this session";
+  return sessions === 2 ? "Delete both sessions" : `Delete all ${sessions} sessions`;
+}
+
+export const commandWords = (command: Command): string =>
+  command.id === "delete" ? deleteWords(command.sessions) : WORDS[command.id];
+
+/**
  * What can be done with the open session, first what only changes the view: the first one is marked
- * when the command bar opens. `at` is the event the view is rewound to, or null for now.
+ * when the command bar opens. `at` is the event the view is rewound to, or null for now. `sessions`
+ * is how many go when it is deleted: see `deleteWords`.
  */
 export function sessionCommands(
   open: OpenSession,
   at: number | null,
   filesOpen: boolean,
+  sessions: number | null,
 ): Command[] {
   const { transcript } = open;
   const idle = statusOf(transcript) === "idle";
@@ -59,7 +74,7 @@ export function sessionCommands(
   }
   if (at !== null) commands.push({ id: "fork_here", seq: at });
   else if (idle && ended !== null) commands.push({ id: "fork", seq: ended });
-  if (open.record !== null) commands.push({ id: "rename" }, { id: "delete" });
+  if (open.record !== null) commands.push({ id: "rename" }, { id: "delete", sessions });
   return commands;
 }
 
@@ -76,8 +91,8 @@ const wordsOf = (text: string): string[] => text.toLowerCase().split(/\s+/).filt
 /** The commands of which every word that is typed begins a word. */
 export function matchingCommands(commands: readonly Command[], query: string): Command[] {
   const typed = wordsOf(query);
-  return commands.filter(({ id }) => {
-    const words = wordsOf(COMMAND_WORDS[id]);
+  return commands.filter((command) => {
+    const words = wordsOf(commandWords(command));
     return typed.every((start) => words.some((word) => word.startsWith(start)));
   });
 }

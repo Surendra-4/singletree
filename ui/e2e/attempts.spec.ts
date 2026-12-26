@@ -19,6 +19,7 @@ import {
   openApp,
   openAttempt,
   openSession,
+  option,
   rail,
   runEnded,
   said,
@@ -256,6 +257,7 @@ test("while the other attempt loads, everything stays and the switcher says what
   const answer = thread(page).getByText(/^parse_date now raises ValueError/);
   await expect(answer).toBeVisible();
   const place = await topOf(next(page));
+  const back = await previous(page).boundingBox();
   let arrive = (): void => undefined;
   const held = new Promise<void>((resolve) => {
     arrive = resolve;
@@ -265,12 +267,14 @@ test("while the other attempt loads, everything stays and the switcher says what
     await route.continue();
   });
   await next(page).click();
-  await expect(attempts(page)).toContainText("Opening attempt 2");
+  await expect(attempts(page).getByText("Opening 2 of 3")).toBeVisible();
+  await expect(attempts(page).getByText("Attempt 1 of 3")).toBeHidden();
   await expect(attempts(page)).toHaveAttribute("aria-busy", "true");
   await expect(pips(page)).toHaveCount(3);
   await expect(next(page)).toBeFocused();
   await expect(answer).toBeVisible();
   expect(Math.abs((await topOf(next(page))) - place)).toBeLessThanOrEqual(1);
+  expect(await previous(page).boundingBox()).toEqual(back);
 
   arrive();
   await expect(attempts(page)).toContainText("Attempt 2 of 3");
@@ -550,7 +554,7 @@ test("a new title is the open attempt's alone, and finds it from the others", as
   await expect(page).toHaveURL(ATTEMPTS.first);
 });
 
-test("deleting a row says how many forks go with it, and takes each before the session it came from", async ({
+test("deleting says how many sessions go, the first one too, and takes each before the one it came from", async ({
   page,
   mock,
 }) => {
@@ -559,14 +563,17 @@ test("deleting a row says how many forks go with it, and takes each before the s
   page.on("request", (request) => {
     if (request.method() === "DELETE") deleted.push(request.url().split("/").at(-1) ?? "");
   });
-  const dialog = page.getByRole("dialog", { name: "Delete this session and its 4 forks?" });
+  const dialog = page.getByRole("dialog", { name: "Delete all 5 sessions?" });
   await rail(page)
     .getByRole("button", { name: `Actions for ${ATTEMPTS.title}` })
     .click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await expect(dialog).toContainText(
-    `“${ATTEMPTS.title}” is removed with every attempt and fork made from it, and with their logs and sandboxes. This cannot be undone.`,
-  );
+  await expect(
+    dialog.getByText(
+      "The first session and its 4 forks are removed, with their logs and sandboxes. This cannot be undone. The session you have open is one of the forks.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Keep" })).toBeFocused();
   await dialog.getByRole("button", { name: "Keep" }).click();
   await expect(row(page)).toHaveCount(1);
@@ -574,7 +581,7 @@ test("deleting a row says how many forks go with it, and takes each before the s
 
   await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("button", { name: "Delete 5 sessions" }).click();
   await expect(heading(page, "New session")).toBeVisible();
   await expect(messageBox(page)).toBeFocused();
   await expect(row(page)).toHaveCount(0);
@@ -602,8 +609,8 @@ test("a deletion that stops half-way says so and leaves the rest as one row", as
   await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   await page
-    .getByRole("dialog", { name: "Delete this session and its 4 forks?" })
-    .getByRole("button", { name: "Delete", exact: true })
+    .getByRole("dialog", { name: "Delete all 5 sessions?" })
+    .getByRole("button", { name: "Delete 5 sessions" })
     .click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "Only 3 of 5 sessions could be deleted. The sandbox did not stop.",
@@ -619,11 +626,62 @@ test("nothing is deleted while the forks of a session cannot be read", async ({ 
   await page.route("**/family", (route) => route.abort());
   await page.getByRole("button", { name: "Session menu" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  const dialog = page.getByRole("dialog", { name: /^Delete this session/ });
+  const dialog = page.getByRole("dialog", { name: "Delete all 5 sessions?" });
   await expect(dialog.getByRole("alert")).toHaveText(
     /^Its forks could not be read, so nothing can be deleted now\. Could not reach the server\./,
   );
-  await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Delete 5 sessions" })).toBeDisabled();
+});
+
+test("the words of a deletion go by what is open: the first session, or another one", async ({
+  page,
+  mock,
+}) => {
+  await openAttempt(page, mock, "first");
+  const dialog = page.getByRole("dialog", { name: "Delete all 5 sessions?" });
+  const words =
+    "The first session and its 4 forks are removed, with their logs and sandboxes. This cannot be undone.";
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(dialog.getByText(words, { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep" }).click();
+
+  await openSession(page, LAYOUT);
+  await rail(page)
+    .getByRole("button", { name: `Actions for ${ATTEMPTS.title}` })
+    .click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(
+    dialog.getByText(`${words} They are listed as “${ATTEMPTS.title}”.`, { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep" }).click();
+
+  // The command bar says it for the session that is open.
+  await page.keyboard.press("Control+k");
+  await expect(option(page, "Delete this session")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await row(page).click();
+  await page.keyboard.press("Control+k");
+  await expect(option(page, "Delete all 5 sessions")).toBeVisible();
+});
+
+test("a tree that is longer than its panel is cut in the middle of a row", async ({
+  page,
+  mock,
+}) => {
+  await withMore(page, 20);
+  await openAttempt(page, mock, "second");
+  await forksButton(page).click();
+  const panel = await page.getByRole("dialog", { name: "Forks" }).boundingBox();
+  if (!panel) throw new Error("the panel is not on the page");
+  const fold = panel.y + panel.height;
+  const boxes = await forkTree(page)
+    .getByRole("treeitem")
+    .evaluateAll((rows) =>
+      rows.map((one) => one.getBoundingClientRect()).map(({ y, height }) => ({ y, height })),
+    );
+  const cut = boxes.find(({ y, height }) => y < fold && y + height > fold);
+  expect(((fold - (cut?.y ?? 0)) / (cut?.height ?? 1)).toFixed(1)).toBe("0.5");
 });
 
 test.describe("on a phone", () => {
