@@ -177,6 +177,7 @@ deployment, not taken from a real one: change them to what is normal for yours.
 | `StoreOverloaded` | critical | no database connection came free in time, callers got 503 | the load and slow queries of PostgreSQL |
 | `UnhandledError` | warning | a request met a bug | the traceback in the log, by request id |
 | `SlowRequests` | warning | 1 request in 20 takes over 2 seconds to begin its answer | the server's CPU and the database, not the model |
+| `ModelHangs` | critical | calls to an endpoint time out and none was answered for 15 minutes | restart the model server; see "When the model server is down" |
 | `ModelSlowToStart` | warning | first token after more than 30 seconds for 1 call in 20 | long prompts, or more slots than the machine can feed |
 | `ModelSlow` | warning | 1 call in 20 takes over 3 minutes | raise the threshold if the model is just slow |
 | `QueueWait` | warning | calls wait over 30 seconds for a slot on average | more slots, or a lower `limits.max_active_sessions_per_tenant` |
@@ -530,14 +531,11 @@ call and never answers, so each call lasts until its time is up: 600 seconds by 
   way above. Until then every new run waits for a call of its own to time out.
 - A run has 30 minutes in all (`max_seconds`). One that was already at work for 10 minutes when the
   hang began (20 with a fallback) ends first, with "The run used all 1800 seconds."
-- Hung calls hold their slots. A run that waits for a slot has no fault to go by, and asks the
-  server only when it gets one. Of runs that start together, with the defaults and a fallback, as
-  many as there are slots turn to it after 10 minutes, as many again after 20, and the rest run out
-  of time.
+- Runs that wait for a slot behind hung calls keep to the same times. When a call times out and the
+  server has answered nobody since it began, all calls that wait for that server fail with it.
 - `SingletreeNotReady` fires within minutes if the process is frozen. A server with a stuck GPU may
-  still answer that check, and then no alert is certain: `SingletreeModelErrors` needs calls that
-  keep failing for 5 minutes, and with the defaults hung ones fail every 10. Look for
-  `outcome="timeout"` in `singletree_model_calls_total`.
+  still answer that check. Then `SingletreeModelHangs` fires, once a call has timed out and nothing
+  has been answered for 15 minutes. If you change `request_timeout_s`, change that window too.
 
 A fallback should serve the same model, or one that works with the same settings: a session keeps
 those it was created with. **It is sent the whole conversation**, so a fallback that someone else

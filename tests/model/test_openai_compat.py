@@ -541,6 +541,7 @@ async def test_the_endpoint_timeout_bounds_the_whole_call() -> None:
         await client.complete(REQUEST)
 
     assert (failure.value.kind, failure.value.retryable) == ("timeout", True)
+    assert not failure.value.hung  # it was answering
     assert stream.closed
 
 
@@ -575,6 +576,7 @@ async def test_a_server_that_does_not_begin_its_answer_is_given_up_at_the_shorte
         await client.complete(REQUEST)
 
     assert (failure.value.kind, failure.value.retryable) == ("timeout", True)
+    assert failure.value.hung
 
 
 async def test_an_answer_that_has_begun_may_take_longer_than_its_first_token() -> None:
@@ -583,6 +585,32 @@ async def test_an_answer_that_has_begun_may_take_longer_than_its_first_token() -
     client = server.client(ENDPOINT.model_copy(update={"first_token_timeout_s": 0.4}))
 
     assert (await client.complete(REQUEST)).text == "ok"
+
+
+async def test_a_server_that_answers_one_of_its_calls_is_not_hung_for_the_others() -> None:
+    silent = PacedStream((60, TEXT_STREAM[0]))
+    long = PacedStream((0.1, TEXT_STREAM[0]), (60, TEXT_STREAM[1]))
+    streams = iter([silent, long])
+    server = FakeServer(lambda: httpx.Response(200, stream=next(streams)))
+    client = server.client(ENDPOINT.model_copy(update={"request_timeout_s": 0.4}))
+
+    failures = await asyncio.gather(
+        client.complete(REQUEST), client.complete(REQUEST), return_exceptions=True
+    )
+
+    assert [(failure.kind, failure.hung) for failure in failures] == [("timeout", False)] * 2
+
+
+async def test_an_answer_from_before_a_call_began_does_not_speak_for_the_server() -> None:
+    answers = iter([sse(*TEXT_STREAM), httpx.Response(200, stream=PacedStream((60, "[DONE]")))])
+    server = FakeServer(lambda: next(answers))
+    client = server.client(ENDPOINT.model_copy(update={"request_timeout_s": 0.05}))
+    assert (await client.complete(REQUEST)).text == "ok"
+
+    with pytest.raises(ModelError) as failure:
+        await client.complete(REQUEST)
+
+    assert failure.value.hung
 
 
 async def test_the_api_key_comes_from_the_environment_and_is_never_logged(

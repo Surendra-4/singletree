@@ -181,6 +181,7 @@ class OpenAICompatClient:
             transport=transport,
         )
         self._monotonic = monotonic
+        self._heard_at = float("-inf")  # when the server last gave any call a part of its answer
         self._probe_lock = asyncio.Lock()
         self._probe: _Probe | None = None
 
@@ -208,7 +209,8 @@ class OpenAICompatClient:
         first_piece_at: float | None = None
         started = self._monotonic()
         limit_s = self._endpoint.first_token_limit_s
-        ends_at = asyncio.get_running_loop().time() + self._endpoint.request_timeout_s
+        clock = asyncio.get_running_loop().time  # the one that asyncio.timeout goes by
+        began = clock()
         try:
             async with (
                 asyncio.timeout(limit_s) as deadline,
@@ -228,12 +230,13 @@ class OpenAICompatClient:
                     for choice in chunk.choices[:1]:
                         delta = choice.delta
                         finish = choice.finish_reason or finish
-                        if first_piece_at is None and (
-                            delta.content or delta.reasoning_content or delta.tool_calls
-                        ):
+                        piece = delta.content or delta.reasoning_content or delta.tool_calls
+                        if piece or choice.finish_reason:
+                            self._heard_at = clock()
+                        if first_piece_at is None and piece:
                             first_piece_at = self._monotonic()
                             limit_s = self._endpoint.request_timeout_s
-                            deadline.reschedule(ends_at)
+                            deadline.reschedule(began + limit_s)
                         if delta.reasoning_content:
                             reasoning.append(delta.reasoning_content)
                             if on_delta is not None:
@@ -249,6 +252,7 @@ class OpenAICompatClient:
                 "timeout",
                 f"{self._server} did not answer within {limit_s:g} s",
                 retryable=True,
+                hung=self._heard_at <= began,
             ) from exc
         except httpx.TransportError as exc:
             raise self._unreachable(exc) from exc

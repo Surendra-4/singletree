@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 
 from singletree.config import EndpointConfig
 from singletree.metrics import Metrics
-from singletree.protocols import Capabilities, NotFound, QueueFull, SlotLease
+from singletree.protocols import Capabilities, ModelError, NotFound, QueueFull, SlotLease
 from singletree.scheduler.slots import SlotScheduler
 from singletree.testing import NullModelClient, StaticModels
 
@@ -71,16 +71,23 @@ class Calls:
         tenant: str = "t1",
         session: str | None = None,
         service_s: float = 2.0,
+        fault: Exception | None = None,
     ) -> asyncio.Task[None]:
-        self.tasks[name] = asyncio.create_task(self._call(name, tenant, session or name, service_s))
+        """`fault` is what the call ends with, for one that fails."""
+        call = self._call(name, tenant, session or name, service_s, fault)
+        self.tasks[name] = asyncio.create_task(call)
         return self.tasks[name]
 
-    async def _call(self, name: str, tenant: str, session: str, service_s: float) -> None:
+    async def _call(
+        self, name: str, tenant: str, session: str, service_s: float, fault: Exception | None
+    ) -> None:
         async with self._scheduler.lease(
             endpoint="default", session_id=session, tenant_id=tenant
         ) as lease:
             self.leases[name] = lease
             await asyncio.sleep(service_s)
+            if fault is not None:
+                raise fault
 
     @property
     def order(self) -> list[str]:
@@ -613,6 +620,56 @@ async def test_slot_freed_while_a_cancelled_waiter_is_still_queued_goes_to_the_n
     assert scheduler.stats()["default"]["leases_granted"] == 3
 
 
+# ---------------------------------------------------------------------------- a hung server
+
+
+def timed_out(*, hung: bool) -> ModelError:
+    return ModelError("timeout", "no answer within 600 s", retryable=True, hung=hung)
+
+
+@virtual_time
+async def test_a_hung_server_fails_the_calls_of_every_tenant_that_wait_for_it_at_once() -> None:
+    scheduler = make_scheduler(slots=1, max_queue=3)
+    calls = Calls(scheduler)
+    calls.start("holder", tenant="a", service_s=600, fault=timed_out(hung=True))
+    for name in ("a1", "b1", "b2"):
+        calls.start(name, tenant=name[0])
+    await settle()
+    assert load(scheduler) == (1, 3)
+
+    await asyncio.wait(calls.tasks.values())
+
+    assert asyncio.get_running_loop().time() == pytest.approx(600)
+    assert calls.order == ["holder"]
+    faults = [str(task.exception()) for task in calls.tasks.values()]
+    assert faults == ["no answer within 600 s"] * 4
+    assert load(scheduler) == (0, 0)
+    assert set(tenant_load(scheduler).values()) == {0}
+
+    # The slot and the places in the queue are free again, and nobody was taken for served:
+    # tenant b has had no slot yet, so its call goes first.
+    again = Calls(scheduler)
+    for name in ("a1", "a2", "a3", "b1"):
+        again.start(name, tenant=name[0])
+    await again.finish()
+    assert again.order == ["a1", "b1", "a2", "a3"]
+
+
+@virtual_time
+async def test_a_call_that_timed_out_on_a_server_that_answers_fails_nobody_else() -> None:
+    scheduler = make_scheduler(slots=1)
+    calls = Calls(scheduler)
+    slow = calls.start("slow", service_s=600, fault=timed_out(hung=False))
+    calls.start("next")
+    calls.start("last")
+
+    await asyncio.wait(calls.tasks.values())
+
+    assert isinstance(slow.exception(), ModelError)
+    assert calls.order == ["slow", "next", "last"]
+    assert calls.leases["next"].queue_ms == pytest.approx(600_000)
+
+
 SLOTS = 2
 
 
@@ -624,7 +681,7 @@ class Client:
         self.state = "waiting"  # then "holding", then "gone"
         self.slot: int | None = None
         self.served = False
-        self.fail = False
+        self.fault: Exception | None = None  # what the call ends with
         self.done = asyncio.Event()
         self.task = asyncio.create_task(self._run(scheduler, session))
 
@@ -635,10 +692,15 @@ class Client:
             ) as lease:
                 self.state, self.slot, self.served = "holding", lease.slot_id, True
                 await self.done.wait()
-                if self.fail:
-                    raise RuntimeError("the model call failed")
+                if self.fault is not None:
+                    raise self.fault
         finally:
             self.state = "gone"
+
+    def finish(self, ending: str) -> None:
+        if ending != "answered":
+            self.fault = timed_out(hung=ending == "hung")
+        self.done.set()
 
 
 def in_state(clients: list[Client], state: str) -> list[Client]:
@@ -664,19 +726,21 @@ def check_invariants(scheduler: SlotScheduler, clients: list[Client]) -> None:
 Op = tuple[object, ...]
 
 arrivals = st.tuples(st.just("arrive"), st.integers(0, 2), st.integers(0, 3))
+endings = st.sampled_from(["answered", "failed", "hung"])
 # Arrivals are drawn twice as often as each other operation, and a run has at least 12
 # operations, so most runs build a queue for the cancellations to hit.
 operations = st.lists(
     st.one_of(
         arrivals,
         arrivals,
-        st.tuples(st.just("finish"), st.integers(0, 50), st.booleans()),
+        st.tuples(st.just("finish"), st.integers(0, 50), endings),
         st.tuples(st.just("cancel"), st.integers(0, 50)),
         st.tuples(
             st.just("hand_over"),
             st.integers(0, 50),
             st.frozensets(st.integers(0, 4)),
             st.booleans(),
+            endings,
         ),
     ),
     min_size=12,
@@ -689,19 +753,18 @@ async def apply(op: Op, scheduler: SlotScheduler, clients: list[Client]) -> None
     match op:
         case ("arrive", int(tenant), int(session)):
             clients.append(Client(scheduler, f"t{tenant}", f"s{session}"))
-        case ("finish", int(index), bool(fail)) if holders:
-            holder = holders[index % len(holders)]
-            holder.fail = fail
-            holder.done.set()
+        case ("finish", int(index), str(ending)) if holders:
+            holders[index % len(holders)].finish(ending)
         case ("cancel", int(index)) if holders or waiters:
             live = holders + waiters
             live[index % len(live)].task.cancel()
-        case ("hand_over", int(index), frozenset() as doomed, bool(grant_first)) if holders:
+        case ("hand_over", int(index), frozenset() as doomed, bool(granted), str(end)) if holders:
             # A holder finishes and waiters are cancelled in the same turn of the loop:
             # either before its release reaches the queue, where the cancelled waiters still
-            # are, or just after, when one of them has been granted the slot but not run.
-            holders[index % len(holders)].done.set()
-            if grant_first:
+            # are, or just after, when one of them has been granted the slot but not run, or
+            # all of them have been failed with a hung server and have not run.
+            holders[index % len(holders)].finish(end)
+            if granted:
                 await asyncio.sleep(0)
             for position in doomed:
                 if position < len(waiters):
@@ -726,7 +789,8 @@ async def test_slots_are_never_leaked_under_random_cancellation(ops: list[Op]) -
     await asyncio.gather(*(client.task for client in clients), return_exceptions=True)
 
     assert all(client.state == "gone" for client in clients)
-    assert all(client.served for client in clients if not client.task.cancelled())
+    unserved = [client.task for client in clients if not client.served]
+    assert all(task.cancelled() or isinstance(task.exception(), ModelError) for task in unserved)
     stats = scheduler.stats()["default"]
     assert (stats["running"], stats["waiting"]) == (0, 0)
     assert set(tenant_load(scheduler).values()) == {0}

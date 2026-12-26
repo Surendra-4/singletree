@@ -150,9 +150,12 @@ and without one the run fails with the timeout after 1200. With `first_token_tim
 both take 240. It is unset by default: a small machine reads a long prompt for minutes, longer
 when all its slots do, and a limit below that would fail calls that were going to be answered.
 
-A call that waits for a slot records no fault, whatever the calls ahead of it do, and the wait
-counts as the run's time. It asks the server itself once the calls that hold the slots have run
-out of time, so its own hang is found that much later, or the run's budget ends first.
+Calls that wait for a slot of a hung server learn of it with the call that finds out: the
+scheduler fails them with the same `timeout`, so their runs go by the same times as one that
+got a slot at once. A server counts as hung (`ModelError.hung`) when a call ran out of time and
+no call of this process was given any part of an answer since it began, this one included. A
+long answer that is cut off, or one that times out while others are being answered, fails
+nobody else.
 
 When an endpoint is given up:
 
@@ -404,6 +407,9 @@ snapshot into a new session's workspace, which is how fork restores files.
   affinity), else the free slot whose last session was used longest ago;
 - more than `max_queue` waiters on an endpoint raises `QueueFull` with a retry hint. The engine
   records it as a retryable model fault and calls the model again after its backoff;
+- when a call ends with a `ModelError` that says the server is hung, every call that waits for
+  the endpoint fails with the same fault. A failed call is out of the queue at once, was never
+  served as far as fairness goes, and joins the queue anew if its run calls again;
 - a call that has to queue tells its caller once, through `on_queued`, how many calls were
   waiting before it. That is where the engine's `queued` status comes from.
 

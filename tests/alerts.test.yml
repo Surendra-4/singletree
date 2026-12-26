@@ -1,0 +1,42 @@
+# What the alert on a hung model server does over time. Prometheus itself runs this, in CI:
+#   promtool test rules tests/alerts.test.yml
+rule_files:
+  - ../deploy/prometheus/alerts.yml
+evaluation_interval: 1m
+
+tests:
+  # The last answer comes at minute 5. Four calls hang from then on and time out at minute 15,
+  # and so do the next four at minute 25.
+  - interval: 1m
+    input_series:
+      - series: singletree_model_calls_total{instance="i", endpoint="default", outcome="ok"}
+        values: 0+1x5 5x40
+      - series: singletree_model_calls_total{instance="i", endpoint="default", outcome="timeout"}
+        values: 0x14 4x9 8x20
+    promql_expr_test:
+      - expr: ALERTS{alertname="SingletreeModelHangs"}
+        eval_time: 17m
+      - expr: ALERTS{alertname="SingletreeModelHangs"}
+        eval_time: 21m
+        exp_samples: &firing
+          - labels: >-
+              ALERTS{alertname="SingletreeModelHangs", alertstate="firing", severity="critical",
+              instance="i", endpoint="default"}
+            value: 1
+      - expr: ALERTS{alertname="SingletreeModelHangs"}
+        eval_time: 35m
+        exp_samples: *firing
+      # The rule for calls that keep failing does not see it.
+      - expr: ALERTS{alertname="SingletreeModelErrors", alertstate="firing"}
+        eval_time: 21m
+
+  # A long answer times out while the server gives others theirs.
+  - interval: 1m
+    input_series:
+      - series: singletree_model_calls_total{instance="i", endpoint="default", outcome="ok"}
+        values: 0+1x40
+      - series: singletree_model_calls_total{instance="i", endpoint="default", outcome="timeout"}
+        values: 0x14 1x25
+    promql_expr_test:
+      - expr: ALERTS{alertname="SingletreeModelHangs"}
+        eval_time: 21m
