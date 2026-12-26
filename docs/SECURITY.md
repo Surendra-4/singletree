@@ -24,6 +24,7 @@ This page says what protects whom, and what does not.
 | A command reads the server's secrets | Nothing from the server's environment enters the container. Model endpoint keys stay in the server process. |
 | A planted symlink makes a file tool read a host path | File tools run inside the container, so paths resolve there, not on the host. |
 | The sandbox is missing or broken | The server runs a self-test at startup and does not start if the driver cannot isolate. There is no fallback to running commands directly. |
+| Text the model reads poses as the harness | The system prompt says to obey the user and lines that start with `[harness]`. A line that starts so in a tool result, in what a completion check printed, in a summary or in the model's own earlier text is shown as `[quoted] [harness] ...`, in both action protocols, however it is disguised with letter case, wide forms, colour codes or characters that do not show. |
 | The model changes things without consent | Permission mode `ask` holds every mutating tool call for approval; `readonly` denies them. `auto` relies on the sandbox alone. |
 | Nobody can tell what happened | The session log records every model call, tool call, approval and decision, append-only. |
 | One tenant uses up the model server | Model calls are scheduled fairly across tenants. A request rate limit per key answers 429. The queue of model calls waiting for a slot is bounded; a call that finds it full is retried by the engine. |

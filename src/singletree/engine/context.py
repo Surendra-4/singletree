@@ -103,8 +103,14 @@ def _line(item: TranscriptItem) -> str:
         case HarnessNote():
             text = f"Harness: {item.text}"
         case Summary():
-            return f"Earlier summary: {item.text}"  # already short, and all that is left of it
-    return _clip(text, _ITEM_CHARS)
+            return _entry(f"Earlier summary: {item.text}")  # short, and all that is left of it
+    return _entry(_clip(text, _ITEM_CHARS))
+
+
+def _entry(text: str) -> str:
+    """One entry of the history. Its further lines are set in, so that no line of a tool's
+    output can pass for an entry of its own, such as something the user said."""
+    return "\n  ".join(text.splitlines())
 
 
 def _clip(text: str, limit: int) -> str:

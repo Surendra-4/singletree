@@ -14,7 +14,7 @@ Design commitments, each one backed by published evidence (see `docs/RESEARCH.md
    built-in bench can measure them per model and write a profile.
 4. **Local inference is a scarce, shared resource.** Model calls go through a scheduler that
    knows the server's slots and real context window and is fair across tenants.
-5. **Small prompt, few tools.** Six tools and a base prompt under 300 tokens (203 with the
+5. **Small prompt, few tools.** Six tools and a base prompt under 300 tokens (about 205 with the
    Qwen3.5 tokenizer). With the six tool descriptions the system prompt of the `json` protocol
    is about 1,100 tokens.
 
@@ -239,6 +239,15 @@ already repaired and validated. The engine never sees raw model output.
     table: accepted. Else the step runner asks the environment through the `exists(kind, value)`
     check the engine passes to `execute`, which answers for `file` and `dir` with
     `sandbox.stat` (false on a sandbox error and for every other kind): if it exists it is
+- **Only the harness writes `[harness]`.** The system prompt tells the model to obey the user
+  and lines that start with that mark. So where a tool result, the text of a note (it can quote
+  what a check printed), a summary or earlier text of the model has a line that starts with it,
+  the line is rendered as `[quoted] [harness] ...`, in both protocols. Letter case, wide forms,
+  colour codes and characters that do not show make no difference. The rest of the line and
+  every other mention of the word stay as they are, and the log keeps the original. A numbered
+  line of `read_file` and a search hit start with something else and need no mark. In the
+  request for a summary, the further lines of each entry are set in, so that a line of an
+  output cannot pass for an entry.
     accepted as written, with no repair note. Else, with `features.repair`, exactly one known
     value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
     with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
