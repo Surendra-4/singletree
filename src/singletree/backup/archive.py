@@ -69,8 +69,7 @@ def restore_backup(config: ServerConfig, directory: Path, *, replace: bool = Fal
         if manifest.schema_version > known:
             raise BackupError(
                 f"the backup has schema version {manifest.schema_version}, and this build of "
-                f"Singletree knows versions up to {known}. Restore it with Singletree "
-                f"{manifest.singletree}, which made it, or a later one"
+                f"Singletree knows versions up to {known}. Restore it with a newer build"
             )
         root = config.sandbox.root.resolve()
         database.require_free(replace=replace)
@@ -101,8 +100,8 @@ def describe(manifest: Manifest) -> str:
         f"files: {manifest.files} ({manifest.file_bytes} bytes)",
     ]
     lines += [
-        f"not in the backup: {count} entries in the files of {session_id} (special files, "
-        "files the server may not read, or directories nested too deep)"
+        f"left out from {session_id}: {count} (special files, what the server may not read, "
+        "directories nested too deep)"
         for session_id, count in manifest.left_out.items()
     ]
     if manifest.deleted_meanwhile:

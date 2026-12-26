@@ -251,7 +251,7 @@ def test_a_backup_of_a_newer_schema_is_refused(
 
     with monkeypatch.context() as patched:
         older_build(patched)
-        with pytest.raises(BackupError, match=r"schema version \d+.* up to \d+.*which made it"):
+        with pytest.raises(BackupError, match=r"schema version \d+.* up to \d+.*a newer build"):
             restore_backup(deployment.config, tmp_path / "backup", replace=True)
 
     assert rows(deployment) == before
@@ -486,7 +486,7 @@ def test_the_commands_say_what_they_did(
     ]
     assert "sessions 2" in said[2]
     assert said[3].startswith("files: 6 (")
-    assert said[4].startswith(f"not in the backup: 1 entries in the files of {filled.session_id} (")
+    assert said[4].startswith(f"left out from {filled.session_id}: 1 (")
     assert json.loads((tmp_path / "backup/backup.json").read_text())["left_out"] == {
         filled.session_id: 1
     }

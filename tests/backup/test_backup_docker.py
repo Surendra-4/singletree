@@ -54,12 +54,14 @@ def test_after_a_restore_a_container_left_running_works_in_the_restored_director
 
     try:
         session_id = asyncio.run(session_with_a_running_container())
+        is_running = ("inspect", "--format", "{{.State.Running}}", f"st-{session_id}")
         write_backup(config, tmp_path / "backup")
-        assert docker("inspect", "--format", "{{.State.Running}}", f"st-{session_id}") == "true"
+        assert docker(*is_running) == "true"
         sqlite.wipe()
 
         restore_backup(config, tmp_path / "backup")
 
+        assert docker(*is_running) == "false"
         assert asyncio.run(go_on(session_id)) == "kept\n"
         assert (sqlite.root / session_id / "new.txt").read_text() == "new\n"
     finally:
