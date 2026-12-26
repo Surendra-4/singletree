@@ -1,6 +1,7 @@
-// The browser tab's icon: the product's mark, a ring on a line, drawn in the colour of how the
-// open session is doing. It is made here and not kept as files, so the three states cannot
-// drift apart.
+// The browser tab: its title, and its icon, which is the product's mark, a ring on a line, drawn in
+// the colour of how the open session is doing. The icon is made here and not kept as files, so the
+// three states cannot drift apart. The one at rest is also public/favicon.svg, for a page whose
+// scripts have not run.
 
 export type TabState = "idle" | "working" | "waiting";
 
@@ -25,4 +26,11 @@ export function favicon(state: TabState): string {
     `<g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">` +
     `<path d="M1.5 10h4.5M14 10h4.5"/><circle cx="10" cy="10" r="4" fill="${fill}"/></g></svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+export function showTab(title: string, state: TabState): void {
+  document.title = title;
+  // The PNG beside it is for browsers that cannot draw this one.
+  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
+  if (icon) icon.href = favicon(state);
 }

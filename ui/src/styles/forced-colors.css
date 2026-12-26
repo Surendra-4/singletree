@@ -1,0 +1,96 @@
+/* Windows high contrast and what is like it. The browser gives the page the user's own colours: it
+   takes out shadows, gradients and every fill that is not one of the system's colours. So the
+   tokens become system colours here, which keeps all that is drawn with them, and what a fill
+   alone tells apart gets another sign. */
+
+@media (forced-colors: active) {
+  :root {
+    --bg: Canvas;
+    --surface: Canvas;
+    --surface-2: Canvas;
+    --line: GrayText;
+    --line-2: GrayText;
+    --field: CanvasText;
+    --ink: CanvasText;
+    --ink-2: CanvasText;
+    --ink-3: CanvasText;
+    --accent: Highlight;
+    --accent-hover: Highlight;
+    --accent-mark: Highlight;
+    --on-accent: HighlightText;
+    --ok: CanvasText;
+    --bad: CanvasText;
+    --warn: CanvasText;
+  }
+
+  /* ---------- What is chosen or switched on ---------- */
+
+  /* The browser would put its own ground behind the words, so it leaves these alone. The ring of
+     the focus stands inside them, in the colour of their words. */
+  .row[aria-current="page"],
+  .tool[aria-pressed="true"],
+  .option[aria-selected="true"],
+  .files-panel :is(.tab, .file)[aria-selected="true"],
+  .files-panel .file[aria-current="true"],
+  .segmented input:checked + span {
+    --surface: Highlight;
+    --raised: Highlight;
+    --hover: Highlight;
+    --ink: HighlightText;
+    --ink-2: HighlightText;
+    --ink-3: HighlightText;
+    --ok: HighlightText;
+    --bad: HighlightText;
+    --accent-mark: HighlightText;
+    forced-color-adjust: none;
+    outline-offset: -4px;
+  }
+
+  /* ---------- What a fill sets apart from the page ---------- */
+
+  .btn.primary {
+    forced-color-adjust: none;
+  }
+  .send:disabled {
+    border: 1px solid GrayText;
+    color: GrayText;
+  }
+  :is(.bubble, .code, .detail) {
+    border: 1px solid GrayText;
+  }
+  .dock {
+    background: Canvas;
+  }
+  /* These have no ring of their own for the focus: elsewhere their border turns darker. */
+  :is(.composer, .edit):focus-within:has(textarea:focus-visible) {
+    outline: 2px solid Highlight;
+  }
+
+  /* ---------- Marks ---------- */
+
+  .ring[data-size="large"][data-state="live"] {
+    border-color: GrayText;
+    border-top-color: Highlight;
+  }
+  .ring[data-size="large"][data-state="waiting"] {
+    padding: 3px;
+    background: CanvasText content-box;
+  }
+
+  /* ---------- The line beside the conversation ---------- */
+
+  .thread {
+    --running: Highlight;
+  }
+  .thread > .user[data-next="work"]::before {
+    background: Highlight;
+  }
+  .tick:is(:hover, [aria-current])::before {
+    background: Highlight;
+  }
+  .thread > [data-future]::before,
+  .thread > .here::after {
+    border-left: 1px dashed GrayText;
+    background: none;
+  }
+}

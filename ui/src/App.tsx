@@ -6,12 +6,13 @@ import { DeleteDialog } from "./components/DeleteDialog";
 import { FilesPanel } from "./components/files/FilesPanel";
 import { hasOverlay } from "./components/focus";
 import { NewSession } from "./components/NewSession";
+import { NotFound } from "./components/NotFound";
 import { Rail, titleOf } from "./components/Rail";
 import { Session } from "./components/Session";
 import { Settings } from "./components/Settings";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { TopBar } from "./components/TopBar";
-import { favicon } from "./favicon";
+import { showTab } from "./favicon";
 import { TIGHT } from "./layout";
 import { useApp } from "./state/app";
 import type { Command } from "./state/commands";
@@ -56,6 +57,7 @@ export function App() {
   const boot = useApp((s) => s.boot);
   // The open session is read through what the layout needs of it, so the shell does not
   // render again for every event of a run.
+  const missing = useApp((s) => s.route.view === "missing");
   const sessionId = useApp((s) => (s.route.view === "session" ? (s.open?.id ?? null) : null));
   const title = useApp((s) => (s.open?.record ? titleOf(s.open.record) : null));
   const status = useApp((s) =>
@@ -97,16 +99,11 @@ export function App() {
   // its title, and in the mark, which is ink at rest, blue while the session works and amber,
   // and filled like the ring, while it waits for the user.
   useEffect(() => {
-    const name = sessionId === null ? "New session" : (title ?? "Session");
-    const state = status === "waiting" ? "Needs you" : status === "idle" ? null : "Working";
-    document.title = state ? `${state} · ${name}` : `${name} · Singletree`;
-    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (icon) {
-      icon.href = favicon(
-        status === "waiting" ? "waiting" : status === "idle" ? "idle" : "working",
-      );
-    }
-  }, [sessionId, title, status]);
+    const name = missing ? "Not found" : sessionId === null ? "New session" : (title ?? "Session");
+    if (status === "idle") showTab(`${name} · Singletree`, "idle");
+    else if (status === "waiting") showTab(`Needs you · ${name}`, "waiting");
+    else showTab(`Working · ${name}`, "working");
+  }, [missing, sessionId, title, status]);
 
   // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
   const drawerWasOpen = useRef(false);
@@ -322,6 +319,8 @@ export function App() {
             inputRef={input}
             onConnection={() => setDialog({ kind: "connection" })}
           />
+        ) : missing ? (
+          <NotFound onNew={startNew} />
         ) : (
           <NewSession inputRef={input} onConnection={() => setDialog({ kind: "connection" })} />
         )}

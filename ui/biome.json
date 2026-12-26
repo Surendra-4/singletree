@@ -5,6 +5,7 @@
       "src/**",
       "e2e/**",
       "mock/**",
+      "scripts/**",
       "*.ts",
       "*.json",
       "index.html",
