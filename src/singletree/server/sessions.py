@@ -8,19 +8,21 @@ from fastapi import APIRouter, Body, Query
 
 from singletree.events import ApprovalResolved, CancelRequested, UserMessage
 from singletree.ids import new_id
-from singletree.protocols import EventStore, SeqConflict, SessionRecord
+from singletree.protocols import EventStore, FamilyMember, SeqConflict, SessionRecord
 from singletree.server.appends import Input, announce, append_decided
 from singletree.server.bounds import bounded_checks
-from singletree.server.errors import ApiError, retry_after
+from singletree.server.errors import ApiError, not_found, retry_after
 from singletree.server.history import pending_calls, state_at
 from singletree.server.schemas import (
     Accepted,
     CreateSession,
     EventPage,
+    FamilySession,
     MessageAccepted,
     PostMessage,
     RenameSession,
     ResolveApproval,
+    SessionFamily,
     SessionList,
 )
 from singletree.server.sessionconfig import complete_config
@@ -38,6 +40,8 @@ router = APIRouter(prefix=API_PREFIX)
 # A tenant at its cap gets a slot back when one of its runs ends, which no clock predicts; this
 # is how long a client should wait before it looks again.
 _ACTIVE_CAP_RETRY_S = 5.0
+
+MAX_FAMILY_SESSIONS = 200  # in one answer
 
 
 @router.post("/sessions", status_code=201)
@@ -69,6 +73,43 @@ async def list_sessions(
 @router.get("/sessions/{session_id}")
 async def get_session(session: Owned) -> SessionRecord:
     return session
+
+
+@router.get("/sessions/{session_id}/family")
+async def read_family(session: Owned, state: State) -> SessionFamily:
+    """The session, those it was forked from and those forked from them, as one tree.
+
+    In a family of more than MAX_FAMILY_SESSIONS the answer holds those nearest to the root,
+    and the session that was asked about may not be one of them."""
+    family = await state.runtime.store.list_family(
+        session.tenant_id, session.id, limit=MAX_FAMILY_SESSIONS + 1
+    )
+    if not family:  # deleted since it was looked up
+        raise not_found(f"session {session.id}")
+    root_id = family[0].session.id
+    return SessionFamily(
+        root_id=root_id,
+        truncated=len(family) > MAX_FAMILY_SESSIONS,
+        sessions=tuple(_in_family(root_id, member) for member in family[:MAX_FAMILY_SESSIONS]),
+    )
+
+
+def _in_family(root_id: str, member: FamilyMember) -> FamilySession:
+    record = member.session
+    return FamilySession(
+        id=record.id,
+        # The record of a fork whose parent was deleted still names it. Here it would name a
+        # session that is not in the list, and leave a reader looking for the root.
+        parent_id=None if record.id == root_id else record.parent_id,
+        forked_at_seq=record.forked_at_seq,
+        title=record.title,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        status=record.status,
+        head_seq=record.head_seq,
+        first_message=member.first_message,
+        last_run=member.last_run,
+    )
 
 
 @router.patch("/sessions/{session_id}")

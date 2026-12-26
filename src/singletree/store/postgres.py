@@ -33,7 +33,10 @@ from singletree.ids import new_id
 from singletree.offloop import off_loop
 from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
 from singletree.protocols import (
+    FIRST_MESSAGE_CHARS,
     ApiKey,
+    FamilyMember,
+    LastRun,
     LeaseLost,
     NotFound,
     Overloaded,
@@ -50,6 +53,44 @@ _COMMAND_TIMEOUT_S = 30.0
 _MIGRATION_TIMEOUT_S = 600.0
 _MIGRATION_LOCK = 0x53696E676C657472  # advisory lock key: one migrating process per database
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
+# `ancestor` goes from the session up to the root, `member` from the root down, one generation
+# after the other. The walk down reads the index `sessions_by_parent` for the whole family,
+# which the limit on a tenant's sessions bounds; the logs are looked into only for the sessions
+# that are returned, and there the indexes `events_messages` and `events_run_ends` lead to the
+# one event that is wanted.
+# Parameters: $1 the tenant, $2 the session, $3 how many at most, $4 FIRST_MESSAGE_CHARS.
+_LIST_FAMILY = """
+WITH RECURSIVE ancestor (id, parent_id, height) AS (
+    SELECT id, parent_id, 0 FROM sessions WHERE id = $2 AND tenant_id = $1
+    UNION ALL
+    SELECT parent.id, parent.parent_id, height + 1
+    FROM ancestor JOIN sessions AS parent ON parent.id = ancestor.parent_id
+    WHERE parent.tenant_id = $1
+), member (id, depth) AS (
+    (SELECT id, 0 FROM ancestor ORDER BY height DESC LIMIT 1)
+    UNION ALL
+    SELECT fork.id, depth + 1
+    FROM member JOIN sessions AS fork ON fork.tenant_id = $1 AND fork.parent_id = member.id
+), nearest AS (
+    SELECT s.*, depth, COALESCE(s.forked_at_seq, 0) AS forked_at
+    FROM member JOIN sessions AS s ON s.id = member.id
+    ORDER BY depth, forked_at, s.created_at, s.id LIMIT $3
+)
+SELECT nearest.*, lease_until > clock_timestamp() AS leased,
+       message.text AS first_message, run.status AS run_status, run.verified AS run_verified
+FROM nearest
+LEFT JOIN LATERAL (
+    SELECT left(data ->> 'text', $4) AS text FROM events
+    WHERE session_id = nearest.id AND data ->> 'type' = 'user.message' AND seq > forked_at
+    ORDER BY seq LIMIT 1
+) AS message ON TRUE
+LEFT JOIN LATERAL (
+    SELECT data ->> 'status' AS status, (data ->> 'verified')::boolean AS verified FROM events
+    WHERE session_id = nearest.id AND data ->> 'type' = 'run.completed' AND seq > forked_at
+    ORDER BY seq DESC LIMIT 1
+) AS run ON TRUE
+ORDER BY depth, forked_at, nearest.created_at, nearest.id
+"""
 
 
 def _without_nul(text: str) -> str:
@@ -125,6 +166,15 @@ def _record(row: asyncpg.Record) -> SessionRecord:
         updated_at=row["updated_at"],
         parent_id=row["parent_id"],
         forked_at_seq=row["forked_at_seq"],
+    )
+
+
+def _member(row: asyncpg.Record) -> FamilyMember:
+    status = row["run_status"]
+    return FamilyMember(
+        session=_record(row),
+        first_message=row["first_message"],
+        last_run=None if status is None else LastRun(status=status, verified=row["run_verified"]),
     )
 
 
@@ -337,6 +387,12 @@ class PostgresStore:
         assert row is not None
         count: int = row["sessions"]
         return count
+
+    async def list_family(
+        self, tenant_id: str, session_id: str, *, limit: int
+    ) -> list[FamilyMember]:
+        rows = await self._fetch(_LIST_FAMILY, tenant_id, session_id, limit, FIRST_MESSAGE_CHARS)
+        return [_member(row) for row in rows]
 
     async def delete_session(self, session_id: str) -> None:
         await self._fetch("DELETE FROM sessions WHERE id = $1", session_id)

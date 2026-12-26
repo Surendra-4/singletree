@@ -16,6 +16,7 @@ restarts.
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -29,7 +30,10 @@ from pydantic import TypeAdapter
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
 from singletree.ids import new_id
 from singletree.protocols import (
+    FIRST_MESSAGE_CHARS,
     ApiKey,
+    FamilyMember,
+    LastRun,
     LeaseLost,
     NotFound,
     SeqConflict,
@@ -77,6 +81,46 @@ UPDATE sessions SET lease_owner = ?1, lease_until = ?2 WHERE id IN (
 """
 # Answered from the index `sessions_by_tenant` alone, without reading a session.
 COUNT_SESSIONS = "SELECT count(*) FROM sessions WHERE tenant_id = ?"
+# `ancestor` goes from the session up to the root, `member` from the root down. In a recursive
+# query ORDER BY says which row is taken next and LIMIT how many are, so the walk down goes one
+# generation after the other and ends at the limit, however large the family is. The conditions
+# on `$.type` are those of the indexes `events_messages` and `events_run_ends`, word for word:
+# each of the two inner queries reads one event of a log.
+# Parameters: ?1 the tenant, ?2 the session, ?3 how many at most, ?4 FIRST_MESSAGE_CHARS.
+LIST_FAMILY = """
+WITH RECURSIVE ancestor (id, parent_id, height) AS (
+    SELECT id, parent_id, 0 FROM sessions WHERE id = ?2 AND tenant_id = ?1
+    UNION ALL
+    SELECT parent.id, parent.parent_id, height + 1
+    FROM ancestor JOIN sessions AS parent ON parent.id = ancestor.parent_id
+    WHERE parent.tenant_id = ?1
+), member (depth, forked_at, created_at, id) AS (
+    SELECT * FROM (
+        SELECT 0, coalesce(s.forked_at_seq, 0), s.created_at, s.id
+        FROM ancestor JOIN sessions AS s ON s.id = ancestor.id
+        ORDER BY height DESC LIMIT 1
+    )
+    UNION ALL
+    SELECT depth + 1, coalesce(fork.forked_at_seq, 0), fork.created_at, fork.id
+    FROM member JOIN sessions AS fork ON fork.tenant_id = ?1 AND fork.parent_id = member.id
+    ORDER BY 1, 2, 3, 4 LIMIT ?3
+)
+SELECT s.*,
+    (
+        SELECT substr(json_extract(data, '$.text'), 1, ?4) FROM events
+        WHERE session_id = s.id AND json_extract(data, '$.type') = 'user.message'
+          AND seq > member.forked_at
+        ORDER BY seq LIMIT 1
+    ) AS first_message,
+    (
+        SELECT json_extract(data, '$.status', '$.verified') FROM events
+        WHERE session_id = s.id AND json_extract(data, '$.type') = 'run.completed'
+          AND seq > member.forked_at
+        ORDER BY seq DESC LIMIT 1
+    ) AS last_run
+FROM member JOIN sessions AS s ON s.id = member.id
+ORDER BY depth, forked_at, s.created_at, s.id
+"""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -142,6 +186,16 @@ def _record(row: sqlite3.Row, now: int) -> SessionRecord:
         updated_at=_moment(row["updated_at"]),
         parent_id=row["parent_id"],
         forked_at_seq=row["forked_at_seq"],
+    )
+
+
+def _member(row: sqlite3.Row, now: int) -> FamilyMember:
+    last_run = None
+    if row["last_run"] is not None:
+        status, verified = json.loads(row["last_run"])
+        last_run = LastRun(status=status, verified=verified)
+    return FamilyMember(
+        session=_record(row, now), first_message=row["first_message"], last_run=last_run
     )
 
 
@@ -458,6 +512,15 @@ class SqliteStore:
         rows = await self._read(COUNT_SESSIONS, tenant_id)
         count: int = rows[0][0]
         return count
+
+    async def list_family(
+        self, tenant_id: str, session_id: str, *, limit: int
+    ) -> list[FamilyMember]:
+        rows = await self._read(
+            LIST_FAMILY, tenant_id, session_id, max(limit, 0), FIRST_MESSAGE_CHARS
+        )
+        now = _micros(self._now())
+        return [_member(row, now) for row in rows]
 
     async def delete_session(self, session_id: str) -> None:
         await self._write("DELETE FROM sessions WHERE id = ?", session_id)
