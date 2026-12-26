@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from singletree.protocols import (
     SandboxError,
     SandboxUnavailable,
 )
-from singletree.sandbox import open_sandbox_provider
+from singletree.sandbox import open_sandbox_provider, snapshots
 from singletree.sandbox.docker import DockerSandboxProvider
 from singletree.sandbox.process import ProcessSandboxProvider
 
@@ -94,6 +95,35 @@ async def test_snapshot_diff_read_and_clone(provider: ProcessSandboxProvider, ro
     ]
     assert await provider.snapshot("ses_2") == first
     assert not (root / "ses_1" / ".snapshots").exists()
+
+
+async def test_a_clone_that_is_cancelled_has_ended_before_its_caller_goes_on(
+    provider: ProcessSandboxProvider, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread that copies cannot be stopped. Were it left alone, the workspace would appear
+    after whoever cancelled the clone had cleared up."""
+    await (await provider.get("ses_1", "tenant_1")).write_file("a.txt", b"x")
+    snapshot = await provider.snapshot("ses_1")
+    copying, go_on = threading.Event(), threading.Event()
+    copy = snapshots.shutil.copyfileobj
+
+    def held(*args: object) -> None:
+        copying.set()
+        assert go_on.wait(20)
+        copy(*args)
+
+    monkeypatch.setattr(snapshots.shutil, "copyfileobj", held)
+    clone = asyncio.create_task(provider.clone("ses_1", snapshot, "ses_2", "tenant_1"))
+    assert await asyncio.to_thread(copying.wait, 20)
+
+    clone.cancel()
+    await asyncio.sleep(0.01)
+    assert not clone.done()
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await clone
+
+    assert (root / "ses_2" / "a.txt").read_text() == "x"
 
 
 async def test_clone_of_nothing_is_an_empty_workspace(provider: ProcessSandboxProvider) -> None:

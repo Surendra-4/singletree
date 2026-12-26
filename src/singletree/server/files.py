@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import contextlib
+from collections.abc import AsyncIterator, Iterable
 from pathlib import PurePosixPath
 from typing import Annotated
 
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
+from singletree.deletion import delete_session
 from singletree.events import WorkspaceSnapshotted
-from singletree.protocols import DirEntry, EventStore, SessionRecord
+from singletree.protocols import DirEntry, EventStore, Sandbox, SessionRecord
 from singletree.server.errors import ApiError, invalid, not_found
 from singletree.server.history import read_before
 from singletree.server.schemas import Diff, FileList
-from singletree.server.state import API_PREFIX, Owned, State
+from singletree.server.state import API_PREFIX, AppState, Owned, State, require_session
 
 router = APIRouter(prefix=API_PREFIX)
 
@@ -25,8 +27,8 @@ _MAX_FILE_BYTES = 1_000_000
 async def list_files(session: Owned, state: State, snapshot: str | None = None) -> FileList:
     sandboxes = state.runtime.sandboxes
     if snapshot is None:
-        sandbox = await sandboxes.get(session.id, session.tenant_id)
-        return FileList(entries=tuple(await sandbox.walk()))
+        async with _workspace_of(session, state) as sandbox:
+            return FileList(entries=tuple(await sandbox.walk()))
     await _require_snapshots(state.runtime.store, session, snapshot)
     recorded = await sandboxes.diff(session.id, None, snapshot)
     return FileList(entries=tuple(_tree(change.path for change in recorded)))
@@ -44,13 +46,13 @@ async def read_file(
     sandboxes = state.runtime.sandboxes
     relative = _workspace_path(path)
     if snapshot is None:
-        sandbox = await sandboxes.get(session.id, session.tenant_id)
-        entry = await sandbox.stat(relative)
-        if entry is None or entry.is_dir:
-            raise not_found(f"file {relative}")
-        if entry.size > _MAX_FILE_BYTES:
-            raise _too_large(relative, f"{entry.size} bytes")
-        data = await sandbox.read_file(relative, max_bytes=_MAX_FILE_BYTES)
+        async with _workspace_of(session, state) as sandbox:
+            entry = await sandbox.stat(relative)
+            if entry is None or entry.is_dir:
+                raise not_found(f"file {relative}")
+            if entry.size > _MAX_FILE_BYTES:
+                raise _too_large(relative, f"{entry.size} bytes")
+            data = await sandbox.read_file(relative, max_bytes=_MAX_FILE_BYTES)
     else:
         await _require_snapshots(state.runtime.store, session, snapshot)
         # One byte more than the limit tells a longer file without reading all of it: a
@@ -74,6 +76,19 @@ async def diff(
     wanted = [to] if from_ is None else [from_, to]
     await _require_snapshots(state.runtime.store, session, *wanted)
     return Diff(changes=tuple(await state.runtime.sandboxes.diff(session.id, from_, to)))
+
+
+@contextlib.asynccontextmanager
+async def _workspace_of(session: SessionRecord, state: AppState) -> AsyncIterator[Sandbox]:
+    """The session's live workspace. To use it makes it, and a container, when there is none. So
+    when the session was deleted meanwhile, both are removed again and the answer is 404."""
+    runtime = state.runtime
+    try:
+        yield await runtime.sandboxes.get(session.id, session.tenant_id)
+    finally:
+        if await runtime.store.get_session(session.id) is None:
+            await delete_session(runtime.store, runtime.sandboxes, session.id)
+            await require_session(runtime.store, session.id, session.tenant_id)
 
 
 async def _require_snapshots(store: EventStore, session: SessionRecord, *wanted: str) -> None:

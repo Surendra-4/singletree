@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from sandbox_support import write_latin1_named_file
 
 from singletree.protocols import FileChange, NotFound, SandboxError
 from singletree.sandbox import snapshots
-from singletree.sandbox.snapshots import SnapshotStore, remove_tree
+from singletree.sandbox.snapshots import SnapshotStore, remove_history, remove_tree
 
 MB = 1024 * 1024
 
@@ -403,3 +404,98 @@ def test_remove_tree_deletes_directories_left_without_permissions(tmp_path: Path
 
     assert not tree.exists()
     assert tmp_path.exists()
+
+
+@pytest.mark.parametrize("name", ["open", "fchmod", "listdir", "rename", "unlink", "rmdir"])
+@pytest.mark.parametrize("nth", [1, 2, 3])
+def test_remove_tree_does_not_mind_another_process_that_removes_the_same_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, nth: int
+) -> None:
+    tree = tmp_path / "tree"
+    (tree / "deeper" / "deepest").mkdir(parents=True)
+    for place in (tree, tree / "deeper", tree / "deeper" / "deepest"):
+        (place / "f.txt").write_text("x")
+    real, calls = getattr(os, name), 0
+
+    def overtaken(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == nth:
+            subprocess.run(["rm", "-rf", str(tree)], check=True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(snapshots.os, name, overtaken)
+
+    remove_tree(tree)
+
+    assert not tree.exists()
+
+
+def nest(directory: Path, levels: int, name: str) -> None:
+    """Directories in each other with a file at the bottom, as a command makes them that goes
+    down with `cd`: the whole path can be longer than any system call takes."""
+    here = os.open(directory, os.O_RDONLY)
+    for _ in range(levels):
+        os.mkdir(name, dir_fd=here)
+        below = os.open(name, os.O_RDONLY, dir_fd=here)
+        os.close(here)
+        here = below
+    with os.fdopen(os.open("bottom.txt", os.O_CREAT | os.O_WRONLY, dir_fd=here), "w") as file:
+        file.write("deep")
+    os.close(here)
+
+
+@pytest.mark.parametrize(
+    ("levels", "name"), [(60, "n" * 200), (5000, "d")], ids=["long names", "many levels"]
+)
+def test_remove_tree_reaches_what_is_too_deep_for_a_path(
+    tmp_path: Path, levels: int, name: str
+) -> None:
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    nest(tree, levels, name)
+
+    remove_tree(tree)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_snapshot_holds_paths_longer_than_a_path_may_be_and_they_are_restored(
+    store: SnapshotStore, workspace: Path, tmp_path: Path
+) -> None:
+    nest(workspace, 60, "n" * 200)
+    snapshot = store.take(workspace)
+    heir = SnapshotStore(tmp_path / "heir", 8 * MB)
+
+    store.restore(snapshot, tmp_path / "restored", heir)
+
+    assert snapshot is not None
+    ((path, change),) = [(c.path, c.change) for c in store.diff(None, snapshot)]
+    assert (len(path), change) == (60 * 201 + len("bottom.txt"), "added")
+    assert heir.take(tmp_path / "restored") == snapshot  # which is a hash of everything in it
+
+
+def test_a_history_that_is_deleted_loses_its_name_before_any_of_its_parts(
+    store: SnapshotStore, workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fork copies it by name: it gets the whole, or finds nothing."""
+    (workspace / "a.txt").write_text("x")
+    store.take(workspace)
+    history = tmp_path / "snapshots" / "ses_1"
+    (tmp_path / "snapshots" / ".deleted-ses_1" / "left").mkdir(parents=True)
+    named: list[bool] = []
+    unlink = os.unlink
+
+    def noting(*args: object, **kwargs: object) -> None:
+        if "dir_fd" in kwargs:  # a file of the history, not what is left of an earlier deletion
+            named.append(history.exists())
+        unlink(*args, **kwargs)
+
+    monkeypatch.setattr(snapshots.os, "unlink", noting)
+
+    remove_history(history)
+    remove_history(history)
+
+    assert named
+    assert not any(named)
+    assert list((tmp_path / "snapshots").iterdir()) == []

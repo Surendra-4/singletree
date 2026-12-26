@@ -1,10 +1,10 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
-An operation is one statement and so one round trip, except `migrate`, an `append` that
-repeats a dedupe key, a `read` that finds nothing and the first use of a key in a day. `append`
-calls the SQL function `append_events` from the schema, which locks the session's row: appends
-to one session queue behind each other and seqs stay gapless, while appends to different
-sessions wait for each other only to count what their tenant used. `claim` calls
+An operation is one statement and so one round trip, except `migrate`, `delete_tenant`, an
+`append` that repeats a dedupe key, a `read` that finds nothing and the first use of a key in a
+day. `append` calls the SQL function `append_events` from the schema, which locks the session's
+row: appends to one session queue behind each other and seqs stay gapless, while appends to
+different sessions wait for each other only to count what their tenant used. `claim` calls
 `claim_sessions`: claims of different workers run one after the other, which keeps the cap on a
 tenant's leased sessions exact, and a claim skips a row an append has locked instead of waiting
 for it. Every time, lease expiry included, is read from the database clock, so processes whose
@@ -372,15 +372,20 @@ class PostgresStore:
         rows = await self._fetch("SELECT * FROM tenants ORDER BY created_at, id")
         return [_tenant(row) for row in rows]
 
-    async def delete_tenant(self, tenant_id: str) -> None:
-        # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
-        deleted = await self._fetch(
-            "WITH usage AS (DELETE FROM tenant_usage WHERE tenant_id = $1)"
-            " DELETE FROM tenants WHERE id = $1 RETURNING id",
-            tenant_id,
-        )
-        if not deleted:
-            raise NotFound(f"tenant {tenant_id}")
+    async def delete_tenant(self, tenant_id: str) -> bool:
+        async with self._connection() as conn, conn.transaction():
+            # `create_session` holds a share of this lock until it commits. So the statement
+            # after this one sees every session made so far, and none is made meanwhile.
+            if not await conn.fetch("SELECT id FROM tenants WHERE id = $1 FOR UPDATE", tenant_id):
+                raise NotFound(f"tenant {tenant_id}")
+            if await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM sessions WHERE tenant_id = $1)", tenant_id
+            ):
+                return False
+            await conn.execute("DELETE FROM tenant_usage WHERE tenant_id = $1", tenant_id)
+            # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
+            await conn.execute("DELETE FROM tenants WHERE id = $1", tenant_id)
+            return True
 
     async def create_api_key(self, tenant_id: str, *, label: str = "") -> tuple[ApiKey, str]:
         secret = new_secret()
@@ -447,10 +452,11 @@ class PostgresStore:
             len(log), lambda: [_jsonb(data.model_dump_json()) for data in log]
         )
         row = await self._fetchrow(
-            "WITH created AS ("
+            "WITH tenant AS (SELECT id FROM tenants WHERE id = $2 FOR KEY SHARE"
+            "), created AS ("
             "INSERT INTO sessions (id, tenant_id, title, config, head_seq, parent_id,"
-            " forked_at_seq) VALUES ($1, $2, $3, $4::jsonb, cardinality($7::text[]), $5, $6)"
-            " RETURNING *"
+            " forked_at_seq) SELECT $1::text, tenant.id, $3::text, $4::jsonb,"
+            " cardinality($7::text[]), $5::text, $6::integer FROM tenant RETURNING *"
             "), log AS ("
             "INSERT INTO events (session_id, seq, ts, data)"
             " SELECT created.id, n, created.created_at, document::jsonb"
@@ -468,7 +474,8 @@ class PostgresStore:
             forked_at_seq,
             documents,
         )
-        assert row is not None
+        if row is None:
+            raise NotFound(f"tenant {tenant_id}")
         return _record(row)
 
     async def get_session(
@@ -529,8 +536,30 @@ class PostgresStore:
         )
         return [row["id"] for row in rows]
 
-    async def delete_session(self, session_id: str) -> None:
-        await self._fetch("DELETE FROM sessions WHERE id = $1", session_id)
+    async def delete_session(self, session_id: str, *, idle_since: datetime | None = None) -> bool:
+        # A DELETE that has to wait for an append looks at its conditions again afterwards.
+        gone = await self._fetch(
+            "WITH gone AS (DELETE FROM sessions WHERE id = $1 AND ($2::timestamptz IS NULL"
+            " OR (updated_at < $2 AND NOT pending"
+            " AND (lease_until IS NULL OR lease_until <= clock_timestamp())))"
+            " RETURNING id, tenant_id)"
+            " INSERT INTO deleted_sessions (session_id, tenant_id) SELECT id, tenant_id FROM gone"
+            " RETURNING session_id",
+            session_id,
+            idle_since,
+        )
+        return bool(gone)
+
+    async def list_deleted_sessions(self, tenant_id: str | None = None) -> list[str]:
+        rows = await self._fetch(
+            "SELECT session_id FROM deleted_sessions WHERE $1::text IS NULL OR tenant_id = $1"
+            " ORDER BY deleted_at",
+            tenant_id,
+        )
+        return [row["session_id"] for row in rows]
+
+    async def forget_session(self, session_id: str) -> None:
+        await self._fetch("DELETE FROM deleted_sessions WHERE session_id = $1", session_id)
 
     async def set_title(self, session_id: str, title: str) -> None:
         row = await self._fetchrow(

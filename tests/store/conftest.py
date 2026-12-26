@@ -163,6 +163,16 @@ async def capped(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
         yield backend
 
 
+async def add_tenants(store: EventStore, *tenant_ids: str) -> None:
+    """Tenants whose ids a test can write down."""
+    for tenant_id in tenant_ids:
+        with pytest.MonkeyPatch.context() as patch:
+            for kind in ("memory", "postgres", "sqlite"):
+                name = f"singletree.store.{kind}.new_id"
+                patch.setattr(name, lambda _, tenant_id=tenant_id: tenant_id)
+            await store.create_tenant(tenant_id)
+
+
 def message(name: object) -> UserMessage:
     return UserMessage(message_id=f"m-{name}", text=f"text {name}")
 

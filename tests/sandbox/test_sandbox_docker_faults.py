@@ -308,3 +308,60 @@ async def test_the_self_test_container_is_started_whatever_is_running(
     assert limited.daemon.running() == ["st-selftest-1", "st-ses_1"]
     assert limited.daemon.stopped == []
     await limited.close()
+
+
+async def test_a_container_that_another_process_is_removing_counts_as_removed_once_it_is_gone(
+    provider: DockerSandboxProvider, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two processes delete one session. Docker refuses the second while the first is at it."""
+    answers = [
+        failed("Error response from daemon: removal of container st-ses_1 is already in progress"),
+        failed("Error response from daemon: No such container: st-ses_1"),
+    ]
+
+    async def docker(*args: str) -> Completed:
+        return answers.pop(0) if args[0] == "rm" else ok()
+
+    monkeypatch.setattr(docker_driver, "_docker", docker)
+    await provider.get("ses_1", "tenant_1")
+
+    await provider.destroy("ses_1")
+
+    assert answers == []
+    assert not (tmp_path / "workspaces" / "ses_1").exists()
+
+
+async def test_a_container_that_is_just_being_created_is_removed_too_and_not_made_again(
+    provider: DockerSandboxProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The daemon goes on creating it when the call that asked for it is cancelled."""
+    asked: list[str] = []
+    creating = asyncio.Event()
+
+    async def docker(*args: str) -> Completed:
+        asked.append(args[0])
+        if args[0] == "inspect":
+            return failed("Error: No such object: st-ses_1")
+        if args[0] == "run":
+            await creating.wait()
+            asked.append("created")
+        return ok()
+
+    monkeypatch.setattr(docker_driver, "_docker", docker)
+    sandbox = await provider.get("ses_1", "tenant_1")
+    look = asyncio.create_task(sandbox.stat("a.txt"))
+    await eventually(lambda: "run" in asked)
+    look.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await look
+
+    removal = asyncio.create_task(provider.destroy("ses_1"))
+    await asyncio.sleep(0.01)
+    assert "rm" not in asked
+    creating.set()
+    await removal
+
+    assert asked[-2:] == ["created", "rm"]
+    with pytest.raises(SandboxUnavailable, match="has been removed"):
+        await sandbox.stat("a.txt")
+    assert asked[-1] == "rm"

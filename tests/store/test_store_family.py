@@ -17,13 +17,19 @@ from singletree.events import (
 )
 from singletree.protocols import FIRST_MESSAGE_CHARS, EventStore, FamilyMember, RunOutcome
 
-from .conftest import Backend, message
+from .conftest import Backend, add_tenants, message
 
 EVERYTHING = 1000
 
 PASSED = RunOutcome(status="completed", verified=True)
 UNPROVEN = RunOutcome(status="completed", verified=False)
 FAILED = RunOutcome(status="failed", verified=None)
+
+
+@pytest.fixture
+async def backend(backend: Backend) -> Backend:
+    await add_tenants(backend.store, "tenant_1", "tenant_2")
+    return backend
 
 
 def delivered(name: str) -> MessageDelivered:

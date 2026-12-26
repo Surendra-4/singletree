@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
 
@@ -50,12 +52,14 @@ from singletree.events import (
     ToolCompleted,
     ToolRequested,
     ToolStarted,
+    Usage,
     WorkspaceSnapshotted,
 )
 from singletree.offloop import off_loop
 from singletree.protocols import (
     Capabilities,
     DeltaKind,
+    DeltaSink,
     DriveOutcome,
     DriveResult,
     EngineDeps,
@@ -63,6 +67,8 @@ from singletree.protocols import (
     LeaseLost,
     ModelClient,
     ModelError,
+    ModelRequest,
+    ModelResult,
     NotFound,
     PreparedStep,
     QueueFull,
@@ -88,6 +94,53 @@ _PAGE = 500  # events read from the store at a time
 
 class _Watch(Enum):
     ABORTED = "aborted"  # external input made the awaited work pointless; it was cancelled
+
+
+@dataclass(slots=True)
+class _Spent:
+    """What a model call has used so far. A model server tells the numbers with the end of its
+    answer, so for a call that never gets there they are worked out from what was sent and what
+    came back."""
+
+    prompt_tokens: int
+    sent: bool = False  # the server was asked
+    chars: int = 0  # of the answer, as far as it was streamed
+
+    def usage(self, chars_per_token: float) -> Usage:
+        return Usage(
+            prompt_tokens=self.prompt_tokens,
+            completion_tokens=math.ceil(self.chars / chars_per_token),
+        )
+
+
+class _Counting:
+    """A model client for one call, which notes in `spent` what passes through it. It stands
+    below the step runner, which shows only a part of an answer: not the arguments of a tool
+    call that is written as JSON."""
+
+    def __init__(self, client: ModelClient, spent: _Spent) -> None:
+        self._client = client
+        self._spent = spent
+
+    async def capabilities(self) -> Capabilities:
+        return await self._client.capabilities()
+
+    async def check(self) -> None:
+        await self._client.check()
+
+    async def complete(
+        self, request: ModelRequest, *, on_delta: DeltaSink | None = None
+    ) -> ModelResult:
+        async def count(kind: DeltaKind, piece: str) -> None:
+            self._spent.chars += len(piece)
+            if on_delta is not None:
+                await on_delta(kind, piece)
+
+        self._spent.sent = True
+        return await self._client.complete(request, on_delta=count)
+
+    async def close(self) -> None:
+        await self._client.close()
 
 
 class Engine:
@@ -121,7 +174,34 @@ class Engine:
         drive = _Drive(
             self._deps, self._sleep, self._tool_grace_s, self._poll_s, session, worker_id
         )
-        return await drive.run()
+        try:
+            return await drive.run()
+        except asyncio.CancelledError:
+            await self._clear_up_if_deleted(session_id)
+            raise
+        except Exception as error:
+            # A deletion shows in many ways: an append finds no session, a snapshot no directory.
+            if await self._clear_up_if_deleted(session_id):
+                raise NotFound(f"session {session_id}") from error
+            raise
+
+    async def _clear_up_if_deleted(self, session_id: str) -> bool:
+        """Whether the session was deleted during its drive, which has ended now. Then what the
+        drive has made for it since, a workspace or a container, is removed (see `deletion`)."""
+        try:
+            if await self._deps.store.get_session(session_id) is not None:
+                return False
+            await self._deps.sandboxes.destroy(session_id)
+        except Exception:
+            # The caller has an error of its own to report, and a store that is down is mostly
+            # the cause of that one too.
+            logger.warning(
+                "could not look after a session whose drive broke off",
+                extra={"session_id": session_id},
+                exc_info=True,
+            )
+            return False
+        return True
 
 
 class _Drive:
@@ -148,6 +228,8 @@ class _Drive:
         self._specs: dict[str, ToolSpec] = {}
         self._input = asyncio.Event()  # the bus announced events beyond our head
         self._stale = False  # external events were folded in since the last decision
+        # The last model call that was cut off, by id, and what it had used by then.
+        self._cut_off: tuple[str, Usage] | None = None
 
     async def run(self) -> DriveResult:
         outcome: DriveOutcome
@@ -177,7 +259,7 @@ class _Drive:
                 case Wait():
                     return "waiting"
                 case Append(events):
-                    await self._try_append(events)
+                    await self._try_append(self._with_usage(events))
                 case StartRun(message_ids):
                     started = RunStarted(run_id=self._deps.new_id("run"))
                     delivered = [MessageDelivered(message_id=i) for i in message_ids]
@@ -199,7 +281,26 @@ class _Drive:
                     own = self._state.config.model if endpoint is None else endpoint.name
                     await self._call_model(fallback or own, backoff_s)
 
+    def _with_usage(self, events: Sequence[EventData]) -> Sequence[EventData]:
+        """`decide` closes a call that was cut off, and cannot know what the call had used. The
+        drive that made the call does."""
+        if self._cut_off is None:
+            return events
+        call_id, usage = self._cut_off
+        return [
+            event.model_copy(update={"usage": usage})
+            if isinstance(event, ModelFailed) and event.call_id == call_id
+            else event
+            for event in events
+        ]
+
     # ---- the log
+
+    async def _require_session(self) -> None:
+        """Raise NotFound when the session is gone: then its sandbox is gone with it, and that
+        is no fault to report."""
+        if await self._deps.store.get_session(self._session_id) is None:
+            raise NotFound(f"session {self._session_id}")
 
     async def _reload(self) -> None:
         """Fold in what the log holds beyond this drive's head. A drive starts with the whole
@@ -334,6 +435,7 @@ class _Drive:
         except TimeoutError:
             return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")
         except SandboxUnavailable:
+            await self._require_session()
             logger.exception("sandbox unavailable", extra=self._log_fields())
             return _tool_failure(
                 "sandbox_unavailable",
@@ -341,6 +443,7 @@ class _Drive:
                 "call: stop and report it.",
             )
         except Exception as exc:
+            await self._require_session()
             logger.exception("tool crashed", extra={**self._log_fields(), "tool": call.name})
             return _tool_failure("tool_crashed", f"{call.name} crashed: {_text(exc)}")
 
@@ -396,6 +499,7 @@ class _Drive:
             )
         except (SandboxError, SandboxUnavailable) as exc:
             if isinstance(exc, SandboxUnavailable):
+                await self._require_session()
                 logger.error(
                     "sandbox unavailable: a completion check could not run",
                     extra={**self._log_fields(), "check": check.name},
@@ -463,16 +567,23 @@ class _Drive:
         )
         if not await self._try_append([requested]):
             return
+        spent = _Spent(prepared.est_prompt_tokens)
         try:
             outcome = await self._watch(
-                self._generate(prepared, endpoint, client, call_id), _cancelled_or_interrupted
+                self._generate(prepared, endpoint, _Counting(client, spent), call_id),
+                _cancelled_or_interrupted,
             )
         finally:
             await self._say(call_id, "done")
         if outcome is _Watch.ABORTED:
-            return  # the call stays open in the log; `decide` closes it for the right reason
+            # The call stays open in the log; `decide` closes it for the right reason.
+            if spent.sent:
+                self._cut_off = (call_id, spent.usage(self._state.chars_per_token))
+            return
         if isinstance(outcome, ErrorInfo):
-            await self._record(ModelFailed(call_id=call_id, error=outcome))
+            # A server that never began to answer may not have been there at all.
+            usage = spent.usage(self._state.chars_per_token) if spent.chars else None
+            await self._record(ModelFailed(call_id=call_id, error=outcome, usage=usage))
             return
         step, lease = outcome
         completed = _completed(call_id, step, lease, capabilities)

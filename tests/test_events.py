@@ -8,7 +8,7 @@ from typing import Literal
 import pytest
 from pydantic import ValidationError
 
-from singletree.events import ErrorInfo, Event, Frozen, ModelFailed
+from singletree.events import ErrorInfo, Event, Frozen, ModelFailed, Usage
 from singletree.replay.report import Divergence, difference
 
 AWAY = ErrorInfo(kind="connection", message="away", retryable=True)
@@ -47,6 +47,14 @@ def test_a_log_that_holds_the_field_unset_means_the_same() -> None:
     assert explicit == ORDINARY
     assert difference(1, explicit, ORDINARY) is None
     assert difference(1, ORDINARY, explicit) is None
+
+
+def test_what_a_failed_call_had_used_is_stored_and_not_compared() -> None:
+    """It is an estimate of the run that made the log. A replay makes no call that is cut off."""
+    cut_off = ORDINARY.model_copy(update={"usage": Usage(prompt_tokens=9, completion_tokens=2)})
+
+    assert ModelFailed.model_validate_json(cut_off.model_dump_json()) == cut_off
+    assert difference(1, cut_off, ORDINARY) is None
 
 
 def test_the_fallback_a_failed_call_was_for_is_stored_and_compared() -> None:

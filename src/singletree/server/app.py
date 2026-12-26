@@ -12,10 +12,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from singletree import __version__
-from singletree.deletion import sweep_idle_sessions
+from singletree.deletion import sweep
 from singletree.ids import new_id
 from singletree.metrics import Metrics
-from singletree.protocols import EventStore
 from singletree.runtime import Runtime
 from singletree.scheduler import Worker
 from singletree.server import files, sessions, stream, system, transfer
@@ -30,7 +29,7 @@ from singletree.server.middleware import (
 )
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.readiness import Readiness
-from singletree.server.state import FAILED_AUTH_PER_MINUTE, LOCAL_TENANT_NAME, AppState
+from singletree.server.state import FAILED_AUTH_PER_MINUTE, AppState, local_tenant_id
 from singletree.server.static import add_root_routes
 
 logger = logging.getLogger(__name__)
@@ -60,10 +59,10 @@ def create_app(runtime: Runtime) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stop_worker = asyncio.Event()
-        sweep: asyncio.Task[None] | None = None
+        sweeper: asyncio.Task[None] | None = None
         try:
             if serves_api and config.auth == "none":
-                state.local_tenant_id = await _local_tenant_id(runtime.store)
+                await local_tenant_id(state)
             if config.role != "api":
                 worker = Worker(
                     runtime.store,
@@ -76,20 +75,17 @@ def create_app(runtime: Runtime) -> FastAPI:
                 )
                 state.worker = asyncio.create_task(worker.run(stop_worker), name="worker")
                 state.worker.add_done_callback(partial(_report_crash, metrics))
-                if config.retention_days is not None:
-                    sweep = asyncio.create_task(
-                        sweep_idle_sessions(
-                            runtime.store, runtime.sandboxes, retention_days=config.retention_days
-                        ),
-                        name="retention",
-                    )
+                sweeper = asyncio.create_task(
+                    sweep(runtime.store, runtime.sandboxes, retention_days=config.retention_days),
+                    name="sweep",
+                )
             yield
         finally:
             state.draining.set()
             try:
-                if sweep is not None:
-                    sweep.cancel()
-                    await asyncio.wait({sweep})
+                if sweeper is not None:
+                    sweeper.cancel()
+                    await asyncio.wait({sweeper})
                 if state.worker is not None:
                     stop_worker.set()
                     await state.worker
@@ -140,16 +136,6 @@ def create_app(runtime: Runtime) -> FastAPI:
         )
     app.add_middleware(RequestRecorder, metrics=metrics)
     return app
-
-
-async def _local_tenant_id(store: EventStore) -> str:
-    """The id of the built-in tenant, created on first start. Two processes that both create it
-    still agree, because the store returns the oldest tenant of that name."""
-    tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME)
-    if tenant is None:
-        created = await store.create_tenant(LOCAL_TENANT_NAME)
-        tenant = await store.get_tenant_by_name(LOCAL_TENANT_NAME) or created
-    return tenant.id
 
 
 def _report_crash(metrics: Metrics, worker: asyncio.Task[None]) -> None:

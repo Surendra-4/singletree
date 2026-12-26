@@ -16,11 +16,14 @@ import pytest
 from singletree.events import SessionConfig, UserMessage
 from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, COUNT_SESSIONS, LIST_FAMILY, SqliteStore
 
+from .conftest import add_tenants
+
 
 @pytest.fixture
 async def store(tmp_path: Path) -> AsyncIterator[SqliteStore]:
     store = await SqliteStore.open(tmp_path / "singletree.db")
     await store.migrate()
+    await add_tenants(store, "tenant_1", "tenant_2")
     yield store
     await store.close()
 
@@ -133,7 +136,7 @@ async def test_a_claim_reads_only_the_active_sessions(store: SqliteStore, tmp_pa
     """Workers claim all the time. Counting each tenant's leases and ranking what is queued
     must not read every session there ever was."""
     for n in range(4):
-        session = await store.create_session(f"tenant_{n % 2}", SessionConfig())
+        session = await store.create_session(f"tenant_{n % 2 + 1}", SessionConfig())
         await store.append(session.id, [message(n)], wake=n > 0)
 
     with contextlib.closing(sqlite3.connect(tmp_path / "singletree.db")) as db:

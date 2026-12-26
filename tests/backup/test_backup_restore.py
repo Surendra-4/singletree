@@ -463,7 +463,8 @@ def test_a_backup_of_one_kind_of_database_is_not_restored_to_another(
 
 def test_sqlite_what_was_deleted_is_not_in_a_backup(sqlite: Deployment, tmp_path: Path) -> None:
     async def write(store: EventStore) -> None:
-        session = await store.create_session("ten_1", SessionConfig())
+        tenant = await store.create_tenant("acme")
+        session = await store.create_session(tenant.id, SessionConfig())
         text = SECRET_TEXT * 100
         await store.append(session.id, [UserMessage(message_id="m1", text=text)])
 
@@ -500,8 +501,9 @@ def write_two_logs(deployment: Deployment, seed: int) -> str:
     sizes = random.Random(seed)
 
     async def write(store: EventStore) -> str:
-        secret = await store.create_session("ten_1", SessionConfig(), title=SECRET_TEXT)
-        other = await store.create_session("ten_1", SessionConfig(), title="stays")
+        tenant = await store.create_tenant("acme")
+        secret = await store.create_session(tenant.id, SessionConfig(), title=SECRET_TEXT)
+        other = await store.create_session(tenant.id, SessionConfig(), title="stays")
         for n in range(60):
             for session, text in ((secret, SECRET_TEXT), (other, "stays")):
                 message = UserMessage(message_id=f"m{n}", text=text * sizes.randrange(1, 80))

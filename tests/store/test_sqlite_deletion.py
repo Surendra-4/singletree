@@ -7,6 +7,8 @@ from pathlib import Path
 from singletree.events import EventData, SessionConfig, ToolCompleted, UserMessage
 from singletree.store.sqlite import SqliteStore
 
+from .conftest import add_tenants
+
 MARK = "only-in-the-deleted-session"
 
 
@@ -20,6 +22,7 @@ async def test_a_deleted_session_cannot_be_read_from_the_file(tmp_path: Path) ->
     store = await SqliteStore.open(path)
     try:
         await store.migrate()
+        await add_tenants(store, "tenant_1")
         kept = await store.create_session(
             "tenant_1", SessionConfig(), events=[UserMessage(message_id="m", text="stays")]
         )

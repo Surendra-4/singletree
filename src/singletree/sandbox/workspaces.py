@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from singletree.config import SandboxConfig
 from singletree.protocols import FileChange
-from singletree.sandbox.snapshots import SnapshotStore, remove_tree
+from singletree.sandbox.snapshots import SnapshotStore, remove_history, remove_tree
 
 # What every command finds set besides HOME, in both drivers. Python and pytest leave caches
 # next to the code they run. In a workspace every snapshot would record them, the interface
@@ -26,6 +27,20 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 def is_session_id(text: str) -> bool:
     """Whether `text` is safe as a directory name and as part of a container name."""
     return _SESSION_ID.fullmatch(text) is not None
+
+
+async def to_the_end[T](work: Callable[[], T]) -> T:
+    """Run `work`, which makes or removes files, on a thread. A thread cannot be stopped, so a
+    caller that is cancelled waits for it all the same: whoever then clears up finds everything
+    that was made, and nothing is made afterwards."""
+    running = asyncio.ensure_future(asyncio.to_thread(work))
+    try:
+        return await asyncio.shield(running)
+    except asyncio.CancelledError:
+        await asyncio.wait({running})
+        if not running.cancelled():
+            running.exception()  # seen: the cancellation is what the caller is told
+        raise
 
 
 class WorkspaceProvider:
@@ -44,7 +59,7 @@ class WorkspaceProvider:
 
     async def _open_workspace(self, session_id: str) -> Path:
         workspace = self._workspace(session_id)
-        await asyncio.to_thread(workspace.mkdir, mode=0o700, parents=True, exist_ok=True)
+        await to_the_end(lambda: workspace.mkdir(mode=0o700, parents=True, exist_ok=True))
         return workspace
 
     def _store(self, session_id: str) -> SnapshotStore:
@@ -54,7 +69,7 @@ class WorkspaceProvider:
     async def snapshot(self, session_id: str) -> str | None:
         workspace = await self._open_workspace(session_id)
         async with self._snapshot_locks.setdefault(session_id, asyncio.Lock()):
-            return await asyncio.to_thread(self._store(session_id).take, workspace)
+            return await to_the_end(lambda: self._store(session_id).take(workspace))
 
     async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]:
         return await asyncio.to_thread(self._store(session_id).diff, older, newer)
@@ -67,15 +82,12 @@ class WorkspaceProvider:
     async def clone(
         self, source_session_id: str, snapshot_id: str | None, session_id: str, tenant_id: str
     ) -> None:
-        await asyncio.to_thread(
-            self._store(source_session_id).restore,
-            snapshot_id,
-            self._workspace(session_id),
-            self._store(session_id),
-        )
+        source, heir = self._store(source_session_id), self._store(session_id)
+        workspace = self._workspace(session_id)
+        await to_the_end(lambda: source.restore(snapshot_id, workspace, heir))
 
     async def _delete_files(self, session_id: str) -> None:
         workspace = self._workspace(session_id)
         self._snapshot_locks.pop(session_id, None)
-        await asyncio.to_thread(remove_tree, workspace)
-        await asyncio.to_thread(remove_tree, self._root / ".snapshots" / workspace.name)
+        await to_the_end(lambda: remove_tree(workspace))
+        await to_the_end(lambda: remove_history(self._root / ".snapshots" / workspace.name))
