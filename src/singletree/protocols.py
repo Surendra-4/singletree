@@ -409,6 +409,8 @@ class ModelRegistry(Protocol):
 # that start with these words.
 TOOL_RESULT_PREFIX = "Tool result"
 HARNESS_PREFIX = "[harness]"
+# Comes before what the user says where that is joined to text of another origin.
+USER_SAYS = f"{HARNESS_PREFIX} The user says:"
 
 
 class UserTurn(Frozen):

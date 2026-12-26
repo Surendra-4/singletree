@@ -250,6 +250,14 @@ already repaired and validated. The engine never sees raw model output.
   line of `read_file` and a search hit start with something else and need no mark. In the
   request for a summary, the further lines of each entry are set in, so that a line of an
   output cannot pass for an entry.
+- **What the user says during a run.** User-role messages that follow each other are merged,
+  because chat templates of small models break without that. In `json` a message delivered after
+  a tool result is merged into that result, and in both protocols one delivered after a note is
+  merged into the note. There it comes after the line `[harness] The user says:`, so a tool
+  result cannot go on with words that pass for the user's: it cannot forge the line. The first
+  message of a fork or of a run is introduced in the same way when the log ends in a tool
+  result or a note. A message that opens a user-role message, or follows another one of the
+  user's, stands as it was written.
 - **Stable bytes.** Tool-call arguments are written with sorted keys in both protocols (the
   JSON action keeps `thought`, `tool`, `args` in that order). A store may return them in
   another key order (PostgreSQL JSONB does), and the rendered history must not change with it:

@@ -6,7 +6,9 @@ together with its result, and a result with no call before it (a harness call, a
 compaction) becomes a user message.
 
 And one for safety: the system prompt tells the model to obey lines that start with the harness's
-mark, so no text that came from anywhere else may hold such a line.
+mark, so no text that came from anywhere else may hold such a line. What the user says after a
+tool result or a note is joined to it by the first rule, and is introduced by such a line: else a
+tool result could go on with words that pass for the user's.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from singletree.events import ActionProtocol
 from singletree.protocols import (
     HARNESS_PREFIX,
     TOOL_RESULT_PREFIX,
+    USER_SAYS,
     AssistantStep,
     ChatMessage,
     HarnessNote,
@@ -74,7 +77,9 @@ def render_messages(
         elif isinstance(item, ToolOutcome):
             _add_user(messages, _result_message(item))
         elif isinstance(item, UserTurn):
-            _add_user(messages, item.text)
+            joined = bool(messages) and messages[-1].role == "user"
+            introduced = joined and not isinstance(transcript[index - 2], UserTurn)
+            _add_user(messages, f"{USER_SAYS}\n{item.text}" if introduced else item.text)
         elif isinstance(item, HarnessNote):
             # A note can quote what a command printed, and a summary what a file said.
             _add_user(messages, f"{HARNESS_PREFIX} {quoted(item.text)}")
