@@ -93,6 +93,8 @@ services:
     environment:
       # Downloaded from Hugging Face on the first start and kept in the llama-models volume.
       LLAMA_ARG_HF_REPO: ${LLAMA_HF_REPO:-unsloth/Qwen3.5-4B-GGUF:Q4_K_M}
+      # Singletree sends text only, so the part of the model that reads images is not fetched.
+      LLAMA_ARG_MMPROJ_AUTO: "false"
       LLAMA_ARG_ALIAS: default
       LLAMA_ARG_HOST: 0.0.0.0
       LLAMA_ARG_PORT: 8080
@@ -100,6 +102,8 @@ services:
       LLAMA_ARG_N_PARALLEL: ${LLAMA_SLOTS:-4}
       # Total context, split evenly between the slots: 32768 / 4 is 8192 tokens a request.
       LLAMA_ARG_CTX_SIZE: ${LLAMA_CTX_SIZE:-32768}
+      # -1 leaves the number to llama.cpp, which goes by the machine and not by a `cpus` limit.
+      LLAMA_ARG_THREADS: ${LLAMA_THREADS:--1}
     volumes:
       - llama-models:/root/.cache
     healthcheck:
