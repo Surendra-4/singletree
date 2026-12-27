@@ -129,10 +129,16 @@ long, and how it is deleted.
 ## The interface
 
 The server serves the interface at its own address, with a light and a dark theme and a layout for
-phones. The pictures show scripted sessions from the interface's test fixtures, not a model's
-output.
+phones. The pictures of the conversation, the files panel, the rewound view and the first of the two
+phone screens are from a real model's session: Qwen3.5-0.8B (Q4_K_M), llama.cpp build b13368, CPU
+only, 2 threads, 27 December 2026, the second of two attempts
+([`docs/RESULTS.md`](docs/RESULTS.md) has the details). The model's work has faults that they show:
+commands that failed, a reply that ran into the output limit, a test file with its own copy of the
+function instead of an import, and an answer that speaks of two tests where there are four. The
+forks, the command bar and the approval on a phone are scripted sessions from the interface's test
+fixtures, not a model's output.
 
-![A session with its work unfolded: the files that were read, a call the harness repaired, a failed test run, the edits, and the answer below them](docs/img/conversation.png)
+![A session with the work behind its first answer unfolded: two failed commands, wordcount.py written, a reply the harness could not use, the test file written, a test run, then the answer and the completion check that verified it](docs/img/conversation.png)
 
 The work behind an answer is one line that unfolds into its steps. While a run is in progress a
 status line says what the agent is doing, or that its call waits for a slot or for the model server.
@@ -149,12 +155,13 @@ command bar that finds a session or an action.
 
 | | |
 |---|---|
-| ![The files panel beside the conversation, with the changed files and a diff](docs/img/files.png) | ![A view rewound to an edit: what came after it is dimmed, and the files are as they were then](docs/img/rewind.png) |
+| ![The files panel beside the conversation, with the two new files and the diff of test_wordcount.py, which holds its own copy of count_words and four tests](docs/img/files.png) | ![A view rewound to a failed test run: the later steps are dimmed, and test_wordcount.py is as it was then, still with count_words([])](docs/img/rewind.png) |
 | The files panel | Rewound to a step |
 | ![A message with three attempts, and the tree of the sessions that were forked](docs/img/forks.png) | ![The command bar with the actions for the open session](docs/img/command-bar.png) |
 | Attempts at a message, and the tree of forks | The command bar |
 
-<img src="docs/img/phone.png" width="260" alt="On a phone: an edit that waits for approval, with its diff and the buttons Deny and Allow">
+<img src="docs/img/phone.png" width="260" alt="On a phone: the second message, the work behind the answer unfolded into its steps, the answer, and the completion check that verified it">
+<img src="docs/img/phone-approval.png" width="260" alt="On a phone: an edit that waits for approval, with its diff and the buttons Deny and Allow">
 
 A request that gets no answer within 30 seconds, an address that names nothing and a page that fails
 each have a message that says what happened and what to do next.

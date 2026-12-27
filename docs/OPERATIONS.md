@@ -5,9 +5,10 @@ new version and back. What the sandbox protects and what it does not is in `docs
 is stored about your users is in `docs/DATA.md`.
 
 The compose commands on this page were run on a GitHub runner with the scripted model (26 December
-2026), an upgrade from an older build and the way back among them. Not tried: the llama.cpp service
-of the compose file, a certificate from a real authority, Prometheus with an Alertmanager, a
-restored copy served on a second machine, and the release workflow.
+2026), an upgrade from an older build and the way back among them. The first start and the smoke
+check were run with the llama.cpp service too (27 December 2026), with a 0.8B model on a CPU:
+`docs/RESULTS.md`, "Deployment". Not tried: a certificate from a real authority, Prometheus with an
+Alertmanager, a restored copy served on a second machine, and the release workflow.
 
 Run the commands from the repository root. They expect this variable, so that they need not name the
 compose file each time:
@@ -28,8 +29,22 @@ docker compose up -d --build
 ```
 
 Set `IMAGE_TAG` to a name of your own for this version, such as the date or the commit. Going back
-later depends on it. The first start downloads the model, and the server starts only when the model
-is loaded, so it can take many minutes. `docker compose ps` shows where it is.
+later depends on it.
+
+The first start downloads the model, and the server starts only when the model is loaded.
+`docker compose up` waits for that and says `llama-1 Waiting`, which can take many minutes. In
+another terminal `docker compose ps` shows where it is.
+
+The model is Qwen3.5-4B in four slots unless `LLAMA_HF_REPO`, `LLAMA_SLOTS` and `LLAMA_CTX_SIZE` in
+`deploy/.env` say otherwise. llama.cpp uses every core of the machine; `LLAMA_THREADS` sets how many
+threads it takes. To keep the rest of the machine out of its reach, limit the container as well, in
+a file of your own (see "Configuration"):
+
+```yaml
+services:
+  llama:
+    cpus: 2      # with LLAMA_THREADS=2: llama.cpp does not see this limit by itself
+```
 
 If the server does not stay up, `docker compose logs singletree` says why. It refuses to start when
 an option is wrong, when the sandbox image is missing, and when Docker cannot isolate a command.
@@ -58,7 +73,7 @@ the same `--config`, run in the same directory and as the same user as the serve
 ## Configuration
 
 - `deploy/.env.example` explains every variable of the compose file: the image tag, the port, the
-  names the server answers to, the workspace directory and the model.
+  names the server answers to, the workspace directory, the model and its threads.
 - `deploy/singletree.example.toml` explains every option of the server, with its default. Each can
   also be set from the environment: `SINGLETREE_LOG_FORMAT`,
   `SINGLETREE_LIMITS__REQUESTS_PER_MINUTE`.
@@ -103,8 +118,11 @@ It stops at the first step that fails, says what is wrong (`singletree: failed: 
 exits with 1. Behind a proxy, run it from another machine with the public address too: it follows
 the event stream, so it also finds a proxy that holds the stream back.
 
-A run that takes longer than 300 seconds counts as a failure; `--timeout-s` changes that for a slow
-model. The check has only been run against the scripted model.
+The times are from the scripted model. A run that takes longer than 300 seconds counts as a failure;
+`--timeout-s` changes that. **With a small model on a CPU pass `--timeout-s 900`.** Such a model does
+not always do what the message asks, which is to answer with one word and use no tools. With
+Qwen3.5-0.8B on 2 threads the check passed three times out of three, and the run took 381, 7 and 55
+seconds: in the first the model called tools all the same and once wrote until the output limit.
 
 ## Health, readiness and uptime
 
