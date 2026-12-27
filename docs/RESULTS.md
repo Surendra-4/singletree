@@ -244,3 +244,28 @@ model in place of llama.cpp. Health and readiness answered, a tenant and key wer
 the CLI, a tool call ran in a session container as a non-root user with no network, and deleting
 the session removed the container. The llama.cpp service of the compose file was not started in
 that check.
+
+It was on 27 December 2026, by the steps of `docs/OPERATIONS.md`: PostgreSQL 17, the image built from
+commit 3f37e11, and `ghcr.io/ggml-org/llama.cpp:server` as it was that day (sha256:997afcc08f53,
+created 27 December) with `unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M` from Hugging Face. The model server had 2
+threads, one slot of 8,192 tokens and a container limited to 2 CPUs. The machine was the one above,
+limited in CPU by its host, with a load average of 2 to 7. The images were pulled before.
+`docker compose up -d` returned after 23 s, with the model downloaded and loaded in that time, and
+`/readyz` answered 200 after 32 s.
+
+`singletree smoke --timeout-s 900` passed three times out of three:
+
+| | Run | What the model did |
+|---|---:|---|
+| First, nothing cached | 381.5 s | called tools although the message says not to, and once wrote until the 1,024-token limit |
+| Second, straight after | 6.6 s | not looked at |
+| Third, after the model server was replaced | 54.6 s | answered in one call of 53.8 s |
+
+The first would have failed with the default limit of 300 s. In the third, the model server read its
+1,187 prompt tokens at 25 a second and wrote 33 at 5 a second.
+
+The start showed one thing to change. llama.cpp also fetched the part of the model that reads images
+(207 MB), which Singletree never uses. The compose file now turns that off, and the third check ran
+that way: the model server took 389 MB after loading, where it had taken 621. A `LLAMA_THREADS`
+setting was added for the run. After `docker compose down -v` no container, volume or network of the
+project was left.
