@@ -274,13 +274,13 @@ the CLI, a tool call ran in a session container as a non-root user with no netwo
 the session removed the container. The llama.cpp service of the compose file was not started in
 that check.
 
-It was on 27 December 2026, by the steps of `docs/OPERATIONS.md`: PostgreSQL 17, the image built from
-commit 3f37e11, and `ghcr.io/ggml-org/llama.cpp:server` as it was that day (sha256:997afcc08f53,
-created 27 December) with `unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M` from Hugging Face. The model server had 2
-threads, one slot of 8,192 tokens and a container limited to 2 CPUs. The machine was the one above,
-limited in CPU by its host, with a load average of 2 to 7. The images were pulled before.
-`docker compose up -d` returned after 23 s, with the model downloaded and loaded in that time, and
-`/readyz` answered 200 after 32 s.
+It was started on 27 December 2026, by the steps of `docs/OPERATIONS.md`: PostgreSQL 17, the image
+built from commit 3f37e11, and `ghcr.io/ggml-org/llama.cpp:server` as it was that day
+(sha256:997afcc08f53, created 27 December) with `unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M` from Hugging Face.
+The model server had 2 threads, one slot of 8,192 tokens and a container limited to 2 CPUs. The
+machine was the one above, limited in CPU by its host, with a load average of 2 to 7. The images were
+pulled before. `docker compose up -d` returned after 23 s, with the model downloaded and loaded in that
+time, and `/readyz` answered 200 after 32 s.
 
 `singletree smoke --timeout-s 900` passed three times out of three:
 
