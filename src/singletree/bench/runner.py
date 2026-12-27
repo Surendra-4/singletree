@@ -394,7 +394,8 @@ class _Attempts:
         return passed, printed[-GRADER_OUTPUT_CHARS:]
 
 
-# Gets the record that counts for every attempt made so far, each time a block is finished.
+# Gets the record that counts for every attempt made so far, each time a block is finished. A run
+# that is stopped still waits for this to be done for every block it finished.
 BlockSink = Callable[[Sequence[AttemptRecord]], Awaitable[None]]
 
 
@@ -449,6 +450,10 @@ async def run_tasks(
     def counting() -> list[AttemptRecord]:
         return [latest[planned.key] for planned in plan if planned.key in latest]
 
+    async def report(sink: BlockSink) -> None:
+        async with reporting:
+            await sink(counting())
+
     async def make(due: Sequence[PlannedAttempt]) -> None:
         left = Counter(planned.block for planned in due)
 
@@ -457,8 +462,14 @@ async def run_tasks(
                 latest[planned.key] = await attempts.run(planned)
             left[planned.block] -= 1
             if on_block is not None and left[planned.block] == 0:
-                async with reporting:
-                    await on_block(counting())
+                # A stop must not cost a finished block its report, which may still be waiting
+                # for the one before it, or for a thread.
+                reported = asyncio.create_task(report(on_block))
+                try:
+                    await asyncio.shield(reported)
+                except asyncio.CancelledError:
+                    await reported
+                    raise
 
         async with asyncio.TaskGroup() as group:
             for planned in due:

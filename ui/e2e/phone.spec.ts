@@ -18,6 +18,7 @@ import {
   sessionRow,
   test,
   thread,
+  tool,
 } from "./util";
 
 const LAYOUT = "Summarise the repo layout";
@@ -142,6 +143,34 @@ test("a call that waits for approval fits the screen with its buttons in reach",
   await card.getByRole("button", { name: "Allow", exact: true }).tap();
   await expect(card).toHaveCount(0);
   await expect(thread(page).getByText(/^Added --json to src\/cli\.py\./)).toBeVisible();
+});
+
+test("a call that did not go through says so on its line, however long its command is", async ({
+  page,
+}) => {
+  // The mock's shell exits as the command says, and its check fails when the command says "fail".
+  const command = "python3 -m unittest discover --start-directory tests --verbose; exit 1";
+  const check = "python3 -m unittest discover --start-directory tests --failfast --verbose";
+  await page.getByRole("button", { name: "Add a completion check" }).tap();
+  await page.getByRole("textbox", { name: "Check 1 command" }).fill(check);
+  await page.getByRole("button", { name: "Done" }).tap();
+  await messageBox(page).fill(tool("run", { command }));
+  await sendButton(page).tap();
+
+  const log = thread(page);
+  await expect(log.getByText("Completed, but a completion check still fails.")).toBeVisible();
+  await runEnded(page);
+  await log.getByRole("button", { name: /^Ran python3 .* · \d/ }).tap();
+  for (const name of [/^Ran python3 .* failed/, /^Check python3 .* failed/]) {
+    const line = log.getByRole("button", { name }).first();
+    await line.scrollIntoViewIfNeeded();
+    // The command does not fit and is cut short. The mark after it is all there.
+    await expect(line.locator("code")).not.toBeInViewport({ ratio: 1 });
+    const mark = line.getByText("failed", { exact: true });
+    await expect(mark).toBeInViewport({ ratio: 0.99 });
+    await expectWithinWindow("the mark", mark);
+  }
+  await expectNoSidewaysScroll(page);
 });
 
 test("the files open as a sheet over the conversation, and close back to it", async ({ page }) => {

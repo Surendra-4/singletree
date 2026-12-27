@@ -85,6 +85,14 @@ class _ResultFiles:
             lines.write(record.model_dump_json(by_alias=True) + "\n")
 
 
+def _write_whole(path: Path, text: str) -> None:
+    """Put `text` at `path` in one step: who reads the file meanwhile, or after the process was
+    killed half way, finds the earlier text whole."""
+    staged = path.with_name(f"{path.name}.tmp")
+    staged.write_text(text, "utf-8")
+    staged.replace(path)
+
+
 @dataclass(frozen=True, slots=True)
 class _Job:
     runtime: Runtime
@@ -170,8 +178,8 @@ async def _ablate(args: argparse.Namespace) -> int:
                 min_pairs=args.min_pairs,
                 seed=args.seed,
             )
-            (args.out / "report.md").write_text(render_markdown(report), "utf-8")
-            (args.out / "report.json").write_text(report.model_dump_json(indent=2) + "\n", "utf-8")
+            _write_whole(args.out / "report.md", render_markdown(report))
+            _write_whole(args.out / "report.json", report.model_dump_json(indent=2) + "\n")
             return report
 
         async def report_so_far(records: Sequence[AttemptRecord]) -> None:

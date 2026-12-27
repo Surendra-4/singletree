@@ -418,6 +418,43 @@ async def test_attempts_run_block_by_block_in_the_scheduled_order(tmp_path: Path
     assert finished == [4, 8, 12, 16, 20, 24]
 
 
+async def test_a_run_that_is_stopped_still_reports_every_block_it_finished(tmp_path: Path) -> None:
+    tasks = micro_suite(tmp_path / "suite", 3)
+    third, written = asyncio.Event(), asyncio.Event()
+    runs = 0
+
+    async def hold_the_third(sandbox: DirSandbox) -> None:
+        nonlocal runs
+        runs += 1
+        if runs == 3:
+            third.set()
+            await asyncio.Event().wait()  # until the run is stopped
+
+    runtime, _ = fake_runtime(tmp_path / "runtime", tasks, before_end=hold_the_third)
+    reported: list[int] = []
+
+    async def on_block(records: Sequence[AttemptRecord]) -> None:
+        await written.wait()  # a report that takes its time
+        reported.append(len(records))
+
+    run = asyncio.create_task(
+        run_tasks(
+            runtime, tasks, {"x": SessionConfig()}, repeats=1, concurrency=1, on_block=on_block
+        )
+    )
+    # By now the report of the first block is being written and that of the second waits for it.
+    await third.wait()
+    run.cancel()
+    stopped, _ = await asyncio.wait({run}, timeout=0.2)
+    assert not stopped, "the run did not wait for the reports"
+    written.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert reported == [1, 2]
+    assert list((tmp_path / "runtime" / "sandboxes").iterdir()) == []
+
+
 async def test_attempts_of_a_block_stay_together_when_several_run_at_once(tmp_path: Path) -> None:
     tasks = micro_suite(tmp_path / "suite", 4)
     runtime, driver = fake_runtime(tmp_path, tasks, work_s=0.005)
