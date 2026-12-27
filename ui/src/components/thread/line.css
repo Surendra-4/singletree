@@ -534,6 +534,31 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+/* Words with something in brackets after them that do not fit: they are cut, and the brackets,
+   which say that the call failed or was repaired, stay. */
+.mark-label[data-cut] .what {
+  display: flex;
+}
+.mark-label[data-cut] .what > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mark-label[data-cut] .kept {
+  flex: none;
+  white-space: pre;
+}
+.mark-label[data-side="left"][data-cut] .what {
+  flex-direction: column;
+}
+.mark-label[data-side="left"][data-cut] .what > :first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.mark-label[data-side="left"][data-cut] .kept {
+  white-space: normal;
+}
 
 /* A press on a node leaves the focus on it, which is no reason to show the message's actions. */
 @media (min-width: 761px) and (hover: hover) {

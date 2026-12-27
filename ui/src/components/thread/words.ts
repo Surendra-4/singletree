@@ -197,25 +197,26 @@ export function callProblem(entry: ToolEntry): string | null {
 }
 
 /**
- * A call as the label of its tick on the line words it: "Step 3: edited `parser.py`". What went
- * wrong with the call, or that the harness repaired it, follows in brackets.
+ * A call as the label of its tick on the line words it: "Step 3: edited `parser.py`". What
+ * `tickNote` says of the call follows it.
  */
 export function tickParts(entry: ToolEntry): Part[] {
   const [verb, ...rest] = entry.label;
   const which = entry.stepNo === null ? "A call by the harness" : `Step ${entry.stepNo}`;
   const did = verb?.text ?? "";
-  const parts = [plain(`${which}: ${did.charAt(0).toLowerCase()}${did.slice(1)}`), ...rest];
+  return [plain(`${which}: ${did.charAt(0).toLowerCase()}${did.slice(1)}`), ...rest];
+}
+
+/** What a tick's label ends with: what went wrong with the call, or that it was repaired. */
+export function tickNote(entry: ToolEntry): string {
   const mark = callMark(entry);
-  if (mark) parts.push(plain(` (${mark.text})`));
-  else if (entry.item.repairs.length > 0) parts.push(plain(" (the harness repaired the call)"));
-  return parts;
+  if (mark) return ` (${mark.text})`;
+  return entry.item.repairs.length > 0 ? " (the harness repaired the call)" : "";
 }
 
 /** The name of a tick that rewinds to its call: "Rewind to step 3: edited parser.py". */
 export function tickName(entry: ToolEntry): string {
-  const said = tickParts(entry)
-    .map((part) => part.text)
-    .join("");
+  const said = [...tickParts(entry).map((part) => part.text), tickNote(entry)].join("");
   return `Rewind to ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
 }
 
