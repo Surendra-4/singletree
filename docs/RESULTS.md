@@ -8,12 +8,14 @@ hardware.
 **The system prompt has changed since.** On 27 December 2026 the wording of the base system prompt
 changed slightly: "lines marked [harness]" became "lines that start with [harness]". A message that
 the user sends during a run is now introduced by the line "[harness] The user says:". Measured with
-a real model after the change: the second stall measurement, under "Asking for the answer on the
-second stall" (the 0.8B model at 2 threads, on a machine whose CPU the host limited), and a two-turn
-session in the web interface, described under "One session through the whole stack". The numbers of
-the task suite and of both ablations are from before it, so what the change does to them is not
-known. Running the graded tasks and both ablations with the new wording is still open: it needs a
-machine that is not limited in CPU.
+a real model after the change: the second stall measurement and its repeat with a bounded answer,
+under "Asking for the answer on the second stall" (the 0.8B model at 2 threads, on a machine whose
+CPU the host limited); a two-turn session in the web interface, described under "One session through
+the whole stack"; and the smoke checks of the compose deployment, under "Deployment" (27 December,
+an image built from 3f37e11, the 0.8B model at 2 threads). The numbers of the task suite and of both
+ablations are from before it, so what the change does to them is not known. Running the graded tasks
+and both ablations with the new wording is still open: it needs a machine that is not limited in
+CPU.
 
 ## Real models
 
@@ -108,6 +110,49 @@ turn astray or whether this is chance.
 the prompt as it was (`docs/ARCHITECTURE.md`, "Stall guard"). In the 14 such steps, 1,990 to 4,659
 of 2,155 to 4,871 prompt tokens came from the server's cache, 40,962 of 43,874 in all: the whole
 prompt of the step before but its last 4 tokens.
+
+**With the answer bounded.** After this measurement the `final` text of the step without tools was
+bounded to 1,000 characters where the server enforces the schema (`docs/ARCHITECTURE.md`, "Stall
+guard"). The ten seeds that have such a step were run again with the switch on; seeds 6 and 10 have
+none, so the bound cannot change them, and they were not run again. Conditions: 27 December 2026,
+22:25 to 23:51 UTC, commit bd25074, everything else as above. The load average was 0.1 to 10 and the
+host held back 9% to 21% of the CPU, less than in the runs compared with (9% to 44%), so the times
+of whole runs say nothing about the bound. In all ten seeds the model steps and requests up to the
+first step without tools were the same as before, and that step had the same number of prompt tokens
+and of cached ones, so each new run is paired with an old one.
+
+| Ten seeds, switch on | Unbounded | Bounded |
+|---|---:|---:|
+| Steps without tools | 14 | 14 |
+| Answers that ended on their own, 40 to 254 characters | 8 | 7 |
+| Cut off at the output limit, 3,241 to 4,843 characters | 6 | 0 |
+| Cut at the bound, 998 to 1,000 characters | 0 | 7 |
+| Tokens written in those 14 steps | 7,100 | 3,100 |
+| Runs completed with an answer, of 20 | 20 | 20 |
+| File right after the first turn | 10 of 10 | 10 of 10 |
+| File right after the second turn | 4 of 10 | 6 of 10 |
+| Steps per run, mean | 7.4 | 7.3 |
+| Tokens per run, mean, prompt and written | 18,900 | 18,000 |
+
+The six answers that had run to the output limit took 186 to 282 s each. At the same seeds and turns
+the bounded ones took 58 to 102 s and 274 to 428 tokens. The seven answers that ended on their own
+this time are the same, character for character, as before.
+
+The bound shortens a repeating answer and does not stop the repeating. The seven cut answers repeat
+themselves as the long ones did, and are cut off wherever the bound falls, with no mark to say so.
+Some end in something odd, such as "the 1." or two Chinese characters: what still fitted. In the
+four runs of these steps that left a wrong file the answer did not say so, and in seed 2 it said
+that the file had two lines when it had four.
+
+In six seeds (1, 3, 5, 8, 9 and 11) no answer reached the bound, and the whole session was the same,
+step for step, as before. Seed 4's cut answer was the last step of its session. In seeds 2, 7 and 12
+the first turn's answer was cut, so the second turn began from a shorter history. Seeds 7 and 12,
+which had left a wrong file, left the right one, and seed 12's second answer, which had ended on its
+own after 173 characters, now repeated itself up to the bound. Seed 2 went wrong again, in another
+way: the model appended the second line four times, the first of them onto the end of the first
+line, which had no newline. Three cases are too few to say whether the shorter history made the
+difference. All ten logs replayed identically with `singletree replay`. Ten seeds of one session are
+a small sample.
 
 **The earlier run** was made with the older engine and wording: seeds 1 to 7, 4 threads at
 `nice 10`, 600 s per run, on an overloaded machine (load average 20 to 58, a second model server on

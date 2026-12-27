@@ -232,10 +232,12 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - Authentication is API keys. No single sign-on, no roles inside a tenant.
 - A very small model still goes in circles, and advice rarely stops it: of 35 notes telling the
   0.8B model it was repeating itself, 10 were followed by a different call. The second note now
-  takes the tools away and asks for the final answer. In a small test (14 runs with the switch
-  on, 14 with it off) 8 of the 9 runs that got that far answered, where all 5 ended as stalled
-  without it. This ends the loop; it does not do work the model left undone, and it has not been
-  measured on the graded tasks yet.
+  takes the tools away and asks for the final answer. In a test of 24 runs with that and 24
+  without it, 14 of each got that far: all 14 answered with it and all 14 ended as stalled without
+  it, but 6 of the answers repeated themselves up to the output limit. That answer is now bounded
+  to 1,000 characters: run again, none reached the output limit, and 7 of 14 were cut off at the
+  bound, still repeating themselves. This ends the loop; it does not do work the model left undone,
+  and it has not been measured on the graded tasks yet.
 
 ## Development
 
