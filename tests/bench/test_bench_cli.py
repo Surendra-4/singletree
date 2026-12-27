@@ -432,8 +432,23 @@ def test_an_ablation_that_is_stopped_leaves_a_report_and_no_profile(
     assert args.func(args) == 128 + signal.SIGTERM
 
     report = (out / "report.md").read_text()
-    assert "still running when this was written: 10 of 16 attempts are recorded." in report
+    # The stop comes in the 12th attempt, so the fifth block is the last one finished. Its report
+    # counts the 10 attempts up to there, or 11 where it had to wait for the report before it
+    # while the 11th was made: each counts what was recorded when it was written.
+    assert re.search(r"still running when this was written: 1[01] of 16 attempts are", report)
     assert not profiles.exists()
+
+
+def test_a_report_is_replaced_whole_so_that_a_reader_never_sees_half_of_one(tmp_path: Path) -> None:
+    report = tmp_path / "report.md"
+    cli._write_whole(report, "the report of one block\n")
+
+    with report.open() as reader:
+        cli._write_whole(report, "the report of two\n")
+        assert reader.read() == "the report of one block\n"
+
+    assert report.read_text() == "the report of two\n"
+    assert list(tmp_path.iterdir()) == [report]
 
 
 def test_the_commit_is_known_only_where_git_tracks_the_source(tmp_path: Path) -> None:

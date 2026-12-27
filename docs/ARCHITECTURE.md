@@ -887,6 +887,8 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
 - **Pairs.** A comparison uses the tasks and repeats that are conclusive under both
   configurations. When they are less than `--min-pairs` (default 0.8) of the planned ones, the
   report says "not enough conclusive pairs" in place of a verdict.
+- **Report.** `report.md` and `report.json` are rewritten after every block, each replaced whole
+  by a rename. A run that is stopped first writes those of the blocks it has finished.
 - **Profile.** It is written when the ablation ends. A switch is set only when its comparison
   had enough pairs and its interval lies above zero. For every variant a comment line gives the
   verdict, the pairs used and what became of the switch; further comments give the date, the
