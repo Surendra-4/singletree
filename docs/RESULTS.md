@@ -1,20 +1,24 @@
 # Measured results
 
-Everything on this page was measured on 25 and 26 December 2026 on one shared server: 16 CPU cores,
-58 GB of memory, no GPU, Ubuntu 24.04, with other people's jobs running. The load on the box is
-stated next to each number because it changes them. Nothing here is a claim about other
+Everything on this page was measured from 25 to 27 December 2026 on one shared server: 16 CPU
+cores, 58 GB of memory, no GPU, Ubuntu 24.04, with other people's jobs running. The load on the
+box is stated next to each number because it changes them. Nothing here is a claim about other
 hardware.
 
-**The system prompt has changed since.** Every result with a real model on this page is from before
-27 December 2026, when the wording of the base system prompt changed slightly: "lines marked
-[harness]" became "lines that start with [harness]". A message that the user sends during a run is
-now introduced by the line "[harness] The user says:". Nothing was measured again after that, so
-what the change does to a small model is not known.
+**The system prompt has changed since.** On 27 December 2026 the wording of the base system prompt
+changed slightly: "lines marked [harness]" became "lines that start with [harness]". A message that
+the user sends during a run is now introduced by the line "[harness] The user says:". Measured with
+a real model after the change: the second stall measurement, under "Asking for the answer on the
+second stall" (the 0.8B model at 2 threads, on a machine whose CPU the host limited), and a two-turn
+session in the web interface, described under "One session through the whole stack". The numbers of
+the task suite and of both ablations are from before it, so what the change does to them is not
+known. Running the graded tasks and both ablations with the new wording is still open: it needs a
+machine that is not limited in CPU.
 
 ## Real models
 
-llama.cpp build b13368, CPU only, 8 threads, 8192 tokens of context per slot. The task suite is
-the 30 tasks in `bench/`, each with a hidden grader.
+llama.cpp build b13368, CPU only, 8192 tokens of context per slot, and 8 threads where a number
+does not say otherwise. The task suite is the 30 tasks in `bench/`, each with a hidden grader.
 
 | Model | Tasks | Passed | Notes |
 |---|---:|---:|---|
