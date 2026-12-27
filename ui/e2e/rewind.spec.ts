@@ -606,6 +606,27 @@ test.describe("beside the conversation", () => {
     await expect(label(page)).toHaveText("Step 1: read tests/test_dates.py");
   });
 
+  test("a label too long for its room is cut before what it ends with in brackets", async ({
+    page,
+  }) => {
+    const command = `python3 -m unittest discover ${"--verbose ".repeat(12)}; exit 1`;
+    await startSession(page, tool("run", { command }));
+    await runEnded(page);
+    // The words take three lines at most on the left of the line, and one above the mark.
+    for (const width of [1600, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await thread(page).locator(".ticks > .tick[data-failed]").hover();
+      const words = label(page).locator(".what > :first-child");
+      const cut = await words.evaluate(
+        (all) => all.scrollWidth > all.clientWidth || all.scrollHeight > all.clientHeight + 4,
+      );
+      expect(cut).toBe(true);
+      await expect(label(page).getByText("(failed)")).toBeInViewport({ ratio: 0.99 });
+      await page.mouse.move(0, 0);
+      await expect(label(page)).toHaveCount(0);
+    }
+  });
+
   test("the ticks of a block are one stop of the Tab key, and the arrow keys go along them", async ({
     page,
   }) => {

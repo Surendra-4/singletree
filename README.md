@@ -160,7 +160,7 @@ command bar that finds a session or an action.
 | ![A message with three attempts, and the tree of the sessions that were forked](docs/img/forks.png) | ![The command bar with the actions for the open session](docs/img/command-bar.png) |
 | Attempts at a message, and the tree of forks | The command bar |
 
-<img src="docs/img/phone.png" width="260" alt="On a phone: the second message, the work behind the answer unfolded into its steps, the answer, and the completion check that verified it">
+<img src="docs/img/phone.png" width="260" alt="On a phone: the second message, the work behind the answer unfolded into its steps, one of them a test run marked failed, the answer, and the completion check that verified it">
 <img src="docs/img/phone-approval.png" width="260" alt="On a phone: an edit that waits for approval, with its diff and the buttons Deny and Allow">
 
 A request that gets no answer within 30 seconds, an address that names nothing and a page that fails

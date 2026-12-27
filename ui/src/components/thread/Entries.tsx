@@ -27,6 +27,7 @@ function Row({
   tick,
   quiet,
   words,
+  mark,
   meta,
   children,
 }: {
@@ -38,6 +39,8 @@ function Row({
   /** A harness note: smaller and lighter than what the agent did. */
   quiet?: boolean;
   words: ReactNode;
+  /** How it stands, after the words. A line too narrow for both cuts the words, never this. */
+  mark?: ReactNode;
   meta?: string | null;
   children?: () => ReactNode;
 }) {
@@ -45,10 +48,18 @@ function Row({
   const [open, setOpen] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const className = quiet ? "step note" : "step";
+  const line = mark ? (
+    <span className="marked">
+      <span>{words}</span>
+      <span> {mark}</span>
+    </span>
+  ) : (
+    <span>{words}</span>
+  );
   if (!children) {
     return (
       <div className={className} data-seq={seq} data-future={future || undefined}>
-        <span>{words}</span>
+        {line}
       </div>
     );
   }
@@ -60,7 +71,7 @@ function Row({
     <div ref={row} data-seq={seq} data-future={future || undefined}>
       {tick}
       <button type="button" className={className} aria-expanded={open} onClick={toggle}>
-        <span>{words}</span>
+        {line}
         {meta && <span className="meta">{meta}</span>}
       </button>
       {open && (
@@ -191,17 +202,8 @@ const ToolRow = memo(function ToolRow({
             <Tick entry={entry} here={here} stop={stop} onFocused={onFocused} />
           )
         }
-        words={
-          <>
-            <Worded parts={entry.label} />
-            {mark && (
-              <>
-                {" "}
-                <span className={`mark ${mark.tone}`}>{mark.text}</span>
-              </>
-            )}
-          </>
-        }
+        words={<Worded parts={entry.label} />}
+        mark={mark && <span className={`mark ${mark.tone}`}>{mark.text}</span>}
         meta={ran && durationMs ? formatDuration(durationMs) : null}
       >
         {() => <ToolDetail entry={entry} here={here} />}
@@ -268,10 +270,10 @@ function CheckRow({ entry, future }: { entry: CheckEntry; future: boolean }) {
       future={future}
       words={
         <>
-          Check <code>{check.command ?? check.name}</code>{" "}
-          {check.ok ? "passed" : <span className="mark bad">failed</span>}
+          Check <code>{check.command ?? check.name}</code>
         </>
       }
+      mark={check.ok ? "passed" : <span className="mark bad">failed</span>}
       meta={formatDuration(check.durationMs)}
     >
       {check.output ? () => <DetailBlock>{check.output}</DetailBlock> : undefined}

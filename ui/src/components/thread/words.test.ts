@@ -22,6 +22,7 @@ import {
   stepProblem,
   stepTitle,
   tickName,
+  tickNote,
   tickParts,
 } from "./words";
 
@@ -356,7 +357,7 @@ describe("a call's tick on the line", () => {
   const labelOf = (entry: ToolEntry) =>
     tickParts(entry)
       .map((part) => (part.code ? `\`${part.text}\`` : part.text))
-      .join("");
+      .join("") + tickNote(entry);
 
   it("is labelled with its step and what the call did", () => {
     expect(labelOf(tool(...edited))).toBe("Step 1: edited `a.py`");

@@ -31,6 +31,8 @@ const WIDEST = 360;
 interface Label {
   mark: Element;
   parts: readonly Part[];
+  /** What the words end with, in brackets. A label too long for its room is cut before it. */
+  note: string;
   /** A press on the mark rewinds the view. */
   rewinds: boolean;
 }
@@ -53,13 +55,13 @@ function leave() {
 }
 
 /** What a mark is given to have its label. */
-export const labelled = (parts: readonly Part[], rewinds: boolean) => ({
+export const labelled = (parts: readonly Part[], rewinds: boolean, note = "") => ({
   onPointerEnter: (event: PointerEvent<HTMLElement>) =>
-    show({ mark: event.currentTarget, parts, rewinds }),
+    show({ mark: event.currentTarget, parts, note, rewinds }),
   onPointerLeave: leave,
   onFocus: (event: FocusEvent<HTMLElement>) => {
     if (event.currentTarget.matches(":focus-visible")) {
-      show({ mark: event.currentTarget, parts, rewinds });
+      show({ mark: event.currentTarget, parts, note, rewinds });
     }
   },
   onBlur: hide,
@@ -80,6 +82,14 @@ function place(box: HTMLElement, mark: Element, pane: Element) {
   const left = Math.max(EDGE, line - BESIDE);
   box.dataset.side = beside ? "left" : "above";
   box.style.maxWidth = `${Math.min(WIDEST, beside ? room : around.width - left - EDGE)}px`;
+  // Words that do not fit are cut before what they end with in brackets, not in it: see line.css.
+  // A few px of height are rounding, a cut line is a whole line.
+  box.removeAttribute("data-cut");
+  const what = box.querySelector(".what");
+  if (what && box.querySelector(".kept")) {
+    const cut = what.scrollWidth > what.clientWidth || what.scrollHeight > what.clientHeight + 4;
+    box.toggleAttribute("data-cut", cut);
+  }
 
   const { offsetWidth: width, offsetHeight: height } = box;
   let top: number;
@@ -142,7 +152,10 @@ export function MarkLabel({
       onPointerLeave={leave}
     >
       <span className="what">
-        <Worded parts={label.parts} />
+        <span>
+          <Worded parts={label.parts} />
+        </span>
+        {label.note && <span className="kept">{label.note}</span>}
       </span>
       {label.rewinds && <span className="act">Rewind to here</span>}
     </div>

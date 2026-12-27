@@ -9,7 +9,7 @@ import type { Entry, ToolEntry } from "../../state/thread";
 import { stepTo } from "../files/keys";
 import { Ring } from "../Ring";
 import { labelled } from "./MarkLabel";
-import { callMark, firstWords, tickName, tickParts } from "./words";
+import { callMark, firstWords, tickName, tickNote, tickParts } from "./words";
 
 /** From this many calls on, the ticks of a block stand closer together. */
 const DENSE_FROM = 21;
@@ -95,7 +95,7 @@ export function Tick({
   const button = useRef<HTMLButtonElement>(null);
   useKeptFocus(button, entry.key);
   const point = isPoint(entry);
-  const label = labelled(tickParts(entry), point && !here);
+  const label = labelled(tickParts(entry), point && !here, tickNote(entry));
   const failed = callMark(entry)?.tone === "bad" || undefined;
   if (!point) return <span className="tick" data-failed={failed} aria-hidden="true" {...label} />;
   return (

@@ -378,6 +378,21 @@ button.status:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A line with a mark: only the words before the mark give way. The mark keeps the word space
+   before it, so the line is spaced as one run of text. */
+.step > .marked {
+  display: flex;
+  align-items: baseline;
+}
+.marked > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.marked > :last-child {
+  flex: none;
+  white-space: pre;
+}
 button.step:hover {
   background: var(--hover);
 }
