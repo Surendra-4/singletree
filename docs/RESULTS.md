@@ -155,6 +155,35 @@ arguments of the second and later calls were restricted to the files the session
 the second turn 5,256 of 5,813 prompt tokens came from the cache. The exported log (38 events)
 replayed identically with `singletree replay`.
 
+**The session in the README's pictures** was held in the web interface on 27 December 2026, at commit
+3f37e11: llama.cpp build b13368 with Qwen3.5-0.8B (Q4_K_M), CPU only, 2 threads, one slot of 8,192
+tokens, one server process, SQLite, and the Docker sandbox. The machine's CPU was limited by its host
+and other jobs ran on it (one-minute load average 1.8 to 9.7, read before and after each of the two
+attempts). Right before, the model server read 22 tokens a second and wrote 5. The first message asked
+for `wordcount.py`, two unittest tests for it and a run of them, the second for one more test and
+another run. The completion check was `python3 -m unittest -q`.
+
+| Run | Steps | Time | Prompt tokens | From the cache | Written |
+|---|---:|---:|---:|---:|---:|
+| First | 7 | 445.3 s | 11,410 | 9,350 (81.9%) | 1,575 |
+| Second | 5 | 146.5 s | 12,603 | 11,714 (92.9%) | 445 |
+
+Both runs completed, and the check passed in both. The server enforced the JSON schema in every model
+call, and none of the model's 9 tool calls needed repair. One reply could not be used: the model wrote
+until the 1,024-token limit, which took 229 s of the first run, and the harness asked it again. Three
+commands failed, and the model went on after each. Its work has faults that the check does not see.
+The test file holds a copy of `count_words` and does not import `wordcount.py`. The model added a test
+for an empty list that nobody had asked for, and when it failed made it the same as the one for an
+empty string. Its last answer speaks of two tests where there are four.
+
+It was the second of two attempts. In the first, the same message ended as stalled after 13 steps and
+672.7 s: the test file did not import the function, and the model sent the same edit nine times, one
+that changes nothing. Both exported logs (75 and 86 events) replayed identically.
+
+Both ran with the wording that the system prompt has had since 27 December. The second shows that a
+session works from end to end with it. Two attempts are not a measurement: they do not show whether
+the model does better or worse than before.
+
 ## Load
 
 A scripted model that emits 30 tokens a second and 45 tokens per run (so a run takes 1.5 s when
