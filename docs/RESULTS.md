@@ -41,30 +41,84 @@ What the logs of those runs show:
 - **The stall guard is weak on a tiny model.** Of 35 notes telling the 0.8B model it was
   repeating itself, 10 were followed by a different call.
 
-**Asking for the answer on the second stall** (`final_on_stall`). Qwen3.5-0.8B ran the two-turn
-session described below (create `notes.txt` and read it, then add a second line and count the
-lines) with seeds 1 to 7, each seed once with the switch off and once with it on: 14 runs per
-arm. llama.cpp had 4 threads at `nice 10` while the load average was 20 to 58 and a second model
-server used 8 threads; its log showed 0.4 to 8 generated tokens a second. With the switch off, 9
-runs completed with an answer and 5 ended as stalled. With it on, 13 completed and 1 ended as
-stalled. The same seed did not give the same run in both arms: 5 runs got a second stall note
-with the switch off, and all 5 ended as stalled; 9 got one with it on, and 8 of them answered in
-the step without tools. The ninth wrote until the 1,024-token output limit, which left nothing
-readable. The file was right after 12 of the runs with the switch off and after all 14 with it
-on (a full stop at the end of a line counts as right). A run took 6.2 steps and 13,000 tokens on
-average with the switch off, 6.9 steps and 14,900 tokens with it on, where more runs went as far
-as the second note. In these runs the step without tools read most of its prompt again, because
-its system prompt no longer listed the tools: 0 to 1,821 of its 1,289 to 3,531 prompt tokens
-came from the cache. The engine has changed since: where the server enforces the JSON schema,
-that step now keeps the prompt as it was, tool descriptions included, so the cached prefix
-should hold (`docs/ARCHITECTURE.md`, "Stall guard"). This was not measured again. All 7 logs
-recorded with the switch on replayed identically. Seeds 8 to 12 and the graded tasks of the
-suite were not run, because the box was too loaded.
-
 Harness faults these runs found, all fixed with tests: an unbounded `thought` could eat the
 whole output limit (now capped at 600 characters); four full tool outputs overflowed an 8K
 window (old outputs are now elided down to the newest before giving up); the note after a
 failed completion check was empty when the check printed nothing.
+
+### Asking for the answer on the second stall
+
+The first stall note asks the model to try something else. With `final_on_stall` on, the default,
+the second one takes the tools away for a step and asks for the final answer. With it off, the
+second is like the first, and a third ends the run as stalled. Qwen3.5-0.8B ran a two-turn session
+(create `notes.txt` with one line and read it, then add a second line and say how many lines the
+file has) with seeds 1 to 12, each seed once with the switch off and once with it on: 24 runs per
+arm, a run being one turn.
+
+Conditions: 27 December 2026, 07:43 to 12:31 UTC, commit 3f37e11; llama.cpp build b13368, CPU only,
+2 threads, one slot of 8,192 tokens, a model server started anew for each arm of each seed; the
+Docker sandbox; 16 steps and 1,800 s per run. Odd seeds ran the arm without the switch first, even
+seeds the arm with it. The host held back 9% to 49% of the CPU during the runs, and the load average
+was 0.04 to 21 (median of the runs' medians 2.3). The model server wrote 3.4 to 6.7 tokens a second.
+
+| | Switch off | Switch on |
+|---|---:|---:|
+| Completed with an answer | 9 | 23 |
+| Ended as stalled | 14 | 0 |
+| Ended at the step limit | 1 | 1 |
+| Got a second stall note | 14 | 14 |
+| File right after the first turn | 12 of 12 | 12 of 12 |
+| File right after the second turn | 7 of 12 | 5 of 12 |
+| Steps per run, mean | 8.4 | 7.2 |
+| Tokens per run, mean, prompt and written | 22,000 | 18,500 |
+| Tokens written, all runs | 21,700 | 25,500 |
+| Seconds per run, mean | 281 | 310 |
+
+A full stop at the end of a line counts as right. The logs of all 24 sessions replayed identically
+with `singletree replay`.
+
+**What followed the second note.** The two arms of a seed made the same model steps up to the first
+step without tools, so a difference between them starts there. The same 14 runs, by seed and turn,
+got a second note in both. Without the switch all 14 ended as stalled, after three or four more
+steps each. With it all 14 ended with an answer from the step without tools:
+
+- 6 were cut off at the 1,024-token output limit, in a text that had begun to repeat itself. Each
+  began with a true statement about the file and took three to five minutes to write.
+- 2 gave a line count of two for a file of one line.
+- 1 only repeated the request.
+- 5 answered what was asked, 2 of them going on to say what the model would do next.
+
+In 6 of the 14 runs the file was not what had been asked for, and none of the 14 answers said that
+anything asked for had not been done, although the note asks the model to say so.
+
+**An answer is not the same as correct work.** The file was right after fewer second turns with the
+switch on, 5 of 12 against 7. Of the 11 second turns that ended with an answer there, the file was
+right after 4. The step without tools cannot change a file, and in the other arm no step after a second
+note changed one. The two turns of difference are in seeds 7 and 12, where the first turn had ended
+with a cut-off answer in one arm and as stalled in the other, so the second turn began from a
+different history. In the 8 seeds where it began from the same history, the file was right after 4
+in both arms. Two seeds cannot show whether a long, repeating answer in the history leads the next
+turn astray or whether this is chance.
+
+**The prompt cache.** Where the server enforces the JSON schema, the step without tools now keeps
+the prompt as it was (`docs/ARCHITECTURE.md`, "Stall guard"). In the 14 such steps, 1,990 to 4,659
+of 2,155 to 4,871 prompt tokens came from the server's cache, 40,962 of 43,874 in all: the whole
+prompt of the step before but its last 4 tokens.
+
+**The earlier run** was made with the older engine and wording: seeds 1 to 7, 4 threads at
+`nice 10`, 600 s per run, on an overloaded machine (load average 20 to 58, a second model server on
+8 threads, 0.4 to 8 generated tokens a second). Without the switch 9 of 14 runs completed with an
+answer and 5 ended as stalled; with it 13 and 1. A second note came in 5 runs without the switch,
+all of which stalled, and in 9 with it, of which 8 answered and the ninth wrote to the output limit
+and left nothing readable. The file was right after 12 and after all 14 of the runs. A run took 6.2
+steps and 13,000 tokens on average without the switch, 6.9 steps and 14,900 tokens with it. The step
+without tools got 0 to 1,821 of its 1,289 to 3,531 prompt tokens from the cache, because its system
+prompt no longer listed the tools. All 7 logs recorded with the switch on replayed identically.
+
+More runs stalled this time without the switch: 14 of 24 against 5 of 14, and 8 of 14 on the same
+seeds 1 to 7. This measurement cannot say whether the new wording of the system prompt, the engine
+changes, the 2 threads or chance did it, because all of them changed at once. Twelve seeds of one
+session are a small sample, and the switch has not been measured on the graded tasks of the suite.
 
 ### Switch ablation of the 0.8B model
 
