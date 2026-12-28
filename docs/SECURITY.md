@@ -7,6 +7,9 @@ This page says what protects whom, and what does not.
 
 - **The operator** who deploys Singletree is trusted.
 - **Tenants** are not trusted by each other. A tenant is whoever holds one of its API keys.
+- **An admin** is whoever an address in `admin.emails` belongs to. They see every tenant's name,
+  email, key labels and how much it uses the server, and nothing of what it wrote. They can change
+  nothing.
 - **The model is not trusted.** Text it reads (a file, a command's output) can tell it to do
   something else, and small local models follow such text more readily than large ones. Treat
   every tool call as if a stranger wrote it.
@@ -40,11 +43,18 @@ This page says what protects whom, and what does not.
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
 | The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
 | The access log tells what people work on, and where from | It has one line per request with the method, the route template, the status, the duration and the request id. It has no path, no query string (which can name a workspace file), no key and no client address. |
-| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, and the API reference when it is switched on. |
+| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, the sign-in of the admin page, which takes a one-time code, and the API reference when it is switched on. Each route of the admin page must also refuse an API key and take an admin session. |
 | A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, and whenever it is deleted, the others are still backed up. |
 | A cache on the way keeps a tenant's data | Every answer under `/v1` is `Cache-Control: no-store`. |
 | A search engine lists a deployment | `/robots.txt` disallows everything and the UI's page carries `X-Robots-Tag: noindex`. Neither keeps anyone out. |
 | The generated API reference is open to everyone | `/docs`, `/redoc` and `/openapi.json` are served only with `api_docs = true`. |
+| Someone who is not an admin opens the admin page | The only way in is a one-time code that `singletree admin link` makes on the server, for an address of `admin.emails`. It works once, for 15 minutes unless told and at most 24 hours. The session it starts ends after `admin.session_hours` (12), at sign-out, by `singletree admin signout`, and once its address is off the list, which every request checks. With no address listed every route under `/v1/admin/` answers 404. |
+| An API key opens the admin page, or an admin session a tenant's data | The two are different secrets, looked up in different places: the admin routes take only a session token, every other route only an API key. A test walks every route with both. |
+| A leaked database or backup reveals admin sessions or sign-in links | Of a code and of a session token only the SHA-256 is stored, and each carries 256 random bits. A backup holds neither. They begin with `stlink_` and `stadmin_`, so that a secret scanner can tell a leaked one from an API key (`st_`). |
+| A sign-in link is used twice, or by two at once | One statement takes the code as it reads it, on SQLite and on PostgreSQL, so of two requests that bring it at the same moment one signs in. A wrong, a used and an expired code get the same answer. |
+| Someone guesses at codes | A code cannot be guessed. Refused ones count against the same limit per client address as requests without a valid key (429 with `Retry-After`), each is logged with its request id and counted in `singletree_admin_signins_total`, and a good code is never refused for them. |
+| Nobody can tell who signed in | Each sign-in writes a line with the admin's address, the request id and the outcome; neither the code nor the token is ever logged. |
+| The admin page shows what people wrote | No admin route returns a message, a session's title, a file's name or content, or a tool's output. A test writes such text and looks for it in every answer. |
 
 ## What is not protected
 
@@ -110,6 +120,14 @@ Read this list before exposing a deployment to people you do not know.
   and which routes are called. Keep it on a private network. `/healthz` and `/readyz` need no
   key either and are answered whatever the Host header says. `/readyz` names the configured
   model endpoints.
+- **Whoever can run commands on the server is an admin.** `singletree admin link` takes their
+  word: it prints a link for any listed address to whoever runs it. They can read the database
+  anyway. Until it is used or expires, a link works for whoever has it, so it must reach only its
+  owner, over a channel you trust; a shell history or a chat may keep it.
+- **The list of admins is read when the process starts.** Taking an address off takes effect at the
+  restart. With several API processes, restart them all.
+- **What an admin looked at is not recorded.** The log names an admin when they sign in; their
+  requests after that are like any other in the access log.
 - **Who sent a request is not in the log.** Client addresses are left out on purpose. Behind a
   reverse proxy the proxy's own access log has them; let it pass its request id on as
   `X-Request-ID` to match the two. A client can choose that id too, so it proves nothing.
@@ -141,10 +159,12 @@ Read this list before exposing a deployment to people you do not know.
   lowered later, and a fork has its parent's.
 - **The API reference, when turned on,** needs no key, is served without the content
   security policy of the UI, and loads its script from a public CDN.
-- **No TLS and no sign-in.** Put a TLS-terminating reverse proxy in front. Authentication is
-  API keys only; there is no single sign-on and no roles within a tenant.
-- **The browser keeps the API key** in local storage. Anything that can run script on the UI's
-  origin can read it.
+- **No TLS and no single sign-on.** Put a TLS-terminating reverse proxy in front: without it a
+  key, a sign-in code and a session token cross the network in the clear. Tenants authenticate
+  with API keys only and the admin page with its own link; there is no single sign-on and there are
+  no roles within a tenant.
+- **The browser keeps the API key,** and the admin page's session token, in local storage.
+  Anything that can run script on the UI's origin can read them.
 - **`unsafe-process`** runs commands as the server's user with no isolation. It exists for
   development and tests. Its name is the warning.
 
