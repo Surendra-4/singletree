@@ -453,7 +453,8 @@ tenant is at its cap.
 ## Server (`server/`)
 
 Base path `/v1`. Auth is `Authorization: Bearer <key>`; a key maps to one tenant and every query
-is scoped to it. `auth = "none"` serves a single built-in tenant for local use.
+is scoped to it. `auth = "none"` serves a single built-in tenant for local use. The routes of the
+admin page take a session of their own kind instead, see "Admin page".
 
 **Hosts and origins.** A request addressed to a host that is not in `allowed_hosts` is answered
 421 `host_not_allowed`; the port in the Host header and its letter case are ignored. Left
@@ -487,14 +488,15 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
+| `/v1/admin/...` | | the admin page's API, see "Admin page" |
 | `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key. The first two answer `HEAD` as well |
-| `GET /`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
+| `GET /`, `/admin`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
 | `GET /robots.txt` | | text that asks every search engine to stay away; no key |
 | `GET /docs`, `/redoc`, `/openapi.json` | | the API reference FastAPI generates, only when `api_docs = true`; no key |
 
-**The UI's files and caches.** The UI keeps its own routes after the `#` of the address, so `/`
-(or `/index.html`) is its only page and every path that names no file of the build is a 404. A
-file goes out with an `ETag` made from its content, and a request whose `If-None-Match` holds it
+**The UI's files and caches.** The UI keeps its own routes after the `#` of the address, so it
+has one page, served at `/` (and as `/index.html`) and, for the admin view, at `/admin`; every
+other path that names no file of the build is a 404. A file goes out with an `ETag` made from its content, and a request whose `If-None-Match` holds it
 gets 304. Files under `/assets/` have the hash of their content in their name and are cached for
 good (`immutable`); the page and all others are asked about on every load (`no-cache`). The page
 also carries the content security policy and `X-Robots-Tag: noindex`. Every answer under `/v1` is
@@ -570,6 +572,8 @@ Configuration options behind the above, with their defaults:
 | `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
 | `limits.max_checks_per_message` | 8 | completion checks one message may bring |
 | `retention_days` | unset | days without a new event after which a session is deleted |
+| `admin.emails` | `[]` | who may sign in to the admin page; empty, there is none |
+| `admin.session_hours` | 12 | how long a sign-in to it lasts, 1 to 720 |
 
 No request reads a log in one piece. Routes read 500 events at a time, and from the end of the
 log where the answer is there: an approval and a cancel read back to the `run.started` of the
@@ -663,8 +667,12 @@ stop, a cancel must not be what starts one.
 ## Tenants, usage and retention (`cli.py`, `deletion.py`, `server/quota.py`)
 
 An operator manages tenants from the command line, on the machine and with the configuration of
-the server, which may be running: `singletree tenants create|list|delete`,
+the server, which may be running: `singletree tenants create|list|email|delete`,
 `singletree keys create|list|revoke|rotate` and `singletree usage`.
+
+- A tenant may have an email (`tenants create NAME --email EMAIL`, or `tenants email ID [EMAIL]`,
+  which clears it when none is given). `tenants list` and the admin page show it; nothing is sent
+  to it.
 
 - `keys rotate ID` creates a key with the same tenant and label, prints its secret, and only
   then revokes the old one. `keys list` shows the last day (UTC) each key was used on. The
@@ -720,6 +728,85 @@ is idle is asked again in the step that deletes it: a message that arrives durin
 keeps its session or is answered with 404. Sessions are deleted one at a time with a pause after
 each, and several processes can sweep at once.
 
+## Admin page (`server/admin.py`, `server/adminoverview.py`)
+
+Numbers about a deployment's users, for the people who run it: the UI's page at `/admin`, which
+reads the routes below. The page calls a tenant a **user**. It is off unless `admin.emails` names
+someone: every route under `/v1/admin/` then answers 404.
+
+**Signing in.** The server sends no mail and knows no passwords, so it cannot tell by itself who
+owns an address. `singletree admin link EMAIL [--minutes N] [--url BASE]` prints
+`BASE/admin#code=<code>` for an address of `admin.emails`, to whoever can run it on the server.
+The code works once, for N minutes (15 unless told, at most 1440). What follows the `#` never
+reaches the server: the page reads it and exchanges it at `POST /v1/admin/login` for a session
+token, which lasts `admin.session_hours`. Codes and tokens are secrets like API keys (256 random
+bits, of which only the SHA-256 is stored) with prefixes of their own, `stlink_` and `stadmin_`.
+A session holds nothing about how it came about, so that another way in, such as an identity
+provider, can start the same kind of session. `singletree admin sessions` lists who is signed in,
+and `singletree admin signout EMAIL` ends an address's sessions and unused codes. An address taken
+off the list is out at its next request, and a server that starts ends what addresses outside its
+list still hold.
+
+| method and path | body / query | result |
+|---|---|---|
+| `POST /v1/admin/login` | `{code}` | `{token, email, expires_at}`; 401 `invalid_code` for a code that is wrong, used or expired; 422 for one over 200 characters; 429 `auth_rate_limited` |
+| `GET /v1/admin/me` | | `{email, expires_at}` |
+| `POST /v1/admin/logout` | | 204; the token stops working |
+| `GET /v1/admin/overview` | | `{generated_at, users, sessions, today, live, models, sandboxes, server, since_start}`, possibly a copy up to 2 seconds old |
+| `GET /v1/admin/series` | `days=30`, 1 to 365 | `{days}`: one entry per UTC day, oldest first, ending with today, zeros for an empty day |
+| `GET /v1/admin/users` | `q`, `sort`, `order`, `limit=50` (1 to 200), `cursor` | `{total, matching, users, next_cursor}` |
+| `GET /v1/admin/users/{id}` | | `{user, keys, days, today}`; 404 for an id that names no user |
+
+Every route but `login` takes `Authorization: Bearer <session token>` and answers 401
+`unauthorized` without a good one. An API key is not accepted there, and a session token is
+accepted nowhere else. Apart from signing in and out, the routes only read.
+
+- `overview.users`: `total`, `with_email`, `new_today`, `new_7d`, `new_30d`, `active_now`,
+  `active_today`, `active_7d`, `active_30d`.
+- `overview.sessions`: `total` (kept now), `queued`, `running`.
+- `overview.today`, and each day of `series` and of one user: `sessions`, `runs`, `completed`,
+  `failed`, `cancelled`, `stalled`, `budget_exhausted`, `prompt_tokens`, `completion_tokens`. A day
+  has `day`, and one of `series` also `active_users` and `new_users`.
+- `overview.live`: at most 50 sessions queued or running, `{session_id, user_id, user_name,
+  status, since}`, the one that has gone longest without a change first.
+- `overview.models`, one per endpoint: `{name, model, backend, ready, slots, busy, waiting}`.
+  `overview.sandboxes`: `{running, max}`.
+- `overview.server`: `{version, started_at, store, schema_version, role, auth, retention_days,
+  daily_limits: {tokens_per_user, runs_per_user}}`.
+- `overview.since_start`, counted by this process since it started, from the metrics below:
+  `requests`, `server_errors` (answers with a 5xx status), `rate_limited` (answers with 429, for
+  whatever limit), `quota_refused`, `model_calls`, `model_failures`, `model_timeouts`,
+  `first_token_ms_avg`, `model_call_ms_avg`.
+- A user: `{id, name, email, created_at, last_active_day, active_now, sessions, keys, runs_30d,
+  tokens_30d}`; `sessions` are those kept now, `keys` those that work, `tokens_30d` prompt and
+  completion. `q` finds a part of a name or email in any case. `sort` is `last_active` (the
+  default), `name`, `created`, `runs` or `tokens`; `order` is `desc` unless given, and `asc` for
+  `name`. A cursor belongs to the sorting it came from.
+- One user's answer has their keys as `{label, prefix, created_at, last_used_on}`, the last 30
+  days, and `today: {tokens, runs}`, to set against the daily limits.
+
+`busy`, `waiting` and the model numbers are those of the process that answers: one with role `api`
+makes no model calls, and they are null there. An average is null until a call was timed,
+`sandboxes.running` while the sandbox driver does not answer, `schema_version` with the memory
+store.
+
+**Active.** A user is active on a day (UTC) when a session of theirs was created, a fork or an
+import included, or a run of theirs started that day. *Active today* means on the current UTC day,
+*in 7 days* on it or one of the 6 before, *in 30 days* on it or one of the 29 before. *Active now*
+means having a session queued or running at this moment. Days are UTC because `tenant_usage` is
+kept by UTC day. `tenants delete` removes a user's usage with them, so their part also leaves the
+past days of `series`; deleting a session takes nothing off.
+
+**No content.** No answer holds a message, a session's title, a file's name or content, or a
+tool's output: counts, times, ids, and of a user the name, the email and the labels and first
+characters of their keys.
+
+**Cost.** No route runs a statement per user. The overview makes a few grouped reads: one pass over
+the tenants, the usage rows of the last 30 days (by the index on the day), the sessions queued or
+running (by their partial index) and a count of all sessions. The list of users reads every user
+with what they keep and use in one statement, then searches, sorts and pages them in the server, so
+that case means the same with every store.
+
 ## Logs, metrics and readiness (`logs.py`, `metrics.py`, `server/middleware.py`, `server/readiness.py`)
 
 **Request ids.** Every request has an id: the `X-Request-ID` it came with when that is 1 to 128
@@ -754,6 +841,7 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 | `unhandled_errors_total` | | requests that met a bug |
 | `stream_connections`, `sessions_created_total`, `messages_posted_total` | | |
 | `quota_refusals_total` | quota | messages sent after their tenant had used up its day: `tokens` or `runs` |
+| `admin_signins_total` | outcome | sign-in codes brought to the admin page: `ok`, `refused` or `limited` |
 | `model_calls_total` | endpoint, outcome | `ok`, `cancelled`, `crashed` (a bug) or the kind of the `ModelError` |
 | `model_call_seconds`, `model_first_token_seconds` | endpoint | histograms of completed calls, without the wait for a slot |
 | `model_tokens_total` | endpoint, direction | `in` (cached ones included) and `out` |
@@ -829,6 +917,9 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   the deleted directory.
 - **What was going on goes on.** Leases, queued sessions and open runs are in the backup. When
   the server starts, a run that was open is resumed by the crash rule.
+- **Sign-ins to the admin page are not in it,** so after a restore nobody is signed in and no
+  unused link works. SQLite's copy is emptied of them; PostgreSQL's two tables are UNLOGGED, which
+  a backup leaves out.
 - **A restored copy needs a Docker host of its own.** Containers are named after their session,
   so a copy that runs beside the original on one host would take its containers away.
 

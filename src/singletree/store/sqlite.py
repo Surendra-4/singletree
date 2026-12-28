@@ -31,20 +31,33 @@ from singletree.events import Event, EventData, SessionConfig, SessionCreated
 from singletree.ids import new_id
 from singletree.protocols import (
     FIRST_MESSAGE_CHARS,
+    ActiveTenants,
+    AdminSession,
     ApiKey,
+    DayUsage,
     FamilyMember,
     LeaseLost,
+    LiveSession,
+    LiveSessions,
     NotFound,
     RunOutcome,
     SeqConflict,
     SessionRecord,
     SessionStatus,
     Tenant,
+    TenantCounts,
+    TenantStats,
     TenantUsage,
 )
-from singletree.store.keys import hash_secret, new_secret, secret_prefix
+from singletree.store.keys import (
+    ADMIN_CODE_PREFIX,
+    ADMIN_SESSION_PREFIX,
+    hash_secret,
+    new_secret,
+    secret_prefix,
+)
 from singletree.store.migrations import load_migrations, outstanding
-from singletree.store.usage import Counts, counts_of
+from singletree.store.usage import Counts, counts_of, first_of
 
 _BUSY_TIMEOUT_S = 5
 _PRAGMAS = f"""
@@ -176,6 +189,102 @@ SELECT coalesce(sum(sessions), 0) AS sessions, coalesce(sum(runs), 0) AS runs,
     coalesce(sum(completion_tokens), 0) AS completion_tokens
 FROM tenant_usage WHERE tenant_id = ? AND day BETWEEN ? AND ?
 """
+# What the admin page reads. The usage of all tenants over a range of days is found by the
+# index `tenant_usage_by_day`, which SQLite is told to use: for a GROUP BY on the tenant it
+# would rather read the whole table in the order of its primary key.
+#
+# One pass over `tenants`.
+COUNT_TENANTS = """
+SELECT count(*) AS total, count(email) AS with_email,
+    count(*) FILTER (WHERE created_at >= :today) AS new_today,
+    count(*) FILTER (WHERE created_at >= :week) AS new_7d,
+    count(*) FILTER (WHERE created_at >= :month) AS new_30d
+FROM tenants
+"""
+# The rows of usage of the last 30 days.
+COUNT_ACTIVE_TENANTS = """
+SELECT count(*) FILTER (WHERE last_day = :today) AS today,
+    count(*) FILTER (WHERE last_day >= :week) AS week,
+    count(*) AS month
+FROM (
+    SELECT max(day) AS last_day FROM tenant_usage INDEXED BY tenant_usage_by_day
+    WHERE day BETWEEN :month AND :today AND (sessions > 0 OR runs > 0)
+    GROUP BY tenant_id
+)
+"""
+# The sessions that are queued or running are those of the index `sessions_active`, less the
+# ones whose lease has run out. All sessions are counted from the smallest index there is.
+COUNT_LIVE = """
+SELECT (SELECT count(*) FROM sessions) AS total,
+    count(*) FILTER (WHERE lease_until IS NULL OR lease_until <= :now) AS queued,
+    count(*) FILTER (WHERE lease_until > :now) AS running,
+    count(DISTINCT tenant_id) AS tenants
+FROM sessions
+WHERE (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > :now)
+"""
+LIST_LIVE = """
+SELECT s.id, s.tenant_id, t.name, s.updated_at, coalesce(s.lease_until > :now, 0) AS leased
+FROM sessions AS s CROSS JOIN tenants AS t ON t.id = s.tenant_id
+WHERE (s.pending = 1 OR s.lease_owner IS NOT NULL) AND (s.pending = 1 OR s.lease_until > :now)
+ORDER BY s.updated_at, s.id LIMIT :limit
+"""
+# The rows of usage of the days asked for: of all tenants, or of one by the primary key.
+_DAYS = """
+SELECT day, count(*) FILTER (WHERE sessions > 0 OR runs > 0) AS active_tenants,
+    sum(sessions) AS sessions, sum(runs) AS runs, sum(completed) AS completed,
+    sum(failed) AS failed, sum(cancelled) AS cancelled, sum(stalled) AS stalled,
+    sum(budget_exhausted) AS budget_exhausted, sum(prompt_tokens) AS prompt_tokens,
+    sum(completion_tokens) AS completion_tokens
+FROM tenant_usage {by_day} WHERE {of_one} AND day BETWEEN :since AND :until
+GROUP BY day
+"""
+READ_DAYS = _DAYS.format(by_day="INDEXED BY tenant_usage_by_day", of_one="TRUE")
+READ_TENANT_DAYS = _DAYS.format(by_day="", of_one="tenant_id = :tenant")
+# One pass over `tenants`.
+COUNT_NEW_TENANTS = """
+SELECT date(created_at / 1000000, 'unixepoch') AS day, count(*) AS tenants
+FROM tenants WHERE created_at >= :since AND created_at < :after
+GROUP BY day
+"""
+# One row per tenant, from one pass each over the tenants, their keys and their sessions, the
+# usage of the last 30 days, and one look into the usage of each tenant, newest day first, for
+# the last day it was active. For one tenant the same, narrowed to it.
+_TENANT_STATS = """
+WITH recent AS (
+    SELECT tenant_id, sum(runs) AS runs, sum(prompt_tokens + completion_tokens) AS tokens
+    FROM tenant_usage {by_day} WHERE day BETWEEN :month AND :today AND {of_one}
+    GROUP BY tenant_id
+), held AS (
+    SELECT tenant_id, count(*) AS sessions FROM sessions WHERE {of_one} GROUP BY tenant_id
+), busy AS (
+    SELECT DISTINCT tenant_id FROM sessions
+    WHERE (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > :now)
+        AND {of_one}
+), keyed AS (
+    SELECT tenant_id, count(*) AS keys FROM api_keys WHERE {of_one} GROUP BY tenant_id
+)
+SELECT t.id, t.name, t.email, t.created_at,
+    (SELECT max(day) FROM tenant_usage
+        WHERE tenant_id = t.id AND (sessions > 0 OR runs > 0)) AS last_active_day,
+    busy.tenant_id IS NOT NULL AS active_now,
+    coalesce(held.sessions, 0) AS sessions,
+    coalesce(keyed.keys, 0) AS keys,
+    coalesce(recent.runs, 0) AS runs_30d,
+    coalesce(recent.tokens, 0) AS tokens_30d
+FROM tenants AS t
+LEFT JOIN recent ON recent.tenant_id = t.id
+LEFT JOIN held ON held.tenant_id = t.id
+LEFT JOIN busy ON busy.tenant_id = t.id
+LEFT JOIN keyed ON keyed.tenant_id = t.id
+WHERE {the_one}
+ORDER BY t.created_at, t.id
+"""
+LIST_TENANT_STATS = _TENANT_STATS.format(
+    by_day="INDEXED BY tenant_usage_by_day", of_one="TRUE", the_one="TRUE"
+)
+READ_TENANT_STATS = _TENANT_STATS.format(
+    by_day="", of_one="tenant_id = :tenant", the_one="t.id = :tenant"
+)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -189,6 +298,10 @@ def _moment(micros: int) -> datetime:
     return _EPOCH + micros * _MICROSECOND
 
 
+def _start_of(day: date) -> int:
+    return _micros(datetime(day.year, day.month, day.day, tzinfo=UTC))
+
+
 def _statements(script: str) -> Iterator[str]:
     """Split a migration into statements, so they can run inside one transaction."""
     statement = ""
@@ -200,7 +313,29 @@ def _statements(script: str) -> Iterator[str]:
 
 
 def _tenant(row: sqlite3.Row) -> Tenant:
-    return Tenant(id=row["id"], name=row["name"], created_at=_moment(row["created_at"]))
+    return Tenant(
+        id=row["id"], name=row["name"], created_at=_moment(row["created_at"]), email=row["email"]
+    )
+
+
+def _admin_session(row: sqlite3.Row) -> AdminSession:
+    return AdminSession(
+        email=row["email"],
+        created_at=_moment(row["created_at"]),
+        expires_at=_moment(row["expires_at"]),
+    )
+
+
+def _tenant_stats(row: sqlite3.Row) -> TenantStats:
+    return TenantStats(
+        tenant=_tenant(row),
+        last_active_day=row["last_active_day"],
+        active_now=row["active_now"],
+        sessions=row["sessions"],
+        keys=row["keys"],
+        runs_30d=row["runs_30d"],
+        tokens_30d=row["tokens_30d"],
+    )
 
 
 def _api_key(row: sqlite3.Row) -> ApiKey:
@@ -445,15 +580,23 @@ class SqliteStore:
 
     # ---- tenants and keys
 
-    async def create_tenant(self, name: str) -> Tenant:
-        tenant = Tenant(id=new_id("ten"), name=name, created_at=self._now())
+    async def create_tenant(self, name: str, *, email: str | None = None) -> Tenant:
+        tenant = Tenant(id=new_id("ten"), name=name, created_at=self._now(), email=email)
         await self._write(
-            "INSERT INTO tenants (id, name, created_at) VALUES (?, ?, ?)",
+            "INSERT INTO tenants (id, name, created_at, email) VALUES (?, ?, ?, ?)",
             tenant.id,
             tenant.name,
             _micros(tenant.created_at),
+            tenant.email,
         )
         return tenant
+
+    async def set_tenant_email(self, tenant_id: str, email: str | None) -> None:
+        rows = await self._write(
+            "UPDATE tenants SET email = ? WHERE id = ? RETURNING id", email, tenant_id
+        )
+        if not rows:
+            raise NotFound(f"tenant {tenant_id}")
 
     async def get_tenant(self, tenant_id: str) -> Tenant | None:
         rows = await self._read("SELECT * FROM tenants WHERE id = ?", tenant_id)
@@ -810,3 +953,158 @@ class SqliteStore:
     async def read_usage(self, tenant_id: str, *, since: date, until: date) -> TenantUsage:
         rows = await self._read(_READ_USAGE, tenant_id, since.isoformat(), until.isoformat())
         return TenantUsage(**dict(rows[0]))
+
+    # ---- the admin page
+
+    async def count_tenants(self, today: date) -> TenantCounts:
+        rows = await self._read(
+            COUNT_TENANTS,
+            today=_start_of(today),
+            week=_start_of(first_of(today, 7)),
+            month=_start_of(first_of(today, 30)),
+        )
+        return TenantCounts(**dict(rows[0]))
+
+    async def count_active_tenants(self, today: date) -> ActiveTenants:
+        rows = await self._read(
+            COUNT_ACTIVE_TENANTS,
+            today=today.isoformat(),
+            week=first_of(today, 7).isoformat(),
+            month=first_of(today, 30).isoformat(),
+        )
+        return ActiveTenants(**dict(rows[0]))
+
+    async def read_live_sessions(self, *, limit: int) -> LiveSessions:
+        now = _micros(self._now())
+        (counts,) = await self._read(COUNT_LIVE, now=now)
+        rows = await self._read(LIST_LIVE, now=now, limit=max(limit, 0))
+        oldest = tuple(
+            LiveSession(
+                session_id=row["id"],
+                tenant_id=row["tenant_id"],
+                tenant_name=row["name"],
+                status="running" if row["leased"] else "queued",
+                since=_moment(row["updated_at"]),
+            )
+            for row in rows
+        )
+        return LiveSessions(**dict(counts), oldest=oldest)
+
+    async def read_days(
+        self, *, since: date, until: date, tenant_id: str | None = None
+    ) -> dict[date, DayUsage]:
+        rows = await self._read(
+            READ_DAYS if tenant_id is None else READ_TENANT_DAYS,
+            tenant=tenant_id,
+            since=since.isoformat(),
+            until=until.isoformat(),
+        )
+        days = [dict(row) for row in rows]
+        return {date.fromisoformat(used.pop("day")): DayUsage(**used) for used in days}
+
+    async def count_new_tenants(self, *, since: date, until: date) -> dict[date, int]:
+        rows = await self._read(
+            COUNT_NEW_TENANTS, since=_start_of(since), after=_start_of(until + timedelta(days=1))
+        )
+        return {date.fromisoformat(row["day"]): row["tenants"] for row in rows}
+
+    async def list_tenant_stats(
+        self, *, today: date, tenant_id: str | None = None
+    ) -> list[TenantStats]:
+        rows = await self._read(
+            LIST_TENANT_STATS if tenant_id is None else READ_TENANT_STATS,
+            tenant=tenant_id,
+            today=today.isoformat(),
+            month=first_of(today, 30).isoformat(),
+            now=_micros(self._now()),
+        )
+        return [_tenant_stats(row) for row in rows]
+
+    # ---- signing in to the admin page
+
+    async def create_admin_code(self, email: str, *, ttl_s: float) -> tuple[str, datetime]:
+        code, now = new_secret(ADMIN_CODE_PREFIX), self._now()
+        expires_at = now + timedelta(seconds=ttl_s)
+
+        def create(db: sqlite3.Connection) -> None:
+            db.execute("DELETE FROM admin_codes WHERE expires_at <= ?", (_micros(now),))
+            db.execute(
+                "INSERT INTO admin_codes (code_hash, email, expires_at) VALUES (?, ?, ?)",
+                (hash_secret(code), email, _micros(expires_at)),
+            )
+
+        await self._transact(create)
+        return code, expires_at
+
+    async def redeem_admin_code(
+        self, code: str, *, emails: Sequence[str], session_s: float
+    ) -> tuple[AdminSession, str] | None:
+        token, now = new_secret(ADMIN_SESSION_PREFIX), self._now()
+        expires_at = now + timedelta(seconds=session_s)
+
+        def redeem(db: sqlite3.Connection) -> AdminSession | None:
+            # This one statement decides who gets the session: it takes the code as it reads it.
+            used = db.execute(
+                "DELETE FROM admin_codes WHERE code_hash = ? AND expires_at > ?"
+                " AND email IN (SELECT value FROM json_each(?)) RETURNING email",
+                (hash_secret(code), _micros(now), json.dumps(list(emails))),
+            ).fetchall()
+            if not used:
+                return None
+            session = AdminSession(email=used[0]["email"], created_at=now, expires_at=expires_at)
+            db.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (_micros(now),))
+            db.execute(
+                "INSERT INTO admin_sessions (token_hash, email, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?)",
+                (hash_secret(token), session.email, _micros(now), _micros(expires_at)),
+            )
+            return session
+
+        session = await self._transact(redeem)
+        return None if session is None else (session, token)
+
+    async def get_admin_session(self, token: str) -> AdminSession | None:
+        rows = await self._read(
+            "SELECT * FROM admin_sessions WHERE token_hash = ? AND expires_at > ?",
+            hash_secret(token),
+            _micros(self._now()),
+        )
+        return _admin_session(rows[0]) if rows else None
+
+    async def delete_admin_session(self, token: str) -> None:
+        await self._write("DELETE FROM admin_sessions WHERE token_hash = ?", hash_secret(token))
+
+    async def list_admin_sessions(self) -> list[AdminSession]:
+        rows = await self._read(
+            "SELECT * FROM admin_sessions WHERE expires_at > ? ORDER BY created_at, email",
+            _micros(self._now()),
+        )
+        return [_admin_session(row) for row in rows]
+
+    async def delete_admin_signins(self, email: str) -> tuple[int, int]:
+        now = _micros(self._now())
+
+        def delete(db: sqlite3.Connection) -> tuple[int, int]:
+            ended = [
+                db.execute(sql, (email,)).fetchall()
+                for sql in (
+                    "DELETE FROM admin_sessions WHERE email = ? RETURNING expires_at",
+                    "DELETE FROM admin_codes WHERE email = ? RETURNING expires_at",
+                )
+            ]
+            sessions, codes = (sum(row["expires_at"] > now for row in rows) for rows in ended)
+            return sessions, codes
+
+        return await self._transact(delete)
+
+    async def keep_admin_signins(self, emails: Sequence[str]) -> None:
+        kept = json.dumps(list(emails))
+
+        def keep(db: sqlite3.Connection) -> None:
+            for sql in (
+                "DELETE FROM admin_sessions WHERE email NOT IN (SELECT value FROM json_each(?))",
+                "DELETE FROM admin_codes WHERE email NOT IN (SELECT value FROM json_each(?))",
+            ):
+                db.execute(sql, (kept,))
+
+        await self._transact(keep)

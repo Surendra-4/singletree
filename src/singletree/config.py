@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
+from singletree.emails import compared, is_email
 from singletree.events import Frozen
 from singletree.logs import LogFormat, LogLevel
 
@@ -79,6 +80,22 @@ class Limits(Frozen):
     max_checks_per_message: int = Field(default=8, gt=0)
 
 
+class AdminConfig(Frozen):
+    """Who may open the admin page at /admin. Without an address it is off."""
+
+    emails: tuple[str, ...] = ()  # compared without regard to case and surrounding space
+    session_hours: int = Field(default=12, ge=1, le=720)  # how long a sign-in lasts
+
+    @field_validator("emails")
+    @classmethod
+    def _as_compared(cls, emails: tuple[str, ...]) -> tuple[str, ...]:
+        addresses = tuple(compared(email) for email in emails)
+        wrong = [address for address in addresses if not is_email(address)]
+        if wrong:
+            raise ValueError(f"not an email address: {', '.join(map(repr, wrong))}")
+        return addresses
+
+
 class ServerConfig(Frozen):
     database_url: str = "sqlite:///data/singletree.db"
     host: str = "127.0.0.1"
@@ -87,6 +104,7 @@ class ServerConfig(Frozen):
     endpoints: tuple[EndpointConfig, ...] = ()
     sandbox: SandboxConfig = SandboxConfig()
     limits: Limits = Limits()
+    admin: AdminConfig = AdminConfig()
     auth: Literal["api_key", "none"] = "api_key"  # "none" serves one local tenant without keys
     # Host names a request may be addressed to. Unset, a server without keys answers to this
     # machine's own names and a server with keys to any; an empty list allows any name.

@@ -87,7 +87,9 @@ async def _http_error(request: Request, exc: Exception) -> JSONResponse:
 async def _invalid_request(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
     message = _clauses((tuple(e["loc"]), str(e["msg"])) for e in exc.errors())
-    return error_response(422, "invalid_request", message)
+    # The name of an unknown field is the sender's own text and need not be valid Unicode,
+    # which no answer can hold.
+    return error_response(422, "invalid_request", message.encode(errors="replace").decode())
 
 
 async def _not_found(request: Request, exc: Exception) -> JSONResponse:

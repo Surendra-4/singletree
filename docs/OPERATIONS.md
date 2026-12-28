@@ -218,7 +218,7 @@ docker compose run --rm --no-deps -v /srv/backups:/backups singletree backup /ba
 
 ```
 backed up to /backups/2026-12-27
-database: postgres, schema version 8
+database: postgres, schema version 9
 rows: tenants 2, api_keys 2, sessions 2, events 32, appends 2, tenant_usage 2, deleted_sessions 0
 files: 6 (272 bytes)
 ```
@@ -233,6 +233,8 @@ files: 6 (272 bytes)
 - Copy it to another machine with a tool that keeps hard links (`rsync -aH`, `tar`), or it grows.
 - It does not hold `deploy/.env`, your configuration, a `profiles_dir` or the models. Keep those
   yourself.
+- It does not hold who is signed in to the admin page. After a restore nobody is, and a sign-in
+  link made before it does not work: make a new one.
 - Nothing deletes old backups, and nothing makes one by itself. Put the command into cron.
 - One limit: a fork made in the instant before the database is copied can lack some of its recorded
   points in that backup.
@@ -319,8 +321,11 @@ again, on SQLite and on PostgreSQL (`tests/e2e/test_backup.py`).
 4. Run the smoke check.
 
 The new version brings the database schema up to date when it starts. It only goes forward. Any
-other command of the new version that opens the database (`tenants`, `keys`, `usage`, `export`) does
-the same, so do not try the new image against the live database before the backup is made.
+other command of the new version that opens the database (`tenants`, `keys`, `usage`, `admin`,
+`export`) does the same, so do not try the new image against the live database before the backup is
+made. The version that brought the admin page raised the schema to 9 on PostgreSQL and to 7 on
+SQLite (a tenant's email, and the sign-ins to the page), so an older one refuses to start on the
+database afterwards, see "Rollback".
 
 Clients reconnect by themselves and lose nothing. A run in progress gets 20 seconds to come to an
 end; one that needs longer is picked up again after the start. A command that was cut off is not run
@@ -351,7 +356,7 @@ open the interface with a real key. Three things can be in the way:
 damage what it does not understand. Its container restarts in a loop, and the log says:
 
 ```
-singletree: the database has schema version 7, and this build of Singletree knows versions up to 6:
+singletree: the database has schema version 9, and this build of Singletree knows versions up to 8:
 a newer build has used this database, and an older one could damage it. [...]
 ```
 
@@ -436,16 +441,20 @@ not see each other's sessions need a tenant each. Give each person a key of thei
 that says whose it is.
 
 ```sh
-docker compose exec singletree singletree tenants create ann
+docker compose exec singletree singletree tenants create ann --email ann@example.com
 docker compose exec singletree singletree tenants list
+docker compose exec singletree singletree tenants email <tenant id> ann@example.org
 docker compose exec singletree singletree keys create --tenant <tenant id> --label "Ann, laptop"
 docker compose exec singletree singletree keys list --tenant <tenant id>
 docker compose exec singletree singletree keys rotate <key id>
 docker compose exec singletree singletree keys revoke <key id>
 ```
 
-`tenants list` prints id, name and creation time. `keys list` prints id, label, the first 10
+`tenants list` prints id, name, creation time and email. `keys list` prints id, label, the first 10
 characters, creation time and the last day (UTC) the key was used on, or `never`.
+
+A tenant's email is optional and only for the admin page and this list: nothing is sent to it.
+`tenants email <tenant id>` without an address clears it.
 
 - **A lost key** cannot be shown again: only a hash is stored. `keys rotate` prints a new one for
   the same tenant with the same label and then revokes the old one.
@@ -489,6 +498,66 @@ docker compose up -d --no-build
 
 **The key of a model server** is in the environment variable that `api_key_env` names, never in the
 configuration file. Change it there and restart.
+
+## The admin page
+
+`/admin` shows how the deployment is used: how many users there are, their names and emails, who is
+active now, today, in the last 7 and 30 days, what was used day by day, what runs right now and how
+the server is doing. A user on that page is a tenant here. Its numbers are per UTC day: "today"
+begins at 00:00 UTC. It only shows: nothing can be changed from it, and it shows nothing of what
+is in a session.
+
+**Turning it on.** List who may open it, in the configuration file
+
+```toml
+[admin]
+emails = ["you@example.com", "colleague@example.com"]
+session_hours = 12   # how long a sign-in lasts, 1 to 720
+```
+
+or in the environment (`SINGLETREE_ADMIN__EMAILS=you@example.com,colleague@example.com`). With
+compose, set `ADMIN_EMAILS` in `deploy/.env` and run `docker compose up -d --no-build`. The server
+reads the list when it starts. With an empty list there is no admin page: its routes answer 404.
+
+**Signing in.** The server sends no mail and knows no passwords, so a person gets in by a link that
+is made on the server, for an address of the list:
+
+```sh
+docker compose exec singletree singletree admin link you@example.com --url https://singletree.example.com
+```
+
+It prints `https://singletree.example.com/admin#code=stlink_...`. Open it within 15 minutes
+(`--minutes` for longer, at most 1440). It works once, and the browser then stays signed in for
+`session_hours`. Without `--url` the link names the host and port of the configuration, which with
+compose is `http://127.0.0.1:8642`: right for a browser on the server itself, or through an SSH
+tunnel (`ssh -L 8642:127.0.0.1:8642 <server>`). Anywhere else, reach the server over HTTPS, see
+"A domain and TLS".
+
+**Who can make a link:** whoever can run commands on the server with its configuration and its
+database, for any address of the list. That is the operator, who can read the database anyway.
+Until it is used a link works for whoever has it, so give it to its owner only, over a channel you
+trust.
+
+**Signing someone out.**
+
+```sh
+docker compose exec singletree singletree admin sessions
+docker compose exec singletree singletree admin signout colleague@example.com
+```
+
+`sessions` prints a line per signed-in browser: the address, since when and until when. `signout`
+ends an address's sessions and its unused links at once. To take the right away, remove the address
+from the list and restart (every API process, if there are several): its sessions and links end,
+and stay ended if the address is listed again. The **Sign out** button of the page ends the session
+of that browser only.
+
+A sign-in is a line `admin sign-in` in the log, with the address and `outcome=ok`; a code that was
+refused is one with `outcome=refused`, or `limited` after too many from one address. The metric
+`singletree_admin_signins_total` counts them by `outcome`.
+
+With `role = "api"` and workers in processes of their own, the page's numbers about model calls
+(busy and waiting slots, calls, timings) are empty: the process that answers makes none. The
+workers' `/metrics` have them.
 
 ## Usage, daily limits and old sessions
 

@@ -14,7 +14,20 @@ from pathlib import Path
 import pytest
 
 from singletree.events import SessionConfig, UserMessage
-from singletree.store.sqlite import CLAIM, COUNT_ACTIVE, COUNT_SESSIONS, LIST_FAMILY, SqliteStore
+from singletree.store.sqlite import (
+    CLAIM,
+    COUNT_ACTIVE,
+    COUNT_ACTIVE_TENANTS,
+    COUNT_LIVE,
+    COUNT_SESSIONS,
+    LIST_FAMILY,
+    LIST_LIVE,
+    LIST_TENANT_STATS,
+    READ_DAYS,
+    READ_TENANT_DAYS,
+    READ_TENANT_STATS,
+    SqliteStore,
+)
 
 from .conftest import add_tenants
 
@@ -195,3 +208,47 @@ async def test_listing_a_family_goes_to_its_sessions_and_to_single_events_of_eac
     scanned = {step.split()[1] for step in plan if step.startswith("SCAN ")}
     assert not scanned & {"sessions", "parent", "s", "fork", "message", "events"}, plan
     assert len(await store.list_family("tenant_1", root.id, limit=5)) == 2
+
+
+def plan_of(path: Path, query: str) -> list[str]:
+    """The steps of a query of the admin page, with something bound to each of its names."""
+    asked = dict.fromkeys(("today", "week", "month", "since", "until", "tenant"), "x")
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        rows = db.execute(f"EXPLAIN QUERY PLAN {query}", asked | {"now": 0, "limit": 5})
+        return [row[-1] for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("query", "reads"),
+    [
+        (COUNT_ACTIVE_TENANTS, ["tenant_usage USING INDEX tenant_usage_by_day (day>"]),
+        (READ_DAYS, ["tenant_usage USING INDEX tenant_usage_by_day (day>"]),
+        (READ_TENANT_DAYS, ["tenant_usage USING PRIMARY KEY (tenant_id=? AND day>"]),
+        (COUNT_LIVE, ["sessions USING INDEX sessions_active"]),
+        (LIST_LIVE, ["s USING INDEX sessions_active"]),
+        (
+            LIST_TENANT_STATS,
+            [
+                "tenant_usage USING INDEX tenant_usage_by_day (day>",
+                "tenant_usage USING PRIMARY KEY (tenant_id=?",
+            ],
+        ),
+        (
+            READ_TENANT_STATS,
+            [
+                "tenant_usage USING PRIMARY KEY (tenant_id=? AND day>",
+                "sessions USING COVERING INDEX sessions_by_tenant (tenant_id=?)",
+            ],
+        ),
+    ],
+    ids=["active", "days", "tenant days", "live count", "live list", "users", "one user"],
+)
+async def test_what_the_admin_page_asks_goes_by_an_index(
+    store: SqliteStore, tmp_path: Path, query: str, reads: list[str]
+) -> None:
+    """The page asks for its overview every few seconds: it must not read every day of usage
+    or every session there ever was."""
+    plan = plan_of(tmp_path / "singletree.db", query)
+
+    for read in reads:
+        assert any(read in step for step in plan), plan

@@ -21,13 +21,16 @@ from pathlib import Path
 from singletree import __version__
 from singletree.backup import describe, restore_backup, write_backup
 from singletree.bench.cli import add_bench_commands
+from singletree.config import ServerConfig
 from singletree.deletion import delete_tenant
+from singletree.emails import compared, is_email
 from singletree.logs import configure_logging
 from singletree.protocols import EventStore, NotFound, SingletreeError, TenantUsage
 from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
 from singletree.sandbox import open_sandbox_provider
 from singletree.server import build_server
+from singletree.server.hostcheck import EVERY_ADDRESS
 from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
 from singletree.smoke import add_smoke_commands
@@ -39,6 +42,8 @@ type Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]
 type Handler = Callable[[argparse.Namespace], int | Coroutine[None, None, int | None] | None]
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
+_LINK_MINUTES = 15
+_MOST_LINK_MINUTES = 1440
 _INTERRUPTED = 130
 
 
@@ -82,11 +87,19 @@ def add_tenants_commands(subparsers: Subparsers) -> None:
     commands = group.add_subparsers(metavar="ACTION", required=True)
     create = commands.add_parser("create", help="create a tenant and print its id")
     create.add_argument("name", metavar="NAME")
+    create.add_argument("--email", type=_email, help="shown with the name on the admin page")
     _add_config_option(create)
     create.set_defaults(func=_create_tenant)
-    listing = commands.add_parser("list", help="print every tenant: id, name, creation time")
+    listing = commands.add_parser("list", help="print every tenant: id, name, creation time, email")
     _add_config_option(listing)
     listing.set_defaults(func=_list_tenants)
+    email = commands.add_parser("email", help="set a tenant's email, or clear it")
+    email.add_argument("tenant_id", metavar="ID")
+    email.add_argument(
+        "email", metavar="EMAIL", nargs="?", type=_email, help="left out, the email is cleared"
+    )
+    _add_config_option(email)
+    email.set_defaults(func=_set_email)
     delete = commands.add_parser(
         "delete", help="delete a tenant with its keys, its sessions and their files"
     )
@@ -169,10 +182,44 @@ def add_backup_commands(subparsers: Subparsers) -> None:
     restore.set_defaults(func=_restore)
 
 
+def add_admin_commands(subparsers: Subparsers) -> None:
+    group = subparsers.add_parser("admin", help="who is signed in to the admin page, and how")
+    commands = group.add_subparsers(metavar="ACTION", required=True)
+    link = commands.add_parser(
+        "link", help="print a link that signs an address of admin.emails in, once"
+    )
+    link.add_argument("email", metavar="EMAIL")
+    link.add_argument(
+        "--minutes",
+        metavar="N",
+        type=_minutes,
+        default=_LINK_MINUTES,
+        help=f"how long the link works, at most {_MOST_LINK_MINUTES} (default: {_LINK_MINUTES})",
+    )
+    link.add_argument(
+        "--url",
+        metavar="BASE",
+        help="where a browser reaches the server, such as https://singletree.example.com "
+        "(default: the host and port of the configuration)",
+    )
+    _add_config_option(link)
+    link.set_defaults(func=_admin_link)
+    sessions = commands.add_parser(
+        "sessions", help="print who is signed in: email, since when, until when"
+    )
+    _add_config_option(sessions)
+    sessions.set_defaults(func=_admin_sessions)
+    signout = commands.add_parser("signout", help="end an address's sessions and unused links")
+    signout.add_argument("email", metavar="EMAIL")
+    _add_config_option(signout)
+    signout.set_defaults(func=_admin_signout)
+
+
 _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_serve_commands,
     add_tenants_commands,
     add_keys_commands,
+    add_admin_commands,
     add_usage_commands,
     add_export_commands,
     add_backup_commands,
@@ -217,10 +264,30 @@ async def _open_store(args: argparse.Namespace) -> AsyncIterator[EventStore]:
         await store.close()
 
 
+def _email(text: str) -> str:
+    address = text.strip()
+    if not is_email(address):
+        raise argparse.ArgumentTypeError(f"{text!r} is not an email address")
+    return address
+
+
+def _minutes(text: str) -> int:
+    if not (text.isdecimal() and 1 <= int(text) <= _MOST_LINK_MINUTES):
+        raise argparse.ArgumentTypeError(f"{text!r} is not from 1 to {_MOST_LINK_MINUTES}")
+    return int(text)
+
+
 async def _create_tenant(args: argparse.Namespace) -> None:
     async with _open_store(args) as store:
-        tenant = await store.create_tenant(args.name)
+        tenant = await store.create_tenant(args.name, email=args.email)
     sys.stdout.write(f"{tenant.id}\n")
+
+
+async def _set_email(args: argparse.Namespace) -> None:
+    async with _open_store(args) as store:
+        await store.set_tenant_email(args.tenant_id, args.email)
+    done = "has no email now" if args.email is None else f"has the email {args.email}"
+    sys.stderr.write(f"tenant {args.tenant_id} {done}\n")
 
 
 async def _list_tenants(args: argparse.Namespace) -> None:
@@ -229,7 +296,7 @@ async def _list_tenants(args: argparse.Namespace) -> None:
         tenants = await store.list_tenants()
     for tenant in tenants:
         created = tenant.created_at.isoformat(timespec="seconds")
-        sys.stdout.write(f"{tenant.id}\t{tenant.name}\t{created}\n")
+        sys.stdout.write(f"{tenant.id}\t{tenant.name}\t{created}\t{tenant.email or ''}\n")
 
 
 async def _delete_tenant(args: argparse.Namespace) -> int:
@@ -305,6 +372,49 @@ async def _rotate_key(args: argparse.Namespace) -> None:
         sys.stdout.flush()
         await store.revoke_api_key(old.id)
     sys.stderr.write(f"key {old.id} no longer works\n")
+
+
+async def _admin_link(args: argparse.Namespace) -> None:
+    """The link alone goes to stdout, like a new key's secret."""
+    config = load_config(args.config)
+    email = compared(args.email)
+    if email not in config.admin.emails:
+        off = "" if config.admin.emails else ", which is empty: the admin page is off"
+        raise SingletreeError(f"{args.email} is not in admin.emails{off}")
+    async with _open_store(args) as store:
+        code, expires_at = await store.create_admin_code(email, ttl_s=args.minutes * 60)
+    base = (args.url or _own_url(config)).rstrip("/")
+    sys.stderr.write(
+        f"this link signs in as {email}; it works once, until {expires_at:%Y-%m-%d %H:%M} UTC:\n"
+    )
+    sys.stdout.write(f"{base}/admin#code={code}\n")
+
+
+def _own_url(config: ServerConfig) -> str:
+    """Where a browser on this machine reaches the server."""
+    host = "127.0.0.1" if config.host in EVERY_ADDRESS else config.host
+    return f"http://[{host}]:{config.port}" if ":" in host else f"http://{host}:{config.port}"
+
+
+async def _admin_sessions(args: argparse.Namespace) -> None:
+    """One signed-in browser per line, tab-separated. A session of an address that is no longer
+    listed has ended."""
+    listed = load_config(args.config).admin.emails
+    async with _open_store(args) as store:
+        sessions = await store.list_admin_sessions()
+    for session in sessions:
+        if session.email in listed:
+            since = session.created_at.isoformat(timespec="seconds")
+            until = session.expires_at.isoformat(timespec="seconds")
+            sys.stdout.write(f"{session.email}\t{since}\t{until}\n")
+
+
+async def _admin_signout(args: argparse.Namespace) -> None:
+    """Also for an address that is no longer listed."""
+    email = compared(args.email)
+    async with _open_store(args) as store:
+        sessions, codes = await store.delete_admin_signins(email)
+    sys.stderr.write(f"ended {sessions} session(s) and {codes} unused link(s) of {email}\n")
 
 
 async def _usage(args: argparse.Namespace) -> None:

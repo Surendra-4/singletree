@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from singletree.config import EndpointConfig, Limits, SandboxConfig, ServerConfig
+from singletree.config import (
+    AdminConfig,
+    EndpointConfig,
+    Limits,
+    SandboxConfig,
+    ServerConfig,
+)
 from singletree.settings import ConfigError, load_config
 
 EXAMPLE = Path(__file__).parents[2] / "deploy" / "singletree.example.toml"
@@ -137,6 +143,35 @@ def test_the_example_file_documents_the_defaults() -> None:
     )
 
     assert load_config(EXAMPLE) == ServerConfig(endpoints=(example_endpoint,))
+
+
+def test_the_admin_page_is_set_in_a_file_or_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert load_config(None).admin == AdminConfig(emails=(), session_hours=12)
+    path = write(tmp_path, '[admin]\nemails = ["Ada@example.com"]\nsession_hours = 720\n')
+    assert load_config(path).admin == AdminConfig(emails=("ada@example.com",), session_hours=720)
+
+    monkeypatch.setenv("SINGLETREE_ADMIN__EMAILS", "bob@example.com, Cleo@Example.com ")
+    monkeypatch.setenv("SINGLETREE_ADMIN__SESSION_HOURS", "1")
+
+    admin = load_config(path).admin
+    assert admin.emails == ("bob@example.com", "cleo@example.com")
+    assert admin.session_hours == 1
+
+
+@pytest.mark.parametrize(
+    ("option", "says"),
+    [
+        ("session_hours = 0", "admin.session_hours: Input should be greater"),
+        ("session_hours = 721", "admin.session_hours: Input should be less"),
+        ('emails = ["ada"]', "admin.emails: .*not an email address: 'ada'"),
+        ('emails = ["ada@example.com,bob@example.com"]', "admin.emails: .*not an email address"),
+    ],
+)
+def test_a_bad_option_of_the_admin_page_is_named(tmp_path: Path, option: str, says: str) -> None:
+    with pytest.raises(ConfigError, match=says):
+        load_config(write(tmp_path, f"[admin]\n{option}\n"))
 
 
 def test_a_missing_file_is_reported(tmp_path: Path) -> None:

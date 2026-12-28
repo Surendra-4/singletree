@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from datetime import date, timedelta
 from typing import NamedTuple
 
 from singletree.events import (
@@ -32,6 +33,11 @@ class Counts(NamedTuple):
     budget_exhausted: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+
+
+def first_of(last: date, days: int) -> date:
+    """The first of the `days` days that end with `last`."""
+    return last - timedelta(days=days - 1)
 
 
 def counts_of(events: Sequence[EventData]) -> Counts | None:

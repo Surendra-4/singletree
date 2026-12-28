@@ -7,8 +7,10 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import iter_route_contexts
 
+from singletree.config import AdminConfig
 from singletree.events import UserMessage, WorkspaceSnapshotted
 from singletree.server import static
+from singletree.server.state import Auth
 from singletree.store.memory import MemoryStore
 
 from .harness import Harness, api_config, client_for, launch, local_client
@@ -48,8 +50,16 @@ OPEN_ROUTES = {
     "/robots.txt",  # tells search engines to list nothing
     "/",  # where the API is, when no UI is built
     "/{path:path}",  # the files of the UI
+    "/v1/admin/login",  # the way into the admin page: it takes a one-time code, and checks it
 }
 API_DOCS_ROUTES = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+# The admin page on, so that its routes answer as they do where it is used.
+ADA = "ada@example.com"
+ADMIN_ON = AdminConfig(emails=(ADA,))
+
+
+def url_of(path: str) -> str:
+    return re.sub(r"{[^}]*}", "x", path)
 
 
 def routes_of(app: FastAPI) -> set[tuple[str, str]]:
@@ -69,11 +79,41 @@ async def unguarded_routes(app: FastAPI, is_open: set[str]) -> set[tuple[str, st
     for method, path in routes_of(app):
         if path in is_open:
             continue
-        answer = await anonymous.request(method, re.sub(r"{[^}]*}", "x", path))
+        answer = await anonymous.request(method, url_of(path))
         # Past 30 requests without a key in a minute the refusal is a 429.
         if answer.status_code not in (401, 429):
             unguarded.add((method, path))
     return unguarded
+
+
+def admin_routes(app: FastAPI) -> set[tuple[str, str]]:
+    """Every route of the admin page but the sign-in."""
+    return {
+        (method, path)
+        for method, path in routes_of(app)
+        if path.startswith("/v1/admin/") and path != "/v1/admin/login"
+    }
+
+
+async def admin_token(harness: Harness) -> str:
+    code, _ = await harness.store.create_admin_code(ADA, ttl_s=60)
+    redeemed = await harness.store.redeem_admin_code(code, emails=(ADA,), session_s=60)
+    assert redeemed is not None
+    return redeemed[1]
+
+
+async def misguarded_admin_routes(harness: Harness) -> set[tuple[str, str]]:
+    """The routes of the admin page that let in a request without a session of it, one with an
+    API key included, or that keep out one that has a session."""
+    anonymous, keyed = client_for(harness.app, None), client_for(harness.app, harness.secret)
+    wrong = set()
+    for method, path in admin_routes(harness.app):
+        admin = client_for(harness.app, await admin_token(harness))  # sign-out ends one
+        for client, is_refused in ((anonymous, True), (keyed, True), (admin, False)):
+            answer = await client.request(method, url_of(path))
+            if (answer.status_code == 401) != is_refused:
+                wrong.add((method, path))
+    return wrong
 
 
 async def session_with_files(harness: Harness) -> str:
@@ -168,7 +208,7 @@ async def test_a_route_without_a_key_is_on_the_list_of_open_routes(
         (tmp_path / "index.html").write_text("<!doctype html>")
     monkeypatch.setattr(static, "STATIC_DIR", tmp_path)
     is_open = OPEN_ROUTES | (API_DOCS_ROUTES if api_docs else set())
-    async with launch(config=api_config(api_docs=api_docs)) as harness:
+    async with launch(config=api_config(api_docs=api_docs, admin=ADMIN_ON)) as harness:
         routes = routes_of(harness.app)
         assert await unguarded_routes(harness.app, is_open) == set()
 
@@ -177,7 +217,7 @@ async def test_a_route_without_a_key_is_on_the_list_of_open_routes(
     assert listed | set(OTHER_ROUTES) <= routes
 
 
-async def test_a_new_route_without_a_key_is_noticed(harness: Harness) -> None:
+async def test_a_new_route_without_a_key_is_noticed() -> None:
     """Also when it comes with a router, which the app does not list route by route."""
     router = APIRouter(prefix="/v1")
 
@@ -185,11 +225,71 @@ async def test_a_new_route_without_a_key_is_noticed(harness: Harness) -> None:
     async def notes(session_id: str) -> str:
         return "for anyone"
 
-    harness.app.include_router(router)
+    async with launch(config=api_config(admin=ADMIN_ON)) as harness:
+        harness.app.include_router(router)
 
-    assert await unguarded_routes(harness.app, OPEN_ROUTES) == {
-        ("GET", "/v1/sessions/{session_id}/notes")
-    }
+        assert await unguarded_routes(harness.app, OPEN_ROUTES) == {
+            ("GET", "/v1/sessions/{session_id}/notes")
+        }
+
+
+async def test_every_admin_route_takes_an_admin_session_and_no_api_key() -> None:
+    async with launch(config=api_config(admin=ADMIN_ON)) as harness:
+        assert ("GET", "/v1/admin/overview") in admin_routes(harness.app)
+        assert ("POST", "/v1/admin/logout") in admin_routes(harness.app)
+
+        assert await misguarded_admin_routes(harness) == set()
+
+
+async def test_an_admin_token_opens_no_other_route() -> None:
+    async with launch(config=api_config(admin=ADMIN_ON)) as harness:
+        admin = client_for(harness.app, await admin_token(harness))
+        others = {
+            (method, path)
+            for method, path in routes_of(harness.app) - admin_routes(harness.app)
+            if path not in OPEN_ROUTES
+        }
+        assert set(OTHER_ROUTES) <= others
+
+        answers = {
+            (method, path): (await admin.request(method, url_of(path))).status_code
+            for method, path in others
+        }
+
+    # Past 30 refusals of one address in a minute the answer is 429.
+    assert {route: status for route, status in answers.items() if status not in (401, 429)} == {}
+
+
+async def test_a_new_admin_route_without_the_admin_check_is_noticed() -> None:
+    router = APIRouter(prefix="/v1/admin")
+
+    @router.get("/open")
+    async def for_anyone() -> str:
+        return "for anyone"
+
+    @router.get("/keyed")
+    async def for_any_tenant(who: Auth) -> str:
+        return "for any API key"
+
+    async with launch(config=api_config(admin=ADMIN_ON)) as harness:
+        harness.app.include_router(router)
+
+        assert await misguarded_admin_routes(harness) == {
+            ("GET", "/v1/admin/open"),
+            ("GET", "/v1/admin/keyed"),
+        }
+
+
+async def test_with_the_admin_page_off_every_admin_route_is_not_found() -> None:
+    async with launch() as harness:
+        routes = admin_routes(harness.app) | {("POST", "/v1/admin/login")}
+        assert len(routes) > 3
+        for client in (client_for(harness.app, None), harness.client):
+            for method, path in routes:
+                answer = await client.request(method, url_of(path))
+
+                assert answer.status_code == 404, (method, path)
+                assert answer.json()["error"]["kind"] == "not_found"
 
 
 async def test_a_revoked_key_stops_working(harness: Harness) -> None:

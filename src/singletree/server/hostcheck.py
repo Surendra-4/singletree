@@ -21,7 +21,7 @@ from singletree.server.errors import error_response
 
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 # Values of `host` that name no one address. They are compared with, never listened on here.
-_EVERY_ADDRESS = frozenset({"", "0.0.0.0", "::"})  # noqa: S104
+EVERY_ADDRESS = frozenset({"", "0.0.0.0", "::"})  # noqa: S104
 # Probes are sent by whatever watches the process, to an address and not to a name.
 _PROBE_PATHS = frozenset({"/healthz", "/readyz"})
 _SHOWN_CHARS = 253  # the longest host name there is; more of a header is not worth repeating
@@ -39,7 +39,7 @@ def allowed_hosts(config: ServerConfig) -> frozenset[str]:
         return frozenset(_split(name)[0] for name in config.allowed_hosts)
     if config.auth != "none":
         return frozenset()
-    own = () if config.host in _EVERY_ADDRESS else (config.host,)
+    own = () if config.host in EVERY_ADDRESS else (config.host,)
     return frozenset(_split(name)[0] for name in (*_LOOPBACK, *own))
 
 
