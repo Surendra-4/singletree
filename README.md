@@ -166,6 +166,18 @@ command bar that finds a session or an action.
 A request that gets no answer within 30 seconds, an address that names nothing and a page that fails
 each have a message that says what happened and what to do next.
 
+### Admin page
+
+`/admin` shows how a deployment is used: the users by name and email, how many are active now, today
+and in the last 7 and 30 days, new users, runs and tokens per day, what runs at this moment and the
+server's own counts, kept up to date while the page is open. It is off until `admin.emails` names who
+may open it, and they sign in with a link made on the server: see
+[The admin page](docs/OPERATIONS.md#the-admin-page).
+
+![The admin page: eight headline numbers for users, activity, runs and tokens, over charts of active users, new users, runs by how they ended and tokens for each day](docs/img/admin.png)
+
+The users and numbers in this picture are made up, by the interface's mock server.
+
 ## How it is built
 
 ```
