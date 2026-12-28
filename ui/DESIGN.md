@@ -661,3 +661,39 @@ Pressing a node or a recorded tick rewinds the view, and so does "Rewind to here
 - **Don't** animate anything continuously except the live ring and the stream caret.
 - **Don't** signal a state with colour alone.
 - **Don't** put anything else in the gutter, and don't let a mark on the line reach the text.
+
+## The admin page
+
+`/admin` is a second surface in the same world: the ground, the inks, the type ladder, the radii,
+the motion, both themes and the high contrast rules are the ones above, and the one blue still
+means live and focus. It is a document that scrolls, not a shell. What it adds:
+
+- **Bar:** 52px and sticky: the mark, "Singletree" and "Admin" in Ink 3, then the signed-in address,
+  the age of the numbers and a ghost "Sign out". On a phone the address and the age take a line of
+  their own. What scrolls under it fades out over 16px.
+- **Column:** up to 1120px with 32px at each side, 16px at 760px and under.
+- **Headline numbers:** no cards. Eight numbers, four to a row and two on a phone, each under a
+  Hairline: a 13px Ink 3 label, the number at the Display size in tabular figures, and one 13px
+  Ink 3 line under it. A small live ring stands before "Active now" while somebody is.
+- **Charts:** a column for each day, drawn in SVG by `DayChart.tsx`, from zero, in at most four
+  round steps, on a Hairline grid. Columns are 24px wide at most, rounded 4px at the top, the pieces
+  of a stack 1px apart. Colour carries little: one series is the grey of `--field`, written tokens
+  Ink 2; of the ways a run ends, completed and cancelled are grey, stalled and out of budget amber,
+  failed red, and cancelled and out of budget are hatched, so that no two differ by colour alone.
+  The amber (#c98500) and the red (#b3261e, dark #d03b3b) are steps picked for columns, which stay
+  apart to colour-blind eyes; text keeps Asking Amber and Failure Red. A legend names each kind
+  with its total and switches it off and on, which scales the axis to what is left. A day is read
+  in a raised tooltip under the pointer, or with the arrow keys from an unseen range input the size
+  of the plot. Each chart has a table for a screen reader, and says what there is not when there is
+  nothing.
+- **Tables:** 13.5px rows between hairlines, a 12px Ink 3 head. A head that sorts is a text button;
+  the sorted one is Ink at weight 500 with an arrow. A row opens its user and takes a Surface fill
+  under the pointer. A table that is too wide scrolls in its own frame. On a phone the users are a
+  list, and their order is chosen from the platform's menu.
+- **User panel:** a modal dialog at the right edge, 460px, over the scrim; a sheet at the foot of a
+  phone. Facts, today against the daily limits (a 4px meter in Ink 3, amber near the limit and red
+  at it, with the words), the 30 days as a small chart, and the keys.
+- **Before a sign-in:** the mark at scale on its hairline, as on a new session, a Display heading, a
+  sentence, and the command that makes a link in a Surface block.
+- **Live:** numbers change in place and nothing flashes. A reading that fails leaves the numbers and
+  says in one line that they are old.

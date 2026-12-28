@@ -43,6 +43,14 @@ proxy in `vite.config.ts` (`npm run preview` has the same one). Two things follo
   **Connection** by itself when the key is missing or refused; the key is kept in the
   browser's localStorage.
 
+### The admin page
+
+`/admin` shows how a server is used. It is a chunk of its own, loaded only there, and it always
+talks to the server its page came from, whatever server the chat is pointed at. Against the mock,
+open <http://127.0.0.1:5173/admin#code=mock-code>. The code works once, like a real one: restart
+the mock to use it again. The mock's users, their 90 days and the switches for its states are in
+`mock/admin.mjs`.
+
 ## How the interface gets into the server
 
 The server serves the built interface at `/` when `src/singletree/server/static/index.html`
@@ -79,8 +87,8 @@ npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 `npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, the
 new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
 attempts at a message and the tree of forks, the command bar, the sidebar, the phone layout at
-390 px, the keyboard, a page that fails, a slow network and a server that never answers, and the
-main screens against the WCAG 2.2 AA rules that axe can check. Each test resets the mock and runs
+390 px, the keyboard, a page that fails, a slow network and a server that never answers, the
+admin page, and the main screens against the WCAG 2.2 AA rules that axe can check. Each test resets the mock and runs
 alone and in any order.
 
 Playwright calls the browsers projects, and `npm run e2e -- --project=<name>` runs one:
@@ -131,8 +139,9 @@ They are for looking at: nothing is asserted about them.
 SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 ```
 
-The `pictures` project compares: five screens at 1440x900 and two at 390x844, in both themes, with
-fixed data and a fixed clock, against the PNGs in `e2e/pictures.spec.ts-snapshots/`. They are
+The `pictures` project compares: six screens at 1440x900 and three at 390x844, in both themes (the
+admin page on a phone in the light one), with fixed data and a fixed clock, against the PNGs in
+`e2e/pictures.spec.ts-snapshots/`. They are
 recorded where they are compared, on GitHub's runner. After a change that is meant, record them
 again, look at them and commit them:
 
@@ -170,6 +179,7 @@ The same run draws the PNGs in `public/` again, with `scripts/images.mjs`.
 | `src/favicon.ts` | the browser tab: its title, and its icon, drawn for the state of the open session |
 | `scripts/images.mjs` | draws the icons and the link preview in `public/` that are PNGs, from `public/favicon.svg` |
 | `src/components/files/` | the files panel: changes, all files, a file or a diff |
+| `src/admin/` | the admin page: the sign-in (`gate.ts`), the polling (`feed.ts`), its own calls, the charts (`DayChart.tsx`) and the dashboard's parts |
 | `src/styles/` | the tokens, the base and the shell's layout; a component's own styles are beside it |
 | `src/markdown/`, `src/diff/`, `src/code/` | the Markdown renderer for model output, the line diff, and syntax highlighting |
 | `mock/` | the mock server, its fixtures and scripted model |
