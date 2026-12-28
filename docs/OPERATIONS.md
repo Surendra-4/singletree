@@ -7,8 +7,9 @@ is stored about your users is in `docs/DATA.md`.
 The compose commands on this page were run on a GitHub runner with the scripted model (26 December
 2026), an upgrade from an older build and the way back among them. The first start and the smoke
 check were run with the llama.cpp service too (27 December 2026), with a 0.8B model on a CPU:
-`docs/RESULTS.md`, "Deployment". Not tried: a certificate from a real authority, Prometheus with an
-Alertmanager, a restored copy served on a second machine, and the release workflow.
+`docs/RESULTS.md`, "Deployment". The release workflow has run once, for 0.1.0 (28 December 2026).
+Not tried: a certificate from a real authority, Prometheus with an Alertmanager, a restored copy
+served on a second machine, and a deployment started from the released images.
 
 Run the commands from the repository root. They expect this variable, so that they need not name the
 compose file each time:
@@ -657,8 +658,9 @@ While an endpoint is down the alert `SingletreeNotReady` fires, with or without 
 
 ## Releases
 
-**This has never been run.** There is no release yet; until there is, build the images yourself as
-above.
+The first release is 0.1.0, made by the workflow below on 28 December 2026. Its two images can be
+fetched without signing in. Starting a deployment from them, as at the end of this section, has not
+been tried yet.
 
 A release is a tag on a commit of `main` that CI has passed on `main`. A pass on a `w/` branch does
 not count, because the browser suites may not have run there:
@@ -679,7 +681,6 @@ To run a released version, set `IMAGE_PREFIX=ghcr.io/surendra-4/` and `IMAGE_TAG
 fetch both images. The server never fetches the sandbox image itself:
 
 ```sh
-docker login ghcr.io          # while the images are private
 docker compose pull singletree
 docker pull ghcr.io/surendra-4/singletree-sandbox:<version>
 docker compose up -d --no-build
