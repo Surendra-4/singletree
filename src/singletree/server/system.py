@@ -30,7 +30,7 @@ async def meta(state: State) -> Meta:
     return Meta(
         version=__version__,
         models=tuple(
-            _model_info(endpoint, capabilities)
+            model_info(endpoint, capabilities)
             for endpoint, capabilities in await _probe_all(runtime.models)
         ),
         auth=runtime.config.auth,
@@ -67,7 +67,7 @@ async def metrics(state: State) -> Response:
     return Response(state.metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
 
-def _model_info(endpoint: EndpointConfig, capabilities: Capabilities | None) -> ModelInfo:
+def model_info(endpoint: EndpointConfig, capabilities: Capabilities | None) -> ModelInfo:
     """The configuration wins where it says something; the server's own answer fills the rest."""
     backend: str = endpoint.backend
     if backend == "auto":
@@ -84,14 +84,16 @@ def _model_info(endpoint: EndpointConfig, capabilities: Capabilities | None) -> 
 
 async def _probe_all(models: ModelRegistry) -> list[tuple[EndpointConfig, Capabilities | None]]:
     endpoints = [models.get(name) for name in models.names()]
-    probed = await asyncio.gather(*(_probe(endpoint, client) for endpoint, client in endpoints))
+    probed = await asyncio.gather(
+        *(probe_capabilities(endpoint, client) for endpoint, client in endpoints)
+    )
     return [
         (endpoint, capabilities)
         for (endpoint, _), capabilities in zip(endpoints, probed, strict=True)
     ]
 
 
-async def _probe(endpoint: EndpointConfig, client: ModelClient) -> Capabilities | None:
+async def probe_capabilities(endpoint: EndpointConfig, client: ModelClient) -> Capabilities | None:
     """The endpoint's capabilities, or None when it fails or is slow. Clients cache the answer,
     so only an endpoint that has never answered costs a request."""
     try:

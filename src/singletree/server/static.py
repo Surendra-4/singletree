@@ -1,7 +1,8 @@
 """Serves the built web UI when it is bundled with the package, else a pointer to the API.
 
 The UI keeps its own routes in the part of the address after `#`, so the server has one page,
-`/`, and the files of the build. Any other path is a 404.
+at `/` and, for the admin view, at `/admin`, and the files of the build. Any other path is a
+404.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from singletree.server.errors import not_found
 STATIC_DIR = Path(__file__).parent / "static"
 
 _PAGE = "index.html"
+_PAGE_PATHS = ("", "admin")  # where the page is served besides its file's own name
 _ASSETS = "assets/"  # the build puts content-hashed files here, so they can be cached for good
 _IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
 _REVALIDATE = {"Cache-Control": "no-cache"}
@@ -41,7 +43,8 @@ _MEDIA_TYPES = {".webp": "image/webp", ".woff2": "font/woff2"}
 
 def add_root_routes(app: FastAPI, *, api_docs: bool) -> None:
     """Register `/robots.txt` and `/`: the UI's files if it was built, else a JSON pointer,
-    which names the API reference when the deployment serves it (`api_docs`).
+    which names the API reference when the deployment serves it (`api_docs`). The built UI is
+    served at `/admin` too.
 
     Call this after every other route is registered: the UI route matches any path.
     """
@@ -62,7 +65,7 @@ def add_root_routes(app: FastAPI, *, api_docs: bool) -> None:
 
     @app.get("/{path:path}", include_in_schema=False)
     async def ui(path: str, request: Request) -> Response:
-        name = path or _PAGE
+        name = _PAGE if path in _PAGE_PATHS else path
         found = await asyncio.to_thread(_read_under, root, name)
         if found is None:
             raise not_found(f"resource /{path}")

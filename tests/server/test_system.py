@@ -368,6 +368,21 @@ async def test_hashed_assets_are_cached_for_good_and_other_files_are_not(ui: Pat
     assert favicon.headers["cache-control"] == "no-cache"
 
 
+async def test_the_page_is_at_admin_as_it_is_at_the_root(ui: Path) -> None:
+    """Whether the admin page is on or off: the page finds that out from the API."""
+    async with launch() as harness:
+        root = await client_for(harness.app, None).get("/")
+        admin = await client_for(harness.app, None).get("/admin")
+        held = {"If-None-Match": root.headers["etag"]}
+        again = await client_for(harness.app, None).get("/admin", headers=held)
+
+    assert (admin.status_code, admin.content) == (200, root.content)
+    assert admin.headers["x-robots-tag"] == "noindex"
+    for header in ("content-type", "cache-control", "content-security-policy", "etag"):
+        assert admin.headers[header] == root.headers[header]
+    assert (again.status_code, again.content) == (304, b"")
+
+
 @pytest.mark.parametrize("path", ["/", "/favicon.svg", "/assets/app-3f9a1c.js"])
 async def test_a_file_the_client_already_has_is_not_sent_again(ui: Path, path: str) -> None:
     async with launch() as harness:
@@ -426,7 +441,18 @@ async def test_every_file_of_the_build_is_served_with_its_type(
 
 
 @pytest.mark.parametrize(
-    "path", ["/favicon.ico", "/assets/app-old.js", "/sessions/ses_123/files", "/assets", "/v1/no"]
+    "path",
+    [
+        "/favicon.ico",
+        "/assets/app-old.js",
+        "/sessions/ses_123/files",
+        "/assets",
+        "/v1/no",
+        "/admin/",
+        "/admin/users",
+        "/administrator",
+        "/Admin",
+    ],
 )
 async def test_a_path_that_names_no_file_is_not_found(ui: Path, path: str) -> None:
     async with launch() as harness:

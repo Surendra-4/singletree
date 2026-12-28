@@ -17,7 +17,7 @@ from singletree.ids import new_id
 from singletree.metrics import Metrics
 from singletree.runtime import Runtime
 from singletree.scheduler import Worker
-from singletree.server import files, sessions, stream, system, transfer
+from singletree.server import admin, files, sessions, stream, system, transfer
 from singletree.server.errors import install_error_handlers
 from singletree.server.hostcheck import HostCheck, allowed_hosts
 from singletree.server.middleware import (
@@ -63,6 +63,10 @@ def create_app(runtime: Runtime) -> FastAPI:
         try:
             if serves_api and config.auth == "none":
                 await local_tenant_id(state)
+            if serves_api:
+                # What was signed in under an address that is no longer listed stays ended,
+                # even if the address is listed again.
+                await runtime.store.keep_admin_signins(config.admin.emails)
             if config.role != "api":
                 worker = Worker(
                     runtime.store,
@@ -104,7 +108,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     install_error_handlers(app)
     app.include_router(system.ops_router)
     if serves_api:
-        for module in (transfer, sessions, stream, files):
+        for module in (transfer, sessions, stream, files, admin):
             app.include_router(module.router)
         app.include_router(system.api_router)
         add_root_routes(app, api_docs=config.api_docs)
