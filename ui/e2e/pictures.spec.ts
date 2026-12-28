@@ -44,6 +44,13 @@ async function waiting(page: Page) {
   await expect(page.getByRole("region", { name: "Allow this edit?" })).toBeVisible();
 }
 
+/** The admin page, the whole of it, signed in by the mock's link. */
+async function dashboard(page: Page) {
+  await page.goto("/admin#code=mock-code");
+  await expect(page.getByRole("region", { name: "Users" })).toBeVisible();
+  await expect(page.locator(".plot > svg")).toHaveCount(4);
+}
+
 /** The name of each picture, and the way to what is on it from the new-session screen. */
 type Pictures = Record<string, (page: Page, mock: string) => Promise<void>>;
 
@@ -66,8 +73,13 @@ const DESKTOP: Pictures = {
     await openAttempt(page, mock, "second");
     await expect(attempts(page)).toContainText("Attempt 2 of 3");
   },
+  admin: dashboard,
 };
-const ON_A_PHONE: Pictures = { "phone-conversation": finished, "phone-approval": waiting };
+const ON_A_PHONE: Pictures = {
+  "phone-conversation": finished,
+  "phone-approval": waiting,
+  "phone-admin": dashboard,
+};
 
 for (const [screens, viewport] of [
   [DESKTOP, { width: 1440, height: 900 }],
@@ -85,9 +97,11 @@ for (const [screens, viewport] of [
         await go(page, mock);
         await page.mouse.move(0, 0);
         await page.evaluate(() => document.fonts.ready);
-        for (const theme of ["light", "dark"] as const) {
+        const themes = name === "phone-admin" ? (["light"] as const) : (["light", "dark"] as const);
+        for (const theme of themes) {
           await page.emulateMedia({ colorScheme: theme });
           await expect(page).toHaveScreenshot(`${name}-${theme}.png`, {
+            fullPage: name.endsWith("admin"),
             // The server's address, which has the port of this run in it.
             mask: [rail(page).getByRole("button", { name: /^Connection: / })],
           });

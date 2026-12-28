@@ -215,3 +215,36 @@ test("a dialog opened from the drawer takes its place and fits the screen", asyn
   await expectRailAway(page);
   await expect(messageBox(page)).toBeVisible();
 });
+
+test("the admin page stacks, lists the users and opens one as a sheet", async ({ page }) => {
+  await page.goto("/admin#code=mock-code");
+  const users = page.getByRole("region", { name: "Users" });
+  await expect(users).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport();
+  await expect(page.getByText("owner@example.com")).toBeInViewport();
+  // Two headline numbers to a row.
+  const tiles = page.locator(".tile");
+  const [first, second, third] = await Promise.all(
+    [0, 1, 2].map((n) => tiles.nth(n).boundingBox()),
+  );
+  expect(second?.y).toBe(first?.y);
+  expect(third?.y).toBeGreaterThan(first?.y ?? 0);
+
+  // A list in place of the table, sorted from a menu.
+  await expect(users.getByRole("table")).toHaveCount(0);
+  await users.getByRole("combobox", { name: "Sort users by" }).selectOption("name");
+  await expect(users.getByRole("listitem").first()).toContainText("Aisha Varma");
+  await users.getByRole("button", { name: /^Aisha Varma/ }).tap();
+  const sheet = page.getByRole("dialog", { name: "Aisha Varma" });
+  await expect(sheet).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = await sheet.boundingBox();
+      return box && [box.x, box.width, box.y + box.height];
+    })
+    .toEqual([0, 390, 844]);
+  await sheet.getByRole("button", { name: "Close" }).tap();
+  await expect(sheet).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+});

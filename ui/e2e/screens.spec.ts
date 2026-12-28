@@ -52,15 +52,78 @@ async function start(page: Page, mock: string, size: keyof typeof SIZES, theme: 
   await page.request.post(`${mock}/__mock/reset`);
   await page.goto("/#/new");
   await expect(heading(page, "New session")).toBeVisible();
-  return async (name: string) => {
+  return async (name: string, fullPage = false) => {
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: join(DIR ?? "", `${name}-${size}-${theme}.png`) });
+    await page.screenshot({ path: join(DIR ?? "", `${name}-${size}-${theme}.png`), fullPage });
   };
+}
+
+/** The admin page, seeded at a fixed time so that its numbers are the same every time. */
+async function adminScreens(
+  page: Page,
+  mock: string,
+  size: keyof typeof SIZES,
+  theme: "light" | "dark",
+) {
+  const shot = await start(page, mock, size, theme);
+  const now = new Date("2026-06-10T12:00:00Z");
+  await page.clock.setFixedTime(now);
+  const seed = async (directive: Record<string, unknown> = {}) => {
+    await page.request.post(`${mock}/__mock/reset`, { data: { now: now.getTime() } });
+    await page.request.post(`${mock}/__mock/admin`, { data: directive });
+  };
+  const users = page.getByRole("region", { name: "Users" });
+  const gate = (name: string) => page.getByRole("heading", { level: 1, name });
+
+  await seed();
+  await page.goto("/admin");
+  await expect(gate("Admin")).toBeVisible();
+  await shot("90-admin-sign-in");
+  await page.goto("/admin#code=wrong");
+  await expect(gate("That sign-in link does not work")).toBeVisible();
+  await shot("91-admin-bad-link");
+
+  await page.goto("/admin#code=mock-code");
+  await expect(users).toBeVisible();
+  await expect(page.locator(".plot > svg").first()).toBeVisible();
+  await shot("92-admin");
+  await shot("93-admin-full", true);
+  const chart = page.locator(".chart").nth(2);
+  await chart.locator(".plot").hover({ position: { x: size === "phone" ? 200 : 360, y: 60 } });
+  await expect(chart.locator(".tip")).toBeVisible();
+  await shot("94-admin-reading", true);
+  await page.mouse.move(0, 0);
+  // The busiest user, who is near the daily limit.
+  await page.getByRole("region", { name: "Right now" }).getByRole("button").first().click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "API keys" })).toBeVisible();
+  await shot("95-admin-user");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
+  await page.route("**/v1/admin/overview", (route) => route.abort());
+  await expect(page.getByText(/^Not updating: the latest numbers/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot("96-admin-stale");
+  await page.unroute("**/v1/admin/overview");
+
+  await seed({ empty: true });
+  await page.goto("/admin#code=mock-code");
+  await expect(users).toBeVisible();
+  await expect(page.getByText("No runs in these 30 days.")).toBeVisible();
+  await shot("97-admin-empty", true);
 }
 
 for (const size of ["desktop", "phone"] as const) {
   const viewport = SIZES[size];
   for (const theme of THEMES) {
+    test(`the admin page at ${viewport.width}x${viewport.height}, ${theme}`, async ({
+      page,
+      mock,
+    }) => {
+      await adminScreens(page, mock, size, theme);
+    });
+
     test(`failures at ${viewport.width}x${viewport.height}, ${theme}`, async ({ page, mock }) => {
       const shot = await start(page, mock, size, theme);
       const silent = () => undefined;

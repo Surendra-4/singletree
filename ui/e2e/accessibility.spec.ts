@@ -33,6 +33,12 @@ test.beforeEach(async ({ page, mock }) => {
   await openApp(page, mock);
 });
 
+async function openAdmin(page: Page) {
+  await page.goto("/admin#code=mock-code");
+  await expect(page.getByRole("region", { name: "Users" }).getByRole("table")).toBeVisible();
+  await expect(page.locator(".plot > svg").first()).toBeVisible();
+}
+
 /** What each screen is, and the way there from the new-session screen. */
 const SCREENS: Record<string, (page: Page, mock: string) => Promise<void>> = {
   "a new session with its settings": async (page) => {
@@ -120,6 +126,16 @@ const SCREENS: Record<string, (page: Page, mock: string) => Promise<void>> = {
     await page.route("**/v1/meta", (route) => route.fulfill({ json: {} }));
     await page.reload();
     await expect(heading(page, "This page stopped working")).toBeVisible();
+  },
+  "the admin sign-in screen": async (page) => {
+    await page.goto("/admin");
+    await expect(heading(page, "Admin")).toBeVisible();
+  },
+  "the admin dashboard": openAdmin,
+  "a user on the admin page": async (page) => {
+    await openAdmin(page);
+    await page.getByRole("region", { name: "Right now" }).getByRole("button").first().click();
+    await expect(page.getByRole("dialog").getByRole("heading", { name: "API keys" })).toBeVisible();
   },
 };
 
