@@ -531,13 +531,13 @@ th[aria-sort] .sort {
   height: 4px;
   margin: 2px 0;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: var(--surface-2);
 }
 .meter span {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: var(--ink-3);
 }
 .meter[data-level="near"] span {
@@ -765,10 +765,6 @@ th[aria-sort] .sort {
   .users-tools input.input {
     max-width: none;
     flex: 1;
-  }
-  .admin-gate .empty h1 {
-    font-size: 24px;
-    line-height: 30px;
   }
   .user-panel {
     inset: auto 0 0;
