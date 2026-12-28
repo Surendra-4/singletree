@@ -4,8 +4,8 @@
 //
 // The sign-in code is `mock-code`, which works once, as a real one does: open
 // /admin#code=mock-code. A reset of the mock makes it good again. POST /__mock/admin takes
-// {off}, {empty}, {throttle: seconds}, {end_sessions}, {add_run}, {retire: userId} and {token},
-// which answers with a token of its own, for a test to read the numbers with.
+// {off}, {empty}, {unknown}, {throttle: seconds}, {end_sessions}, {add_run}, {retire: userId} and
+// {token}, which answers with a token of its own, for a test to read the numbers with.
 
 const DAY = 86_400_000;
 const EMAIL = "owner@example.com";
@@ -120,7 +120,7 @@ export function createAdmin(HttpError) {
     pinned = at !== undefined;
     now = at ?? Date.now();
     users = seedUsers(now);
-    state = { off: false, empty: false, throttle: 0 };
+    state = { off: false, empty: false, unknown: false, throttle: 0 };
     codeUsed = false;
     tokens.clear();
     // Who is at work: users who have used the server today.
@@ -159,6 +159,24 @@ export function createAdmin(HttpError) {
       keys: user.keys.length,
       runs_30d: month.runs,
       tokens_30d: month.prompt_tokens + month.completion_tokens,
+    };
+  }
+
+  /** A process that only serves the API, and has no number of what others do. */
+  function withoutTheNumbers(answer) {
+    const none = { slots: null, busy: null, waiting: null };
+    const calls = ["model_calls", "model_failures", "model_timeouts"];
+    return {
+      ...answer,
+      models: answer.models.map((model) => ({ ...model, ...none })),
+      sandboxes: { ...answer.sandboxes, running: null },
+      server: { ...answer.server, store: "memory", schema_version: null, role: "api" },
+      since_start: {
+        ...answer.since_start,
+        ...Object.fromEntries(calls.map((key) => [key, null])),
+        first_token_ms_avg: null,
+        model_call_ms_avg: null,
+      },
     };
   }
 
@@ -218,9 +236,8 @@ export function createAdmin(HttpError) {
       server: {
         version: "0.1.0-mock",
         started_at: new Date(now - 2 * DAY - 3 * 3_600_000).toISOString(),
-        // A new server here keeps nothing on disk, so its store has no schema.
-        store: state.empty ? "memory" : "postgres",
-        schema_version: state.empty ? null : 9,
+        store: "postgres",
+        schema_version: 9,
         role: "all",
         auth: "api_key",
         retention_days: null,
@@ -328,9 +345,10 @@ export function createAdmin(HttpError) {
   }
 
   /** What POST /__mock/admin changes. */
-  function set({ off, empty, throttle, end_sessions, add_run, retire, token }) {
+  function set({ off, empty, unknown, throttle, end_sessions, add_run, retire, token }) {
     if (off !== undefined) state.off = off;
     if (empty !== undefined) state.empty = empty;
+    if (unknown !== undefined) state.unknown = unknown;
     if (throttle !== undefined) state.throttle = throttle;
     if (end_sessions) tokens.clear();
     if (add_run) {
@@ -370,7 +388,9 @@ export function createAdmin(HttpError) {
       tokens.delete(token);
       return [204, undefined];
     }
-    if (route === "GET /overview") return [200, overview()];
+    if (route === "GET /overview") {
+      return [200, state.unknown ? withoutTheNumbers(overview()) : overview()];
+    }
     if (route === "GET /series") return [200, series(query)];
     if (route === "GET /users") return [200, list(query)];
     const one = /^GET \/users\/([^/]+)$/.exec(route)?.[1];

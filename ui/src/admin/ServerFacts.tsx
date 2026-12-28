@@ -22,8 +22,10 @@ function limitsSaid(limits: Overview["server"]["daily_limits"]): string {
     limits.tokens_per_user === null ? null : `${formatTokens(limits.tokens_per_user)} tokens`,
     limits.runs_per_user === null ? null : plural(limits.runs_per_user, "run"),
   ].filter((limit) => limit !== null);
-  return said.length > 0 ? `${said.join(" and ")} a user` : "None";
+  return said.length > 0 ? `${said.join(", ")} a user` : "None";
 }
+
+const AUTH: Record<string, string> = { api_key: "API keys", none: "None" };
 
 export function ServerFacts({ overview }: { overview: Overview }) {
   const { server, since_start: since } = overview;
@@ -40,7 +42,7 @@ export function ServerFacts({ overview }: { overview: Overview }) {
           ["Running since", formatMoment(server.started_at)],
           ["Store", `${server.store}${schema}`],
           ["Role", server.role],
-          ["Authentication", server.auth],
+          ["Authentication", AUTH[server.auth] ?? server.auth],
           [
             "Sessions are kept",
             server.retention_days === null ? "Until deleted" : plural(server.retention_days, "day"),

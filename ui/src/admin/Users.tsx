@@ -223,6 +223,7 @@ export function Users({
                         <button
                           type="button"
                           className="name"
+                          aria-label={`Open ${user.name}`}
                           onClick={(event) => {
                             event.stopPropagation();
                             onOpen(user.id);

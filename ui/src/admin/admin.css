@@ -222,15 +222,15 @@
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 6px;
-  margin: 0 -6px;
+  gap: 2px;
+  margin: 0 -4px;
 }
 .legend button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 4px;
   border-radius: var(--r-sm);
   color: var(--ink-2);
   font-size: 13px;
@@ -367,7 +367,8 @@
 .data tr.opens {
   cursor: pointer;
 }
-.data tr.opens:hover {
+.data tr.opens:hover,
+.data tr.opens:has(:focus-visible) {
   background: var(--surface);
 }
 .data .name {
@@ -408,6 +409,11 @@
 th[aria-sort] .sort {
   color: var(--ink);
   font-weight: 500;
+}
+/* In a column of numbers the arrow stands before the label, so that the label ends where the
+   numbers do. */
+.data .num .sort {
+  flex-direction: row-reverse;
 }
 /* The arrow keeps its place, so that sorting moves no column. */
 .arrow {
@@ -661,7 +667,7 @@ th[aria-sort] .sort {
   margin-right: -8px;
 }
 .user-panel h3 {
-  margin-top: 8px;
+  margin-top: 20px;
 }
 .user-panel .admin-facts {
   grid-template-columns: repeat(2, minmax(0, 1fr));

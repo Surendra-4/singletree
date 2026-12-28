@@ -11,6 +11,7 @@ import {
   formatMoment,
   formatShare,
   formatTick,
+  formatUserShare,
   formatWeekday,
   plural,
   utcDay,
@@ -39,6 +40,19 @@ describe("the numbers of the admin page", () => {
     expect(formatShare(2499, 2500)).toBe("99.9%");
     expect(formatShare(5, 5)).toBe("100%");
     expect(formatShare(0, 0)).toBe("–");
+  });
+
+  it("gives a share of the users in whole per cent, without rounding to all or to none", () => {
+    expect(
+      [
+        [15, 42],
+        [999, 1000],
+        [1000, 1000],
+        [1, 1000],
+        [0, 42],
+        [0, 0],
+      ].map(([part, whole]) => formatUserShare(part ?? 0, whole ?? 0)),
+    ).toEqual(["36%", "99%", "100%", "<1%", "0%", "–"]);
   });
 
   it("has a dash for what the process does not have", () => {

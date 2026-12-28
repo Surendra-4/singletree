@@ -16,7 +16,8 @@ const title = (page: Page, name: string) =>
 const usersList = (page: Page) => page.getByRole("region", { name: "Users" });
 const userRows = (page: Page) => usersList(page).getByRole("table").getByRole("row");
 const trends = (page: Page) => page.getByRole("region", { name: "Over time" });
-const person = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const person = (page: Page, name: string) =>
+  page.getByRole("button", { name: `Open ${name}`, exact: true });
 const detail = (page: Page, name: string) => page.getByRole("dialog", { name });
 const signOut = (page: Page) => page.getByRole("button", { name: "Sign out" });
 const value = (page: Page, label: string) =>
@@ -210,13 +211,13 @@ test("the range changes every chart and the share of runs that completed", async
   const table = (name: string) => trends(page).getByRole("table", { name });
   await expect(table("Active users per day").getByRole("row")).toHaveCount(31);
 
-  await trends(page).getByText("7 days", { exact: true }).click();
+  await trends(page).getByRole("radio", { name: "7 days" }).check();
   for (const name of ["Active users per day", "Runs per day, by how they ended"]) {
     await expect(table(name).getByRole("row")).toHaveCount(8);
   }
   await expect(value(page, "Completed, 7 days")).toBeVisible();
 
-  await trends(page).getByText("90 days", { exact: true }).click();
+  await trends(page).getByRole("radio", { name: "90 days" }).check();
   await expect(table("New users per day").getByRole("row")).toHaveCount(91);
 });
 
@@ -317,7 +318,7 @@ test("today is set against the daily limit, and says when the limit is near", as
   const busiest = live[0]?.user_name ?? "";
   await page
     .getByRole("region", { name: "Right now" })
-    .getByRole("button", { name: busiest })
+    .getByRole("button", { name: `Open ${busiest}` })
     .click();
   const panel = detail(page, busiest);
   await expect(panel.getByText(/near the limit|at the limit/)).toBeVisible();
@@ -352,7 +353,7 @@ test("the keyboard goes through the range, the table and a user's panel", async 
   await tabTo(page, sort);
   await page.keyboard.press("Enter");
   await expect(userRows(page).nth(1)).toContainText("Aisha Varma");
-  const row = usersList(page).getByRole("button", { name: "Aisha Varma" });
+  const row = usersList(page).getByRole("button", { name: "Open Aisha Varma" });
   await tabTo(page, row);
   await page.keyboard.press("Enter");
   await expect(detail(page, "Aisha Varma")).toBeVisible();
@@ -361,7 +362,8 @@ test("the keyboard goes through the range, the table and a user's panel", async 
 });
 
 test("a new server shows zeros and says what there is to do", async ({ page, mock }) => {
-  await signIn(page, mock, { empty: true });
+  // A new server whose process has none of the numbers it can lack.
+  await signIn(page, mock, { empty: true, unknown: true });
   for (const label of ["Users", "Active today", "Active now", "Runs today"]) {
     await expect(value(page, label)).toHaveText("0");
   }
@@ -370,9 +372,14 @@ test("a new server shows zeros and says what there is to do", async ({ page, moc
   await expect(page.getByText("No runs in these 30 days.")).toBeVisible();
   await expect(page.getByText("No active users in these 30 days.")).toBeVisible();
   await expect(value(page, "Completed, 30 days")).toHaveText("–");
-  // The memory store has no schema, and the page names none.
+  // What the process does not have is a dash or is left out, and is never spelled out.
   const server = page.getByRole("region", { name: "Server", exact: true });
   await expect(server.getByText("memory", { exact: true })).toBeVisible();
+  await expect(page.getByText("– of 64 running")).toBeVisible();
+  await expect(page.getByText(/slots?( busy)?$/)).toHaveCount(0);
+  const call = server.locator("div").filter({ has: page.getByText("Model call, average") });
+  await expect(call.locator("dd")).toHaveText("–");
+  await expect(page.locator(".admin")).not.toContainText(/null|NaN|undefined/);
   await expectNoSidewaysScroll(page);
 });
 

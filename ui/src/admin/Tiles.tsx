@@ -5,7 +5,7 @@ import { Ring } from "../components/Ring";
 import { formatTokens } from "../format";
 import { completion } from "./shape";
 import type { Overview, Series } from "./types";
-import { formatCount, formatShare, plural } from "./words";
+import { formatCount, formatShare, formatUserShare, plural } from "./words";
 
 function Tile({
   label,
@@ -36,7 +36,7 @@ function Tile({
 export function Tiles({ overview, series }: { overview: Overview; series: Series | null }) {
   const { users, sessions, today } = overview;
   const ofUsers = (active: number) =>
-    users.total > 0 ? `${formatShare(active, users.total)} of users` : "No users yet";
+    users.total > 0 ? `${formatUserShare(active, users.total)} of users` : "No users yet";
   const tokens = today.prompt_tokens + today.completion_tokens;
   // The range that was asked for is the one the days came for, until the next ones arrive.
   const done = series && completion(series.days);

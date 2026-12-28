@@ -4,16 +4,25 @@
 import { Ring } from "../components/Ring";
 import { Meter } from "./Meter";
 import type { ModelState, Overview } from "./types";
-import { formatCount, formatFor, plural } from "./words";
+import { formatCount, formatCounter, formatFor, plural } from "./words";
+
+/** What a model server has to do, as far as this process knows: unknown numbers are left out. */
+function loadOf({ slots, busy, waiting }: ModelState): string {
+  const said: string[] = [];
+  if (busy !== null && slots !== null) {
+    said.push(`${formatCount(busy)} of ${plural(slots, "slot")} busy`);
+  } else if (busy !== null) {
+    said.push(`${formatCount(busy)} busy`);
+  } else if (slots !== null) {
+    said.push(plural(slots, "slot"));
+  }
+  if (waiting !== null && waiting > 0) said.push(`${plural(waiting, "call")} waiting`);
+  return said.join(", ");
+}
 
 function Model({ model }: { model: ModelState }) {
-  const { slots, busy, waiting } = model;
-  const slotsSaid =
-    busy === null || slots === null
-      ? slots === null
-        ? "Slots unknown"
-        : plural(slots, "slot")
-      : `${formatCount(busy)} of ${plural(slots, "slot")} busy`;
+  const { slots, busy } = model;
+  const load = loadOf(model);
   return (
     <li>
       <p className="model-name">
@@ -27,10 +36,7 @@ function Model({ model }: { model: ModelState }) {
         {model.model} · {model.backend}
       </p>
       {busy !== null && slots !== null && slots > 0 && <Meter value={busy} max={slots} />}
-      <p className="model-load">
-        {slotsSaid}
-        {waiting !== null && waiting > 0 && `, ${plural(waiting, "call")} waiting`}
-      </p>
+      {load && <p className="model-load">{load}</p>}
     </li>
   );
 }
@@ -80,6 +86,7 @@ export function RightNow({
                         <button
                           type="button"
                           className="name"
+                          aria-label={`Open ${session.user_name}`}
                           onClick={() => onOpen(session.user_id)}
                         >
                           {session.user_name}
@@ -120,11 +127,8 @@ export function RightNow({
             <Meter value={sandboxes.running} max={sandboxes.max} />
           )}
           <p className="model-load">
-            {sandboxes.running === null
-              ? "Unknown"
-              : sandboxes.max === null
-                ? `${formatCount(sandboxes.running)} running`
-                : `${formatCount(sandboxes.running)} of ${formatCount(sandboxes.max)} running`}
+            {formatCounter(sandboxes.running)}
+            {sandboxes.max !== null && ` of ${formatCount(sandboxes.max)}`} running
           </p>
         </div>
       </div>

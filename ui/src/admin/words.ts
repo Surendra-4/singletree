@@ -17,6 +17,17 @@ export function formatShare(part: number, whole: number): string {
   return `${Math.floor((part / whole) * 1000) / 10}%`;
 }
 
+/**
+ * A share of the users in whole per cent. What is not all of them is never 100%, and somebody is
+ * never 0%.
+ */
+export function formatUserShare(part: number, whole: number): string {
+  if (whole <= 0) return "–";
+  const percent = Math.round((part / whole) * 100);
+  if (part > 0 && percent === 0) return "<1%";
+  return `${part < whole ? Math.min(percent, 99) : percent}%`;
+}
+
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
 
