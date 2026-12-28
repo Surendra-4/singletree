@@ -6,7 +6,12 @@ import jsonschema
 import pytest
 from pydantic import JsonValue
 
-from singletree.actions.schema import MAX_ENUM_VALUES, MAX_THOUGHT_CHARS, action_schema
+from singletree.actions.schema import (
+    MAX_ENUM_VALUES,
+    MAX_FORCED_ANSWER_CHARS,
+    MAX_THOUGHT_CHARS,
+    action_schema,
+)
 from singletree.protocols import ToolSpec
 
 
@@ -27,6 +32,11 @@ def _path_schema(schema: dict[str, JsonValue], tool: str) -> dict[str, JsonValue
         if properties.get("tool") == {"const": tool}:
             return _object(_object(_object(properties["args"])["properties"])["path"])
     raise AssertionError(f"no branch for {tool}")
+
+
+def _answer_text(schema: dict[str, JsonValue]) -> JsonValue:
+    """What the last branch, the final answer, says about its text."""
+    return _object(_branches(schema)[-1]["properties"])["final"]
 
 
 def _declared_path(tools: tuple[ToolSpec, ...], tool: str) -> dict[str, JsonValue]:
@@ -71,6 +81,31 @@ def test_the_final_answer_is_there_even_without_tools() -> None:
 
     assert grounded == 0
     assert [branch["required"] for branch in _branches(schema)] == [["thought", "final"]]
+
+
+def test_the_answer_of_a_step_that_may_only_answer_is_bounded() -> None:
+    schema, _ = action_schema((), {}, final_only=True)
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+
+    (answer,) = _branches(schema)
+    assert list(_object(answer["properties"])) == ["thought", "final"]
+    assert _answer_text(schema) == {"type": "string", "maxLength": MAX_FORCED_ANSWER_CHARS}
+    longest = "x" * MAX_FORCED_ANSWER_CHARS
+    assert validator.is_valid({"thought": "t", "final": longest})
+    assert not validator.is_valid({"thought": "t", "final": longest + "x"})
+
+
+def test_the_answer_of_a_normal_step_is_not_bounded(tools: tuple[ToolSpec, ...]) -> None:
+    schema, _ = action_schema(tools, {})
+
+    assert _answer_text(schema) == {"type": "string"}
+
+
+def test_a_session_without_tools_does_not_have_its_answer_bounded() -> None:
+    schema, _ = action_schema((), {})
+
+    assert _answer_text(schema) == {"type": "string"}
 
 
 def test_the_schema_accepts_actions_and_rejects_everything_else(

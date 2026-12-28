@@ -206,9 +206,12 @@ step, and that it must give its final answer now and say what is done and what i
 event's `detail` carries `"final_only": true`, and the next model step may use no tool. Where
 the `json` schema is enforced, the schema keeps only the final-answer shape and the prompt stays
 as it was, tool descriptions included: the request begins with the whole request of the step
-before and ends with the note, so the server's prefix cache holds. Where nothing enforces the
-shape, the tools leave the request: `native` sends none, and a `json` prompt whose schema is
-only asked for lists none. That step loses the cached prefix. (`tool_choice: "none"` would keep
+before and ends with the note, so the server's prefix cache holds. The `final` text of this step,
+and of no other, is also bounded there, to 1,000 characters (`maxLength`), since a model that has
+been repeating itself tends to go on in it; an answer that reaches the bound ends in the middle
+of a sentence, with no mark of its own. Where nothing enforces the shape, the tools leave the
+request: `native` sends none, and a `json` prompt whose schema is only asked for lists none. That
+step loses the cached prefix, and nothing bounds its answer. (`tool_choice: "none"` would keep
 the tools in a `native` request, but llama.cpp then lets the text of a tool call through as
 content.) In every case the step's `tools_digest` is that of no tools, and a call the model
 still writes is `invalid`. The fold reads the mark from the event, so a call retried after a fault, a

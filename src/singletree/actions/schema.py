@@ -20,6 +20,10 @@ MAX_ENUM_VALUES = 150  # a longer enum makes the grammar slow to build and to de
 # the schema the string has to close here, so the action still fits. Two sentences need about
 # 300 characters. Measured on llama.cpp b13368: the bound holds and costs no decoding speed.
 MAX_THOUGHT_CHARS = 600
+# Bounds `final` only in the step that the stall guard took the tools from. Of Qwen3.5-0.8B's
+# 14 answers there, the 8 that ended on their own were 40 to 254 characters long; the other 6
+# repeated themselves up to the output limit, 3,241 to 4,843 characters.
+MAX_FORCED_ANSWER_CHARS = 1000
 
 _THOUGHT: dict[str, JsonValue] = {"type": "string", "maxLength": MAX_THOUGHT_CHARS}
 _FINAL_ANSWER: dict[str, JsonValue] = {
@@ -28,12 +32,22 @@ _FINAL_ANSWER: dict[str, JsonValue] = {
     "required": ["thought", "final"],
     "additionalProperties": False,
 }
+_FORCED_ANSWER: dict[str, JsonValue] = {
+    **_FINAL_ANSWER,
+    "properties": {
+        "thought": _THOUGHT,
+        "final": {"type": "string", "maxLength": MAX_FORCED_ANSWER_CHARS},
+    },
+}
 
 
-def action_schema(tools: Sequence[ToolSpec], refs: RefTable) -> tuple[dict[str, JsonValue], int]:
+def action_schema(
+    tools: Sequence[ToolSpec], refs: RefTable, *, final_only: bool = False
+) -> tuple[dict[str, JsonValue], int]:
     """The schema, and how many parameters were restricted to live references.
 
-    Pass an empty `refs` to leave every parameter as the tool declares it.
+    Pass an empty `refs` to leave every parameter as the tool declares it. `final_only` marks
+    the step that was asked for the final answer, whose text is bounded.
     """
     branches: list[JsonValue] = []
     grounded = 0
@@ -52,7 +66,7 @@ def action_schema(tools: Sequence[ToolSpec], refs: RefTable) -> tuple[dict[str, 
                 "additionalProperties": False,
             }
         )
-    return {"oneOf": [*branches, _FINAL_ANSWER]}, grounded
+    return {"oneOf": [*branches, _FORCED_ANSWER if final_only else _FINAL_ANSWER]}, grounded
 
 
 def _grounded_parameters(spec: ToolSpec, refs: RefTable) -> tuple[dict[str, JsonValue], int]:

@@ -12,6 +12,7 @@ from pydantic import JsonValue
 from singletree.actions import DefaultStepRunner
 from singletree.actions.prompt import system_text
 from singletree.actions.runner import choose_protocol
+from singletree.actions.schema import MAX_FORCED_ANSWER_CHARS
 from singletree.config import EndpointConfig
 from singletree.events import Features, SessionConfig, ToolCall
 from singletree.protocols import (
@@ -187,6 +188,23 @@ def test_an_enforced_step_that_may_only_answer_keeps_the_prompt_of_the_step_befo
     assert [branch["required"] for branch in schema["oneOf"]] == [["thought", "final"]]
     assert (answer.request.tools, answer.grounded_params) == ((), 0)
     assert answer.tools_digest == prepare(()).tools_digest != before.tools_digest
+
+
+def test_only_an_enforced_step_that_may_only_answer_has_a_bounded_answer(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    """Where nothing enforces the shape there is no schema to hold a bound: see the next
+    test."""
+
+    def answer_text(step: PreparedStep) -> JsonValue:
+        schema = step.request.response_schema
+        assert schema is not None
+        return schema["oneOf"][-1]["properties"]["final"]
+
+    forced = prepare(tools, transcript=ASKED_TO_ANSWER, final_only=True)
+    assert answer_text(forced) == {"type": "string", "maxLength": MAX_FORCED_ANSWER_CHARS}
+    for unbounded in (prepare(tools, transcript=ASKED_TO_ANSWER), prepare(())):
+        assert answer_text(unbounded) == {"type": "string"}
 
 
 def test_where_no_schema_is_enforced_a_step_that_may_only_answer_is_shown_no_tools(

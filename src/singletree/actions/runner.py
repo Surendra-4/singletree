@@ -59,7 +59,9 @@ class DefaultStepRunner:
         grounded = 0
         if enforced:
             constrain = config.features.grounding == "constrain"
-            schema, grounded = action_schema(usable, refs if constrain else {})
+            schema, grounded = action_schema(
+                usable, refs if constrain else {}, final_only=final_only
+            )
         request = ModelRequest(
             model=endpoint.model,
             messages=(ChatMessage(role="system", content=system), *history),
