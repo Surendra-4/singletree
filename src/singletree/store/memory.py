@@ -7,7 +7,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from operator import add
 
 from singletree.events import (
@@ -22,19 +22,32 @@ from singletree.events import (
 from singletree.ids import new_id
 from singletree.protocols import (
     FIRST_MESSAGE_CHARS,
+    ActiveTenants,
+    AdminSession,
     ApiKey,
+    DayUsage,
     FamilyMember,
     LeaseLost,
+    LiveSession,
+    LiveSessions,
     NotFound,
     RunOutcome,
     SeqConflict,
     SessionRecord,
     SessionStatus,
     Tenant,
+    TenantCounts,
+    TenantStats,
     TenantUsage,
 )
-from singletree.store.keys import hash_secret, new_secret, secret_prefix
-from singletree.store.usage import Counts, counts_of
+from singletree.store.keys import (
+    ADMIN_CODE_PREFIX,
+    ADMIN_SESSION_PREFIX,
+    hash_secret,
+    new_secret,
+    secret_prefix,
+)
+from singletree.store.usage import Counts, counts_of, first_of
 
 
 @dataclass(slots=True)
@@ -63,6 +76,10 @@ def _first_after[T](entries: Sequence[tuple[int, T]], seq: int) -> tuple[int, T]
     """The first of these entries, which are in the order of their seqs, that is after `seq`."""
     at = bisect_right(entries, seq, key=lambda entry: entry[0])
     return entries[at] if at < len(entries) else None
+
+
+def _was_active(counts: Counts) -> bool:
+    return counts.sessions > 0 or counts.runs > 0
 
 
 def _answer(s: _Session, message: tuple[int, UserMessage] | None) -> RunOutcome | None:
@@ -94,6 +111,8 @@ class MemoryStore:
         self._keys: dict[str, ApiKey] = {}  # secret hash -> key
         self._usage: defaultdict[tuple[str, date], Counts] = defaultdict(Counts)
         self._deleted: dict[str, str] = {}  # session whose files are still there -> tenant
+        self._admin_codes: dict[str, tuple[str, datetime]] = {}  # hash -> address, expiry
+        self._admin_sessions: dict[str, AdminSession] = {}  # token hash -> session
 
     async def migrate(self) -> None:
         return None
@@ -103,10 +122,15 @@ class MemoryStore:
 
     # ---- tenants and keys
 
-    async def create_tenant(self, name: str) -> Tenant:
-        tenant = Tenant(id=new_id("ten"), name=name, created_at=self._now())
+    async def create_tenant(self, name: str, *, email: str | None = None) -> Tenant:
+        tenant = Tenant(id=new_id("ten"), name=name, created_at=self._now(), email=email)
         self._tenants[tenant.id] = tenant
         return tenant
+
+    async def set_tenant_email(self, tenant_id: str, email: str | None) -> None:
+        if tenant_id not in self._tenants:
+            raise NotFound(f"tenant {tenant_id}")
+        self._tenants[tenant_id] = self._tenants[tenant_id].model_copy(update={"email": email})
 
     async def get_tenant(self, tenant_id: str) -> Tenant | None:
         return self._tenants.get(tenant_id)
@@ -407,3 +431,144 @@ class MemoryStore:
             if tenant == tenant_id and since <= day <= until:
                 total = Counts(*map(add, total, counts))
         return TenantUsage(**total._asdict())
+
+    # ---- the admin page
+
+    async def count_tenants(self, today: date) -> TenantCounts:
+        created = [tenant.created_at.date() for tenant in self._tenants.values()]
+        return TenantCounts(
+            total=len(created),
+            with_email=sum(tenant.email is not None for tenant in self._tenants.values()),
+            new_today=sum(day >= today for day in created),
+            new_7d=sum(day >= first_of(today, 7) for day in created),
+            new_30d=sum(day >= first_of(today, 30) for day in created),
+        )
+
+    async def count_active_tenants(self, today: date) -> ActiveTenants:
+        last: dict[str, date] = {}
+        for (tenant_id, day), counts in self._usage.items():
+            if first_of(today, 30) <= day <= today and _was_active(counts):
+                last[tenant_id] = max(day, last.get(tenant_id, day))
+        return ActiveTenants(
+            today=sum(day == today for day in last.values()),
+            week=sum(day >= first_of(today, 7) for day in last.values()),
+            month=len(last),
+        )
+
+    async def read_live_sessions(self, *, limit: int) -> LiveSessions:
+        records = [(s, self._status(s)) for s in self._sessions.values()]
+        live = sorted(
+            ((s, status) for s, status in records if status in ("queued", "running")),
+            key=lambda found: (found[0].updated_at, found[0].id),
+        )
+        return LiveSessions(
+            total=len(records),
+            queued=sum(status == "queued" for _, status in live),
+            running=sum(status == "running" for _, status in live),
+            tenants=len({s.tenant_id for s, _ in live}),
+            oldest=tuple(
+                LiveSession(
+                    session_id=s.id,
+                    tenant_id=s.tenant_id,
+                    tenant_name=self._tenants[s.tenant_id].name,
+                    status="running" if status == "running" else "queued",
+                    since=s.updated_at,
+                )
+                for s, status in live[:limit]
+            ),
+        )
+
+    async def read_days(
+        self, *, since: date, until: date, tenant_id: str | None = None
+    ) -> dict[date, DayUsage]:
+        totals: defaultdict[date, Counts] = defaultdict(Counts)
+        active: Counter[date] = Counter()
+        for (tenant, day), counts in self._usage.items():
+            if since <= day <= until and tenant_id in (None, tenant):
+                totals[day] = Counts(*map(add, totals[day], counts))
+                active[day] += _was_active(counts)
+        return {
+            day: DayUsage(active_tenants=active[day], **counts._asdict())
+            for day, counts in totals.items()
+        }
+
+    async def count_new_tenants(self, *, since: date, until: date) -> dict[date, int]:
+        days = (tenant.created_at.date() for tenant in self._tenants.values())
+        return dict(Counter(day for day in days if since <= day <= until))
+
+    async def list_tenant_stats(
+        self, *, today: date, tenant_id: str | None = None
+    ) -> list[TenantStats]:
+        return [
+            self._stats(tenant, today)
+            for tenant in await self.list_tenants()
+            if tenant_id in (None, tenant.id)
+        ]
+
+    def _stats(self, tenant: Tenant, today: date) -> TenantStats:
+        usage = {day: c for (owner, day), c in self._usage.items() if owner == tenant.id}
+        recent = [c for day, c in usage.items() if first_of(today, 30) <= day <= today]
+        sessions = [s for s in self._sessions.values() if s.tenant_id == tenant.id]
+        return TenantStats(
+            tenant=tenant,
+            last_active_day=max((day for day, c in usage.items() if _was_active(c)), default=None),
+            active_now=any(self._status(s) in ("queued", "running") for s in sessions),
+            sessions=len(sessions),
+            keys=sum(key.tenant_id == tenant.id for key in self._keys.values()),
+            runs_30d=sum(c.runs for c in recent),
+            tokens_30d=sum(c.prompt_tokens + c.completion_tokens for c in recent),
+        )
+
+    # ---- signing in to the admin page
+
+    async def create_admin_code(self, email: str, *, ttl_s: float) -> tuple[str, datetime]:
+        now = self._now()
+        self._admin_codes = {h: c for h, c in self._admin_codes.items() if c[1] > now}
+        code, expires_at = new_secret(ADMIN_CODE_PREFIX), now + timedelta(seconds=ttl_s)
+        self._admin_codes[hash_secret(code)] = email, expires_at
+        return code, expires_at
+
+    async def redeem_admin_code(
+        self, code: str, *, emails: Sequence[str], session_s: float
+    ) -> tuple[AdminSession, str] | None:
+        now = self._now()
+        hashed = hash_secret(code)
+        email, expires_at = self._admin_codes.get(hashed, ("", now))
+        if expires_at <= now or email not in emails:
+            return None
+        del self._admin_codes[hashed]
+        self._admin_sessions = {h: s for h, s in self._admin_sessions.items() if s.expires_at > now}
+        session = AdminSession(
+            email=email, created_at=now, expires_at=now + timedelta(seconds=session_s)
+        )
+        token = new_secret(ADMIN_SESSION_PREFIX)
+        self._admin_sessions[hash_secret(token)] = session
+        return session, token
+
+    async def get_admin_session(self, token: str) -> AdminSession | None:
+        session = self._admin_sessions.get(hash_secret(token))
+        return session if session is not None and session.expires_at > self._now() else None
+
+    async def delete_admin_session(self, token: str) -> None:
+        self._admin_sessions.pop(hash_secret(token), None)
+
+    async def list_admin_sessions(self) -> list[AdminSession]:
+        now = self._now()
+        return sorted(
+            (s for s in self._admin_sessions.values() if s.expires_at > now),
+            key=lambda s: (s.created_at, s.email),
+        )
+
+    async def delete_admin_signins(self, email: str) -> tuple[int, int]:
+        now = self._now()
+        sessions = sum(
+            s.email == email and s.expires_at > now for s in self._admin_sessions.values()
+        )
+        codes = sum(owner == email and until > now for owner, until in self._admin_codes.values())
+        self._admin_sessions = {h: s for h, s in self._admin_sessions.items() if s.email != email}
+        self._admin_codes = {h: c for h, c in self._admin_codes.items() if c[0] != email}
+        return sessions, codes
+
+    async def keep_admin_signins(self, emails: Sequence[str]) -> None:
+        self._admin_sessions = {h: s for h, s in self._admin_sessions.items() if s.email in emails}
+        self._admin_codes = {h: c for h, c in self._admin_codes.items() if c[0] in emails}

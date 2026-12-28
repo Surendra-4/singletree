@@ -49,7 +49,8 @@ def fill(deployment: Deployment) -> Filled:
     sandboxes = ProcessSandboxProvider(deployment.config.sandbox)
 
     async def work(store: EventStore) -> Filled:
-        tenant = await store.create_tenant('Åcme\t"\\N"\n')  # all that COPY has to escape
+        # A name with all that COPY has to escape.
+        tenant = await store.create_tenant('Åcme\t"\\N"\n', email="ada@example.com")
         _, secret = await store.create_api_key(tenant.id, label="ci")
         session = await store.create_session(tenant.id, SessionConfig(), title="first")
         box = await sandboxes.get(session.id, tenant.id)
@@ -147,10 +148,57 @@ def test_a_restore_after_a_wipe_gives_back_every_row_and_every_file(
     assert files(deployment.root) == files_before
 
     async def key_works(store: EventStore) -> bool:
+        tenant = await store.get_tenant(filled.tenant_id)
+        assert tenant is not None
+        assert tenant.email == "ada@example.com"
         key = await store.resolve_api_key(filled.secret)
         return key is not None and key.tenant_id == filled.tenant_id
 
     assert deployment.use(key_works)
+
+
+ADMIN = "grace@example.com"  # in no tenant's row
+
+
+def test_a_restore_brings_back_no_sign_in_to_the_admin_page(
+    deployment: Deployment, tmp_path: Path
+) -> None:
+    async def sign_in(store: EventStore) -> tuple[str, str]:
+        """A session, and a link that has not been used."""
+        used, _ = await store.create_admin_code(ADMIN, ttl_s=900)
+        redeemed = await store.redeem_admin_code(used, emails=(ADMIN,), session_s=3600)
+        assert redeemed is not None
+        unused, _ = await store.create_admin_code(ADMIN, ttl_s=900)
+        return redeemed[1], unused
+
+    def nobody_is_signed_in(*secrets: tuple[str, str]) -> None:
+        async def check(store: EventStore) -> None:
+            for token, code in secrets:
+                assert await store.get_admin_session(token) is None
+                assert await store.redeem_admin_code(code, emails=(ADMIN,), session_s=60) is None
+            assert await store.list_admin_sessions() == []
+
+        deployment.use(check)
+
+    fill(deployment)
+    before = deployment.use(sign_in)
+
+    made = write_backup(deployment.config, tmp_path / "backup")
+
+    assert not {"admin_codes", "admin_sessions"} & made.tables.keys()
+    held = [path for path in (tmp_path / "backup").rglob("*") if path.is_file()]
+    for secret in (ADMIN, *(hash_secret(value) for value in before)):
+        assert not any(secret.encode() in path.read_bytes() for path in held)
+
+    later = deployment.use(sign_in)
+    restore_backup(deployment.config, tmp_path / "backup", replace=True)
+    nobody_is_signed_in(before, later)
+
+    # On a new machine a link may have been made before the restore: that is no data.
+    deployment.wipe()
+    early = deployment.use(sign_in)
+    restore_backup(deployment.config, tmp_path / "backup")
+    nobody_is_signed_in(before, early)
 
 
 def test_a_backup_says_what_it_is_and_is_for_its_owner_alone(
@@ -164,7 +212,8 @@ def test_a_backup_says_what_it_is_and_is_for_its_owner_alone(
     assert made.schema_version == newest(deployment)
     # In PostgreSQL `bus_inflight` holds nothing a crash may not lose, so it is not kept.
     kept = {table: len(found) for table, found in rows(deployment).items()}
-    kept.pop("bus_inflight", None)
+    for table in ("bus_inflight", "admin_codes", "admin_sessions"):
+        kept.pop(table, None)
     assert made.tables == kept
     assert (made.tables["tenants"], made.tables["sessions"], made.tables["events"]) == (1, 2, 6)
     # Of each session: the file, its recorded content and the manifest of that record.
@@ -579,7 +628,7 @@ def test_postgres_every_table_and_function_of_the_schema_is_known_from_the_migra
 
     assert known | {"schema_migrations"} == postgres.rows().keys()
     unlogged = known - set(postgres_backup._kept_tables(newest(postgres)))
-    assert unlogged == {"bus_inflight"}
+    assert unlogged == {"bus_inflight", "admin_codes", "admin_sessions"}
     assert not re.search(r"\b(SERIAL|BIGSERIAL|IDENTITY|SEQUENCE)\b", sql, re.IGNORECASE)
 
 

@@ -1,14 +1,14 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
 An operation is one statement and so one round trip, except `migrate`, `delete_tenant`, an
-`append` that repeats a dedupe key, a `read` that finds nothing and the first use of a key in a
-day. `append` calls the SQL function `append_events` from the schema, which locks the session's
-row: appends to one session queue behind each other and seqs stay gapless, while appends to
-different sessions wait for each other only to count what their tenant used. `claim` calls
-`claim_sessions`: claims of different workers run one after the other, which keeps the cap on a
-tenant's leased sessions exact, and a claim skips a row an append has locked instead of waiting
-for it. Every time, lease expiry included, is read from the database clock, so processes whose
-clocks differ agree on who holds a lease.
+`append` that repeats a dedupe key, a `read` that finds nothing, the first use of a key in a day
+and `read_live_sessions`, which counts and then lists. `append` calls the SQL function
+`append_events` from the schema, which locks the session's row: appends to one session queue
+behind each other and seqs stay gapless, while appends to different sessions wait for each other
+only to count what their tenant used. `claim` calls `claim_sessions`: claims of different workers
+run one after the other, which keeps the cap on a tenant's leased sessions exact, and a claim
+skips a row an append has locked instead of waiting for it. Every time, lease expiry included, is
+read from the database clock, so processes whose clocks differ agree on who holds a lease.
 
 PostgreSQL cannot store the character U+0000 in text or jsonb, and tool output can contain it.
 It is stored as U+FFFD. jsonb also keeps the keys of an object in an order of its own, and the
@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
@@ -36,9 +36,14 @@ from singletree.offloop import off_loop
 from singletree.pgpool import ACQUIRE_TIMEOUT_S, close_pool, open_pool
 from singletree.protocols import (
     FIRST_MESSAGE_CHARS,
+    ActiveTenants,
+    AdminSession,
     ApiKey,
+    DayUsage,
     FamilyMember,
     LeaseLost,
+    LiveSession,
+    LiveSessions,
     NotFound,
     Overloaded,
     RunOutcome,
@@ -46,11 +51,19 @@ from singletree.protocols import (
     SessionRecord,
     SessionStatus,
     Tenant,
+    TenantCounts,
+    TenantStats,
     TenantUsage,
 )
-from singletree.store.keys import hash_secret, new_secret, secret_prefix
+from singletree.store.keys import (
+    ADMIN_CODE_PREFIX,
+    ADMIN_SESSION_PREFIX,
+    hash_secret,
+    new_secret,
+    secret_prefix,
+)
 from singletree.store.migrations import load_migrations, outstanding
-from singletree.store.usage import counts_of
+from singletree.store.usage import counts_of, first_of
 
 _OVERLOADED_RETRY_S = 5.0  # what a caller that found every connection busy is told to wait
 _COMMAND_TIMEOUT_S = 30.0
@@ -160,6 +173,109 @@ FROM tenant_usage WHERE tenant_id = $1 AND day BETWEEN $2 AND $3
 """
 
 
+# What the admin page reads. The usage of all tenants over a range of days is found by the
+# index `tenant_usage_by_day`.
+#
+# One pass over `tenants`. $1, $2 and $3 are when today, the 7 days and the 30 days began.
+_COUNT_TENANTS = """
+SELECT count(*) AS total, count(email) AS with_email,
+    count(*) FILTER (WHERE created_at >= $1) AS new_today,
+    count(*) FILTER (WHERE created_at >= $2) AS new_7d,
+    count(*) FILTER (WHERE created_at >= $3) AS new_30d
+FROM tenants
+"""
+# The rows of usage of the last 30 days. $1 is today, $2 and $3 the first of the 7 and 30 days.
+_COUNT_ACTIVE_TENANTS = """
+SELECT count(*) FILTER (WHERE last_day = $1) AS today,
+    count(*) FILTER (WHERE last_day >= $2) AS week,
+    count(*) AS month
+FROM (
+    SELECT max(day) AS last_day FROM tenant_usage
+    WHERE day BETWEEN $3 AND $1 AND (sessions > 0 OR runs > 0)
+    GROUP BY tenant_id
+) AS active
+"""
+# The sessions that are queued or running are those of the index `sessions_active`, less the
+# ones whose lease has run out. `now()` is one moment for the whole statement.
+_COUNT_LIVE = """
+SELECT (SELECT count(*) FROM sessions) AS total,
+    count(*) FILTER (WHERE lease_until IS NULL OR lease_until <= now()) AS queued,
+    count(*) FILTER (WHERE lease_until > now()) AS running,
+    count(DISTINCT tenant_id) AS tenants
+FROM sessions
+WHERE (pending OR lease_owner IS NOT NULL) AND (pending OR lease_until > now())
+"""
+_LIST_LIVE = """
+SELECT s.id, s.tenant_id, t.name, s.updated_at,
+    COALESCE(s.lease_until > now(), FALSE) AS leased
+FROM sessions AS s JOIN tenants AS t ON t.id = s.tenant_id
+WHERE (s.pending OR s.lease_owner IS NOT NULL) AND (s.pending OR s.lease_until > now())
+ORDER BY s.updated_at, s.id LIMIT $1
+"""
+# The rows of usage of the days asked for: of all tenants, or of one by the primary key.
+_DAYS = """
+SELECT day, count(*) FILTER (WHERE sessions > 0 OR runs > 0) AS active_tenants,
+    sum(sessions)::bigint AS sessions, sum(runs)::bigint AS runs,
+    sum(completed)::bigint AS completed, sum(failed)::bigint AS failed,
+    sum(cancelled)::bigint AS cancelled, sum(stalled)::bigint AS stalled,
+    sum(budget_exhausted)::bigint AS budget_exhausted,
+    sum(prompt_tokens)::bigint AS prompt_tokens,
+    sum(completion_tokens)::bigint AS completion_tokens
+FROM tenant_usage WHERE {of_one} AND day BETWEEN $1 AND $2
+GROUP BY day
+"""
+_READ_DAYS = _DAYS.format(of_one="TRUE")
+_READ_TENANT_DAYS = _DAYS.format(of_one="tenant_id = $3")
+# One pass over `tenants`.
+_COUNT_NEW_TENANTS = """
+SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS tenants
+FROM tenants WHERE created_at >= $1 AND created_at < $2
+GROUP BY 1
+"""
+# One row per tenant, from one pass each over the tenants, their keys and their sessions, the
+# usage of the last 30 days, and one look into the usage of each tenant, newest day first, for
+# the last day it was active. For one tenant the same, narrowed to it. $1 is today, $2 the
+# first of the 30 days, $3 the one tenant.
+_TENANT_STATS = """
+WITH recent AS (
+    SELECT tenant_id, sum(runs)::bigint AS runs,
+        sum(prompt_tokens + completion_tokens)::bigint AS tokens
+    FROM tenant_usage WHERE day BETWEEN $2 AND $1 AND {of_one}
+    GROUP BY tenant_id
+), held AS (
+    SELECT tenant_id, count(*) AS sessions FROM sessions WHERE {of_one} GROUP BY tenant_id
+), busy AS (
+    SELECT DISTINCT tenant_id FROM sessions
+    WHERE (pending OR lease_owner IS NOT NULL) AND (pending OR lease_until > now())
+        AND {of_one}
+), keyed AS (
+    SELECT tenant_id, count(*) AS keys FROM api_keys WHERE {of_one} GROUP BY tenant_id
+)
+SELECT t.id, t.name, t.email, t.created_at,
+    (SELECT day FROM tenant_usage AS used
+        WHERE used.tenant_id = t.id AND (used.sessions > 0 OR used.runs > 0)
+        ORDER BY day DESC LIMIT 1) AS last_active_day,
+    busy.tenant_id IS NOT NULL AS active_now,
+    COALESCE(held.sessions, 0) AS sessions,
+    COALESCE(keyed.keys, 0) AS keys,
+    COALESCE(recent.runs, 0) AS runs_30d,
+    COALESCE(recent.tokens, 0) AS tokens_30d
+FROM tenants AS t
+LEFT JOIN recent ON recent.tenant_id = t.id
+LEFT JOIN held ON held.tenant_id = t.id
+LEFT JOIN busy ON busy.tenant_id = t.id
+LEFT JOIN keyed ON keyed.tenant_id = t.id
+WHERE {the_one}
+ORDER BY t.created_at, t.id
+"""
+_LIST_TENANT_STATS = _TENANT_STATS.format(of_one="TRUE", the_one="TRUE")
+_READ_TENANT_STATS = _TENANT_STATS.format(of_one="tenant_id = $3", the_one="t.id = $3")
+
+
+def _start_of(day: date) -> datetime:
+    return datetime.combine(day, time(), UTC)
+
+
 def _without_nul(text: str) -> str:
     return text.replace("\x00", "\ufffd")
 
@@ -201,7 +317,25 @@ async def _init_connection(conn: asyncpg.Connection[asyncpg.Record]) -> None:
 
 
 def _tenant(row: asyncpg.Record) -> Tenant:
-    return Tenant(id=row["id"], name=row["name"], created_at=row["created_at"])
+    return Tenant(id=row["id"], name=row["name"], created_at=row["created_at"], email=row["email"])
+
+
+def _admin_session(row: asyncpg.Record) -> AdminSession:
+    return AdminSession(
+        email=row["email"], created_at=row["created_at"], expires_at=row["expires_at"]
+    )
+
+
+def _tenant_stats(row: asyncpg.Record) -> TenantStats:
+    return TenantStats(
+        tenant=_tenant(row),
+        last_active_day=row["last_active_day"],
+        active_now=row["active_now"],
+        sessions=row["sessions"],
+        keys=row["keys"],
+        runs_30d=row["runs_30d"],
+        tokens_30d=row["tokens_30d"],
+    )
 
 
 def _api_key(row: asyncpg.Record) -> ApiKey:
@@ -351,12 +485,22 @@ class PostgresStore:
 
     # ---- tenants and keys
 
-    async def create_tenant(self, name: str) -> Tenant:
+    async def create_tenant(self, name: str, *, email: str | None = None) -> Tenant:
         row = await self._fetchrow(
-            "INSERT INTO tenants (id, name) VALUES ($1, $2) RETURNING *", new_id("ten"), name
+            "INSERT INTO tenants (id, name, email) VALUES ($1, $2, $3) RETURNING *",
+            new_id("ten"),
+            name,
+            email,
         )
         assert row is not None
         return _tenant(row)
+
+    async def set_tenant_email(self, tenant_id: str, email: str | None) -> None:
+        row = await self._fetchrow(
+            "UPDATE tenants SET email = $2 WHERE id = $1 RETURNING id", tenant_id, email
+        )
+        if row is None:
+            raise NotFound(f"tenant {tenant_id}")
 
     async def get_tenant(self, tenant_id: str) -> Tenant | None:
         row = await self._fetchrow("SELECT * FROM tenants WHERE id = $1", tenant_id)
@@ -686,3 +830,139 @@ class PostgresStore:
         row = await self._fetchrow(_READ_USAGE, tenant_id, since, until)
         assert row is not None
         return TenantUsage(**dict(row.items()))
+
+    # ---- the admin page
+
+    async def count_tenants(self, today: date) -> TenantCounts:
+        row = await self._fetchrow(
+            _COUNT_TENANTS,
+            _start_of(today),
+            _start_of(first_of(today, 7)),
+            _start_of(first_of(today, 30)),
+        )
+        assert row is not None
+        return TenantCounts(**dict(row.items()))
+
+    async def count_active_tenants(self, today: date) -> ActiveTenants:
+        row = await self._fetchrow(
+            _COUNT_ACTIVE_TENANTS, today, first_of(today, 7), first_of(today, 30)
+        )
+        assert row is not None
+        return ActiveTenants(**dict(row.items()))
+
+    async def read_live_sessions(self, *, limit: int) -> LiveSessions:
+        async with self._connection() as conn:
+            counts = await conn.fetchrow(_COUNT_LIVE)
+            rows = await conn.fetch(_LIST_LIVE, max(limit, 0))
+        assert counts is not None
+        oldest = tuple(
+            LiveSession(
+                session_id=row["id"],
+                tenant_id=row["tenant_id"],
+                tenant_name=row["name"],
+                status="running" if row["leased"] else "queued",
+                since=row["updated_at"],
+            )
+            for row in rows
+        )
+        return LiveSessions(**dict(counts.items()), oldest=oldest)
+
+    async def read_days(
+        self, *, since: date, until: date, tenant_id: str | None = None
+    ) -> dict[date, DayUsage]:
+        if tenant_id is None:
+            rows = await self._fetch(_READ_DAYS, since, until)
+        else:
+            rows = await self._fetch(_READ_TENANT_DAYS, since, until, tenant_id)
+        days = [dict(row.items()) for row in rows]
+        return {used.pop("day"): DayUsage(**used) for used in days}
+
+    async def count_new_tenants(self, *, since: date, until: date) -> dict[date, int]:
+        rows = await self._fetch(
+            _COUNT_NEW_TENANTS, _start_of(since), _start_of(until + timedelta(days=1))
+        )
+        return {row["day"]: row["tenants"] for row in rows}
+
+    async def list_tenant_stats(
+        self, *, today: date, tenant_id: str | None = None
+    ) -> list[TenantStats]:
+        if tenant_id is None:
+            rows = await self._fetch(_LIST_TENANT_STATS, today, first_of(today, 30))
+        else:
+            rows = await self._fetch(_READ_TENANT_STATS, today, first_of(today, 30), tenant_id)
+        return [_tenant_stats(row) for row in rows]
+
+    # ---- signing in to the admin page
+
+    async def create_admin_code(self, email: str, *, ttl_s: float) -> tuple[str, datetime]:
+        code = new_secret(ADMIN_CODE_PREFIX)
+        row = await self._fetchrow(
+            "WITH expired AS (DELETE FROM admin_codes WHERE expires_at <= clock_timestamp()) "
+            "INSERT INTO admin_codes (code_hash, email, expires_at)"
+            " VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3))"
+            " RETURNING expires_at",
+            hash_secret(code),
+            email,
+            ttl_s,
+        )
+        assert row is not None
+        return code, row["expires_at"]
+
+    async def redeem_admin_code(
+        self, code: str, *, emails: Sequence[str], session_s: float
+    ) -> tuple[AdminSession, str] | None:
+        # `used` decides who gets the session: it takes the code as it reads it, and a second
+        # caller waits for the row and then finds it gone.
+        token = new_secret(ADMIN_SESSION_PREFIX)
+        row = await self._fetchrow(
+            "WITH expired AS (DELETE FROM admin_sessions WHERE expires_at <= clock_timestamp()"
+            "), used AS ("
+            "DELETE FROM admin_codes WHERE code_hash = $1 AND expires_at > clock_timestamp()"
+            " AND email = ANY($2::text[]) RETURNING email"
+            ") INSERT INTO admin_sessions (token_hash, email, created_at, expires_at)"
+            " SELECT $3::text, email, now(), now() + make_interval(secs => $4) FROM used"
+            " RETURNING email, created_at, expires_at",
+            hash_secret(code),
+            list(emails),
+            hash_secret(token),
+            session_s,
+        )
+        return None if row is None else (_admin_session(row), token)
+
+    async def get_admin_session(self, token: str) -> AdminSession | None:
+        row = await self._fetchrow(
+            "SELECT * FROM admin_sessions WHERE token_hash = $1 AND expires_at > clock_timestamp()",
+            hash_secret(token),
+        )
+        return None if row is None else _admin_session(row)
+
+    async def delete_admin_session(self, token: str) -> None:
+        await self._fetch("DELETE FROM admin_sessions WHERE token_hash = $1", hash_secret(token))
+
+    async def list_admin_sessions(self) -> list[AdminSession]:
+        rows = await self._fetch(
+            "SELECT * FROM admin_sessions WHERE expires_at > clock_timestamp()"
+            " ORDER BY created_at, email"
+        )
+        return [_admin_session(row) for row in rows]
+
+    async def delete_admin_signins(self, email: str) -> tuple[int, int]:
+        row = await self._fetchrow(
+            "WITH sessions AS ("
+            "DELETE FROM admin_sessions WHERE email = $1 RETURNING expires_at"
+            "), codes AS ("
+            "DELETE FROM admin_codes WHERE email = $1 RETURNING expires_at"
+            ") SELECT"
+            " (SELECT count(*) FROM sessions WHERE expires_at > clock_timestamp()) AS sessions,"
+            " (SELECT count(*) FROM codes WHERE expires_at > clock_timestamp()) AS codes",
+            email,
+        )
+        assert row is not None
+        return row["sessions"], row["codes"]
+
+    async def keep_admin_signins(self, emails: Sequence[str]) -> None:
+        await self._fetch(
+            "WITH codes AS (DELETE FROM admin_codes WHERE email <> ALL($1::text[]))"
+            " DELETE FROM admin_sessions WHERE email <> ALL($1::text[])",
+            list(emails),
+        )

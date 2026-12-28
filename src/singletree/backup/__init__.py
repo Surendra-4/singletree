@@ -1,4 +1,5 @@
 """Backup and restore of everything a server keeps: its database and the files of its sessions.
+Only who is signed in to the admin page is left out.
 
 A backup is a directory:
 
