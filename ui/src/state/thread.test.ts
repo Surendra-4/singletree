@@ -217,7 +217,13 @@ describe("a question and its answer", () => {
       ended({ status: "cancelled" }),
     ];
     const block = lastAgent(buildThread(applyEvents(writing, log(...requested, ...closing)), []));
-    expect(block.answer).toEqual({ key: "e5", text: "The first", streaming: false, cut: false });
+    expect(block.answer).toEqual({
+      key: "e5",
+      text: "The first",
+      streaming: false,
+      cut: false,
+      forced: false,
+    });
     expect(block.entries).toMatchObject([
       { kind: "step", text: "", error: { kind: "cancelled" } },
       { kind: "note", note: { type: "cancel" } },
@@ -234,6 +240,7 @@ describe("a question and its answer", () => {
       text: "The parser reads",
       streaming: false,
       cut: true,
+      forced: false,
     });
     expect(checking.status?.kind).toBe("checking");
     const done = lastAgent(thread(log(...events, checked("tests", true), ended())));
@@ -291,6 +298,73 @@ describe("a question and its answer", () => {
       { kind: "step", stepNo: 1, reasoning: "The listing shows it all.", text: "" },
     ]);
     expect(block.answer?.text).toBe("Two files.");
+  });
+});
+
+describe("an answer the harness asked for as the final one", () => {
+  /** A run that has read a file and then had its tools taken away. */
+  const stalled = (): EventData[] => [
+    ...opening(),
+    ...toolStep(1, read("t1", "a.py")),
+    guard("stall", "Give your final answer now.", { trigger: 2, final_only: true }),
+  ];
+  const answered = (...events: EventData[]) => lastAgent(thread(log(...events))).answer;
+
+  it("is marked, and says apart from that whether it was cut off", () => {
+    expect(answered(...stalled(), ...answer(2, "Done."), ended())).toMatchObject({
+      forced: true,
+      cut: false,
+    });
+    const cut = modelCompleted("a2", { text: "Done and", finish_reason: "length" });
+    expect(answered(...stalled(), ev.modelRequested("a2", "r1", 2), cut, ended())).toMatchObject({
+      forced: true,
+      cut: true,
+    });
+  });
+
+  it("is marked when the call for it failed first and was made again", () => {
+    const lost = [ev.modelRequested("c2", "r1", 2), ev.modelFailed("c2", "connection")];
+    expect(answered(...stalled(), ...lost, ...answer(3, "Done."), ended())).toMatchObject({
+      forced: true,
+    });
+  });
+
+  it("is not the one the agent gives after a failed check sent it back to work", () => {
+    const events = [
+      ...stalled(),
+      ...answer(2, "Done."),
+      checked("tests", false),
+      guard("check_failed", "The check failed."),
+      ...answer(3, "Fixed."),
+      ended(),
+    ];
+    expect(answered(...events)).toMatchObject({ text: "Fixed.", forced: false });
+  });
+
+  it("is not the one to a message that was sent into the run after the note", () => {
+    const events = [
+      ...stalled(),
+      ev.user("m2", "never mind", "next_step"),
+      ev.delivered("m2"),
+      ...answer(2, "As you wish."),
+      ended(),
+    ];
+    expect(answered(...events)).toMatchObject({ forced: false });
+  });
+
+  it("is not the one of a later run, though the run with the note never answered", () => {
+    const events = [
+      ...stalled(),
+      ev.modelRequested("c2", "r1", 2),
+      ev.modelFailed("c2", "cancelled"),
+      ended({ status: "cancelled" }),
+      ev.user("m2", "again"),
+      ev.runStarted("r2"),
+      ev.delivered("m2"),
+      ...answer(1, "Sure.", "b1"),
+      ended({ run_id: "r2" }),
+    ];
+    expect(answered(...events)).toMatchObject({ text: "Sure.", forced: false });
   });
 });
 
@@ -817,7 +891,13 @@ describe("the status of an open run", () => {
     const text = applyDeltas(reasoning, [delta("text", "c1", "The ans")]);
     const writing = lastAgent(buildThread(text, []));
     expect(writing.status).toEqual({ kind: "writing", stepNo: 1, since: at(5) });
-    expect(writing.answer).toEqual({ key: "e5", text: "The ans", streaming: true, cut: false });
+    expect(writing.answer).toEqual({
+      key: "e5",
+      text: "The ans",
+      streaming: true,
+      cut: false,
+      forced: false,
+    });
   });
 
   it("is “waiting for a slot” while the model call is queued, then “thinking” and “writing”", () => {

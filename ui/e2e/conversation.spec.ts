@@ -122,6 +122,42 @@ test("an answer that the output limit cut off says so under it, and the next one
   await expect(line).toHaveCount(1);
 });
 
+test("an answer the harness asked for says under it that work may be left", async ({ page }) => {
+  await startSession(page, "!forced I have read the file and changed nothing.");
+  const log = thread(page);
+  const line = log.getByText(
+    "The agent was repeating itself and was asked for its final answer, so some of the work may not be done.",
+    { exact: true },
+  );
+  await expect(said(page, "I have read the file and changed nothing.")).toBeVisible();
+  await expect(line).toBeVisible();
+  await runEnded(page);
+
+  await send(page, "!say Done now.");
+  await expect(said(page, "Done now.")).toBeVisible();
+  await runEnded(page);
+  await expect(line).toHaveCount(1);
+  // It is in the log, so it is still said when the session is opened again.
+  await page.reload();
+  await expect(said(page, "Done now.")).toBeVisible();
+  await expect(line).toHaveCount(1);
+});
+
+test("an answer that was asked for and cut off says both under it, and names no limit", async ({
+  page,
+}) => {
+  await startSession(page, "!forced-cut The file was read and then the file was");
+  const log = thread(page);
+  await expect(said(page, "The file was read and then the file was")).toBeVisible();
+  await expect(
+    log.getByText(
+      "The answer was cut off. The agent was repeating itself and had been asked for its final answer.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(log.getByText("output limit")).toHaveCount(0);
+});
+
 test("the work line unfolds to one entry per step and the facts of the run, and folds again @core", async ({
   page,
 }) => {

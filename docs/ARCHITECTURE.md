@@ -208,8 +208,12 @@ the `json` schema is enforced, the schema keeps only the final-answer shape and 
 as it was, tool descriptions included: the request begins with the whole request of the step
 before and ends with the note, so the server's prefix cache holds. The `final` text of this step,
 and of no other, is also bounded there, to 1,000 characters (`maxLength`), since a model that has
-been repeating itself tends to go on in it; an answer that reaches the bound ends in the middle
-of a sentence, with no mark of its own. Where nothing enforces the shape, the tools leave the
+been repeating itself tends to go on in it. An answer that fills the bound exactly is recorded
+with `finish_reason: "length"`, as one cut at the output limit is. The grammar refuses a token
+that would cross the bound, so it can also end an answer a few characters short of it: that one
+is recorded as `stop` and cannot be told from one that ended on its own. The interface says under
+every answer to this step that it was asked for, and that it was cut off only when the log does.
+Where nothing enforces the shape, the tools leave the
 request: `native` sends none, and a `json` prompt whose schema is only asked for lists none. That
 step loses the cached prefix, and nothing bounds its answer. (`tool_choice: "none"` would keep
 the tools in a `native` request, but llama.cpp then lets the text of a tool call through as

@@ -3,7 +3,15 @@
 
 import type { Delivery } from "../../api/types";
 import { formatDuration, formatTokens, sentence } from "../../format";
-import type { NoteEntry, Part, RunResult, Status, StepEntry, ToolEntry } from "../../state/thread";
+import type {
+  Answer,
+  NoteEntry,
+  Part,
+  RunResult,
+  Status,
+  StepEntry,
+  ToolEntry,
+} from "../../state/thread";
 import type { RingState } from "../Ring";
 
 const plain = (text: string): Part => ({ text, code: false });
@@ -97,6 +105,19 @@ export function factsLine(result: RunResult): string {
   if (result.ttftMs !== null) facts.push(`first token ${formatDuration(result.ttftMs)}`);
   if (result.queueMs >= 1000) facts.push(`waited ${formatDuration(result.queueMs)} for a slot`);
   return facts.join(" · ");
+}
+
+/**
+ * What is said under an answer that may fall short: the harness asked for it as the final one, or
+ * a limit cut it off. Null for any other, and while the answer is still arriving.
+ */
+export function answerWords({ streaming, cut, forced }: Answer): string | null {
+  if (streaming) return null;
+  if (!forced) return cut ? "The answer was cut off at the output limit." : null;
+  // Cut at the bound or at the output limit: the log does not say which, so neither is named.
+  return cut
+    ? "The answer was cut off. The agent was repeating itself and had been asked for its final answer."
+    : "The agent was repeating itself and was asked for its final answer, so some of the work may not be done.";
 }
 
 /** A harness note in one line, and what it told the model or kept, to read on request. */

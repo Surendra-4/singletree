@@ -704,7 +704,7 @@ button.step[aria-expanded="true"] {
 
 /* ---------- After the answer ---------- */
 
-.cut {
+.answer-note {
   margin-top: 10px;
   color: var(--ink-3);
   font-size: 13px;
