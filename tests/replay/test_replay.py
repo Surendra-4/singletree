@@ -14,6 +14,7 @@ import pytest
 
 from singletree import cli
 from singletree.actions import prompt
+from singletree.actions.schema import MAX_FORCED_ANSWER_CHARS
 from singletree.config import EndpointConfig, SandboxConfig, ServerConfig
 from singletree.events import (
     Appended,
@@ -24,6 +25,7 @@ from singletree.events import (
     Event,
     Features,
     GuardIntervened,
+    ModelCompleted,
     ModelFailed,
     ModelRequested,
     RunCompleted,
@@ -47,6 +49,8 @@ from singletree.runtime import Runtime, build_runtime
 from singletree.tools import files
 
 WORKER = "recorder"
+# A real model's session with a forced answer, recorded before such an answer was marked as cut.
+UNMARKED = Path(__file__).with_name("recorded") / "forced-answer.jsonl"
 WRITE = '!tool write_file {"path": "notes.txt", "content": "one\\n"}'
 READ = '!tool read_file {"path": "notes.txt"}'
 
@@ -221,6 +225,44 @@ async def test_a_session_made_to_answer_without_tools_replays_identically(
     if protocol == "auto":
         assert requests[-1].system_digest == requests[-2].system_digest
         assert '"name": "read_file"' in answer.messages[0].content
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_forced_answer_recorded_as_cut_replays_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = json.dumps({"path": "notes.txt"})
+    final = json.dumps({"thought": "No tools left.", "final": "x" * MAX_FORCED_ANSWER_CHARS})
+
+    async def rereading(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        schema = request.response_schema
+        assert schema is not None
+        if len(schema["oneOf"]) == 1:
+            return ModelResult(text=final)
+        return ModelResult(text=f'{{"thought": "Once more.", "tool": "read_file", "args": {read}}}')
+
+    async with recording(tmp_path) as recorder:
+        await recorder.run(WRITE)
+        _, client = recorder.runtime.models.get("default")
+        monkeypatch.setattr(client, "complete", rereading)
+        await recorder.run("What does notes.txt say?")
+        events = await recorder.log()
+    answer = [e.data for e in events if isinstance(e.data, ModelCompleted)][-1]
+    assert answer.finish_reason == "length"
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_forced_answer_recorded_before_the_mark_replays_identically() -> None:
+    """A replay hands the recorded step back, so the old `stop` stays as it is."""
+    events = [Event.model_validate_json(line) for line in UNMARKED.read_text().splitlines()]
+    answer = [e.data for e in events if isinstance(e.data, ModelCompleted)][-1]
+    assert (len(answer.text), answer.finish_reason) == (MAX_FORCED_ANSWER_CHARS, "stop")
 
     report = await replay(events)
 
