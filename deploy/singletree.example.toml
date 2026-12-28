@@ -195,3 +195,14 @@ max_check_timeout_s = 1200.0
 # Completion checks one message may bring. The server runs each of them once per check round.
 # A message with more gets 422.
 max_checks_per_message = 8
+
+[admin]
+# Who may open the admin page at /admin, which shows the deployment's users and how much they use
+# it. Empty (the default), there is no such page: every route under /v1/admin/ answers 404. The
+# server sends no mail and knows no passwords: whoever can run commands on the server makes a
+# one-time sign-in link with `singletree admin link EMAIL`, and only for an address listed here.
+# Addresses are compared without regard to case. An address taken off the list is signed out.
+#   emails = ["you@example.com", "colleague@example.com"]
+emails = []
+# Hours a sign-in lasts, 1 to 720.
+session_hours = 12
