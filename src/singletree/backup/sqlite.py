@@ -23,6 +23,10 @@ from singletree.backup.format import BackupError, Dump, Manifest, StoreKind
 from singletree.store.sqlite import SqliteStore
 
 _FILE = "singletree.db"
+# Who is signed in to the admin page, and the links not used yet: no backup holds them, so a
+# restore brings no sign-in back. (In PostgreSQL the two tables are UNLOGGED, which leaves them
+# out there.)
+_SIGN_INS = ("admin_codes", "admin_sessions")
 
 
 class SqliteDatabase:
@@ -39,7 +43,10 @@ class SqliteDatabase:
             if not _holds(db, "schema_migrations"):
                 raise BackupError(f"{self._path} is not a Singletree database")
             db.execute("VACUUM INTO ?", (str(copy),))
-        with closing(_connect(copy, "ro")) as db:
+        with closing(_connect(copy, "rw")) as db:
+            for table in _SIGN_INS:
+                if _holds(db, table):  # not in a database from before them
+                    db.execute(f"DELETE FROM {table}")  # noqa: S608 - ours
             ((version,),) = db.execute("SELECT max(version) FROM schema_migrations")
             return Dump(version, _row_counts(db), sorted(_session_ids(db)))
 
@@ -115,13 +122,16 @@ def _holds(db: sqlite3.Connection, table: str) -> bool:
 
 
 def _row_counts(db: sqlite3.Connection) -> dict[str, int]:
-    """The rows in every table but the one that records migrations."""
+    """The rows in every table a backup keeps: all but the record of migrations and who is
+    signed in."""
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
         " AND name NOT LIKE 'sqlite~_%' ESCAPE '~' AND name <> 'schema_migrations' ORDER BY name"
     ).fetchall()
     counts: dict[str, int] = {}
     for (name,) in tables:
+        if name in _SIGN_INS:
+            continue
         ((counts[name],),) = db.execute(f'SELECT count(*) FROM "{name}"')  # noqa: S608 - ours
     return counts
 

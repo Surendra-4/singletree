@@ -77,6 +77,14 @@ class Metrics:
             "Messages sent after their tenant had used up its day, by what it used up.",
             "quota",
         )
+        self.admin_signins = self._counter(
+            "admin_signins",
+            "Sign-in codes brought to the admin page, by outcome: ok, refused (wrong, used or "
+            "expired) or limited (refused, and too many were from its address).",
+            "outcome",
+        )
+        for outcome in ("ok", "refused", "limited"):
+            self.admin_signins.labels(outcome)
 
         self.model_calls = self._counter(
             "model_calls",

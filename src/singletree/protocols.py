@@ -128,6 +128,7 @@ class Tenant(Frozen):
     id: str
     name: str
     created_at: datetime
+    email: str | None = None  # what the admin page shows next to the name
 
 
 class ApiKey(Frozen):
@@ -156,6 +157,64 @@ class TenantUsage(Frozen):
     # summarises a long context: no event has its usage.
     prompt_tokens: int
     completion_tokens: int
+
+
+# What the admin page reads, over all tenants. A tenant is *active* on a day (UTC) when a
+# session of theirs was created or a run of theirs started that day.
+
+
+class TenantCounts(Frozen):
+    total: int
+    with_email: int
+    new_today: int  # created on the day asked about
+    new_7d: int  # on it or one of the 6 days before
+    new_30d: int  # on it or one of the 29 days before
+
+
+class ActiveTenants(Frozen):
+    today: int  # active on the day asked about
+    week: int  # on it or one of the 6 days before
+    month: int  # on it or one of the 29 days before
+
+
+class DayUsage(TenantUsage):
+    """What was used on one day, and by how many tenants that were active then."""
+
+    active_tenants: int
+
+
+class LiveSession(Frozen):
+    session_id: str
+    tenant_id: str
+    tenant_name: str
+    status: Literal["queued", "running"]
+    since: datetime  # when the session last changed
+
+
+class LiveSessions(Frozen):
+    total: int  # sessions kept, in any state
+    queued: int
+    running: int
+    tenants: int  # with a session queued or running
+    oldest: tuple[LiveSession, ...]  # of the queued and running, those unchanged the longest
+
+
+class TenantStats(Frozen):
+    tenant: Tenant
+    last_active_day: date | None
+    active_now: bool  # has a session queued or running
+    sessions: int  # kept now
+    keys: int  # that have not been revoked
+    runs_30d: int  # started on the day asked about or one of the 29 days before
+    tokens_30d: int  # prompt and completion, of the same days
+
+
+class AdminSession(Frozen):
+    """A sign-in to the admin page that has neither run out nor been ended."""
+
+    email: str
+    created_at: datetime
+    expires_at: datetime
 
 
 class SessionRecord(Frozen):
@@ -208,7 +267,11 @@ class EventStore(Protocol):
     async def migrate(self) -> None: ...
     async def close(self) -> None: ...
 
-    async def create_tenant(self, name: str) -> Tenant: ...
+    async def create_tenant(self, name: str, *, email: str | None = None) -> Tenant: ...
+    async def set_tenant_email(self, tenant_id: str, email: str | None) -> None:
+        """Set or, with None, clear it. Raise NotFound when there is no such tenant."""
+        ...
+
     async def get_tenant(self, tenant_id: str) -> Tenant | None: ...
     async def get_tenant_by_name(self, name: str) -> Tenant | None:
         """Names are not unique: return the oldest tenant with this name, so that processes
@@ -368,6 +431,69 @@ class EventStore(Protocol):
         """What the tenant used from one day to another, both included. Days are in UTC. It is
         counted as events are stored, so it costs the days asked for and not the logs, and a
         session that is deleted leaves its part."""
+        ...
+
+    # What the admin page reads. Each is a fixed number of statements, however many tenants
+    # there are, and `today` and the other days are days in UTC.
+
+    async def count_tenants(self, today: date) -> TenantCounts: ...
+    async def count_active_tenants(self, today: date) -> ActiveTenants: ...
+    async def read_live_sessions(self, *, limit: int) -> LiveSessions:
+        """Count the sessions, and list at most `limit` of those queued or running, the one
+        that has gone longest without a change first."""
+        ...
+
+    async def read_days(
+        self, *, since: date, until: date, tenant_id: str | None = None
+    ) -> dict[date, DayUsage]:
+        """What all tenants, or one, used on each day from `since` to `until`, both included.
+        A day on which nothing was counted is not in the answer."""
+        ...
+
+    async def count_new_tenants(self, *, since: date, until: date) -> dict[date, int]:
+        """How many of the tenants there are now were created on each day from `since` to
+        `until`, both included. A day without one is not in the answer."""
+        ...
+
+    async def list_tenant_stats(
+        self, *, today: date, tenant_id: str | None = None
+    ) -> list[TenantStats]:
+        """Every tenant with what it keeps and uses, oldest first; or only the one with this
+        id, and none when there is no such tenant."""
+        ...
+
+    # Signing in to the admin page. Codes and session tokens are secrets like API keys: only
+    # their hashes are stored. Neither is an API key, and no API key is one of them.
+
+    async def create_admin_code(self, email: str, *, ttl_s: float) -> tuple[str, datetime]:
+        """A new code that signs `email` in once within `ttl_s` seconds, and until when."""
+        ...
+
+    async def redeem_admin_code(
+        self, code: str, *, emails: Sequence[str], session_s: float
+    ) -> tuple[AdminSession, str] | None:
+        """Use up the code and start a session for its address that lasts `session_s`
+        seconds: the session and its token. None when the code is unknown, used or expired, or
+        its address is not one of `emails`. Of callers that bring one code at the same moment,
+        one gets the session."""
+        ...
+
+    async def get_admin_session(self, token: str) -> AdminSession | None:
+        """The session with this token, while it has not expired."""
+        ...
+
+    async def delete_admin_session(self, token: str) -> None: ...
+    async def list_admin_sessions(self) -> list[AdminSession]:
+        """The sessions that have not expired, oldest first."""
+        ...
+
+    async def delete_admin_signins(self, email: str) -> tuple[int, int]:
+        """End the sessions of this address and its unused codes. Returns how many of each
+        had not expired."""
+        ...
+
+    async def keep_admin_signins(self, emails: Sequence[str]) -> None:
+        """End the sessions and codes of every address but these."""
         ...
 
 

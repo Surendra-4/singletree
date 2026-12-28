@@ -190,9 +190,212 @@ def test_tenants_list_gives_the_ids_that_other_commands_ask_for(
     tenants = asyncio.run(store.list_tenants())
     assert [tenant.id for tenant in tenants] == created
     assert [line.split("\t") for line in capsys.readouterr().out.splitlines()] == [
-        [tenant.id, tenant.name, tenant.created_at.isoformat(timespec="seconds")]
+        [tenant.id, tenant.name, tenant.created_at.isoformat(timespec="seconds"), ""]
         for tenant in tenants
     ]
+
+
+def test_a_tenant_can_be_given_an_email_and_have_it_cleared(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["tenants", "create", "ada", "--email", " Ada@example.com "]) == 0
+    tenant_id = capsys.readouterr().out.strip()
+
+    def listed() -> str:
+        assert cli.main(["tenants", "list"]) == 0
+        return capsys.readouterr().out.rstrip("\n").split("\t")[3]
+
+    assert listed() == "Ada@example.com"
+    assert cli.main(["tenants", "email", tenant_id, "ada@example.org"]) == 0
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("", f"tenant {tenant_id} has the email ada@example.org\n")
+    assert listed() == "ada@example.org"
+    assert cli.main(["tenants", "email", tenant_id]) == 0
+    assert capsys.readouterr().err == f"tenant {tenant_id} has no email now\n"
+    assert listed() == ""
+
+
+def test_an_email_for_an_unknown_tenant_fails_cleanly(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["tenants", "email", "ten_missing", "ada@example.com"]) == 1
+
+    assert capsys.readouterr().err == "singletree: there is no tenant ten_missing\n"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "",
+        "ada",
+        "ada@",
+        "@example.com",
+        "a@b@example.com",
+        "ada @example.com",
+        "ada@example.com\tx",
+        "a" * 243 + "@example.com",
+    ],
+)
+@pytest.mark.parametrize("command", [["create", "ada", "--email"], ["email", "ten_1"]])
+def test_what_is_no_email_address_is_refused(
+    store: KeptOpenStore,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    address: str,
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["tenants", *command, address])
+
+    assert exit_.value.code == 2
+    assert "is not an email address" in capsys.readouterr().err
+    assert store.opened_with == []
+
+
+def test_an_email_of_254_characters_is_accepted(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["tenants", "create", "a", "--email", "a" * 242 + "@example.com"]) == 0
+
+
+@pytest.fixture
+def admins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SINGLETREE_ADMIN__EMAILS", "ada@example.com, Bob@Example.com")
+
+
+def test_admin_link_prints_a_link_that_signs_in_once(
+    store: KeptOpenStore, admins: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["admin", "link", "BOB@example.com"]) == 0
+
+    said = capsys.readouterr()
+    (line,) = said.out.splitlines()
+    address, code = line.split("#code=")
+    assert address == "http://127.0.0.1:8642/admin"
+    assert "signs in as bob@example.com; it works once, until " in said.err
+    assert code not in said.err
+    ((_, expires_at),) = store._admin_codes.values()
+    assert abs(expires_at - datetime.now(UTC) - timedelta(minutes=15)) < timedelta(seconds=30)
+
+    async def redeem() -> str | None:
+        redeemed = await store.redeem_admin_code(code, emails=("bob@example.com",), session_s=60)
+        return None if redeemed is None else redeemed[0].email
+
+    assert asyncio.run(redeem()) == "bob@example.com"
+    assert asyncio.run(redeem()) is None
+
+
+def test_admin_link_takes_the_address_a_browser_uses_and_a_time(
+    store: KeptOpenStore, admins: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    link = ["admin", "link", "ada@example.com", "--url", "https://singletree.example.com/"]
+
+    assert cli.main([*link, "--minutes", "1440"]) == 0
+
+    assert capsys.readouterr().out.startswith("https://singletree.example.com/admin#code=stlink_")
+    ((_, expires_at),) = store._admin_codes.values()
+    assert abs(expires_at - datetime.now(UTC) - timedelta(days=1)) < timedelta(seconds=30)
+
+
+@pytest.mark.parametrize(
+    ("host", "address"),
+    [
+        ("0.0.0.0", "http://127.0.0.1:9000"),
+        ("::", "http://127.0.0.1:9000"),
+        ("::1", "http://[::1]:9000"),
+        ("singletree.example", "http://singletree.example:9000"),
+    ],
+)
+def test_without_an_address_admin_link_names_the_configured_one(
+    store: KeptOpenStore,
+    admins: None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    address: str,
+) -> None:
+    monkeypatch.setenv("SINGLETREE_HOST", host)
+    monkeypatch.setenv("SINGLETREE_PORT", "9000")
+
+    assert cli.main(["admin", "link", "ada@example.com"]) == 0
+
+    assert capsys.readouterr().out.startswith(f"{address}/admin#code=")
+
+
+@pytest.mark.parametrize("minutes", ["0", "1441", "-5", "1.5", "soon"])
+def test_admin_link_refuses_a_time_that_is_out_of_range(
+    store: KeptOpenStore, admins: None, capsys: pytest.CaptureFixture[str], minutes: str
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["admin", "link", "ada@example.com", f"--minutes={minutes}"])
+
+    assert exit_.value.code == 2
+    assert "is not from 1 to 1440" in capsys.readouterr().err
+
+
+def test_admin_link_is_only_for_a_listed_address(
+    store: KeptOpenStore, admins: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["admin", "link", "eve@example.com"]) == 1
+
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("", "singletree: eve@example.com is not in admin.emails\n")
+    assert store.opened_with == []
+
+
+def test_admin_link_says_that_the_admin_page_is_off(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["admin", "link", "ada@example.com"]) == 1
+
+    assert capsys.readouterr().err == (
+        "singletree: ada@example.com is not in admin.emails, which is empty: the admin page "
+        "is off\n"
+    )
+
+
+def test_admin_sessions_and_signout(
+    store: KeptOpenStore,
+    admins: None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def sign_in(email: str) -> str:
+        code, _ = await store.create_admin_code(email, ttl_s=60)
+        redeemed = await store.redeem_admin_code(code, emails=(email,), session_s=3600)
+        assert redeemed is not None
+        return redeemed[1]
+
+    tokens = [asyncio.run(sign_in(f"{name}@example.com")) for name in ("ada", "bob")]
+    unused, _ = asyncio.run(store.create_admin_code("ada@example.com", ttl_s=60))
+    sessions = asyncio.run(store.list_admin_sessions())
+
+    def listed() -> tuple[str, list[list[str]]]:
+        assert cli.main(["admin", "sessions"]) == 0
+        out = capsys.readouterr().out
+        return out, [line.split("\t") for line in out.splitlines()]
+
+    out, rows = listed()
+    assert rows == [
+        [
+            session.email,
+            session.created_at.isoformat(timespec="seconds"),
+            session.expires_at.isoformat(timespec="seconds"),
+        ]
+        for session in sessions
+    ]
+    assert not any(secret in out for secret in tokens)
+
+    assert cli.main(["admin", "signout", " Ada@Example.com"]) == 0
+
+    said = capsys.readouterr().err
+    assert said == "ended 1 session(s) and 1 unused link(s) of ada@example.com\n"
+    assert [row[0] for row in listed()[1]] == ["bob@example.com"]
+    assert asyncio.run(store.get_admin_session(tokens[0])) is None
+    refused = store.redeem_admin_code(unused, emails=("ada@example.com",), session_s=1)
+    assert asyncio.run(refused) is None
+    # A session of an address that is no longer listed has ended, and is not listed.
+    monkeypatch.setenv("SINGLETREE_ADMIN__EMAILS", "ada@example.com")
+    assert listed()[1] == []
 
 
 @pytest.mark.parametrize(("answer", "code"), [("n\n", 1), ("", 1), ("\n", 1), ("y\n", 0)])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -14,6 +15,7 @@ from singletree.metrics import Metrics
 from singletree.protocols import EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.sandbox.workspaces import is_session_id
+from singletree.server.adminschemas import RecentOverview
 from singletree.server.errors import ApiError, not_found, retry_after
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.readiness import Readiness
@@ -37,7 +39,9 @@ class AppState:
     metrics: Metrics
     readiness: Readiness
     limiter: RateLimiter  # requests, per key
-    failed_auth: RateLimiter  # requests without a valid key, per client address
+    failed_auth: RateLimiter  # requests without a valid key or sign-in code, per client address
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    recent_overview: RecentOverview = field(default_factory=RecentOverview)  # of the admin page
     # Set when the process starts to shut down: event streams end instead of holding it open.
     draining: asyncio.Event = field(default_factory=asyncio.Event)
     making_local_tenant: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -86,14 +90,20 @@ async def resolve_caller(request: Request, state: AppState) -> Caller | None:
     """Whose request this is as the store sees its key now, or None without a valid key."""
     if state.runtime.config.auth == "none":
         return Caller(tenant_id=await local_tenant_id(state), key_id=LOCAL_TENANT_NAME)
+    secret = bearer_secret(request)
+    key = None if secret is None else await state.runtime.store.resolve_api_key(secret)
+    return None if key is None else Caller(tenant_id=key.tenant_id, key_id=key.id)
+
+
+def bearer_secret(request: Request) -> str | None:
+    """What the request's `Authorization: Bearer` header carries, or None without one."""
     scheme, _, secret = request.headers.get("authorization", "").partition(" ")
     secret = secret.strip()
-    key = (
-        await state.runtime.store.resolve_api_key(secret)
-        if scheme.lower() == "bearer" and secret
-        else None
-    )
-    return None if key is None else Caller(tenant_id=key.tenant_id, key_id=key.id)
+    return secret if scheme.lower() == "bearer" and secret else None
+
+
+def client_address(request: Request) -> str:
+    return request.client.host if request.client is not None else ""
 
 
 async def local_tenant_id(state: AppState) -> str:
@@ -128,8 +138,7 @@ def _not_authenticated(request: Request, state: AppState) -> ApiError:
     never turned away for what others at its address sent, and behind a proxy that address
     is every client's.
     """
-    address = request.client.host if request.client is not None else ""
-    wait_s = state.failed_auth.take(address)
+    wait_s = state.failed_auth.take(client_address(request))
     if wait_s > 0:
         return ApiError(
             429,

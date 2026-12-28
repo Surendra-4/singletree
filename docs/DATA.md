@@ -11,7 +11,9 @@ what is kept. It describes what the code does. It is not legal advice.
 
 | What | Where | What is in it |
 |---|---|---|
-| Tenants | database, `tenants` | an id, the name the operator gave, the time it was created |
+| Tenants | database, `tenants` | an id, the name the operator gave, the person's email address if the operator set one, the time it was created |
+| Sign-in links of the admin page | database, `admin_codes` | until the link is used or runs out: the SHA-256 of its code, the admin's email address, until when it works |
+| Sign-ins to the admin page | database, `admin_sessions` | for each browser signed in: the SHA-256 of its token, the admin's email address, when it signed in and until when |
 | API keys | database, `api_keys` | an id, the tenant, the label the operator gave, the first 10 characters, a SHA-256 hash, the time it was created, the last day it was used. The key itself is shown once and not stored. |
 | Sessions | database, `sessions` | an id, the tenant, the title, the settings (an extra system prompt among them), times, which session it was forked from |
 | Session logs | database, `events` | everything that happened in a session, with its time: see below |
@@ -23,7 +25,7 @@ what is kept. It describes what the code does. It is not legal advice.
 | Snapshots | `sandbox.root/.snapshots` | the workspace as it was after each tool call that could change it |
 | Session containers | the Docker daemon | the ids of the session and the tenant as labels, and whatever a command left in `/tmp` until the container stops |
 | Logs | stderr of the process | see below |
-| Backups | where the operator puts them | all of the database and all session files. **They are not encrypted.** |
+| Backups | where the operator puts them | all of the database, except who is signed in to the admin page and the links not used yet, and all session files. **They are not encrypted.** |
 
 The database is one file for SQLite (`data/singletree.db` by default, with a `-wal` and a `-shm`
 file beside it while the server runs) or the PostgreSQL database that `database_url` names.
@@ -37,16 +39,24 @@ the agent read ends up in it, in plain text.
 **All keys of a tenant see the same sessions.** People who must not read each other's sessions need
 a tenant each.
 
-**What it does not ask for.** Singletree has no accounts, so it stores no email address, no password
-and no name except what an operator writes as a tenant's name or a key's label. It neither stores
-nor logs client addresses. It holds the address of a request without a valid key in memory for a
-minute or two, to limit how many of them one address may send.
+**What it does not ask for.** Singletree has no accounts for its users, so it stores no password,
+and no name or email address except what an operator writes: a tenant's name and email, a key's
+label, and the addresses in `admin.emails`. It neither stores nor logs client addresses. It holds
+the address of a request without a valid key, or with a sign-in code that was refused, in memory
+for a minute or two, to limit how many of them one address may send.
+
+**Who sees it.** The admin page, when it is on, shows every tenant's name, email, key labels and
+usage, and nothing of what is in a session, to the people whose addresses are in `admin.emails`.
 
 ### Logs
 
 At the default level the server writes one line per request: method, route template, status,
 duration and request id. It leaves out the path, the query string, the key and the client's address.
 Other lines name sessions, workers, endpoints and tools by id or name.
+
+A sign-in to the admin page writes one line more, `admin sign-in`, with the admin's email address,
+`outcome=ok` and the request id. A code that is refused writes one with `outcome=refused` or
+`limited` and the request id, and no address. Neither holds the code or the session token.
 
 Messages, answers and file contents are not logged on purpose. But a line about an error has a
 traceback, and that can quote a file name, a server's error message or a piece of the data that
@@ -58,7 +68,7 @@ ids) and query strings (which can hold the name of a workspace file).
 
 ## What the browser stores
 
-The web interface sets no cookies. It keeps five entries in the browser's `localStorage`:
+The web interface sets no cookies. It keeps six entries in the browser's `localStorage`:
 
 | Key | What |
 |---|---|
@@ -67,6 +77,7 @@ The web interface sets no cookies. It keeps five entries in the browser's `local
 | `singletree.checks` | the completion checks set for each session: names and shell commands |
 | `singletree.rail` | whether the sidebar is shown |
 | `singletree.singleKeys` | whether single-key shortcuts are on |
+| `singletree.admin` | on a browser signed in to the admin page: **the session token, in plain text**, the admin's email address and when the sign-in ends. It is removed at sign-out and when the server no longer takes it. |
 
 They stay until the site's data is cleared in the browser. The key alone goes when the field is
 emptied and saved under **Connection**. On a shared computer, clear the site's data after use.
@@ -103,7 +114,9 @@ session, with everything that belongs to it, once its log has not grown for that
 | A session with its log, workspace, snapshots and container | someone deletes it, or it has been idle for `retention_days` | **Delete** in the interface, or `DELETE /v1/sessions/{id}`. The interface deletes a session together with its forks and what it was forked from. The API deletes the one session, and its forks keep their own copies of the log and the files. |
 | An API key | it is revoked or rotated | `singletree keys revoke ID` deletes its row. Its sessions belong to the tenant and stay. |
 | Usage | its tenant is deleted. Deleting sessions does not change it. | with the tenant |
-| A tenant | the operator deletes it | `singletree tenants delete ID` deletes its keys, its sessions with all their files and containers, its usage and its name |
+| A tenant | the operator deletes it | `singletree tenants delete ID` deletes its keys, its sessions with all their files and containers, its usage, its name and its email |
+| A tenant's email | it is cleared, or the tenant is deleted | `singletree tenants email ID`, without an address |
+| A sign-in to the admin page, and a link to it | it runs out (`admin.session_hours`, the link's minutes), is used (a link), is signed out, or its address leaves `admin.emails` | **Sign out** on the page, or `singletree admin signout EMAIL`. The row of one that ran out opens nothing and goes at the next sign-in. |
 | What a command left in `/tmp` | the container stops: after 15 minutes without use (`sandbox.idle_stop_s`), or earlier when another session needs the place | |
 | Logs | whatever keeps stderr drops them. The compose file sets no limit: Docker keeps a container's log until the container is replaced or removed. | remove the container, or set a limit for Docker's logging driver |
 | Backups | the operator deletes them | delete the directory |
@@ -140,7 +153,7 @@ If other people use your deployment, they should be able to read, in your words:
    list.
 3. What it is for, and that you and whoever administers the machine can read it.
 4. Who else sees sessions: people with a key of the same tenant, and the operator of any model
-   server or host that is not yours.
+   server or host that is not yours. With the admin page on, who sees names, emails and usage.
 5. How long sessions, logs and backups are kept.
 6. How to get a copy and how to have data deleted, what that does not reach, and how long backups go
    on holding it.
