@@ -289,7 +289,7 @@ async def test_a_code_of_another_list_or_kind_or_that_expired_opens_nothing(
     short, _ = await store.create_admin_code(ADA, ttl_s=0.05)
     await backend.elapse(0.1)
 
-    for wrong in ("", "stlink_" + "x" * 43, key, short, "\ud800", "\x00"):
+    for wrong in ("", "stlink_" + "x" * 43, key, short, "\x00"):
         assert await store.redeem_admin_code(wrong, emails=(ADA,), session_s=60) is None
         assert await store.get_admin_session(wrong) is None
     assert await store.redeem_admin_code(code, emails=(), session_s=60) is None

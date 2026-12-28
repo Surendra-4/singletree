@@ -21,9 +21,7 @@ def new_secret(prefix: str = API_KEY_PREFIX) -> str:
 
 
 def hash_secret(secret: str) -> str:
-    # A request body can bring text that is not valid Unicode: it hashes to nothing that is
-    # stored, where a strict encoding would raise.
-    return hashlib.sha256(secret.encode(errors="surrogatepass")).hexdigest()
+    return hashlib.sha256(secret.encode()).hexdigest()
 
 
 def secret_prefix(secret: str) -> str:

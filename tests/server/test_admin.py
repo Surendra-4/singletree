@@ -70,11 +70,13 @@ async def code_for(harness: Harness, email: str = ADA) -> str:
 
 
 async def log_in(harness: Harness, code: str) -> httpx.Response:
-    # As a browser writes it, in ASCII: httpx cannot send a lone surrogate unescaped.
+    return await post_login(harness, {"code": code})
+
+
+async def post_login(harness: Harness, body: object) -> httpx.Response:
+    # Escaped to ASCII, as `json=` does not: httpx cannot send a lone surrogate otherwise.
     return await client_for(harness.app, None).post(
-        "/v1/admin/login",
-        content=json.dumps({"code": code}),
-        headers={"Content-Type": "application/json"},
+        "/v1/admin/login", content=json.dumps(body), headers={"Content-Type": "application/json"}
     )
 
 
@@ -160,7 +162,7 @@ async def test_a_wrong_used_and_expired_code_get_the_same_answer() -> None:
         expired = await code_for(harness)
         clock.ahead = timedelta(seconds=901)
         wrong = "stlink_" + "a" * 43
-        odd = ("", "x" * 200, "\ud800", "\x00", harness.secret)
+        odd = ("", "x" * 200, "\x00", harness.secret)
 
         answers = [await log_in(harness, code) for code in (used, expired, wrong, *odd)]
 
@@ -181,13 +183,29 @@ async def test_of_two_requests_that_bring_one_code_at_once_one_signs_in(harness:
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"code": 7}, {"code": "x", "email": ADA}, [], {"code": "x" * 201}],
-    ids=["no code", "a number", "another field", "a list", "a code of 201 characters"],
+    [
+        {},
+        {"code": 7},
+        {"code": "x", "email": ADA},
+        [],
+        {"code": "x" * 201},
+        {"code": "\ud800"},
+        {"code": "x", "\ud800": 1},
+    ],
+    ids=[
+        "no code",
+        "a number",
+        "another field",
+        "a list",
+        "201 characters",
+        "a lone surrogate",
+        "a field named by one",
+    ],
 )
 async def test_a_login_without_a_usable_code_is_a_bad_request(
     harness: Harness, body: object
 ) -> None:
-    response = await client_for(harness.app, None).post("/v1/admin/login", json=body)
+    response = await post_login(harness, body)
 
     assert response.status_code == 422
     assert response.json()["error"]["kind"] == "invalid_request"
