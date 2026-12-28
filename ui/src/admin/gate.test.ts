@@ -188,6 +188,19 @@ describe("a session from before", () => {
     expect(at.stored()).toBeNull();
   });
 
+  it("leaves a newer sign-in of this browser alone when an older one ends", async () => {
+    const at = browser("", SESSION);
+    at.answers.set("GET /v1/admin/me", () => json(200, ME));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    // Another tab signed in while this one stood open.
+    localStorage.setItem("singletree.admin", JSON.stringify({ ...SESSION, token: "adm_9" }));
+    gate.actions().fail(new ApiError(401, "unauthorized", "no"));
+    expect(gate.now()).toMatchObject({ reason: "ended" });
+    expect(at.stored()).toContain("adm_9");
+  });
+
   it.each([
     ["the server takes it", new Response(null, { status: 204 }), "signed_out"],
     ["it had ended", refusal(401, "unauthorized"), "signed_out"],

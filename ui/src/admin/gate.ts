@@ -75,6 +75,11 @@ function drop(): void {
   }
 }
 
+/** Forget a session the server refused. Another tab may have signed in anew meanwhile. */
+function forget(token: string): void {
+  if (load()?.token === token) drop();
+}
+
 /** The code of a sign-in link, which leaves the address and its history entry as it is read. */
 function takeCode(): string | null {
   const found = /^#code=(.*)$/.exec(location.hash)?.[1];
@@ -149,7 +154,7 @@ export const createGate = () =>
         enter({ token: stored.token, email, expiresAt: expires_at });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
-          drop();
+          forget(stored.token);
           out("ended");
         } else {
           problem(error);
@@ -180,9 +185,10 @@ export const createGate = () =>
       retry: () => void again(),
       resume,
       fail: (error) => {
-        if (get().gate.at !== "in" || !(error instanceof ApiError)) return;
+        const { gate } = get();
+        if (gate.at !== "in" || !(error instanceof ApiError)) return;
         if (error.status === 401) {
-          drop();
+          forget(gate.session.token);
           out("ended");
         } else if (error.status === 404) {
           out("off");
