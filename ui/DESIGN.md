@@ -687,9 +687,10 @@ means live and focus. It is a document that scrolls, not a shell. What it adds:
   of the plot. Each chart has a table for a screen reader, and says what there is not when there is
   nothing.
 - **Tables:** 13.5px rows between hairlines, a 12px Ink 3 head. A head that sorts is a text button;
-  the sorted one is Ink at weight 500 with an arrow. A row opens its user and takes a Surface fill
-  under the pointer. A table that is too wide scrolls in its own frame. On a phone the users are a
-  list, and their order is chosen from the platform's menu.
+  the sorted one is Ink at weight 500 with an arrow. A row opens its user: it takes a Surface fill
+  under the pointer and under the focus, and its name is a button, "Open" and the name. A table that
+  is too wide scrolls in its own frame. On a phone the users are a list, and their order is chosen
+  from the platform's menu.
 - **User panel:** a modal dialog at the right edge, 460px, over the scrim; a sheet at the foot of a
   phone. Facts, today against the daily limits (a 4px meter in Ink 3, amber near the limit and red
   at it, with the words), the 30 days as a small chart, and the keys.
