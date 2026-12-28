@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -27,7 +27,7 @@ from singletree.events import (
     UserMessage,
 )
 from singletree.logs import JsonFormatter
-from singletree.protocols import Capabilities
+from singletree.protocols import AdminSession, Capabilities
 from singletree.server import adminoverview
 from singletree.server.state import state_of
 from singletree.store.memory import MemoryStore
@@ -160,7 +160,7 @@ async def test_a_wrong_used_and_expired_code_get_the_same_answer() -> None:
         expired = await code_for(harness)
         clock.ahead = timedelta(seconds=901)
         wrong = "stlink_" + "a" * 43
-        odd = ("", "x" * 100_000, "\ud800", "\x00", harness.secret)
+        odd = ("", "x" * 200, "\ud800", "\x00", harness.secret)
 
         answers = [await log_in(harness, code) for code in (used, expired, wrong, *odd)]
 
@@ -179,8 +179,14 @@ async def test_of_two_requests_that_bring_one_code_at_once_one_signs_in(harness:
     assert sorted(answer.status_code for answer in answers) == [200, 401]
 
 
-@pytest.mark.parametrize("body", [{}, {"code": 7}, {"code": "x", "email": ADA}, []])
-async def test_a_login_without_a_code_is_a_bad_request(harness: Harness, body: object) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"code": 7}, {"code": "x", "email": ADA}, [], {"code": "x" * 201}],
+    ids=["no code", "a number", "another field", "a list", "a code of 201 characters"],
+)
+async def test_a_login_without_a_usable_code_is_a_bad_request(
+    harness: Harness, body: object
+) -> None:
     response = await client_for(harness.app, None).post("/v1/admin/login", json=body)
 
     assert response.status_code == 422
@@ -333,6 +339,22 @@ async def test_sign_ins_are_logged_and_counted_and_no_secret_is_logged(
     assert 'singletree_admin_signins_total{outcome="ok"} 1.0' in metrics
     assert 'singletree_admin_signins_total{outcome="refused"} 1.0' in metrics
     assert 'singletree_admin_signins_total{outcome="limited"} 0.0' in metrics
+
+
+async def test_a_fault_during_a_sign_in_is_logged_without_the_code(log: Lines) -> None:
+    class Broken(MemoryStore):
+        async def redeem_admin_code(
+            self, code: str, *, emails: Sequence[str], session_s: float
+        ) -> tuple[AdminSession, str] | None:
+            raise RuntimeError("the database went away")
+
+    async with launch(config=admin_config(), store=Broken()) as harness:
+        code = await code_for(harness)
+        response = await log_in(harness, code)
+
+    assert response.status_code == 500
+    assert any("unhandled error" in line for line in log.written)
+    assert not any(code in line for line in log.written)
 
 
 # ---- the overview

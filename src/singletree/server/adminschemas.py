@@ -13,12 +13,15 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal
 
+from pydantic import Field
+
 from singletree.events import Frozen
 from singletree.protocols import TenantUsage
 
 
 class SignIn(Frozen):
-    code: str  # of the sign-in link
+    # Of the sign-in link: 50 characters. Bounded so that nothing much longer is hashed.
+    code: str = Field(max_length=200)
 
 
 class SignedInAs(Frozen):

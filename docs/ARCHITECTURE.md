@@ -749,7 +749,7 @@ list still hold.
 
 | method and path | body / query | result |
 |---|---|---|
-| `POST /v1/admin/login` | `{code}` | `{token, email, expires_at}`; 401 `invalid_code` for a code that is wrong, used or expired; 429 `auth_rate_limited` |
+| `POST /v1/admin/login` | `{code}` | `{token, email, expires_at}`; 401 `invalid_code` for a code that is wrong, used or expired; 422 for one over 200 characters; 429 `auth_rate_limited` |
 | `GET /v1/admin/me` | | `{email, expires_at}` |
 | `POST /v1/admin/logout` | | 204; the token stops working |
 | `GET /v1/admin/overview` | | `{generated_at, users, sessions, today, live, models, sandboxes, server, since_start}`, possibly a copy up to 2 seconds old |
