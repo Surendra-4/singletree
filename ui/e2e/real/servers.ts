@@ -14,6 +14,9 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+/** Who may open the admin page of the server with keys. */
+export const ADMIN = "admin@example.com";
+
 const PORT = Number(process.env.E2E_REAL_PORT ?? 18740);
 const DIR = resolve(process.env.E2E_REAL_DIR ?? join(tmpdir(), `singletree-e2e-${PORT}`));
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -64,7 +67,7 @@ ${name === "unrecorded" ? "snapshot_max_mb = 0\n" : ""}
 [limits]
 requests_per_minute = 100000
 max_active_sessions_per_tenant = 64
-`;
+${name === "keyed" ? `\n[admin]\nemails = ["${ADMIN}"]\n` : ""}`;
 }
 
 /** Run the server's command line against one of the three configurations. */

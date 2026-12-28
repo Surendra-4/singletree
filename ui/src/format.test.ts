@@ -27,6 +27,8 @@ describe("numbers", () => {
     expect(formatTokens(950)).toBe("950");
     expect(formatTokens(18_400)).toBe("18.4k");
     expect(formatTokens(412_000)).toBe("412k");
+    expect(formatTokens(48_210_000)).toBe("48.2M");
+    expect(formatTokens(2_340_000_000)).toBe("2.3B");
   });
 
   it("gives the cached share of the prompt, or nothing when there was no prompt", () => {

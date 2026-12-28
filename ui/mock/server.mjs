@@ -35,8 +35,10 @@
 // POST /__mock/model-back ends the wait of every run that `!away` holds;
 // POST /__mock/attempts adds a session with three attempts at one message that ended in different
 // ways, one of them forked twice more, and answers with their records.
+// The admin page's routes under /v1/admin/, its sign-in code and its switches are in admin.mjs.
 
 import http from "node:http";
+import { createAdmin } from "./admin.mjs";
 import { attemptSessions, SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
 import {
   diffWorkspaces,
@@ -904,6 +906,8 @@ class HttpError extends Error {
   }
 }
 
+const admin = createAdmin(HttpError);
+
 /** Set by POST /__mock/overload: how many more requests to which path are turned away. */
 let overload = { count: 0, retry_after: 1, path: "" };
 
@@ -1312,6 +1316,7 @@ async function route(req, res) {
     const { now } = await readJson(req);
     releaseStreams();
     seed(now);
+    admin.reset(now);
     overload.count = 0;
     keyRevoked = false;
     return send(res, 200, { sessions: sessions.size });
@@ -1357,8 +1362,17 @@ async function route(req, res) {
     overload = { count: 0, retry_after: 1, path: "", ...(await readJson(req)) };
     return send(res, 200, overload);
   }
+  if (method === "POST" && path === "/__mock/admin") {
+    return send(res, 200, admin.set(await readJson(req)));
+  }
   if (!path.startsWith("/v1/"))
     throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  // Admin sign-ins have nothing to do with the API keys of the chat.
+  if (path.startsWith("/v1/admin/")) {
+    const body = method === "POST" ? await readJson(req) : null;
+    const [status, answer] = admin.answer(method, path, query, req.headers.authorization, body);
+    return send(res, status, answer);
+  }
   if (keyRevoked && req.headers.authorization !== MOCK_KEY) throw unauthorized();
   if (overload.count > 0 && path.endsWith(overload.path)) {
     overload.count -= 1;
@@ -1439,6 +1453,7 @@ const server = http.createServer((req, res) => {
 });
 
 seed();
+admin.reset();
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`singletree mock on http://127.0.0.1:${PORT} (speed ${SPEED})`);
 });

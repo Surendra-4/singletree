@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { hashOf, routeOf } from "./route";
+import { hashOf, isAdminPath, routeOf } from "./route";
 
 describe("the address", () => {
+  it("shows the admin page at /admin and nowhere else", () => {
+    for (const path of ["/admin", "/admin/"]) expect(isAdminPath(path)).toBe(true);
+    for (const path of ["/", "/admins", "/admin/users", "/x/admin"]) {
+      expect(isAdminPath(path)).toBe(false);
+    }
+  });
+
   it("opens on a new session when it names nothing", () => {
     for (const hash of ["", "#", "#/", "#/new"]) expect(routeOf(hash)).toEqual({ view: "new" });
   });

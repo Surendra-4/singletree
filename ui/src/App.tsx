@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionRecord } from "./api/types";
 import { CommandBar } from "./components/CommandBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
@@ -27,6 +27,7 @@ import {
   type Theme,
 } from "./state/settings";
 import { statusOf } from "./state/transcript";
+import { useMedia } from "./useMedia";
 
 type DialogState =
   // `key` tells the command bar from the one before, which may still be fading out.
@@ -34,17 +35,6 @@ type DialogState =
   | { kind: "connection" | "shortcuts" }
   | { kind: "delete"; record: SessionRecord }
   | null;
-
-function useMedia(query: string): boolean {
-  return useSyncExternalStore(
-    (notify) => {
-      const list = matchMedia(query);
-      list.addEventListener("change", notify);
-      return () => list.removeEventListener("change", notify);
-    },
-    () => matchMedia(query).matches,
-  );
-}
 
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&

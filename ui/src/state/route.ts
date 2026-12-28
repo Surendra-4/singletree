@@ -1,4 +1,7 @@
-// The part of the address after the `#`, which says what the main pane shows.
+// The part of the address after the `#`, which says what the main pane shows, and the one path
+// that shows something else: the admin page.
+
+export const isAdminPath = (path: string): boolean => /^\/admin\/?$/.test(path);
 
 /** Where the interface goes by itself. */
 export type Place = { view: "new" } | { view: "session"; id: string };
