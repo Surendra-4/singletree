@@ -97,6 +97,7 @@ describe("signing in", () => {
 
   it.each([
     ["a code that is wrong, used or expired", refusal(401, "invalid_code"), "bad_code"],
+    ["a code the server cannot read", refusal(422, "invalid_request"), "bad_code"],
     ["an admin page that is turned off", refusal(404, "not_found"), "off"],
     ["a server that fails", refusal(500, "internal"), "failed"],
   ])("says so for %s", async (_, answer, reason) => {
@@ -185,6 +186,17 @@ describe("a session from before", () => {
     expect(gate.now().at).toBe("in");
     gate.actions().fail(new ApiError(401, "unauthorized", "no"));
     expect(gate.now()).toMatchObject({ reason: "ended" });
+    expect(at.stored()).toBeNull();
+  });
+
+  it("ends with the admin page being turned off under it", async () => {
+    const at = browser("", SESSION);
+    at.answers.set("GET /v1/admin/me", () => json(200, ME));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    gate.actions().fail(new ApiError(404, "not_found", "no"));
+    expect(gate.now()).toMatchObject({ reason: "off" });
     expect(at.stored()).toBeNull();
   });
 

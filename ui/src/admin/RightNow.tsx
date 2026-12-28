@@ -6,23 +6,16 @@ import { Meter } from "./Meter";
 import type { ModelState, Overview } from "./types";
 import { formatCount, formatCounter, formatFor, plural } from "./words";
 
-/** What a model server has to do, as far as this process knows: unknown numbers are left out. */
+/** What a model server has to do. A number this process does not have is a dash, never a zero. */
 function loadOf({ slots, busy, waiting }: ModelState): string {
-  const said: string[] = [];
-  if (busy !== null && slots !== null) {
-    said.push(`${formatCount(busy)} of ${plural(slots, "slot")} busy`);
-  } else if (busy !== null) {
-    said.push(`${formatCount(busy)} busy`);
-  } else if (slots !== null) {
-    said.push(plural(slots, "slot"));
-  }
-  if (waiting !== null && waiting > 0) said.push(`${plural(waiting, "call")} waiting`);
-  return said.join(", ");
+  const noun = slots === 1 ? "slot" : "slots";
+  const taken = `${formatCounter(busy)} of ${formatCounter(slots)} ${noun} busy`;
+  if (waiting === null) return `${taken}, – calls waiting`;
+  return waiting > 0 ? `${taken}, ${plural(waiting, "call")} waiting` : taken;
 }
 
 function Model({ model }: { model: ModelState }) {
   const { slots, busy } = model;
-  const load = loadOf(model);
   return (
     <li>
       <p className="model-name">
@@ -36,7 +29,7 @@ function Model({ model }: { model: ModelState }) {
         {model.model} · {model.backend}
       </p>
       {busy !== null && slots !== null && slots > 0 && <Meter value={busy} max={slots} />}
-      {load && <p className="model-load">{load}</p>}
+      <p className="model-load">{loadOf(model)}</p>
     </li>
   );
 }

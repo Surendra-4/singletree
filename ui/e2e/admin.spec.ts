@@ -376,9 +376,11 @@ test("a new server shows zeros and says what there is to do", async ({ page, moc
   const server = page.getByRole("region", { name: "Server", exact: true });
   await expect(server.getByText("memory", { exact: true })).toBeVisible();
   await expect(page.getByText("– of 64 running")).toBeVisible();
-  await expect(page.getByText(/slots?( busy)?$/)).toHaveCount(0);
-  const call = server.locator("div").filter({ has: page.getByText("Model call, average") });
-  await expect(call.locator("dd")).toHaveText("–");
+  await expect(page.getByText("– of – slots busy, – calls waiting")).toHaveCount(2);
+  for (const term of ["Model calls", "Model calls that failed", "Model call, average"]) {
+    const fact = server.locator("div").filter({ has: page.getByText(term, { exact: true }) });
+    await expect(fact.locator("dd")).toHaveText("–");
+  }
   await expect(page.locator(".admin")).not.toContainText(/null|NaN|undefined/);
   await expectNoSidewaysScroll(page);
 });

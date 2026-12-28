@@ -75,10 +75,16 @@ function drop(): void {
   }
 }
 
-/** Forget a session the server refused. Another tab may have signed in anew meanwhile. */
+/**
+ * Forget a session that the server takes no longer: refused, or ended with the admin page being
+ * turned off. Another tab may have signed in anew meanwhile, and that sign-in stays.
+ */
 function forget(token: string): void {
   if (load()?.token === token) drop();
 }
+
+const gone = (error: unknown): error is ApiError =>
+  error instanceof ApiError && (error.status === 401 || error.status === 404);
 
 /** The code of a sign-in link, which leaves the address and its history entry as it is read. */
 function takeCode(): string | null {
@@ -141,7 +147,9 @@ export const createGate = () =>
         const { token, email, expires_at } = await login(code);
         enter({ token, email, expiresAt: expires_at });
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) out("bad_code");
+        // A code the server cannot even read (422) is a link that does not work, like any other.
+        const bad = error instanceof ApiError && (error.status === 401 || error.status === 422);
+        if (bad) out("bad_code");
         else problem(error);
       }
     };
@@ -153,12 +161,9 @@ export const createGate = () =>
         const { email, expires_at } = await me(stored.token);
         enter({ token: stored.token, email, expiresAt: expires_at });
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) {
-          forget(stored.token);
-          out("ended");
-        } else {
-          problem(error);
-        }
+        if (gone(error)) forget(stored.token);
+        if (error instanceof ApiError && error.status === 401) out("ended");
+        else problem(error);
       }
     };
 
@@ -186,13 +191,9 @@ export const createGate = () =>
       resume,
       fail: (error) => {
         const { gate } = get();
-        if (gate.at !== "in" || !(error instanceof ApiError)) return;
-        if (error.status === 401) {
-          forget(gate.session.token);
-          out("ended");
-        } else if (error.status === 404) {
-          out("off");
-        }
+        if (gate.at !== "in" || !gone(error)) return;
+        forget(gate.session.token);
+        out(error.status === 401 ? "ended" : "off");
       },
       signOut: async () => {
         const { gate } = get();

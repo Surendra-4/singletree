@@ -55,8 +55,8 @@ export function ServerFacts({ overview }: { overview: Overview }) {
         facts={[
           ["Requests", formatCounter(since.requests)],
           ["Server errors", formatCounter(since.server_errors)],
-          ["Rate limited", formatCounter(since.rate_limited)],
-          ["Refused by a daily limit", formatCounter(since.quota_refused)],
+          ["Refused for any limit", formatCounter(since.rate_limited)],
+          ["Of those, for a daily limit", formatCounter(since.quota_refused)],
           ["Model calls", formatCounter(since.model_calls)],
           ["Model calls that failed", formatCounter(since.model_failures)],
           ["Model calls that timed out", formatCounter(since.model_timeouts)],
