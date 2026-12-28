@@ -1,0 +1,786 @@
+/* The admin page. It is a document that scrolls, on the interface's own tokens: ink on the plain
+   ground, hairlines where a line is needed, no boxes and no coloured regions. The blue stays the
+   sign of what is live. */
+
+/* The chat is a shell of one window's height. This page is as long as what it holds. */
+:root:has(.admin),
+:root:has(.admin) body,
+:root:has(.admin) #root {
+  height: auto;
+}
+:root:has(.admin) body {
+  overflow: auto;
+}
+
+/* ---------- Before a sign-in ---------- */
+
+.admin-gate {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.admin-gate pre.command {
+  margin: 0;
+  padding: 10px 14px;
+  overflow: auto;
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  font: 400 13px / 20px var(--mono);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+}
+.admin-gate .after {
+  margin: 10px 0 22px;
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+
+/* ---------- The page ---------- */
+
+.admin {
+  /* The greys of the columns, and an amber and a red that stay apart for every kind of eye. */
+  --viz-main: var(--field);
+  --viz-strong: var(--ink-2);
+  --viz-warn: #c98500;
+  --viz-bad: light-dark(#b3261e, #d03b3b);
+  --pad: 32px;
+
+  min-height: 100dvh;
+  font-variant-numeric: tabular-nums;
+}
+.patterns {
+  position: absolute;
+}
+
+.admin-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+}
+/* What scrolls under the bar fades out, as the conversation does under its bar. */
+.admin-bar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 16px;
+  background: linear-gradient(var(--bg), transparent);
+  pointer-events: none;
+}
+.admin-bar-in,
+.admin-main {
+  width: min(100% - 2 * var(--pad), 1120px);
+  margin: 0 auto;
+}
+.admin-bar-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  min-height: var(--bar);
+}
+.admin-bar .brand {
+  padding: 0;
+}
+.admin-bar .brand span {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.admin-account {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.admin-who {
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-main {
+  padding: 8px 0 72px;
+}
+.admin-main section + section {
+  margin-top: 48px;
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 34px;
+  margin-bottom: 16px;
+}
+.section-head .segmented {
+  grid-auto-columns: auto;
+  margin: 0;
+}
+.admin h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.admin h3 {
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.section-note,
+.nothing,
+.about {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.nothing {
+  padding: 8px 0 16px;
+  font-size: 13.5px;
+}
+.nothing code {
+  font-size: 12.5px;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* ---------- Headline numbers ---------- */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 24px;
+}
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 0 18px;
+  border-top: 1px solid var(--line);
+}
+.tile dt {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.tile .value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+}
+.tile .sub {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.about {
+  max-width: 75ch;
+}
+
+/* ---------- Charts ---------- */
+
+.charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 40px;
+}
+/* The captions of a row share one height, so that the plots beside each other start together. */
+.chart {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  row-gap: 10px;
+  min-width: 0;
+  margin-bottom: 32px;
+}
+.chart h3 {
+  margin-bottom: 2px;
+}
+.chart-note {
+  min-height: 18px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0 -6px;
+}
+.legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.legend button:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.legend-total {
+  color: var(--ink-3);
+}
+/* Off is said by the line through its name, not by colour alone. */
+.legend button[aria-pressed="false"] {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.legend button[aria-pressed="false"] .swatch {
+  opacity: 0.35;
+}
+.plot {
+  position: relative;
+  align-self: end;
+  min-width: 0;
+  border-radius: var(--r-md);
+}
+.plot:has(.day-keys:focus-visible) {
+  outline: 2px solid var(--accent-mark);
+  outline-offset: 4px;
+}
+.day-keys {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.plot > svg {
+  position: relative;
+  touch-action: pan-y;
+}
+.plot text {
+  fill: var(--ink-3);
+  font-size: 12px;
+}
+.plot line.grid {
+  stroke: var(--line);
+}
+.plot line.base {
+  stroke: var(--line-2);
+}
+.plot rect.hot {
+  fill: var(--surface);
+}
+.plot-empty {
+  position: absolute;
+  inset: 8px 0 22px;
+  display: grid;
+  place-content: center;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  text-align: center;
+  pointer-events: none;
+}
+.tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  min-width: 140px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tip[data-side="left"] {
+  transform: translateX(-100%);
+}
+.tip p {
+  color: var(--ink-3);
+}
+.tip li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tip strong {
+  font-weight: 600;
+}
+.tip span {
+  color: var(--ink-2);
+}
+
+/* ---------- Tables and lists ---------- */
+
+/* A table that is too wide scrolls inside its own frame, never the page. */
+.table-frame {
+  margin: 0 -8px;
+  overflow-x: auto;
+}
+.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.data th {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.data td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.data .num {
+  text-align: right;
+}
+.data .email {
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+}
+.data tr.opens {
+  cursor: pointer;
+}
+.data tr.opens:hover {
+  background: var(--surface);
+}
+.data .name {
+  max-width: 220px;
+  margin: -2px -6px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.data .name:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+.data .name:focus-visible,
+.sort:focus-visible {
+  outline-offset: -2px;
+}
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  color: inherit;
+  font-size: inherit;
+}
+.sort:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+th[aria-sort] .sort {
+  color: var(--ink);
+  font-weight: 500;
+}
+/* The arrow keeps its place, so that sorting moves no column. */
+.arrow {
+  display: inline-flex;
+  visibility: hidden;
+}
+.arrow[data-order] {
+  visibility: visible;
+}
+.arrow[data-order="asc"] {
+  transform: rotate(180deg);
+}
+
+.users-tools {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 260px;
+}
+.users-tools input.input {
+  max-width: 280px;
+}
+.users-tools select.input {
+  width: auto;
+}
+.users-rows {
+  transition: opacity 0.12s;
+}
+.users-rows[aria-busy="true"] {
+  opacity: 0.6;
+}
+.more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.people li + li {
+  border-top: 1px solid var(--line);
+}
+.person {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 10px 0;
+  text-align: left;
+}
+.person strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person .when {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.person .email,
+.person .use {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.person .email {
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.person .use {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* ---------- Right now ---------- */
+
+.now {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 24px 40px;
+}
+.models {
+  margin-bottom: 24px;
+}
+.models li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--line);
+}
+.model-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.model-name strong {
+  font-weight: 500;
+}
+.model-id {
+  overflow-wrap: anywhere;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.model-load {
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.meter {
+  height: 4px;
+  margin: 2px 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-2);
+}
+.meter span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ink-3);
+}
+.meter[data-level="near"] span {
+  background: var(--viz-warn);
+}
+.meter[data-level="full"] span {
+  background: var(--viz-bad);
+}
+
+/* ---------- Facts ---------- */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  column-gap: 24px;
+  margin-bottom: 24px;
+}
+.facts > div {
+  min-width: 0;
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--line);
+}
+.facts dt {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- What is wrong, and what is still being read ---------- */
+
+.stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 16px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xl);
+  font-size: 13.5px;
+}
+.stale > .icon {
+  color: var(--warn);
+}
+.stale > span {
+  flex: 1 1 15em;
+}
+.unread {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 48px 0;
+}
+.unread p {
+  color: var(--ink-2);
+}
+.loading {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 24px;
+}
+.loading span[aria-hidden] {
+  height: 82px;
+  border-top: 1px solid var(--line);
+  background:
+    linear-gradient(var(--surface), var(--surface)) 0 14px / 40% 12px no-repeat,
+    linear-gradient(var(--surface), var(--surface)) 0 38px / 60% 24px no-repeat;
+}
+
+/* ---------- One user ---------- */
+
+.user-panel {
+  --hover: var(--raised-2);
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(460px, 100%);
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  border-left: 1px solid var(--line-2);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  animation: panel-in 0.26s var(--ease);
+}
+.user-panel::backdrop {
+  background: var(--scrim);
+  animation: fade-in 0.2s;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+.user-panel-in {
+  padding: 0 20px 32px;
+}
+.user-panel header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 0 12px;
+  background: var(--raised);
+}
+.user-panel header > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.user-panel header p {
+  color: var(--ink-2);
+  font-size: 13.5px;
+  user-select: all;
+}
+.user-panel header .icon-btn {
+  margin-right: -8px;
+}
+.user-panel h3 {
+  margin-top: 8px;
+}
+.user-panel .chart {
+  display: block;
+  margin: 24px 0 8px;
+}
+.user-panel .plot {
+  margin-top: 12px;
+}
+.quota {
+  margin-bottom: 12px;
+}
+.quota p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-size: 13.5px;
+}
+.quota p > span:last-child {
+  color: var(--ink-2);
+}
+.quota .meter {
+  margin-top: 6px;
+}
+.keys li {
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--line);
+}
+.keys li p:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.keys strong {
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.keys code {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.keys li p + p {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* ---------- Narrow windows ---------- */
+
+@media (max-width: 1000px) {
+  .charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .now {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .admin {
+    --pad: 16px;
+  }
+  .admin-bar-in {
+    padding: 8px 0;
+  }
+  .admin-bar-in .btn {
+    margin-left: auto;
+  }
+  /* The address and the age of the numbers take a line of their own. */
+  .admin-account {
+    order: 1;
+    flex-basis: 100%;
+    flex-direction: row;
+    justify-content: space-between;
+  }
+  .tiles,
+  .loading {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+  .tile .value {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .tile .sub {
+    white-space: normal;
+  }
+  .users-tools {
+    flex-basis: 100%;
+  }
+  .users-tools input.input {
+    max-width: none;
+    flex: 1;
+  }
+  .admin-gate .empty h1 {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .user-panel {
+    inset: auto 0 0;
+    width: 100%;
+    height: auto;
+    max-height: 92dvh;
+    border-top: 1px solid var(--line-2);
+    border-left: 0;
+    border-radius: var(--r-card) var(--r-card) 0 0;
+    animation-name: rise-in;
+  }
+}
+
+@media (forced-colors: active) {
+  .admin {
+    --viz-warn: CanvasText;
+    --viz-bad: CanvasText;
+  }
+  .meter {
+    border: 1px solid CanvasText;
+  }
+  .meter span {
+    background: CanvasText;
+  }
+}
