@@ -218,8 +218,9 @@ export function createAdmin(HttpError) {
       server: {
         version: "0.1.0-mock",
         started_at: new Date(now - 2 * DAY - 3 * 3_600_000).toISOString(),
-        store: "postgres",
-        schema_version: 9,
+        // A new server here keeps nothing on disk, so its store has no schema.
+        store: state.empty ? "memory" : "postgres",
+        schema_version: state.empty ? null : 9,
         role: "all",
         auth: "api_key",
         retention_days: null,

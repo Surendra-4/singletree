@@ -70,8 +70,7 @@ export function Dashboard({ session }: { session: AdminSession }) {
           <p className="stale" role="status">
             <Icon name="alert" />
             <span>
-              Not updating: the latest numbers could not be read from the server. They are from{" "}
-              {age}.
+              Not updating: the latest numbers could not be read from the server. Last read {age}.
             </span>
             <button type="button" className="btn ghost" onClick={() => overviewFeed.refresh()}>
               Try now
@@ -82,7 +81,9 @@ export function Dashboard({ session }: { session: AdminSession }) {
           overview.error === null ? (
             <div className="loading" role="status">
               <span className="sr-only">Reading the numbers</span>
-              {TILES.map((tile) => <span key={tile} aria-hidden="true" />)}
+              {TILES.map((tile) => (
+                <span key={tile} aria-hidden="true" />
+              ))}
             </div>
           ) : (
             <div className="unread" role="alert">

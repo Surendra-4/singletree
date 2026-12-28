@@ -133,8 +133,8 @@ export function Users({
         {data && (
           <p className="section-note" role="status">
             {data.matching === data.total
-              ? plural(data.total, "user")
-              : `${formatCount(data.matching)} of ${plural(data.total, "user")}`}
+              ? formatCount(data.total)
+              : `${formatCount(data.matching)} of ${formatCount(data.total)}`}
           </p>
         )}
         {error !== null && data !== null && (
@@ -165,6 +165,7 @@ export function Users({
             className="input"
             aria-label="Search users by name or email"
             placeholder="Search by name or email"
+            maxLength={200}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
@@ -216,7 +217,7 @@ export function Users({
                 </thead>
                 <tbody>
                   {data.users.map((user) => (
-                    // biome-ignore lint/a11y/useKeyWithClickEvents: the button with the name is the keyboard's way in
+                    // The button with the name is the keyboard's way in.
                     <tr key={user.id} className="opens" onClick={() => openRow(user.id)}>
                       <td>
                         <button

@@ -19,7 +19,7 @@
   flex-direction: column;
   height: 100dvh;
 }
-.admin-gate pre.command {
+.admin-gate pre.cli {
   margin: 0;
   padding: 10px 14px;
   overflow: auto;
@@ -29,7 +29,7 @@
   font-variant-ligatures: none;
   white-space: pre-wrap;
 }
-.admin-gate .after {
+.admin-gate .then-open {
   margin: 10px 0 22px;
   color: var(--ink-3);
   font-size: 13.5px;
@@ -487,7 +487,7 @@ th[aria-sort] .sort {
 
 /* ---------- Right now ---------- */
 
-.now {
+.at-work {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 24px 40px;
@@ -543,23 +543,23 @@ th[aria-sort] .sort {
 
 /* ---------- Facts ---------- */
 
-.facts {
+.admin-facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   column-gap: 24px;
   margin-bottom: 24px;
 }
-.facts > div {
+.admin-facts > div {
   min-width: 0;
   padding: 8px 0 10px;
   border-top: 1px solid var(--line);
 }
-.facts dt {
+.admin-facts dt {
   color: var(--ink-3);
   font-size: 13px;
   line-height: 18px;
 }
-.facts dd {
+.admin-facts dd {
   overflow-wrap: anywhere;
 }
 
@@ -663,6 +663,10 @@ th[aria-sort] .sort {
 .user-panel h3 {
   margin-top: 8px;
 }
+.user-panel .admin-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
 .user-panel .chart {
   display: block;
   margin: 24px 0 8px;
@@ -715,7 +719,7 @@ th[aria-sort] .sort {
   .charts {
     grid-template-columns: minmax(0, 1fr);
   }
-  .now {
+  .at-work {
     grid-template-columns: minmax(0, 1fr);
   }
 }

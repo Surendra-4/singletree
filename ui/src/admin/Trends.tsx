@@ -38,7 +38,11 @@ export function Trends({
             </label>
           ))}
         </fieldset>
-        {failed && series !== null && <p className="section-note" role="status">Not updating</p>}
+        {failed && series !== null && (
+          <p className="section-note" role="status">
+            Not updating
+          </p>
+        )}
       </div>
       {series === null ? (
         <p className="section-note" role="status">

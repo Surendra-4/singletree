@@ -78,7 +78,8 @@ export function formatAge(ms: number): string {
 }
 
 /** An average time, which there is none of before the first call. */
-export const formatAverage = (ms: number | null): string => ms === null ? "–" : formatDuration(ms);
+export const formatAverage = (ms: number | null): string =>
+  ms === null ? "–" : formatDuration(ms);
 
 /** A counter the process may not have. */
 export const formatCounter = (count: number | null): string =>

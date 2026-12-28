@@ -138,7 +138,7 @@ export function DayChart({
   const totals = days.map((_, i) => sum(shown, (kind) => kind.values[i] ?? 0));
   const most = Math.max(0, ...totals);
   const { top, ticks } = niceScale(most);
-  const left = Math.max(...ticks.map((tick) => formatTick(tick).length)) * 7 + 10;
+  const left = Math.max(...ticks.map((tick) => formatTick(tick).length)) * 8 + 12;
   const inner = Math.max(0, width - left);
   const slot = days.length > 0 ? inner / days.length : 0;
   const bar = Math.min(24, Math.max(1, slot - (slot >= 8 ? 2 : 1)));
@@ -305,14 +305,20 @@ export function DayChart({
           <thead>
             <tr>
               <th scope="col">Day</th>
-              {kinds.map((kind) => <th key={kind.key} scope="col">{kind.label}</th>)}
+              {kinds.map((kind) => (
+                <th key={kind.key} scope="col">
+                  {kind.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {days.map((date, i) => (
               <tr key={date}>
                 <th scope="row">{formatDay(date)}</th>
-                {kinds.map((kind) => <td key={kind.key}>{formatCount(kind.values[i] ?? 0)}</td>)}
+                {kinds.map((kind) => (
+                  <td key={kind.key}>{formatCount(kind.values[i] ?? 0)}</td>
+                ))}
               </tr>
             ))}
           </tbody>

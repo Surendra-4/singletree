@@ -25,8 +25,7 @@ function screenOf(reason: Reason, retryAfter: number | null, message: string | n
     case "none":
       return {
         title: "Admin",
-        text:
-          "This page shows how this server is used. It opens with a sign-in link, which is made on the server for one of the addresses that its configuration names:",
+        text: "This page shows how this server is used. It opens with a sign-in link, which is made on the server for one of the addresses that its configuration names:",
         command: true,
       };
     case "bad_code":
@@ -52,8 +51,7 @@ function screenOf(reason: Reason, retryAfter: number | null, message: string | n
     case "off":
       return {
         title: "The admin page is not turned on",
-        text:
-          "This server names nobody who may open it. Add your address to emails under [admin] in the server's configuration, and restart the server.",
+        text: "This server names nobody who may open it. Add your address to emails under [admin] in the server's configuration, and restart the server.",
       };
     case "unreachable":
       return {
@@ -82,8 +80,7 @@ function screenOf(reason: Reason, retryAfter: number | null, message: string | n
     case "signed_out_here":
       return {
         title: "You are signed out in this browser",
-        text:
-          "The server could not be told, so the session stays good there until it expires. To sign in again, make a new link:",
+        text: "The server could not be told, so the session stays good there until it expires. To sign in again, make a new link:",
         command: true,
       };
   }
@@ -119,8 +116,8 @@ function SignIn({ gate }: { gate: Exclude<Gate, { at: "in" }> }) {
       </p>
       {screen.command && (
         <>
-          <pre className="command">{COMMAND}</pre>
-          <p className="after">Then open the link it prints in this browser.</p>
+          <pre className="cli">{COMMAND}</pre>
+          <p className="then-open">Then open the link it prints in this browser.</p>
         </>
       )}
       {(screen.retry || gate.resume) && (

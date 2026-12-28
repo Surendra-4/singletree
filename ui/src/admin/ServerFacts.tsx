@@ -6,7 +6,7 @@ import { formatAverage, formatCounter, formatMoment, plural } from "./words";
 
 function Facts({ facts }: { facts: [string, string][] }) {
   return (
-    <dl className="facts">
+    <dl className="admin-facts">
       {facts.map(([term, value]) => (
         <div key={term}>
           <dt>{term}</dt>
@@ -27,6 +27,8 @@ function limitsSaid(limits: Overview["server"]["daily_limits"]): string {
 
 export function ServerFacts({ overview }: { overview: Overview }) {
   const { server, since_start: since } = overview;
+  // The memory store has no schema to have a version of.
+  const schema = server.schema_version === null ? "" : `, schema ${server.schema_version}`;
   return (
     <section aria-labelledby="server-title">
       <div className="section-head">
@@ -36,14 +38,12 @@ export function ServerFacts({ overview }: { overview: Overview }) {
         facts={[
           ["Version", server.version],
           ["Running since", formatMoment(server.started_at)],
-          ["Store", `${server.store}, schema ${server.schema_version}`],
+          ["Store", `${server.store}${schema}`],
           ["Role", server.role],
           ["Authentication", server.auth],
           [
             "Sessions are kept",
-            server.retention_days === null
-              ? "Until deleted"
-              : plural(server.retention_days, "day"),
+            server.retention_days === null ? "Until deleted" : plural(server.retention_days, "day"),
           ],
           ["Daily limits", limitsSaid(server.daily_limits)],
         ]}

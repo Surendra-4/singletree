@@ -50,7 +50,7 @@ function Detail({ detail, limits, now }: { detail: UserDetail; limits: DailyLimi
   const tokens = sum(days, (day) => day.prompt_tokens + day.completion_tokens);
   return (
     <>
-      <dl className="facts">
+      <dl className="admin-facts">
         <div>
           <dt>Joined</dt>
           <dd>{formatDate(user.created_at)}</dd>
@@ -182,7 +182,11 @@ export function UserPanel({
         </header>
         {data ? (
           <>
-            {error !== null && <p className="section-note" role="status">Not updating</p>}
+            {error !== null && (
+              <p className="section-note" role="status">
+                Not updating
+              </p>
+            )}
             <Detail detail={data} limits={limits} now={now} />
           </>
         ) : (

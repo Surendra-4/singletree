@@ -35,10 +35,13 @@ function Tile({
 
 export function Tiles({ overview, series }: { overview: Overview; series: Series | null }) {
   const { users, sessions, today } = overview;
-  const ofUsers = (active: number) => `${formatShare(active, users.total)} of users`;
+  const ofUsers = (active: number) =>
+    users.total > 0 ? `${formatShare(active, users.total)} of users` : "No users yet";
   const tokens = today.prompt_tokens + today.completion_tokens;
   // The range that was asked for is the one the days came for, until the next ones arrive.
   const done = series && completion(series.days);
+  const ofEnded =
+    done && (done.ended > 0 ? `of ${plural(done.ended, "run")} that ended` : "No run yet");
   return (
     <section aria-label="Headline numbers">
       <dl className="tiles">
@@ -54,11 +57,7 @@ export function Tiles({ overview, series }: { overview: Overview; series: Series
         <Tile label="Active in 30 days" value={formatCount(users.active_30d)}>
           {ofUsers(users.active_30d)}
         </Tile>
-        <Tile
-          label="Active now"
-          value={formatCount(users.active_now)}
-          live={users.active_now > 0}
-        >
+        <Tile label="Active now" value={formatCount(users.active_now)} live={users.active_now > 0}>
           {plural(sessions.running, "session")} running, {formatCount(sessions.queued)} queued
         </Tile>
         <Tile label="Runs today" value={formatCount(today.runs)} exact={today.runs}>
@@ -71,7 +70,7 @@ export function Tiles({ overview, series }: { overview: Overview; series: Series
           label={series ? `Completed, ${series.days.length} days` : "Completed"}
           value={done ? formatShare(done.completed, done.ended) : "–"}
         >
-          {done ? `of ${plural(done.ended, "run")} that ended` : " "}
+          {ofEnded ?? " "}
         </Tile>
       </dl>
       <p className="about">

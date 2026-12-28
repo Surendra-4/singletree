@@ -60,7 +60,8 @@ export interface Overview {
     version: string;
     started_at: string;
     store: string;
-    schema_version: number;
+    /** Null for the memory store, which has no schema. */
+    schema_version: number | null;
     role: string;
     auth: string;
     retention_days: number | null;
@@ -119,7 +120,7 @@ export interface UsersPage {
 }
 
 export interface UserKey {
-  label: string | null;
+  label: string;
   prefix: string;
   created_at: string;
   last_used_on: string | null;

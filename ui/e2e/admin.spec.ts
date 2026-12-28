@@ -109,7 +109,7 @@ test("after too many tries the page says how long to wait", async ({ page, mock 
   await seed(page, mock, { throttle: 120 });
   await page.goto(LINK);
   await expect(title(page, "Too many tries")).toBeVisible();
-  await expect(page.getByRole("alert")).toContainText("Wait 2 minutes");
+  await expect(page.getByRole("alert")).toContainText("Try again in 2 minutes.");
 
   await change(page, mock, { throttle: 0 });
   await page.getByRole("button", { name: "Try again" }).click();
@@ -269,7 +269,7 @@ test("the users are searched, sorted and read a page at a time @core", async ({ 
   const search = list.getByRole("searchbox", { name: "Search users by name or email" });
   await search.fill("MINA.VOSS@");
   await expect(userRows(page)).toHaveCount(2);
-  await expect(list.getByText("1 of 42 users")).toBeVisible();
+  await expect(list.getByText("1 of 42", { exact: true })).toBeVisible();
   await search.fill("nobody at all");
   await expect(list.getByText("No user matches “nobody at all”.")).toBeVisible();
   await search.fill("");
@@ -370,6 +370,9 @@ test("a new server shows zeros and says what there is to do", async ({ page, moc
   await expect(page.getByText("No runs in these 30 days.")).toBeVisible();
   await expect(page.getByText("No active users in these 30 days.")).toBeVisible();
   await expect(value(page, "Completed, 30 days")).toHaveText("–");
+  // The memory store has no schema, and the page names none.
+  const server = page.getByRole("region", { name: "Server", exact: true });
+  await expect(server.getByText("memory", { exact: true })).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
 

@@ -56,7 +56,7 @@ export function RightNow({
       <div className="section-head">
         <h2 id="now-title">Right now</h2>
       </div>
-      <div className="now">
+      <div className="at-work">
         <div>
           <h3>Sessions at work</h3>
           {live.length === 0 ? (
@@ -110,7 +110,9 @@ export function RightNow({
             <p className="nothing">None is configured.</p>
           ) : (
             <ul className="models">
-              {models.map((model) => <Model key={model.name} model={model} />)}
+              {models.map((model) => (
+                <Model key={model.name} model={model} />
+              ))}
             </ul>
           )}
           <h3>Sandboxes</h3>
