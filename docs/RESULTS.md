@@ -142,7 +142,12 @@ The bound shortens a repeating answer and does not stop the repeating. The seven
 themselves as the long ones did, and are cut off wherever the bound falls, with no mark to say so.
 Some end in something odd, such as "the 1." or two Chinese characters: what still fitted. In the
 four runs of these steps that left a wrong file the answer did not say so, and in seed 2 it said
-that the file had two lines when it had four.
+that the file had two lines when it had four. The answer of 998 characters is a cut one too, as far
+as the reply shows: seven times before, its text had gone on from `'singletree` with ` works.'`,
+and the eighth time, at 996 characters, it wrote `'.` and ended, as it would if the next token no
+longer fitted (the tokenizer was not consulted). Since this run a step whose answer is exactly at
+the bound is recorded as cut, and the interface says under every answer that the guard asked for
+that it was asked for; not measured again, since nothing a model does changes.
 
 In six seeds (1, 3, 5, 8, 9 and 11) no answer reached the bound, and the whole session was the same,
 step for step, as before. Seed 4's cut answer was the last step of its session. In seeds 2, 7 and 12
