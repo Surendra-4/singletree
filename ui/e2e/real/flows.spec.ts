@@ -23,7 +23,7 @@ import {
   tool,
   words,
 } from "../util";
-import { containers, createKey, revokeKey, SERVERS } from "./servers";
+import { ADMIN, containers, createKey, revokeKey, SERVERS, singletree } from "./servers";
 
 const REFUSED = "The server refused the API key. Check it in Connection.";
 
@@ -731,5 +731,74 @@ test.describe("a server that records no workspace (snapshot_max_mb = 0)", () => 
       sessions: unknown[];
     };
     expect(sessions).toHaveLength(1);
+  });
+});
+
+test.describe("the admin page of a server", () => {
+  test.use({ baseURL: SERVERS.keyed });
+
+  test("opens by a link made on the command line, and shows a user and what they did", async ({
+    page,
+    request,
+  }) => {
+    // A user with an email, who starts a session and has the agent answer in one run.
+    const user = singletree("keyed", "tenants", "create", "ada", "--email", "ada@example.com");
+    const secret = singletree("keyed", "keys", "create", "--tenant", user.stdout).stdout;
+    const headers = { Authorization: `Bearer ${secret}` };
+    const sessions = `${SERVERS.keyed}/v1/sessions`;
+    const created = await request.post(sessions, { headers, data: { title: "Say hello" } });
+    const { id } = (await created.json()) as { id: string };
+    const sent = await request.post(`${sessions}/${id}/messages`, {
+      headers,
+      data: { text: "!say hello", message_id: "admin-flow-1", delivery: "after_turn" },
+    });
+    expect(sent.ok()).toBe(true);
+
+    const link = singletree("keyed", "admin", "link", ADMIN).stdout;
+    expect(link).toContain(`${SERVERS.keyed}/admin#code=`);
+    await page.goto(link);
+    await expect(page).toHaveURL(`${SERVERS.keyed}/admin`);
+    await expect(page.getByText(ADMIN)).toBeVisible();
+
+    const users = page.getByRole("region", { name: "Users" });
+    const row = users.getByRole("row").filter({ hasText: "ada@example.com" });
+    const cell = (n: number) => row.getByRole("cell").nth(n);
+    // The list is read once a minute, so the page is loaded again until the run is in it.
+    await expect(async () => {
+      await page.reload();
+      await expect(cell(3)).toHaveText("Today", { timeout: 2000 });
+      await expect(cell(6)).toHaveText("1", { timeout: 2000 });
+      await expect(cell(7)).not.toHaveText("0", { timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
+    // One session and one key.
+    await expect(cell(4)).toHaveText("1");
+    await expect(cell(5)).toHaveText("1");
+
+    // The server has two users, its first one and this one, and only this one has an email.
+    const tile = (label: string) =>
+      page
+        .locator(".tile")
+        .filter({ has: page.getByText(label, { exact: true }) })
+        .locator(".value");
+    await expect(tile("Users")).toHaveText("2");
+    const server = page.getByRole("region", { name: "Server", exact: true });
+    await expect(server.getByText(/^sqlite, schema \d+$/)).toBeVisible();
+    await expect(server.getByText("API keys", { exact: true })).toBeVisible();
+
+    await users.getByRole("button", { name: "Open ada" }).click();
+    const panel = page.getByRole("dialog", { name: "ada" });
+    await expect(panel.getByText("ada@example.com")).toBeVisible();
+    // A key is told apart by how its secret begins.
+    await expect(panel.getByText(secret.slice(0, 10))).toBeVisible();
+    await panel.getByRole("button", { name: "Close" }).click();
+
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { name: "You are signed out" })).toBeVisible();
+    // The link has been used.
+    await page.goto(link);
+    await expect(
+      page.getByRole("heading", { name: "That sign-in link does not work" }),
+    ).toBeVisible();
+    await deleteSessions(request, SERVERS.keyed, secret);
   });
 });
