@@ -160,8 +160,10 @@ export interface Answer {
   key: string;
   text: string;
   streaming: boolean;
-  /** The limit on the model's output cut it off: this is as much of it as there is. */
+  /** A limit on the model's output cut it off: this is as much of it as there is. */
   cut: boolean;
+  /** The harness took the tools away and asked for this as the final answer. */
+  forced: boolean;
 }
 
 /**
@@ -467,6 +469,19 @@ function answeringStep(items: readonly Item[]): StepItem | null {
   return null;
 }
 
+/**
+ * Whether the harness asked for this step's answer as the final one: a stall note took the tools
+ * away and the model has not replied since. A call that failed is made again as it was.
+ */
+function wasForced(items: readonly Item[], step: StepItem): boolean {
+  for (let at = items.indexOf(step) - 1; at >= 0; at -= 1) {
+    const item = items[at];
+    if (item?.kind === "step" && item.finishReason !== null) return false;
+    if (item?.kind === "note" && item.note.type === "guard" && item.note.finalOnly) return true;
+  }
+  return false;
+}
+
 function stepEntry(item: StepItem, answers: boolean): StepEntry | null {
   const text = answers ? "" : item.text;
   const empty = item.reasoning.trim() === "" && text.trim() === "";
@@ -645,6 +660,7 @@ function agentBlock(
       text: answerStep.text,
       streaming: answerStep.streaming,
       cut: answerStep.finishReason === "length",
+      forced: wasForced(items, answerStep),
     },
     status: live && statusOf(live, items, worked, checks),
     changes: lastChange && {

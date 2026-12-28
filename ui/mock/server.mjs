@@ -8,7 +8,9 @@
 // Directives in a user message, one per line: `!tool <name> <json>` (one model step that proposes
 // the call), `!and <name> <json>` (one more call in the step of the `!tool` line before it),
 // `!say <text>` (the final answer), `!cut <text>` (a final answer that the output limit cuts off
-// after that text), `!slow` (a final answer that streams for about 25 s), `!fail <text>` (the
+// after that text), `!forced <text>` (a final answer that the stall guard asked for, having taken
+// the tools away), `!forced-cut <text>` (such an answer, recorded as cut off after that text),
+// `!slow` (a final answer that streams for about 25 s), `!fail <text>` (the
 // model call fails with that message and the run ends as failed), `!queue <ahead>` (the first
 // model call waits for a slot behind that many others until POST /__mock/free-slots), `!away` (the
 // first model call finds no model server, and the run waits until POST /__mock/model-back). A few
@@ -385,10 +387,12 @@ function plan(text) {
       steps.push({ fail: fail[1] });
       continue;
     }
-    const say = /^\s*!(say|cut)\s+(.*)$/.exec(line);
+    const say = /^\s*!(say|cut|forced|forced-cut)\s+(.*)$/.exec(line);
     const queue = /^\s*!queue\s+(\d+)\s*$/.exec(line);
-    if (say) final = { text: say[2], cut: say[1] === "cut" };
-    else if (queue) ahead = Number(queue[1]);
+    if (say) {
+      const [, directive, text] = say;
+      final = { text, cut: directive.endsWith("cut"), forced: directive.startsWith("forced") };
+    } else if (queue) ahead = Number(queue[1]);
     else if (/^\s*!away\s*$/.test(line)) away = true;
     else if (/^\s*!slow\b/.test(line)) final = { text: SLOW_ANSWER };
   }
@@ -594,6 +598,11 @@ async function modelStep(session) {
   const model = MODELS.find((m) => m.name === session.config.model) ?? MODELS[0];
   const prompt = Math.round(session.context);
   const enforced = session.config.features.protocol !== "native";
+  if (step.forced) {
+    const note =
+      "You are repeating yourself. No tools are available in your next step. Give your final answer now.";
+    append(session, [E.guardIntervened("stall", note, { trigger: 2, final_only: true })]);
+  }
   append(session, [
     E.modelRequested({
       call_id,

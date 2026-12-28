@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+from pathlib import Path
 
 import pytest
 from pydantic import JsonValue
@@ -255,6 +256,97 @@ async def test_a_tool_call_in_a_step_that_may_only_answer_is_invalid(
     assert proposed.invalid is not None
     assert proposed.invalid.kind == "unknown_tool"
     assert proposed.invalid.message == 'There is no tool "read_file". Available tools: none.'
+
+
+# Replies to the forced step, as the 0.8B model sent them on llama.cpp with the bound enforced.
+FORCED_REPLIES: dict[str, str] = json.loads(
+    Path(__file__).with_name("forced_replies.json").read_text(encoding="utf-8")
+)
+AT_THE_BOUND = "x" * MAX_FORCED_ANSWER_CHARS
+
+
+def final_reply(answer: str) -> str:
+    return json.dumps({"thought": "t", "final": answer})
+
+
+async def answered(
+    tools: tuple[ToolSpec, ...],
+    raw: str,
+    *,
+    capabilities: Capabilities = ENFORCING,
+    final_only: bool = True,
+) -> Step:
+    config = SessionConfig(features=Features(protocol="json"))
+    return await DefaultStepRunner().execute(
+        prepare(tools, capabilities, config, ASKED_TO_ANSWER, final_only=final_only),
+        FakeClient(ModelResult(text=raw)),
+        config=config,
+        tools=tools,
+        refs=REFS,
+        slot_id=None,
+        new_call_id=lambda: "call_1",
+        final_only=final_only,
+    )
+
+
+async def test_a_forced_answer_that_fills_the_bound_is_recorded_as_cut(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    """Its two escapes count as one character each, as the grammar counted them."""
+    step = await answered(tools, FORCED_REPLIES["filled_the_bound"])
+
+    assert (len(step.text), step.finish_reason) == (MAX_FORCED_ANSWER_CHARS, "length")
+
+
+async def test_a_forced_answer_is_counted_with_the_spaces_it_ends_in(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    answer = "x" * (MAX_FORCED_ANSWER_CHARS - 2) + "  "
+
+    step = await answered(tools, final_reply(answer))
+
+    assert (step.text, step.finish_reason) == (answer, "length")
+
+
+async def test_a_forced_answer_the_grammar_ended_two_short_of_the_bound_is_not_told_apart(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    step = await answered(tools, FORCED_REPLIES["stopped_two_short_of_the_bound"])
+
+    assert (len(step.text), step.finish_reason) == (MAX_FORCED_ANSWER_CHARS - 2, "stop")
+
+
+async def test_a_forced_answer_that_ended_on_its_own_is_not_recorded_as_cut(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    step = await answered(tools, FORCED_REPLIES["ended_on_its_own"])
+
+    assert (len(step.text), step.finish_reason) == (254, "stop")
+
+
+async def test_a_normal_answer_as_long_as_the_bound_is_not_recorded_as_cut(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    step = await answered(tools, final_reply(AT_THE_BOUND), final_only=False)
+
+    assert (step.text, step.finish_reason) == (AT_THE_BOUND, "stop")
+
+
+async def test_an_unenforced_forced_answer_as_long_as_the_bound_is_not_recorded_as_cut(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    step = await answered(tools, final_reply(AT_THE_BOUND), capabilities=GENERIC)
+
+    assert (step.text, step.finish_reason) == (AT_THE_BOUND, "stop")
+
+
+async def test_a_forced_answer_longer_than_the_bound_is_not_recorded_as_cut(
+    tools: tuple[ToolSpec, ...],
+) -> None:
+    """A server that takes the schema and ignores its `maxLength` cut nothing."""
+    step = await answered(tools, final_reply(AT_THE_BOUND + "x"))
+
+    assert step.finish_reason == "stop"
 
 
 @pytest.mark.parametrize("grounding", ["off", "validate"])

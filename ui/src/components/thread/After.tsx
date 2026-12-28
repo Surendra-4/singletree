@@ -1,5 +1,5 @@
-// What follows an answer: that it was cut off, the files the block changed, its completion
-// checks, and how the run ended when it did not simply complete.
+// What follows an answer: that it was cut off or asked for by the harness, the files the block
+// changed, its completion checks, and how the run ended when it did not simply complete.
 
 import { useEffect, useState } from "react";
 import { useApp, workspace } from "../../state/app";
@@ -10,7 +10,7 @@ import { Ring } from "../Ring";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
 import { shownChanges } from "./detail";
-import { endWords, filesChangedWords } from "./words";
+import { answerWords, endWords, filesChangedWords } from "./words";
 
 /**
  * True once the element it is given has come near the viewport. Line counts are loaded only
@@ -106,9 +106,10 @@ function Check({
 export function After({ block }: { block: AgentBlock }) {
   const [row, seen] = useSeen();
   const end = block.result && endWords(block.result);
+  const short = block.answer && answerWords(block.answer);
   return (
     <>
-      {block.answer?.cut && <p className="cut">The answer was cut off at the output limit.</p>}
+      {short && <p className="answer-note">{short}</p>}
       {(block.changes !== null || block.checks.length > 0) && (
         <div ref={row} className="after">
           {block.changes && <ChangesRow changes={block.changes} at={block.seqEnd} seen={seen} />}

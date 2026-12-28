@@ -9,6 +9,7 @@ import {
   type ToolEntry,
 } from "../../state/thread";
 import {
+  answerWords,
   callMark,
   callProblem,
   endWords,
@@ -133,6 +134,33 @@ describe("the status line", () => {
     const stopping = block(ev.modelRequested("c1", "r1", 1), ev.cancel()).status;
     expect(thinking && statusRing(thinking)).toBe("live");
     expect(stopping && statusRing(stopping)).toBe("idle");
+  });
+});
+
+describe("what is said under an answer", () => {
+  const answer = { key: "e1", text: "Done.", streaming: false, cut: false, forced: false };
+
+  it("is nothing for one that ended on its own, or that is still arriving", () => {
+    expect(answerWords(answer)).toBeNull();
+    expect(answerWords({ ...answer, forced: true, streaming: true })).toBeNull();
+  });
+
+  it("names the output limit for one that the limit cut off", () => {
+    expect(answerWords({ ...answer, cut: true })).toBe(
+      "The answer was cut off at the output limit.",
+    );
+  });
+
+  it("says that the harness asked for it, and that work may be left", () => {
+    expect(answerWords({ ...answer, forced: true })).toBe(
+      "The agent was repeating itself and was asked for its final answer, so some of the work may not be done.",
+    );
+  });
+
+  it("says both for one that was asked for and cut off, and names no limit", () => {
+    expect(answerWords({ ...answer, forced: true, cut: true })).toBe(
+      "The answer was cut off. The agent was repeating itself and had been asked for its final answer.",
+    );
   });
 });
 

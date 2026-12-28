@@ -12,7 +12,7 @@ from pydantic import JsonValue
 from singletree.actions.parse import ReplyReader
 from singletree.actions.prompt import system_text
 from singletree.actions.render import render_messages
-from singletree.actions.schema import action_schema
+from singletree.actions.schema import MAX_FORCED_ANSWER_CHARS, action_schema
 from singletree.actions.stream import ActionStream
 from singletree.config import EndpointConfig
 from singletree.events import ActionProtocol, Protocol_, SessionConfig
@@ -102,7 +102,19 @@ class DefaultStepRunner:
         if prepared.protocol == "native":
             return await reader.read_native(await client.complete(request, on_delta=on_delta))
         sink = None if on_delta is None else _action_sink(on_delta)
-        return await reader.read_json(await client.complete(request, on_delta=sink))
+        step = await reader.read_json(await client.complete(request, on_delta=sink))
+        # Only this answer has a bound, counted by the grammar in code points of the decoded
+        # `final` (an escape is one), so one that fills it was cut there. The grammar can also
+        # end an answer a few short, when the next token would not fit (once in seven): "stop".
+        if (
+            final_only
+            and prepared.enforced
+            and not step.calls
+            and step.parse_error is None
+            and len(step.text) == MAX_FORCED_ANSWER_CHARS
+        ):
+            return step.model_copy(update={"finish_reason": "length"})
+        return step
 
 
 def choose_protocol(wanted: Protocol_, capabilities: Capabilities) -> ActionProtocol:
