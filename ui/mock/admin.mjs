@@ -3,7 +3,9 @@
 // that a test and a picture see the same.
 //
 // The sign-in code is `mock-code`, which works once, as a real one does: open
-// /admin#code=mock-code. A reset of the mock makes it good again. POST /__mock/admin takes
+// /admin#code=mock-code. A reset of the mock makes it good again. With the mock's sign-in through
+// an identity provider on (signin.mjs), the person signed in there gets in without a code if their
+// address is the admin's, owner@example.com. POST /__mock/admin takes
 // {off}, {empty}, {unknown}, {throttle: seconds}, {end_sessions}, {add_run}, {retire: userId} and
 // {token}, which answers with a token of its own, for a test to read the numbers with.
 
@@ -363,8 +365,20 @@ export function createAdmin(HttpError) {
     return {};
   }
 
+  /** Why this browser may not sign in without a code; `browser` is null without a provider. */
+  function refusedBrowser(browser) {
+    if (!browser) return new HttpError(422, "invalid_request", "body.code: Field required");
+    if (!browser.person) {
+      return new HttpError(401, "unauthorized", "sign in first, or use a sign-in link");
+    }
+    if (browser.person.email !== EMAIL) {
+      return new HttpError(403, "not_admin", "this account may not open the admin page");
+    }
+    return null;
+  }
+
   /** A request under /v1/admin/: its status, body and headers. */
-  function answer(method, path, query, authorization, body) {
+  function answer(method, path, query, authorization, body, browser) {
     if (state.off) throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
     const route = `${method} ${path.slice("/v1/admin".length)}`;
     if (route === "POST /login") {
@@ -374,9 +388,14 @@ export function createAdmin(HttpError) {
           "Retry-After": String(state.throttle),
         });
       }
-      if (body?.code !== CODE || codeUsed)
-        throw new HttpError(401, "invalid_code", "the sign-in code is wrong, used or expired");
-      codeUsed = true;
+      if (body?.code === undefined) {
+        const refused = refusedBrowser(browser);
+        if (refused) throw refused;
+      } else {
+        if (body.code !== CODE || codeUsed)
+          throw new HttpError(401, "invalid_code", "the sign-in code is wrong, used or expired");
+        codeUsed = true;
+      }
       const token = `adm_${signIns}`;
       tokens.add(token);
       return [200, { token, email: EMAIL, expires_at: expires() }];
@@ -389,7 +408,9 @@ export function createAdmin(HttpError) {
       return [204, undefined];
     }
     if (route === "GET /overview") {
-      return [200, state.unknown ? withoutTheNumbers(overview()) : overview()];
+      const numbers = state.unknown ? withoutTheNumbers(overview()) : overview();
+      if (browser) numbers.server = { ...numbers.server, auth: "oidc" };
+      return [200, numbers];
     }
     if (route === "GET /series") return [200, series(query)];
     if (route === "GET /users") return [200, list(query)];

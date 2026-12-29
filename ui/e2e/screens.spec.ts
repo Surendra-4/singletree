@@ -21,12 +21,14 @@ import {
   forkTree,
   heading,
   messageBox,
+  oidc,
   rail,
   runEnded,
   said,
   send,
   sendButton,
   sessionRow,
+  signInButton,
   startSession,
   stopButton,
   test,
@@ -500,6 +502,32 @@ for (const size of ["desktop", "phone"] as const) {
       await newSession();
       await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
       await shot("64-not-connected");
+
+      // A server that signs people in: its screen, a refusal on it, and the account.
+      await page.request.post(`${mock}/__mock/reset`);
+      await oidc(page, mock);
+      await page.evaluate(() => localStorage.removeItem("singletree.connection"));
+      await page.goto("/");
+      await expect(signInButton(page)).toBeVisible();
+      await shot("70-sign-in");
+      await page.goto("/?signin_error=not_allowed");
+      await expect(page.getByRole("alert")).toBeVisible();
+      await shot("71-sign-in-refused");
+      await signInButton(page).click();
+      await fromRail(/^Account: /);
+      await expect(page.getByRole("menu", { name: "Account" })).toBeVisible();
+      await shot("72-account");
+      await page.keyboard.press("Escape");
+      await page.goto("/admin");
+      await expect(page.getByRole("region", { name: "Users" })).toBeVisible();
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await expect(heading(page, "You are signed out")).toBeVisible();
+      await shot("73-admin-signed-out");
+      await page.request.post(`${mock}/__mock/reset`);
+      await oidc(page, mock);
+      await page.goto("/admin");
+      await expect(page.getByRole("link", { name: "Sign in with Example ID" })).toBeVisible();
+      await shot("74-admin-sign-in-provider");
     });
   }
 }

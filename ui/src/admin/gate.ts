@@ -1,11 +1,14 @@
 // Whether the dashboard may be shown, and why not when it may not. A sign-in link carries a
 // one-time code after the `#`. The code is taken out of the address at once and exchanged for the
 // token of a session, which this browser keeps under a key of its own. The token goes nowhere but
-// into the Authorization header.
+// into the Authorization header. On a server that signs people in through an identity provider,
+// a person who is signed in needs no link.
 
 import { create } from "zustand";
+import { askVisitor, endSignIn } from "../api/auth";
 import { ApiError } from "../api/client";
 import { sentence } from "../format";
+import { adminHeld, holdAdmin } from "../state/signin";
 import { login, logout, me, Unreachable } from "./client";
 
 const KEY = "singletree.admin";
@@ -27,7 +30,15 @@ export type Reason =
   | "ended"
   | "signed_out"
   /** Signed out in this browser, but the server could not be told. */
-  | "signed_out_here";
+  | "signed_out_here"
+  /** Signed in through the identity provider, as somebody the page is not for. */
+  | "not_admin";
+
+/** The server's identity provider, and the address it signed this browser in as, if it did. */
+export interface Sso {
+  provider: string;
+  email: string | null;
+}
 
 export type Gate =
   | { at: "checking" }
@@ -41,6 +52,8 @@ export type Gate =
       message: string | null;
       /** The new link did not work, and a sign-in from before is still here to go back to. */
       resume: boolean;
+      /** Null when the server signs nobody in, or when this screen has no use for it. */
+      sso: Sso | null;
     };
 
 function isSession(value: unknown): value is AdminSession {
@@ -83,6 +96,20 @@ function forget(token: string): void {
   if (load()?.token === token) drop();
 }
 
+async function askSso(): Promise<Sso | null> {
+  const visitor = await askVisitor(30_000);
+  return visitor && { provider: visitor.provider, email: visitor.user?.email ?? null };
+}
+
+/** End the admin session this browser holds, if it holds one. For the sign-out of the chat. */
+export async function endAdminSession(): Promise<void> {
+  const stored = load();
+  if (!stored) return;
+  drop();
+  // The server may have ended it already, and the sign-out goes on either way.
+  await logout(stored.token).catch(() => undefined);
+}
+
 const gone = (error: unknown): error is ApiError =>
   error instanceof ApiError && (error.status === 401 || error.status === 404);
 
@@ -105,14 +132,32 @@ interface GateState {
   /** A request of the signed-in page failed. */
   fail: (error: unknown) => void;
   signOut: () => Promise<void>;
+  /** Open the dashboard as the person the identity provider signed in. */
+  openSignedIn: () => void;
+  /** End the sign-in through the identity provider, to sign in as somebody else. */
+  leaveProvider: () => Promise<void>;
 }
 
 export const createGate = () =>
   create<GateState>((set, get) => {
     let booted = false;
     let again: () => Promise<void> = async () => undefined;
+    let turn = 0;
+    /**
+     * Shows that the gate is at work, and returns whether this is still what it is at: a link
+     * that arrives meanwhile is not to be answered over by what was asked before it.
+     */
+    const begin = () => {
+      turn += 1;
+      const mine = turn;
+      set({ gate: { at: "checking" } });
+      return () => mine === turn;
+    };
 
-    const out = (reason: Reason, more: { retryAfter?: number | null; message?: string } = {}) => {
+    const out = (
+      reason: Reason,
+      more: { retryAfter?: number | null; message?: string; sso?: Sso | null } = {},
+    ) => {
       const resume = reason === "bad_code" || reason === "throttled" || reason === "failed";
       set({
         gate: {
@@ -121,11 +166,14 @@ export const createGate = () =>
           retryAfter: more.retryAfter ?? null,
           message: more.message ?? null,
           resume: resume && load() !== null,
+          sso: more.sso ?? null,
         },
       });
     };
 
     const enter = (session: AdminSession) => {
+      // Signed in: what a sign-out before said no longer holds.
+      holdAdmin(false);
       save(session);
       set({ gate: { at: "in", session } });
     };
@@ -142,11 +190,12 @@ export const createGate = () =>
 
     const exchange = async (code: string) => {
       again = () => exchange(code);
-      set({ gate: { at: "checking" } });
+      const current = begin();
       try {
         const { token, email, expires_at } = await login(code);
-        enter({ token, email, expiresAt: expires_at });
+        if (current()) enter({ token, email, expiresAt: expires_at });
       } catch (error) {
+        if (!current()) return;
         // A code the server cannot even read (422) is a link that does not work, like any other.
         const bad = error instanceof ApiError && (error.status === 401 || error.status === 422);
         if (bad) out("bad_code");
@@ -154,23 +203,54 @@ export const createGate = () =>
       }
     };
 
-    const check = async (stored: AdminSession) => {
-      again = () => check(stored);
-      set({ gate: { at: "checking" } });
+    /** The way in without a link, for a person the identity provider has signed in. */
+    const signedIn = async (sso: Sso) => {
+      again = () => signedIn(sso);
+      const current = begin();
+      try {
+        const { token, email, expires_at } = await login();
+        if (current()) enter({ token, email, expiresAt: expires_at });
+      } catch (error) {
+        if (!current()) return;
+        if (error instanceof ApiError && error.status === 403) out("not_admin", { sso });
+        // The sign-in ended between the two requests.
+        else if (error instanceof ApiError && error.status === 401) {
+          out("ended", { sso: { ...sso, email: null } });
+        } else problem(error);
+      }
+    };
+
+    /**
+     * No admin session, for `reason`. Where the server signs people in, somebody who is signed
+     * in gets one for the asking: `byItself`, without a press, when the page is opened.
+     */
+    const arrive = async (reason: "none" | "ended", byItself: boolean) => {
+      const current = begin();
+      const sso = await askSso();
+      if (!current()) return;
+      if (!sso?.email) out(reason, { sso });
+      else if (byItself && !adminHeld()) await signedIn(sso);
+      else out(reason === "none" && adminHeld() ? "signed_out" : reason, { sso });
+    };
+
+    const check = async (stored: AdminSession, byItself: boolean) => {
+      again = () => check(stored, byItself);
+      const current = begin();
       try {
         const { email, expires_at } = await me(stored.token);
-        enter({ token: stored.token, email, expiresAt: expires_at });
+        if (current()) enter({ token: stored.token, email, expiresAt: expires_at });
       } catch (error) {
+        if (!current()) return;
         if (gone(error)) forget(stored.token);
-        if (error instanceof ApiError && error.status === 401) out("ended");
+        if (error instanceof ApiError && error.status === 401) await arrive("ended", byItself);
         else problem(error);
       }
     };
 
-    const resume = () => {
+    const resume = (byItself = false) => {
       const stored = load();
-      if (stored) void check(stored);
-      else out("none");
+      if (stored) void check(stored, byItself);
+      else void arrive("none", byItself);
     };
 
     return {
@@ -180,7 +260,7 @@ export const createGate = () =>
         if (booted) return;
         booted = true;
         const code = takeCode();
-        if (code === null) resume();
+        if (code === null) resume(true);
         else void exchange(code);
       },
       follow: () => {
@@ -188,26 +268,44 @@ export const createGate = () =>
         if (code !== null) void exchange(code);
       },
       retry: () => void again(),
-      resume,
+      resume: () => resume(),
       fail: (error) => {
         const { gate } = get();
         if (gate.at !== "in" || !gone(error)) return;
         forget(gate.session.token);
-        out(error.status === 401 ? "ended" : "off");
+        if (error.status === 401) void arrive("ended", false);
+        else out("off");
       },
       signOut: async () => {
         const { gate } = get();
         if (gate.at !== "in") return;
         drop();
-        set({ gate: { at: "checking" } });
+        holdAdmin(true);
+        const current = begin();
+        let reason: Reason = "signed_out";
         try {
           await logout(gate.session.token);
-          out("signed_out");
         } catch (error) {
           // A session that had ended already is as signed out as can be.
           const ended = error instanceof ApiError && error.status === 401;
-          out(ended ? "signed_out" : "signed_out_here");
+          if (!ended) reason = "signed_out_here";
         }
+        const sso = await askSso();
+        if (current()) out(reason, { sso });
+      },
+      openSignedIn: () => {
+        const { gate } = get();
+        if (gate.at === "out" && gate.sso) void signedIn(gate.sso);
+      },
+      leaveProvider: async () => {
+        const current = begin();
+        try {
+          await endSignIn();
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 401)) return problem(error);
+        }
+        const sso = await askSso();
+        if (current()) out("signed_out", { sso });
       },
     };
   });

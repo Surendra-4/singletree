@@ -1,7 +1,9 @@
-// The application store: the connection, the session list and the one open session with its
-// stream. Components read from it and call its actions; nothing else talks to the server.
+// The application store: the connection and who is signed in, the session list and the one open
+// session with its stream. Components read from it and call its actions; nothing else talks to
+// the server.
 
 import { create } from "zustand";
+import { askVisitor, endSignIn } from "../api/auth";
 import { type Api, ApiError, type Connection, createApi, describeError } from "../api/client";
 import { openEventStream, type StreamHandle, type StreamState } from "../api/sse";
 import type {
@@ -27,6 +29,7 @@ import {
   saveConnection,
   takeSettingsNotice,
 } from "./settings";
+import { dropKept, ENDED, keepPlace, takeSignInError } from "./signin";
 import { callLabel } from "./thread";
 import {
   applyDeltas,
@@ -88,8 +91,22 @@ export interface FilesPanel {
 
 type Load = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
 
+/**
+ * Signing in through an identity provider, on a server that has one. Only the server the page
+ * came from can take the cookie it gives, and a key is used instead of it.
+ */
+export type SignIn =
+  /** Not how this page gets in: a key, another server, or a server that signs nobody in. */
+  | { at: "none" }
+  /** The server is being asked, before anything else, how one gets in. */
+  | { at: "checking" }
+  | { at: "in"; provider: string; email: string; name: string }
+  /** `why` says what became of the last sign-in, when there is something to say. */
+  | { at: "out"; provider: string; why: string | null };
+
 interface AppState {
   connection: Connection;
+  signIn: SignIn;
   meta: Meta | null;
   metaLoad: Load;
   sessions: SessionRecord[];
@@ -127,6 +144,9 @@ interface AppState {
   /** Load what the server says about itself and the session list. */
   connect: () => void;
   setConnection: (connection: Connection) => void;
+  /** A request or the stream was refused: the key is not accepted, or the sign-in is over. */
+  refused: () => void;
+  signOut: () => Promise<void>;
   navigate: (place: Place) => void;
   /** Open the current session's stream again after it failed for good. */
   reopen: () => void;
@@ -253,8 +273,29 @@ const api: Api = createApi(() => useApp.getState().connection, {
     waitingOnBusyServer += waiting ? 1 : -1;
     useApp.setState({ busy: waitingOnBusyServer > 0 });
   },
-  onRefused: () => useApp.setState({ keyRefused: true }),
+  onRefused: () => useApp.getState().refused(),
 });
+
+const NO_SIGN_IN: SignIn = { at: "none" };
+/** How long the page waits at its start to learn how one gets in, before it goes on without. */
+const ASK_WITHIN_MS = 3000;
+
+/** A sign-in's cookie gets in only at the page's own origin, and only where no key is given. */
+const byCookie = ({ baseUrl, apiKey }: Connection) =>
+  apiKey === "" && (baseUrl === "" || baseUrl === globalThis.location.origin);
+
+async function askSignIn(withinMs: number, why: string | null = null): Promise<SignIn> {
+  const visitor = await askVisitor(withinMs);
+  if (!visitor) return NO_SIGN_IN;
+  const { provider, user } = visitor;
+  return user
+    ? { at: "in", provider, email: user.email, name: user.name }
+    : { at: "out", provider, why };
+}
+
+/** The messages sent from this tab that the log does not have. */
+const unsent = (open: OpenSession | null) =>
+  open?.outbox.filter((m) => !open.transcript.messageIds.has(m.messageId)).map((m) => m.text) ?? [];
 
 /** What the files panel and the "files changed" rows show: see `workspace.ts` and `loader.ts`. */
 export const loader = createLoader();
@@ -280,6 +321,8 @@ export const useApp = create<AppState>()((set, get) => {
   let familyAsked = 0;
   /** Sessions from pages after the first. The poll refreshes only the first page. */
   let older: SessionRecord[] = [];
+  /** A sign-out is under way, and the requests it leaves behind are refused. */
+  let signingOut = false;
 
   /** The session `id` as it is on screen, or as far as it has been read out of sight. */
   const find = (id: string): OpenSession | null => {
@@ -467,7 +510,7 @@ export const useApp = create<AppState>()((set, get) => {
           stream: state,
           transcript: state.phase === "open" ? markLiveStale(open.transcript) : open.transcript,
         }));
-        if (state.cause === "refused") set({ keyRefused: true });
+        if (state.cause === "refused") get().refused();
       },
     });
   };
@@ -526,8 +569,59 @@ export const useApp = create<AppState>()((set, get) => {
     return null;
   };
 
+  /** Puts away what was read from the server. */
+  const forget = () => {
+    closeStream();
+    settle();
+    loader.clear();
+    older = [];
+    set({
+      meta: null,
+      sessions: [],
+      sessionsLoad: { state: "loading" },
+      olderCursor: null,
+      open: null,
+      visited: [],
+      family: null,
+      keyRefused: false,
+    });
+  };
+
+  /** Takes what was learnt about the sign-in. Signed out, nothing of the page stays. */
+  const take = (signIn: SignIn) => {
+    if (signIn.at === "out") {
+      forget();
+      set({ notice: null, busy: false, announcement: "" });
+    }
+    set({ signIn });
+  };
+
+  /** Finds out how this page gets in, then shows what the address names and reads the list. */
+  const enter = async (why: string | null = null) => {
+    const { connection } = get();
+    let signIn: SignIn = NO_SIGN_IN;
+    if (byCookie(connection)) {
+      set({ signIn: { at: "checking" } });
+      signIn = await askSignIn(ASK_WITHIN_MS, why);
+      if (get().connection !== connection) return;
+    }
+    take(signIn);
+    if (signIn.at === "out") return;
+    applyRoute(get().route);
+    get().connect();
+  };
+
+  /** Asks once more, with time to answer, after what it says turned out not to be all. */
+  const askAgain = async (connection: Connection) => {
+    const signIn = await askSignIn(30_000);
+    if (get().connection === connection && signIn.at !== "none") take(signIn);
+  };
+
   const applyRoute = (route: Route) => {
     set({ route, notice: null });
+    const { at } = get().signIn;
+    // Nothing of the address is asked for before it is known who may see it.
+    if (at === "checking" || at === "out") return;
     if (route.view === "session") {
       if ((coming?.session ?? get().open)?.id !== route.id) openSession(route.id);
     } else {
@@ -538,8 +632,13 @@ export const useApp = create<AppState>()((set, get) => {
     }
   };
 
+  const saved = loadConnection();
+
   return {
-    connection: loadConnection(),
+    connection: saved,
+    // Where a cookie may be the way in, nothing is drawn before the server has said: the shell
+    // must not flash up before a sign-in screen, or take the words a sign-in kept for it.
+    signIn: byCookie(saved) ? { at: "checking" } : NO_SIGN_IN,
     meta: null,
     metaLoad: { state: "loading" },
     sessions: [],
@@ -562,15 +661,19 @@ export const useApp = create<AppState>()((set, get) => {
       if (pollTimer !== undefined) return;
       const follow = () => applyRoute(routeOf(globalThis.location.hash));
       globalThis.addEventListener("hashchange", follow);
-      follow();
-      get().connect();
+      const why = takeSignInError();
       const reset = takeSettingsNotice();
-      if (reset) set({ notice: reset });
+      set({ route: routeOf(globalThis.location.hash) });
+      void enter(why).then(() => {
+        if (reset) set({ notice: reset });
+      });
       let polling = false;
       pollTimer = setInterval(async () => {
         // On a slow network an answer can take longer than the time to the next poll. Another
         // request would not bring it sooner, and would take the line from what the user does.
-        if (polling || document.visibilityState !== "visible" || get().keyRefused) return;
+        const { keyRefused, signIn } = get();
+        const shut = keyRefused || signIn.at === "checking" || signIn.at === "out";
+        if (polling || shut || document.visibilityState !== "visible") return;
         polling = true;
         await get().refreshSessions();
         polling = false;
@@ -581,29 +684,61 @@ export const useApp = create<AppState>()((set, get) => {
       set({ metaLoad: { state: "loading" }, keyRefused: false });
       api
         .meta()
-        .then((meta) => set({ meta, metaLoad: { state: "ready" } }))
+        .then((meta) => {
+          set({ meta, metaLoad: { state: "ready" } });
+          // The server did not say in time at the start who is signed in.
+          const { signIn, connection } = get();
+          if (meta.auth === "oidc" && signIn.at === "none" && byCookie(connection)) {
+            void askAgain(connection);
+          }
+        })
         .catch((error) => set({ metaLoad: { state: "error", message: describeError(error) } }));
       void get().refreshSessions();
     },
 
     setConnection: (next) => {
       saveConnection(next);
-      closeStream();
-      settle();
-      loader.clear();
-      older = [];
-      set({
-        connection: next,
-        meta: null,
-        sessions: [],
-        sessionsLoad: { state: "loading" },
-        olderCursor: null,
-        open: null,
-        visited: [],
-        family: null,
-      });
-      applyRoute(get().route);
-      get().connect();
+      forget();
+      set({ connection: next });
+      void enter();
+    },
+
+    refused: () => {
+      const { signIn, connection, open, keyRefused } = get();
+      if (signingOut) return;
+      if (signIn.at === "in") {
+        keepPlace(unsent(open));
+        take({ at: "out", provider: signIn.provider, why: ENDED });
+      } else if (signIn.at === "none" && !keyRefused) {
+        set({ keyRefused: true });
+        // Without a key, at the page's own origin, the way in may be a sign-in after all.
+        if (byCookie(connection)) void askAgain(connection);
+      }
+    },
+
+    signOut: async () => {
+      const { signIn } = get();
+      if (signIn.at !== "in" || signingOut) return;
+      signingOut = true;
+      try {
+        // An admin session of this browser ends with the sign-in. Its code is not the chat's.
+        const { endAdminSession } = await import("../admin/gate");
+        await endAdminSession();
+        await endSignIn();
+      } catch (error) {
+        // A sign-in that had ended already is as signed out as can be.
+        if (!(error instanceof ApiError && error.status === 401)) {
+          set({ notice: `You are still signed in. ${describeError(error)}` });
+          return;
+        }
+      } finally {
+        signingOut = false;
+      }
+      dropKept(true);
+      // Whoever signs in next starts from the beginning.
+      history.replaceState(history.state, "", globalThis.location.pathname);
+      set({ route: { view: "new" } });
+      take({ at: "out", provider: signIn.provider, why: null });
     },
 
     // The route is applied at once, not on the hashchange that follows, so a caller can act on
