@@ -1615,6 +1615,23 @@ describe("a delegation", () => {
     expect(block.answer?.text).toBe("Done.");
   });
 
+  it("words the web and note calls of its sub-agent like the agent's own", () => {
+    const events = log(
+      ...delegating().slice(0, -1),
+      ...inside(
+        proposed(call("s1", "web_search", { query: "fixtures" })),
+        ev.toolStarted("s1"),
+        ev.toolCompleted("s1", true),
+        proposed(call("s2", "remember", { text: "Tabs." })),
+        ev.toolStarted("s2"),
+        ev.toolCompleted("s2", true),
+      ),
+    );
+    const sub = toolEntry(lastAgent(thread(events)), "d1").sub ?? [];
+    expect(listed(sub)).toEqual(["Searched the web for “fixtures”", "Saved the note “Tabs.”"]);
+    expect(sub[1]).toMatchObject({ afterSeq: null });
+  });
+
   it("counts what the sub-agent changed as the block's, and is a point once it is over", () => {
     const events = finished();
     const block = lastAgent(thread(events));

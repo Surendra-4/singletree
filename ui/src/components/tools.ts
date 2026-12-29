@@ -15,7 +15,7 @@ export interface SessionTool {
 
 const OFF = "This server has it turned off now.";
 
-function webWords({ fetch, search }: Meta["web"]): string {
+function webWords(fetch: boolean, search: boolean): string {
   if (fetch && search) {
     return "Search the web and read pages. It can open only addresses you gave it or that a search or page showed it.";
   }
@@ -29,8 +29,11 @@ function webWords({ fetch, search }: Meta["web"]): string {
 }
 
 export function sessionTools({ web, memory }: Pick<Meta, "web" | "memory">): SessionTool[] {
+  // A server of an earlier version says nothing about the web, and the page must stand.
+  const fetch = web?.fetch === true;
+  const search = web?.search === true;
   return [
-    { key: "web", label: "Web", offered: web.fetch || web.search, explain: webWords(web) },
+    { key: "web", label: "Web", offered: fetch || search, explain: webWords(fetch, search) },
     {
       key: "memory",
       label: "Memory",

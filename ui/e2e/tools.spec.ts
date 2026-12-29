@@ -25,12 +25,13 @@ const LOOKED_UP = "Look up how pytest fixtures work";
 
 const settingsButton = (page: Page) => page.getByRole("button", { name: /^Session settings/ });
 const settings = (page: Page) => page.getByRole("dialog", { name: "Session settings" });
-const switchOf = (page: Page, name: "Web" | "Memory") =>
+type Tool = "Web" | "Memory" | "Sub-agents";
+const switchOf = (page: Page, name: Tool) =>
   settings(page).getByRole("switch", { name: new RegExp(`^${name}`) });
 const toolsChip = (page: Page) => page.getByRole("button", { name: /^Tools: / });
 
 /** A new session with these switched on, started with a task. */
-async function startWith(page: Page, task: string, ...names: ("Web" | "Memory")[]) {
+async function startWith(page: Page, task: string, ...names: Tool[]) {
   await settingsButton(page).click();
   for (const name of names) await switchOf(page, name).check();
   await page.keyboard.press("Escape");
@@ -192,6 +193,28 @@ test("the status line says what a web call is doing while it runs", async ({ pag
   await page.request.post(`${mock}/__mock/release-tools`);
   await expect(said(page, "Done.")).toBeVisible();
   await runEnded(page);
+});
+
+test("a sub-agent's web calls are worded like the agent's own, at work and afterwards", async ({
+  page,
+  mock,
+}) => {
+  await page.request.post(`${mock}/__mock/hold-tools`);
+  const task = `${tool("web_search", { query: "pytest fixtures" })}\n!say Found them.`;
+  await startWith(page, `${tool("delegate", { task })}\n!say All done.`, "Web", "Sub-agents");
+
+  const log = thread(page);
+  await expect(
+    log.getByRole("button", { name: /^Sub-agent: searching the web for “pytest fixtures” step 1/ }),
+  ).toBeVisible();
+  await page.request.post(`${mock}/__mock/release-tools`);
+  await expect(said(page, "All done.")).toBeVisible();
+  await runEnded(page);
+
+  await log.getByRole("button", { name: /^Delegated a task/ }).click();
+  await log.getByRole("button", { name: /^Delegated “!tool web_search/ }).click();
+  await log.getByRole("button", { name: /^Searched the web for “pytest fixtures” \d/ }).click();
+  await expect(log.getByText(/1\. How to use fixtures/)).toBeVisible();
 });
 
 test("a note is saved and deleted only with approval where permissions ask, in its own words", async ({
