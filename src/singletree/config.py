@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 
+from singletree import urls
 from singletree.emails import compared, is_email
 from singletree.events import Frozen
 from singletree.logs import LogFormat, LogLevel
@@ -190,6 +192,40 @@ class OidcConfig(Frozen):
         return None
 
 
+class WebConfig(Frozen):
+    """The web tools, which the server itself carries out. Off unless turned on here."""
+
+    fetch: bool = False  # offer `web_fetch`: the server then requests addresses a model chose
+    search_url: str | None = None  # a SearXNG instance; unset, there is no `web_search`
+    timeout_s: float = Field(default=30, gt=0)  # one call, its redirects and reading included
+    max_bytes: int = Field(default=2_000_000, gt=0)  # of one answer, after unpacking
+    max_redirects: int = Field(default=5, ge=0)
+    max_concurrent: int = Field(default=8, gt=0)  # calls at work at once, in one process
+    ports: tuple[Annotated[int, Field(gt=0, lt=65536)], ...] = (80, 443)
+    allow_hosts: tuple[str, ...] = ()  # unless empty, only these and their subdomains
+    block_hosts: tuple[str, ...] = ()  # never these, their subdomains, or these IP addresses
+
+    @field_validator("search_url")
+    @classmethod
+    def _an_address(cls, url: str | None) -> str | None:
+        return None if url is None else urls.normalize(url)
+
+    @field_validator("allow_hosts", "block_hosts")
+    @classmethod
+    def _as_compared(cls, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(_listed_host(host) for host in hosts)
+
+
+def _listed_host(entry: str) -> str:
+    """A host as the two lists name it: an IP address or a name, without brackets or a
+    leading "*."."""
+    entry = entry.strip().removeprefix("*").removeprefix(".")
+    try:
+        return ipaddress.ip_address(entry.removeprefix("[").removesuffix("]")).compressed
+    except ValueError:
+        return urls.host_name(entry)
+
+
 class ServerConfig(Frozen):
     database_url: str = "sqlite:///data/singletree.db"
     host: str = "127.0.0.1"
@@ -199,6 +235,7 @@ class ServerConfig(Frozen):
     sandbox: SandboxConfig = SandboxConfig()
     limits: Limits = Limits()
     admin: AdminConfig = AdminConfig()
+    web: WebConfig = WebConfig()
     # "none" serves one local tenant without keys; "oidc" lets people sign in in a browser
     # through an identity provider, and programs still use keys
     auth: Literal["api_key", "none", "oidc"] = "api_key"

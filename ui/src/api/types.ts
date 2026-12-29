@@ -32,6 +32,8 @@ export interface Features {
   compaction: "off" | "elide" | "elide_then_summarize";
   verify_completion: boolean;
   snapshots: boolean;
+  /** Offer the web tools the server has on. */
+  web: boolean;
   /** Offer `delegate`: a part of the task goes to a sub-agent with a fresh context. */
   subagents: boolean;
 }
@@ -398,6 +400,8 @@ export interface Meta {
   auth: "api_key" | "none" | "oidc";
   default_config: SessionConfig;
   limits: Limits;
+  /** Which web tools a session may ask for. */
+  web: { fetch: boolean; search: boolean };
 }
 
 export interface ApiErrorBody {

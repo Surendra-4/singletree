@@ -111,6 +111,7 @@ const META = {
     max_checks_per_message: MAX_CHECKS,
     max_subagent_steps: 150,
   },
+  web: { fetch: false, search: false },
 };
 
 /** @type {Map<string, any>} */

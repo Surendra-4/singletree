@@ -55,6 +55,8 @@ UNMARKED = Path(__file__).with_name("recorded") / "forced-answer.jsonl"
 # Two delegations with the scripted model: a sub-agent that writes a file, and one that tries to
 # delegate in turn.
 DELEGATED = Path(__file__).with_name("recorded") / "delegation.jsonl"
+# A session that used both web tools, recorded with a scripted model and a faked web.
+WEB = Path(__file__).with_name("recorded") / "web.jsonl"
 WRITE = '!tool write_file {"path": "notes.txt", "content": "one\\n"}'
 READ = '!tool read_file {"path": "notes.txt"}'
 
@@ -314,6 +316,27 @@ async def test_a_sub_agents_long_answer_is_cut_saved_and_replayed_as_it_was(
         {"task": f"!say {answer}"}
     ]
     report = await replay(events)
+    assert report.identical, report.describe()
+
+
+async def test_a_recorded_session_that_used_the_web_replays_without_one() -> None:
+    events = [Event.model_validate_json(line) for line in WEB.read_text().splitlines()]
+    ok = {e.data.call_id: e.data.ok for e in events if isinstance(e.data, ToolCompleted)}
+    used = [
+        (e.data.call.name, ok[e.data.call.call_id])
+        for e in events
+        if isinstance(e.data, ToolRequested) and e.data.origin == "model"
+    ]
+    assert used == [
+        ("web_fetch", True),
+        ("web_fetch", True),
+        ("web_fetch", False),  # an address the session had not seen
+        ("web_search", True),
+        ("web_fetch", True),
+    ]
+
+    report = await replay(events)
+
     assert report.identical, report.describe()
 
 

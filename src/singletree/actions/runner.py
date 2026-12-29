@@ -79,7 +79,7 @@ class DefaultStepRunner:
             protocol=protocol,
             enforced=enforced,
             system_digest=_digest(system),
-            tools_digest=_digest([spec.model_dump(mode="json") for spec in usable]),
+            tools_digest=tools_digest(usable),
             messages_digest=_digest([message.model_dump(mode="json") for message in history]),
             est_prompt_tokens=math.ceil(_prompt_chars(request) / chars_per_token),
             grounded_params=grounded,
@@ -118,6 +118,11 @@ class DefaultStepRunner:
         ):
             return step.model_copy(update={"finish_reason": "length"})
         return step
+
+
+def tools_digest(tools: Sequence[ToolSpec]) -> str:
+    """What `model.requested` records of the tools a request offered."""
+    return _digest([spec.model_dump(mode="json") for spec in tools])
 
 
 def choose_protocol(wanted: Protocol_, capabilities: Capabilities) -> ActionProtocol:

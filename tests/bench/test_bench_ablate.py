@@ -124,8 +124,12 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
         "subagents=true",
     ]
     assert len(variants(Features())) == sum(
-        1 if field.annotation is bool else 2 for field in Features.model_fields.values()
+        1 if field.annotation is bool else 2
+        for name, field in Features.model_fields.items()
+        if name != "web"
     )
+    # What lets a session reach further is measured only when it is named.
+    assert [v.label for v in variants(Features(), ["web"])] == ["web=true"]
     off = Features(repair=False, grounding="off")
     assert [v.label for v in variants(off, ["repair", "grounding"])] == [
         "grounding=validate",
