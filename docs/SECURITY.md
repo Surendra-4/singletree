@@ -75,9 +75,10 @@ own machine). After a sign-in the browser is sent to a path of the deployment an
 
 **Keep `require_verified_email` on** unless only your own administrators can give out addresses at
 the provider. A person's tenant is found by address: with it off, whoever can set any address on
-their account signs in as its owner. Microsoft Entra ID states no `email_verified`; use the
-issuer of your own directory (`https://login.microsoftonline.com/<directory id>/v2.0`, not
-`common`, which this server refuses), and turn it off only for that.
+their account signs in as its owner. Microsoft Entra ID sends no `email_verified`: for it, give
+the issuer of your own directory (`https://login.microsoftonline.com/<directory id>/v2.0`; this
+server refuses `common`), where your administrators set the addresses, and turn the option off.
+The admin page then still takes a sign-in link, not the browser's sign-in.
 
 **What a stolen session cookie allows.** Everything the person can do in the UI (read, run and
 delete their sessions, so also run commands in their sandboxes), for as long as
@@ -104,6 +105,9 @@ from the deployment's own pages (`Sec-Fetch-Site`, or else `Origin`), and is ans
   one who had it before. Delete the tenant when somebody leaves.
 - Over plain http the cookie can be read on the way. Use https.
 - With both lists empty, anyone with an account the provider accepts gets a tenant here.
+- The limit on beginning sign-ins counts client addresses. Behind a reverse proxy that
+  `FORWARDED_ALLOW_IPS` does not name, everybody has the proxy's, and one person can keep the
+  others from signing in for a while.
 - On the same host name, another port shares cookies with this one. A second server there, or a
   hostile program on your own machine for `http://127.0.0.1`, receives the cookie.
 
