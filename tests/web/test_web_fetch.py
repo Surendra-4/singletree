@@ -470,7 +470,7 @@ async def test_a_body_that_stops_arriving_ends_at_the_time_limit() -> None:
 
     assert (failed.kind, failed.message) == (
         "timeout",
-        "The page did not arrive within 0.02 s. Try again, or go on without it.",
+        "Fetching the page took longer than 0.02 s. Try again, or go on without it.",
     )
 
 

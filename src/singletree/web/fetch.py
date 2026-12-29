@@ -151,7 +151,7 @@ class WebClient:
 
     async def fetch(self, address: str) -> Document:
         """The page at an address, or where it redirects to."""
-        async with self._turn("The page"):
+        async with self._turn("Fetching the page"):
             try:
                 url = urls.normalize(address.strip())
             except urls.BadAddress as refused:
@@ -214,7 +214,7 @@ class WebClient:
                 yield
         except TimeoutError:
             message = (
-                f"{what} did not arrive within {self.config.timeout_s:g} s. "
+                f"{what} took longer than {self.config.timeout_s:g} s. "
                 "Try again, or go on without it."
             )
             raise ToolFailure("timeout", message) from None
