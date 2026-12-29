@@ -4,6 +4,7 @@
 import type { JsonValue } from "../../api/types";
 import { type DiffLine, diffLines } from "../../diff/lines";
 import { summarizeTool } from "../../format";
+import { safeHref } from "../../markdown/inline";
 import type { ChangedFile, Changes } from "../../state/thread";
 import type { ToolItem } from "../../state/transcript";
 import type { FileStat } from "../../state/workspace";
@@ -18,12 +19,22 @@ export interface CallDetail {
   /** How many lines of a long change are left out of `lines`. */
   cut: number;
   output: string;
+  /** Where `head` leads when it is a web address that can be a link. */
+  href?: string;
+  /** It is prose, a page or a note, whose lines are broken to fit. */
+  wrap?: boolean;
 }
 
 /** How many lines of a change an opened call shows. The files panel has the whole file. */
 const MAX_LINES = 200;
 
 const text = (value: JsonValue | undefined): string => (typeof value === "string" ? value : "");
+
+/** The arguments of a call whose tool the interface does not know, one to a line. */
+export const argumentLines = (args: Record<string, JsonValue>): string[] =>
+  Object.entries(args).map(
+    ([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+  );
 
 function change(before: string, after: string): Pick<CallDetail, "lines" | "cut"> {
   const lines = diffLines(before, after);
@@ -36,6 +47,12 @@ export function callDetail(item: ToolItem): CallDetail {
   // A failed call's output often is its error message, which the entry says in words already.
   const output = item.output === item.error?.message ? "" : item.output;
   const written = item.state === "ok" ? "" : output;
+  const given = [...argumentLines(args), ...(output ? ["", output] : [])].join("\n");
+  if (item.source) {
+    const { server, tool } = item.source;
+    const head = `${tool} on ${server}`;
+    return { head, aside: "", lines: null, cut: 0, output: given, wrap: true };
+  }
   switch (name) {
     case "run": {
       const head = `$ ${text(args.command)}`;
@@ -45,6 +62,25 @@ export function callDetail(item: ToolItem): CallDetail {
     }
     case "search":
       return { head: text(args.pattern), aside: detail, lines: null, cut: 0, output };
+    case "web_fetch": {
+      const head = text(args.url);
+      // Only http and https: a model wrote this address, and it may be anything.
+      const href = /^https?:/i.test(head) ? (safeHref(head) ?? undefined) : undefined;
+      return { head, aside: "", lines: null, cut: 0, output, href, wrap: true };
+    }
+    case "web_search": {
+      // The results start by repeating the query, which is the head already.
+      const found = output.replace(/^Web search results for: .*\n/, "");
+      return { head: text(args.query), aside: "", lines: null, cut: 0, output: found, wrap: true };
+    }
+    case "remember":
+      return { head: text(args.text), aside: "", lines: null, cut: 0, output, wrap: true };
+    case "recall":
+      return { head: text(args.query), aside: "", lines: null, cut: 0, output, wrap: true };
+    case "forget": {
+      const head = item.noteText ?? text(args.id);
+      return { head, aside: "", lines: null, cut: 0, output, wrap: true };
+    }
     case "read_file":
     case "list_files":
       return { head: target, aside: detail, lines: null, cut: 0, output };
@@ -54,18 +90,8 @@ export function callDetail(item: ToolItem): CallDetail {
       const edit = change(text(args.old_text), text(args.new_text));
       return { head: target, aside: detail, ...edit, output: written };
     }
-    default: {
-      const given = Object.entries(args).map(
-        ([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
-      );
-      return {
-        head: name,
-        aside: "",
-        lines: null,
-        cut: 0,
-        output: [...given, ...(output ? ["", output] : [])].join("\n"),
-      };
-    }
+    default:
+      return { head: name, aside: "", lines: null, cut: 0, output: given };
   }
 }
 

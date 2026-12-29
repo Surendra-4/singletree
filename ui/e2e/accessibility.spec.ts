@@ -25,6 +25,7 @@ import {
   startSession,
   test,
   thread,
+  tool,
 } from "./util";
 
 const LAYOUT = "Summarise the repo layout";
@@ -119,6 +120,44 @@ const SCREENS: Record<string, (page: Page, mock: string) => Promise<void>> = {
     await page.getByRole("button", { name: "Session menu" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await expect(page.getByRole("dialog", { name: "Delete this session?" })).toBeVisible();
+  },
+  "the memory page": async (page) => {
+    await page.goto("/#/memory");
+    await expect(page.getByRole("link", { name: DATES })).toBeVisible();
+    await expect(page.getByText("from a deleted session")).toBeVisible();
+  },
+  "the question before all notes are deleted": async (page) => {
+    await page.goto("/#/memory");
+    await page.getByRole("button", { name: "Delete all" }).click();
+    await expect(page.getByRole("dialog", { name: "Delete all notes?" })).toBeVisible();
+  },
+  "the work with the web and the notes, opened": async (page, mock) => {
+    await page.request.post(`${mock}/__mock/web-session`);
+    await openSession(page, "Look up how pytest fixtures work");
+    const log = thread(page);
+    await log.getByRole("button", { name: /^The agent was shown 2 notes/ }).click();
+    await log.getByRole("button", { name: /^Searched the web for .* and 1 more step/ }).click();
+    await log.getByRole("button", { name: /^Read https:.* 420 ms$/ }).click();
+    await expect(log.getByRole("link", { name: /^https:/ })).toBeVisible();
+  },
+  "the work with MCP servers, one of them away": async (page, mock) => {
+    await page.request.post(`${mock}/__mock/mcp-session`);
+    await openSession(page, "Why do the slow tests not run?");
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Called search on docs.* and 1 more step/ }).click();
+    await log.getByRole("button", { name: /^Tried to call read_page on docs/ }).click();
+    await expect(log.getByText("docs_read_page reported an error.")).toBeVisible();
+    await page.getByRole("button", { name: "Tools: docs, tickets, billing" }).click();
+  },
+  "a note that waits for approval": async (page) => {
+    await page.getByRole("button", { name: "Permissions: Auto" }).click();
+    await page.getByRole("menuitemradio", { name: /^Ask first/ }).click();
+    await page.getByRole("button", { name: "Session settings" }).click();
+    await page.getByRole("switch", { name: /^Memory/ }).check();
+    await page.keyboard.press("Escape");
+    await messageBox(page).fill(tool("remember", { text: "Use tabs." }));
+    await messageBox(page).press("Enter");
+    await expect(page.getByRole("region", { name: "Allow saving this note?" })).toBeVisible();
   },
   "an address that names nothing": async (page) => {
     await page.goto("/#/nowhere");

@@ -14,7 +14,6 @@ import {
   callProblem,
   endWords,
   factsLine,
-  firstWords,
   noteWords,
   queuedWords,
   repairWords,
@@ -25,6 +24,7 @@ import {
   tickName,
   tickNote,
   tickParts,
+  unavailableWords,
 } from "./words";
 
 const opening = [ev.created(), ev.user("m1", "go"), ev.runStarted("r1"), ev.delivered("m1")];
@@ -470,19 +470,23 @@ describe("a call's tick on the line", () => {
   });
 });
 
-describe("the first words of a message", () => {
-  it("are the whole of a short message, on one line", () => {
-    expect(firstWords("  Fix the date parser.\n\nAnd add a test. ")).toBe(
-      "Fix the date parser. And add a test.",
-    );
-  });
-
-  it("stop at a word and say that more follows", () => {
-    const long = "The date parser swaps day and month for dates like 03/04/2024. Fix it.";
-    expect(firstWords(long)).toBe("The date parser swaps day and month for dates…");
-  });
-
-  it("cut a word that has no end in sight", () => {
-    expect(firstWords("x".repeat(80))).toBe(`${"x".repeat(48)}…`);
+describe("servers a run had no tools from", () => {
+  it("are named with why, a line for each reason", () => {
+    expect(
+      unavailableWords({
+        docs: "unreachable",
+        billing: "pin_mismatch",
+        tickets: "unreachable",
+        old: "not_configured",
+      }),
+    ).toEqual([
+      "docs and tickets could not be reached, so the agent did not have their tools.",
+      "The tools of billing changed after the operator approved them, so the agent did not have them.",
+      "old is no longer set up on this server, so the agent did not have its tools.",
+    ]);
+    expect(unavailableWords({ a: "unreachable", b: "unreachable", c: "unreachable" })).toEqual([
+      "a, b and c could not be reached, so the agent did not have their tools.",
+    ]);
+    expect(unavailableWords({})).toEqual([]);
   });
 });

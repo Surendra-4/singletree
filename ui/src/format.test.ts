@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cachedShare,
   dayOf,
+  firstWords,
   formatAgo,
   formatDuration,
   formatElapsed,
@@ -88,9 +89,40 @@ describe("tool summaries", () => {
     });
   });
 
+  it("names what a web or note tool was asked about, quoting what was written in words", () => {
+    expect(summarizeTool("web_search", { query: "pytest fixtures" }).target).toBe(
+      "“pytest fixtures”",
+    );
+    expect(summarizeTool("web_fetch", { url: "https://example.com/a" }).target).toBe(
+      "https://example.com/a",
+    );
+    expect(summarizeTool("remember", { text: "Tabs, not spaces." }).target).toBe(
+      "“Tabs, not spaces.”",
+    );
+    expect(summarizeTool("recall", { query: "tests" }).target).toBe("“tests”");
+    expect(summarizeTool("forget", { id: "note_1" }).target).toBe("note_1");
+  });
+
   it("falls back to the tool's own name and arguments for a tool it does not know", () => {
     expect(summarizeTool("fetch_url", { url: "http://x" })).toMatchObject({
       target: '{"url":"http://x"}',
     });
+  });
+});
+
+describe("the first words of a text", () => {
+  it("are the whole of a short text, on one line", () => {
+    expect(firstWords("  Fix the date parser.\n\nAnd add a test. ")).toBe(
+      "Fix the date parser. And add a test.",
+    );
+  });
+
+  it("stop at a word and say that more follows", () => {
+    const long = "The date parser swaps day and month for dates like 03/04/2024. Fix it.";
+    expect(firstWords(long)).toBe("The date parser swaps day and month for dates…");
+  });
+
+  it("cut a word that has no end in sight", () => {
+    expect(firstWords("x".repeat(80))).toBe(`${"x".repeat(48)}…`);
   });
 });

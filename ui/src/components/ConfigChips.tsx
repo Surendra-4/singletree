@@ -1,9 +1,11 @@
-// The two chips of the composer: the permission mode and the model. On a new session each one
-// is a choice. A session keeps both for its whole life, so afterwards the chip says what it has.
+// The chips of the composer: the permission mode and the model, and on a session that has them,
+// its tools. On a new session the first two are a choice. A session keeps all of it for its whole
+// life, so afterwards a chip says what it has.
 
-import type { ModelInfo, PermissionMode } from "../api/types";
+import type { Features, McpServer, ModelInfo, PermissionMode } from "../api/types";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
+import { SERVERS_ARE, type SessionTool, serverWords } from "./tools";
 
 type Place = "above-start" | "below-start";
 
@@ -142,6 +144,62 @@ export function PermissionChip({
       place={place}
       onChange={onChange}
     />
+  );
+}
+
+/** What a session has besides its files and shell. Nothing is drawn when it has nothing more. */
+export function ToolsChip({
+  features,
+  tools,
+  servers,
+  place,
+}: {
+  features: Features;
+  tools: SessionTool[];
+  /** The MCP servers this server has now. */
+  servers: McpServer[];
+  place: Place;
+}) {
+  const has = tools.filter((tool) => features[tool.key]);
+  const asked = features.mcp ?? [];
+  if (has.length === 0 && asked.length === 0) return null;
+  const words = has.map((tool, at) => (at === 0 ? tool.label : tool.label.toLowerCase()));
+  // A server's name is kept as the operator wrote it.
+  const label = [...words, ...asked].join(", ");
+  return (
+    <Popup
+      kind="dialog"
+      label="Tools"
+      place={place}
+      trigger={(props) => (
+        <button type="button" className="chip" aria-label={`Tools: ${label}`} {...props}>
+          <span>{label}</span>
+        </button>
+      )}
+    >
+      {() => (
+        <div className="fact-panel">
+          <p className="panel-title">Tools</p>
+          {has.map((tool) => (
+            <p key={tool.key} className="panel-text">
+              <strong>{tool.label}</strong>
+              <span className="explain">{tool.explain}</span>
+            </p>
+          ))}
+          {asked.length > 0 && <p className="panel-text">{SERVERS_ARE}</p>}
+          {asked.map((name) => {
+            const server = servers.find((one) => one.name === name);
+            return (
+              <p key={name} className="panel-text">
+                <strong>{name}</strong>
+                <span className="explain">{serverWords(server?.tools.length ?? null)}</span>
+              </p>
+            );
+          })}
+          <p className="panel-text">A session keeps the tools it started with.</p>
+        </div>
+      )}
+    </Popup>
   );
 }
 

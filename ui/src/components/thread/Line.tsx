@@ -4,12 +4,13 @@
 // loads after its own styles.
 
 import { type KeyboardEvent, memo, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { firstWords } from "../../format";
 import { useRewind } from "../../state/rewind";
 import type { Entry, ToolEntry } from "../../state/thread";
 import { stepTo } from "../files/keys";
 import { Ring } from "../Ring";
 import { labelled } from "./MarkLabel";
-import { callMark, firstWords, tickName, tickNote, tickParts } from "./words";
+import { callMark, tickName, tickNote, tickParts } from "./words";
 
 /** From this many calls on, the ticks of a block stand closer together. */
 const DENSE_FROM = 21;
@@ -183,7 +184,7 @@ export function Node({ seq, text, here }: { seq: number | null; text: string; he
  * What a row of the thread is followed by: a block, one that is at work, or the row that marks
  * where a rewound view stands. The row draws the line down to it, over a gap that depends on it.
  */
-export type Next = "user" | "agent" | "work" | "fork" | "here";
+export type Next = "user" | "agent" | "work" | "fork" | "notes" | "here";
 
 /** Where a rewound view stands: the ring, and under it what had not happened yet. */
 export function Here({ next }: { next?: Next | undefined }) {

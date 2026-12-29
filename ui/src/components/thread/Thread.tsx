@@ -23,6 +23,7 @@ import { ThreadProvider } from "./context";
 import { useFollow } from "./follow";
 import { Here, type Next } from "./Line";
 import { MarkLabel } from "./MarkLabel";
+import { ShownNotes } from "./ShownNotes";
 import { UserBubble } from "./UserBubble";
 import { statusRing } from "./words";
 import "./thread.css";
@@ -206,6 +207,8 @@ function Conversation({ sessionId }: { sessionId: string }) {
     if (!drawn(index)) rows.push(<div key={block.key} className="held" />);
     else if (block.kind === "fork") {
       rows.push(<ForkMark key={block.key} block={block} future={future} />);
+    } else if (block.kind === "notes") {
+      rows.push(<ShownNotes key={block.key} block={block} future={future} />);
     } else if (block.kind === "agent") {
       const asked = blocks[index - 1];
       rows.push(

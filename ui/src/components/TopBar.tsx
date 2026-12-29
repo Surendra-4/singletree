@@ -163,6 +163,8 @@ export function TopBar({
       )}
       {route.view === "missing" ? (
         <h1>Not found</h1>
+      ) : route.view === "memory" ? (
+        <h1>Memory</h1>
       ) : route.view === "new" || !open ? (
         <h1>New session</h1>
       ) : open.record ? (

@@ -103,6 +103,7 @@ test("the arrow keys go through its groups while the focus stays in the field @c
     "Rename this session",
     "Delete this session",
     /^New session/,
+    "Memory",
     /^Use the (dark|light) theme$/,
     /^Keyboard shortcuts/,
     "Connection",

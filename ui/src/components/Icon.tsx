@@ -100,6 +100,13 @@ const PATHS = {
     </>
   ),
   moon: <path d="M13 9.4A5.4 5.4 0 0 1 6.6 3a5.4 5.4 0 1 0 6.4 6.4z" />,
+  // The notes kept across sessions.
+  notes: (
+    <>
+      <rect x="3.2" y="2.4" width="9.6" height="11.2" rx="1.8" />
+      <path d="M5.8 5.6h4.4M5.8 8h4.4M5.8 10.4h2.4" />
+    </>
+  ),
   // Out through the door.
   signOut: (
     <path d="M6.6 3H4.4a1.2 1.2 0 0 0-1.2 1.2v7.6A1.2 1.2 0 0 0 4.4 13h2.2M10.2 5.2 13 8l-2.8 2.8M13 8H6.4" />
