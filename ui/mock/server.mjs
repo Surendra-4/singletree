@@ -35,11 +35,21 @@
 // POST /__mock/model-back ends the wait of every run that `!away` holds;
 // POST /__mock/attempts adds a session with three attempts at one message that ended in different
 // ways, one of them forked twice more, and answers with their records.
+// POST /__mock/delegation adds a finished session in which a sub-agent did a part of the work, and
+// answers with its record.
+// In a session with `features.subagents`, `!tool delegate {"task": "..."}` starts a sub-agent,
+// which follows the directives in its task.
 // The admin page's routes under /v1/admin/, its sign-in code and its switches are in admin.mjs.
 
 import http from "node:http";
 import { createAdmin } from "./admin.mjs";
-import { attemptSessions, SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
+import {
+  attemptSessions,
+  delegationSession,
+  SCRIPTS,
+  STARTER_FILES,
+  seedSessions,
+} from "./fixtures.mjs";
 import {
   diffWorkspaces,
   dirEntries,
@@ -99,6 +109,7 @@ const META = {
     max_tool_output_chars: 120_000,
     max_check_timeout_s: 1200,
     max_checks_per_message: MAX_CHECKS,
+    max_subagent_steps: 150,
   },
 };
 
@@ -213,6 +224,8 @@ function fold(session, pending = [], script = []) {
       finalText: "",
       pending: pending.map((p) => ({ repairs: [], invalid: null, resolution: null, ...p })),
       script: [...script],
+      sub: null,
+      delegated: 0,
     };
   }
   return [...started];
@@ -449,6 +462,8 @@ async function drive(session) {
           "The run used up its step, token or time budget.",
         );
         completeRun(session, "budget_exhausted", { error });
+      } else if (run.sub) {
+        await delegationStep(session);
       } else if (run.pending.length > 0) {
         await handleCall(session, run.pending[0]);
       } else if (run.answered) {
@@ -465,11 +480,46 @@ async function drive(session) {
   }
 }
 
+/** The conversation that has the next move: an open delegation's, else the run's own. */
+const talking = (run) => run.sub ?? run;
+/** What the events of that conversation carry. */
+const tagOf = (run) => (run.sub ? { delegation: run.sub.id } : {});
+const tagged = (run, datas) => datas.map((data) => ({ ...data, ...tagOf(run) }));
+
+/** One move of a sub-agent: its pending call, its next model step, or the end of it. */
+async function delegationStep(session) {
+  const { sub } = session.run;
+  const cap = session.config.budgets.max_subagent_steps;
+  if (sub.pending.length > 0) return handleCall(session, sub.pending[0]);
+  if (sub.answered) return endDelegation(session);
+  if (sub.steps >= cap) {
+    const message = `The sub-agent used all ${cap} of its steps without giving an answer.`;
+    return endDelegation(session, errorInfo("step_cap", message));
+  }
+  if (interrupted(session)) {
+    const message = "The sub-agent was stopped because the user sent a message.";
+    return endDelegation(session, errorInfo("interrupted", message));
+  }
+  return modelStep(session);
+}
+
+/** The result of the `delegate` call: the sub-agent's answer, or how it ended without one. */
+function endDelegation(session, error = null) {
+  const { sub } = session.run;
+  session.run.sub = null;
+  const output = error ? error.message : sub.finalText;
+  session.context += tokens(output);
+  const duration_ms = elapsed(sub.began);
+  append(session, [
+    E.toolCompleted({ call_id: sub.id, ok: !error, output, error, duration_ms }),
+  ]);
+}
+
 function overBudget(session) {
   const { run, config } = session;
   const used = run.usage.prompt_tokens + run.usage.completion_tokens;
   return (
-    run.steps >= config.budgets.max_steps ||
+    run.steps + run.delegated >= config.budgets.max_steps ||
     used >= config.budgets.max_tokens ||
     elapsed(run.started) >= config.budgets.max_seconds * 1000
   );
@@ -500,6 +550,8 @@ function startRun(session) {
     finalText: "",
     pending: [],
     script: [],
+    sub: null,
+    delegated: 0,
   };
   const run = session.run;
   append(session, [E.runStarted(run.id), ...deliver(session, session.queue.splice(0))]);
@@ -507,13 +559,31 @@ function startRun(session) {
 
 function completeRun(session, status, { verified = null, error = null } = {}) {
   const run = session.run;
+  if (run.sub) {
+    const reason = error ?? errorInfo(status, `The run ended first (${status}).`);
+    append(
+      session,
+      tagged(
+        run,
+        run.sub.pending.map((p) =>
+          E.toolCompleted({
+            call_id: p.call.call_id,
+            ok: false,
+            output: reason.message,
+            error: reason,
+          }),
+        ),
+      ),
+    );
+    endDelegation(session, reason);
+  }
   append(session, [
     E.runCompleted({
       run_id: run.id,
       status,
       final_text: status === "completed" ? run.finalText : "",
       verified,
-      steps: run.steps,
+      steps: run.steps + run.delegated,
       usage: run.usage,
       duration_ms: elapsed(run.started),
       error,
@@ -579,22 +649,28 @@ async function waitForServer(session) {
 
 async function modelStep(session) {
   const run = session.run;
-  if (!session.briefed) {
-    session.briefed = true;
+  const talk = talking(run);
+  // The session is briefed once, and every sub-agent once.
+  const briefed = run.sub ?? session;
+  if (!briefed.briefed) {
+    briefed.briefed = true;
     if (session.config.features.env_brief) {
       const call = { call_id: nextId("tc"), name: "list_files", args: { path: ".", depth: 2 } };
-      append(session, [E.toolRequested({ call, origin: "harness", rule: "harness" })]);
+      append(
+        session,
+        tagged(run, [E.toolRequested({ call, origin: "harness", rule: "harness" })]),
+      );
       await execute(session, call);
       if (session.cancelRequested) return;
     }
   }
   const midRun = session.queue.filter((message) => message.delivery !== "after_turn");
-  if (midRun.length > 0) {
+  if (midRun.length > 0 && !run.sub) {
     session.queue = session.queue.filter((message) => message.delivery === "after_turn");
     append(session, deliver(session, midRun));
   }
 
-  const step = run.script.shift() ?? { text: "Done." };
+  const step = talk.script.shift() ?? { text: "Done." };
   const call_id = session.comingCall ?? nextId("mc");
   session.comingCall = null;
   const model = MODELS.find((m) => m.name === session.config.model) ?? MODELS[0];
@@ -603,13 +679,14 @@ async function modelStep(session) {
   if (step.forced) {
     const note =
       "You are repeating yourself. No tools are available in your next step. Give your final answer now.";
-    append(session, [E.guardIntervened("stall", note, { trigger: 2, final_only: true })]);
+    const stalled = E.guardIntervened("stall", note, { trigger: 2, final_only: true });
+    append(session, tagged(run, [stalled]));
   }
-  append(session, [
+  append(session, tagged(run, [
     E.modelRequested({
       call_id,
       run_id: run.id,
-      step: run.steps + 1,
+      step: talk.steps + 1,
       endpoint: model.name,
       model: model.model,
       protocol: enforced ? "json" : "native",
@@ -617,12 +694,12 @@ async function modelStep(session) {
       est_prompt_tokens: Math.round(prompt * 1.04),
       grounded_params: enforced && session.config.features.grounding === "constrain" ? 2 : 0,
     }),
-  ]);
+  ]));
 
   if (step.away) {
     const reason = `The model server ${model.name} is unreachable: connection refused.`;
-    append(session, [E.modelFailed(call_id, errorInfo("connection", reason, true))]);
-    run.script.unshift({ ...step, away: false });
+    append(session, tagged(run, [E.modelFailed(call_id, errorInfo("connection", reason, true))]));
+    talk.script.unshift({ ...step, away: false });
     await waitForServer(session);
     return;
   }
@@ -643,20 +720,26 @@ async function modelStep(session) {
       stopped === "interrupted"
         ? errorInfo("interrupted", "A new message interrupted this model call.")
         : errorInfo("cancelled", "The run was cancelled during this model call.");
-    append(session, [E.modelFailed(call_id, error)]);
-    if (stopped === "interrupted") run.script.unshift(step);
+    append(session, tagged(run, [E.modelFailed(call_id, error)]));
+    if (stopped === "interrupted") talk.script.unshift(step);
     return;
   }
   if (step.fail) {
     const error = errorInfo("model_unavailable", step.fail);
-    append(session, [E.modelFailed(call_id, error)]);
-    completeRun(session, "failed", { error });
+    append(session, tagged(run, [E.modelFailed(call_id, error)]));
+    if (run.sub) {
+      endDelegation(session, errorInfo(error.kind, `The sub-agent failed: ${error.message}`));
+    } else completeRun(session, "failed", { error });
     return;
   }
   publish(session, "status", call_id, "done");
 
   const calls = (step.calls ?? []).map((raw) => {
-    const checked = validateCall(session.workspace, raw.name, raw.args);
+    // The mock's six tools know nothing of `delegate`, which only a session with sub-agents has.
+    const checked =
+      raw.name === "delegate" && session.config.features.subagents
+        ? { name: raw.name, args: raw.args, repairs: [], invalid: null }
+        : validateCall(session.workspace, raw.name, raw.args);
     const call = { call_id: nextId("tc"), name: checked.name, args: checked.args };
     return { call, repairs: checked.repairs, invalid: checked.invalid };
   });
@@ -674,7 +757,7 @@ async function modelStep(session) {
     resolution: null,
     asked: false,
   }));
-  append(session, [
+  append(session, tagged(run, [
     E.modelCompleted({
       call_id,
       text,
@@ -696,25 +779,30 @@ async function modelStep(session) {
         rule: p.rule,
       }),
     ),
-  ]);
+  ]));
   session.lastPrompt = prompt;
   session.context += usage.completion_tokens;
-  run.steps += 1;
+  talk.steps += 1;
+  if (run.sub) run.delegated += 1;
   for (const key of Object.keys(usage)) run.usage[key] += usage[key];
-  run.pending.push(...pending);
-  run.answered = calls.length === 0;
-  run.finalText = text;
+  talk.pending.push(...pending);
+  talk.answered = calls.length === 0;
+  talk.finalText = text;
 }
 
 async function handleCall(session, pending) {
   const run = session.run;
+  const talk = talking(run);
   const { call } = pending;
   const close = (error) => {
-    run.pending.shift();
+    talk.pending.shift();
     session.context += tokens(error.message);
-    append(session, [
-      E.toolCompleted({ call_id: call.call_id, ok: false, output: error.message, error }),
-    ]);
+    append(
+      session,
+      tagged(run, [
+        E.toolCompleted({ call_id: call.call_id, ok: false, output: error.message, error }),
+      ]),
+    );
   };
   if (pending.invalid) return close(pending.invalid);
   if (pending.decision === "deny") {
@@ -725,13 +813,16 @@ async function handleCall(session, pending) {
     return close(errorInfo("denied", `${call.name} is not allowed: ${why}.`));
   }
   if (pending.decision === "ask" && !pending.resolution) {
-    const fresh = run.pending.filter((p) => p.decision === "ask" && !p.resolution && !p.asked);
+    const fresh = talk.pending.filter((p) => p.decision === "ask" && !p.resolution && !p.asked);
     append(
       session,
-      fresh.map((p) => {
-        p.asked = true;
-        return E.approvalRequested(p.call.call_id, summarize(p.call));
-      }),
+      tagged(
+        run,
+        fresh.map((p) => {
+          p.asked = true;
+          return E.approvalRequested(p.call.call_id, summarize(p.call));
+        }),
+      ),
     );
     session.waiting = true;
     const since = Date.now();
@@ -743,20 +834,40 @@ async function handleCall(session, pending) {
   if (pending.resolution?.decision === "deny") {
     const note = pending.resolution.note ? ` Note: ${pending.resolution.note}` : "";
     close(errorInfo("denied", `The user denied this ${call.name} call.${note}`));
-    run.script = [
+    talk.script = [
       {
         text: "I did not make the change because the call was denied. Tell me if you want a different approach.",
       },
     ];
     return;
   }
-  run.pending.shift();
-  await execute(session, call);
+  talk.pending.shift();
+  if (call.name !== "delegate") return execute(session, call);
+  if (run.sub) {
+    const message = "A sub-agent cannot delegate. Do the task yourself with the other tools.";
+    const error = errorInfo("no_nesting", message);
+    append(session, tagged(run, [E.toolCompleted({ call_id: call.call_id, ok: false, error })]));
+    return;
+  }
+  append(session, [E.toolStarted(call.call_id, 1)]);
+  run.sub = {
+    id: call.call_id,
+    began: Date.now(),
+    script: plan(String(call.args.task ?? "")),
+    pending: [],
+    steps: 0,
+    answered: false,
+    finalText: "",
+    briefed: false,
+  };
 }
 
 /** tool.started, the tool itself, tool.completed, and a snapshot after a mutating tool. */
 async function execute(session, call) {
-  append(session, [E.toolStarted(call.call_id, 1)]);
+  // The tag is the call's: a stop can end the delegation while the tool runs.
+  const tag = tagOf(session.run);
+  const record = (data) => append(session, [{ ...data, ...tag }]);
+  record(E.toolStarted(call.call_id, 1));
   const began = Date.now();
   let result;
   if (call.name === "run") {
@@ -769,7 +880,7 @@ async function execute(session, call) {
   if (session.dead) return;
   if (session.cancelRequested) {
     const error = errorInfo("cancelled", "The run was cancelled while this tool was running.");
-    append(session, [
+    record(
       E.toolCompleted({
         call_id: call.call_id,
         ok: false,
@@ -777,15 +888,17 @@ async function execute(session, call) {
         error,
         duration_ms: elapsed(began),
       }),
-    ]);
+    );
     return;
   }
   const clipped = clip(session, call.call_id, result.output);
   session.context += tokens(clipped.output);
-  append(session, [
+  record(
     E.toolCompleted({ call_id: call.call_id, ...result, ...clipped, duration_ms: elapsed(began) }),
-  ]);
-  if (MUTATING.has(call.name) && session.config.features.snapshots) snapshot(session, call.call_id);
+  );
+  if (MUTATING.has(call.name) && session.config.features.snapshots) {
+    snapshot(session, call.call_id, tag);
+  }
 }
 
 async function shell(session, call) {
@@ -829,11 +942,11 @@ function clip(session, call_id, output) {
   };
 }
 
-function snapshot(session, call_id) {
+function snapshot(session, call_id, tag = {}) {
   let size = 0;
   for (const content of session.workspace.values()) size += content.length;
   if (size > SNAPSHOT_MAX_CHARS) {
-    append(session, [E.workspaceSnapshotted(null, call_id, 0, "too_large")]);
+    append(session, [{ ...E.workspaceSnapshotted(null, call_id, 0, "too_large"), ...tag }]);
     return;
   }
   const id = `snap_${session.id.slice(4)}_${String(session.snapshots.size + 1).padStart(2, "0")}`;
@@ -841,7 +954,8 @@ function snapshot(session, call_id) {
   const previous = session.lastSnapshot ? session.snapshots.get(session.lastSnapshot) : null;
   session.snapshots.set(id, frozen);
   session.lastSnapshot = id;
-  append(session, [E.workspaceSnapshotted(id, call_id, diffWorkspaces(previous, frozen).length)]);
+  const changed = diffWorkspaces(previous, frozen).length;
+  append(session, [{ ...E.workspaceSnapshotted(id, call_id, changed), ...tag }]);
 }
 
 /** Rule 5: the model asked for nothing, so run the completion checks or accept the answer. */
@@ -1038,9 +1152,9 @@ async function postApproval(session, req) {
     throw invalid("decision must be allow or deny.");
   const scope = body.scope ?? "once";
   if (scope !== "once" && scope !== "session") throw invalid("scope must be once or session.");
-  const pending = session.run?.pending.find(
-    (p) => p.call.call_id === body.call_id && p.asked && !p.resolution,
-  );
+  // A call of the agent or of its sub-agent.
+  const waiting = [...(session.run?.pending ?? []), ...(session.run?.sub?.pending ?? [])];
+  const pending = waiting.find((p) => p.call.call_id === body.call_id && p.asked && !p.resolution);
   if (!pending)
     throw new HttpError(409, "not_pending", `No approval is pending for call ${body.call_id}.`);
   const note = typeof body.note === "string" ? body.note : "";
@@ -1048,7 +1162,7 @@ async function postApproval(session, req) {
   const [event] = append(session, [E.approvalResolved(body.call_id, body.decision, scope, note)]);
   if (body.decision === "allow" && scope === "session") {
     session.grants.add(pending.call.name);
-    for (const other of session.run.pending) {
+    for (const other of waiting) {
       if (other.call.name === pending.call.name && other.decision === "ask" && !other.resolution) {
         other.resolution = { decision: "allow", note: "" };
       }
@@ -1329,6 +1443,9 @@ async function route(req, res) {
   }
   if (method === "POST" && path === "/__mock/attempts") {
     return send(res, 201, { sessions: attemptSessions(seededAt).map(load).map(record) });
+  }
+  if (method === "POST" && path === "/__mock/delegation") {
+    return send(res, 201, record(load(delegationSession(seededAt))));
   }
   if (method === "POST" && path === "/__mock/free-slots") {
     const held = [...sessions.values()].filter((session) => session.slotHeld);

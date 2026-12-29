@@ -30,6 +30,7 @@ function listPoints(transcript: Transcript): Point[] {
   const proposed = new Map<StepItem, number>();
   let step: StepItem | null = null;
   for (const item of items) {
+    if ((item.kind === "step" || item.kind === "tool") && item.delegation !== null) continue;
     if (item.kind === "step") step = item;
     else if (item.kind === "tool" && item.origin === "model" && step) {
       proposed.set(step, (proposed.get(step) ?? 0) + 1);
@@ -44,6 +45,8 @@ function listPoints(transcript: Transcript): Point[] {
   let callNo = 0;
   step = null;
   for (const item of items) {
+    // A sub-agent's work has no point of its own: the delegation it is part of has one.
+    if ((item.kind === "step" || item.kind === "tool") && item.delegation !== null) continue;
     if (item.kind === "user") {
       messages += 1;
       // As for `editSeq` in thread.ts: a message sent into a run has no point before it.

@@ -1,6 +1,7 @@
 // The chat thread's view model: which blocks the folded log produces, in order. A user message
 // is a bubble. Everything the agent did between two bubbles is one agent block: its tool calls
-// summed up in one sentence, its answer, the files it changed and how its run ended.
+// summed up in one sentence, its answer, the files it changed and how its run ended. What a
+// sub-agent did stands inside the call that started it, as the server's fold keeps it.
 //
 // `buildThread` runs on every transcript change. It passes over the items once, and a bubble or
 // a finished agent block whose items are the same objects as the last time is returned as the
@@ -104,6 +105,8 @@ export interface ToolEntry {
    * is open and when the workspace could not be recorded there.
    */
   afterSeq: number | null;
+  /** Of a `delegate` call that started its sub-agent: the sub-agent's own lines. */
+  sub: Entry[] | null;
 }
 
 /** A step that proposed no tool call and has something to read besides the block's answer. */
@@ -179,6 +182,8 @@ export type Status = (
   | { kind: "running_tool" | "waiting_for_approval"; call: ToolEntry }
   | { kind: "checking"; check: Check }
 ) & {
+  /** It is a sub-agent that does it; `stepNo` is then its own. */
+  subAgent?: true;
   /** The run's newest step. Null before its first model call. */
   stepNo: number | null;
   /** When this began: the time of the newest event that moved the run on. */
@@ -286,6 +291,10 @@ const WORDING = new Map<string, Wording>([
   ["write_file", { did: "wrote", doing: "writing", todo: "write", one: "a file", many: "files" }],
   ["edit_file", { did: "edited", doing: "editing", todo: "edit", one: "a file", many: "files" }],
   ["run", { did: "ran", doing: "running", todo: "run", one: "a command", many: "commands" }],
+  [
+    "delegate",
+    { did: "delegated", doing: "delegating", todo: "delegate", one: "a task", many: "tasks" },
+  ],
 ]);
 
 const OTHER_TOOL: Wording = {
@@ -315,6 +324,7 @@ function subjectOf({ name, args }: ToolItem): Part | null {
   if (name === "list_files") return target === "." ? plain("the workspace") : code(target);
   // The pattern comes back in quotation marks, which the code font would only repeat.
   if (name === "search") return args.pattern ? plain(target) : null;
+  if (name === "delegate") return target === "" ? null : plain(`“${target}”`);
   return target === "" ? null : code(target);
 }
 
@@ -322,7 +332,9 @@ function subjectOf({ name, args }: ToolItem): Part | null {
 function clause(name: string, tense: Tense, subjects: readonly (Part | null)[]): Part[] {
   const distinct = new Set(subjects.map((subject) => subject?.text)).size;
   const wording = WORDING.get(name) ?? OTHER_TOOL;
-  if (distinct > 1) return [plain(`${verb(name, tense)} ${distinct} ${wording.many}`)];
+  // Delegations are counted, also when their tasks read alike.
+  const several = name === "delegate" ? subjects.length : distinct;
+  if (several > 1) return [plain(`${verb(name, tense)} ${several} ${wording.many}`)];
   const times = subjects.length > 1 ? ` ${subjects.length} times` : "";
   return [plain(`${verb(name, tense)} `), subjects[0] ?? plain(wording.one), plain(times)];
 }
@@ -359,6 +371,9 @@ function outcomeOf(item: ToolItem): CallOutcome {
 function tenseOf(item: ToolItem): Tense {
   const outcome = outcomeOf(item);
   if (outcome === "ok" || (item.name === "run" && item.error?.kind === "exit_code")) return "did";
+  // A sub-agent that gave up did work all the same; a blank task started none.
+  const gaveUp = item.name === "delegate" && outcome === "failed";
+  if (gaveUp && item.error?.kind !== "invalid_arguments") return "did";
   if (outcome === "running" || item.state === "approved") return "doing";
   if (outcome === "waiting") return "wants";
   if (outcome === "proposed") return item.decision === "allow" ? "doing" : "wants";
@@ -379,7 +394,12 @@ const changesWorkspace = (item: ToolItem): boolean =>
 export const callLabel = (item: ToolItem): Part[] =>
   sentence(clause(item.name, tenseOf(item), [subjectOf(item)]));
 
-function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | null): ToolEntry {
+function toolEntry(
+  item: ToolItem,
+  step: StepItem | null,
+  thought: Thought | null,
+  sub: Entry[] | null,
+): ToolEntry {
   return {
     kind: "tool",
     key: item.key,
@@ -392,6 +412,7 @@ function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | nul
     thought,
     recorded: item.snapshotId !== null ? true : item.notRecorded !== null ? false : null,
     afterSeq: item.notRecorded === null ? item.endSeq : null,
+    sub,
   };
 }
 
@@ -427,7 +448,8 @@ export function summarize(entries: readonly Entry[]): Summary | null {
       stretch = { name: item.name, tense, subjects: [], steps: [] };
       stretches.push(stretch);
     }
-    stretch.subjects.push(subjectOf(item));
+    // The line counts delegations: a task is too long to stand in it, and its row has it.
+    stretch.subjects.push(item.name === "delegate" ? null : subjectOf(item));
     if (stepNo !== null) stretch.steps.push(stepNo);
   }
   if (stretches.length === 0 && !reasoned) return null;
@@ -525,9 +547,10 @@ function statusOf(
   items: readonly Item[],
   entries: readonly Entry[],
   checks: ReadonlyMap<string, Check>,
+  subs: Subs,
+  stepNo: number | null,
 ): Status {
-  const steps = live.run?.steps ?? 0;
-  const base = { stepNo: steps > 0 ? steps : null, since: live.movedAt };
+  const base = { stepNo, since: live.movedAt };
   if (live.cancelRequested) return { kind: "stopping", ...base };
 
   let next: ToolEntry | null = null;
@@ -535,6 +558,13 @@ function statusOf(
     if (entry.kind !== "tool") continue;
     if (entry.outcome === "waiting") return { kind: "waiting_for_approval", call: entry, ...base };
     if (entry.outcome === "proposed" || entry.outcome === "running") next ??= entry;
+  }
+  if (next?.item.name === "delegate" && next.outcome === "running") {
+    // The run is doing what its sub-agent is doing.
+    const own = subs.get(next.item.callId) ?? [];
+    const step = own.findLast((item) => item.kind === "step")?.stepNo ?? null;
+    const inner = statusOf(live, own, next.sub ?? [], NO_CHECKS, NO_SUBS, step);
+    return { ...inner, subAgent: true };
   }
   if (next) return { kind: "running_tool", call: next, ...base };
 
@@ -570,26 +600,42 @@ function resultOf(run: RunItem): RunResult {
   };
 }
 
-/**
- * Build one agent block. `checks` are the completion checks of the run so far, by name; `live`
- * is the transcript when this is the open run's newest block.
- */
-function agentBlock(
-  segment: Segment,
+const NO_CHECKS: ReadonlyMap<string, Check> = new Map();
+
+/** The items of each sub-agent, by the id of the `delegate` call that started it. */
+type Subs = ReadonlyMap<string, readonly Item[]>;
+
+const NO_SUBS: Subs = new Map();
+
+/** The agent's own items of a segment, and those of each sub-agent. */
+function byAgent(items: readonly Item[]): { own: Item[]; subs: Subs } {
+  const own: Item[] = [];
+  const subs = new Map<string, Item[]>();
+  for (const item of items) {
+    const delegation = item.kind === "user" || item.kind === "run" ? null : item.delegation;
+    if (delegation === null) own.push(item);
+    else {
+      const theirs = subs.get(delegation);
+      if (theirs) theirs.push(item);
+      else subs.set(delegation, [item]);
+    }
+  }
+  return { own, subs };
+}
+
+/** The lines of one conversation: the agent's own items, or those of one sub-agent. */
+function linesOf(
+  items: readonly Item[],
+  answerStep: StepItem | null,
   checks: ReadonlyMap<string, Check>,
-  live: Transcript | null,
-): AgentBlock {
-  const { items } = segment;
-  const answerStep = answeringStep(items);
+  subs: Subs,
+): { entries: Entry[]; afterLastStep: number; run: RunItem | null } {
   const entries: Entry[] = [];
-  const files = new Map<string, ChangedFile["change"]>();
   let step: StepItem | null = null;
   /** The newest step, until its first tool call or whatever else follows it is seen. */
   let unplaced: StepItem | null = null;
   let afterLastStep = 0;
-  let lastChange: ToolItem | null = null;
   let run: RunItem | null = null;
-  let seqEnd: number | null = null;
 
   const placeStep = () => {
     const entry = unplaced && stepEntry(unplaced, unplaced === answerStep);
@@ -598,7 +644,6 @@ function agentBlock(
   };
 
   for (const item of items) {
-    seqEnd = Math.max(seqEnd ?? 0, item.seq, item.kind === "tool" ? (item.endSeq ?? 0) : 0);
     if (item.kind === "step") {
       placeStep();
       step = item;
@@ -609,13 +654,8 @@ function agentBlock(
       const firstOfStep = proposer !== null && proposer === unplaced;
       if (!firstOfStep) placeStep();
       unplaced = null;
-      entries.push(toolEntry(item, proposer, firstOfStep ? thoughtOf(proposer) : null));
-
-      const path = writtenPath(item);
-      if (path !== null && (item.name === "write_file" || !files.has(path))) {
-        files.set(path, item.name === "write_file" ? "written" : "edited");
-      }
-      if (changesWorkspace(item)) lastChange = item;
+      const thought = firstOfStep ? thoughtOf(proposer) : null;
+      entries.push(toolEntry(item, proposer, thought, subLines(item, subs.get(item.callId))));
     } else if (item.kind === "note") {
       placeStep();
       const { key, seq, note } = item;
@@ -639,6 +679,46 @@ function agentBlock(
     }
   }
   placeStep();
+  return { entries, afterLastStep, run };
+}
+
+/**
+ * The lines inside a `delegate` call. Once it has its result, the answer stands there and not
+ * among the lines as well.
+ */
+function subLines(call: ToolItem, items: readonly Item[] | undefined): Entry[] | null {
+  if (!items) return null;
+  const answer = call.state === "ok" ? answeringStep(items) : null;
+  return linesOf(items, answer, NO_CHECKS, NO_SUBS).entries;
+}
+
+/**
+ * Build one agent block. `checks` are the completion checks of the run so far, by name; `live`
+ * is the transcript when this is the open run's newest block.
+ */
+function agentBlock(
+  segment: Segment,
+  checks: ReadonlyMap<string, Check>,
+  live: Transcript | null,
+): AgentBlock {
+  const { items } = segment;
+  const { own, subs } = byAgent(items);
+  const answerStep = answeringStep(own);
+  const { entries, afterLastStep, run } = linesOf(own, answerStep, checks, subs);
+
+  // What changed is the block's, whoever of them changed it.
+  const files = new Map<string, ChangedFile["change"]>();
+  let lastChange: ToolItem | null = null;
+  let seqEnd: number | null = null;
+  for (const item of items) {
+    seqEnd = Math.max(seqEnd ?? 0, item.seq, item.kind === "tool" ? (item.endSeq ?? 0) : 0);
+    if (item.kind !== "tool") continue;
+    const path = writtenPath(item);
+    if (path !== null && (item.name === "write_file" || !files.has(path))) {
+      files.set(path, item.name === "write_file" ? "written" : "edited");
+    }
+    if (changesWorkspace(item)) lastChange = item;
+  }
 
   const worked = entries.slice(0, afterLastStep);
   const lastChecks: CheckResult[] = [];
@@ -647,6 +727,7 @@ function agentBlock(
     else worked.push(entry);
   }
 
+  const steps = live?.run?.steps ?? 0;
   return {
     kind: "agent",
     key: segment.key,
@@ -660,9 +741,9 @@ function agentBlock(
       text: answerStep.text,
       streaming: answerStep.streaming,
       cut: answerStep.finishReason === "length",
-      forced: wasForced(items, answerStep),
+      forced: wasForced(own, answerStep),
     },
-    status: live && statusOf(live, items, worked, checks),
+    status: live && statusOf(live, own, worked, checks, subs, steps > 0 ? steps : null),
     changes: lastChange && {
       files: Array.from(files, ([path, change]) => ({ path, change })),
       before: segment.before?.id ?? null,

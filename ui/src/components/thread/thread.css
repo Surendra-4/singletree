@@ -458,6 +458,7 @@ button.step[aria-expanded="true"] {
   overflow: hidden;
 }
 .thought,
+.task,
 .problem {
   margin: 4px 0;
   font-size: 13.5px;
@@ -467,6 +468,9 @@ button.step[aria-expanded="true"] {
 }
 .thought {
   color: var(--ink-3);
+}
+.task {
+  color: var(--ink-2);
 }
 .problem {
   color: var(--bad);
