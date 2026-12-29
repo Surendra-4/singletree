@@ -274,7 +274,7 @@ On GitHub:
   file with a smoke check; the UI's checks; the browser suites and the compared screenshots.
 - `audit.yml` looks for known vulnerabilities in the dependencies and for secrets in the history.
 - `browsers.yml` runs the interface in every browser, once a week and by hand.
-- `release.yml` publishes the images for a version tag. It has not been run yet.
+- `release.yml` publishes the images for a version tag. It has run once, for version 0.1.0.
 
 ## License
 
