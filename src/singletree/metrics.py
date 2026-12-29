@@ -5,7 +5,9 @@ something to report uses it in one line: `metrics.model_calls.labels(endpoint, "
 
 The metrics are served without a key, and every value of a label is a time series that is kept
 for good. So a label only ever takes values from a fixed set or from the configuration: never
-a tenant, a session, a path or anything else a caller chose.
+a tenant, a session, a path or anything else a caller chose. One label is wider: `tool` takes
+the names of the tools of configured MCP servers, which come from the servers' own lists. A
+server's `tools` list and its pin bound them (see docs/ARCHITECTURE.md).
 """
 
 from __future__ import annotations
