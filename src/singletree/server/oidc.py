@@ -77,6 +77,19 @@ class _Tokens(BaseModel):
     access_token: str | None = None
 
 
+def client_secret(config: OidcConfig) -> str | None:
+    """The secret in the variable `client_secret_env` names, or None for a public client."""
+    if config.client_secret_env is None:
+        return None
+    secret = os.environ.get(config.client_secret_env)
+    if not secret:
+        raise SingletreeError(
+            f"oidc.client_secret_env names the environment variable {config.client_secret_env}, "
+            "which is not set"
+        )
+    return secret
+
+
 class Provider:
     def __init__(
         self,
@@ -85,16 +98,8 @@ class Provider:
         transport: httpx.AsyncBaseTransport | None = None,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        secret = None
-        if config.client_secret_env is not None:
-            secret = os.environ.get(config.client_secret_env)
-            if not secret:
-                raise SingletreeError(
-                    f"oidc.client_secret_env names the environment variable "
-                    f"{config.client_secret_env}, which is not set"
-                )
         self._config = config
-        self._secret = secret
+        self._secret = client_secret(config)
         self._http = httpx.AsyncClient(
             headers={"Accept": "application/json"}, timeout=_TIMEOUT_S, transport=transport
         )

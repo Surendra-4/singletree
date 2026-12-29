@@ -706,6 +706,27 @@ def test_serve_warns_when_an_open_server_listens_beyond_this_machine(
     assert "auth is 'none' and the server listens on 0.0.0.0" in caplog.text
 
 
+def test_serve_without_its_client_secret_ends_before_it_opens_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configs, server = patch_serve(monkeypatch)
+    monkeypatch.delenv("TEST_OIDC_UNSET", raising=False)
+    path = tmp_path / "singletree.toml"
+    path.write_text(
+        'auth = "oidc"\n'
+        "[oidc]\n"
+        'issuer = "https://id.example.com"\n'
+        'client_id = "singletree"\n'
+        'client_secret_env = "TEST_OIDC_UNSET"\n'
+        'public_url = "https://singletree.example.com"\n'
+    )
+
+    assert cli.main(["serve", "--config", str(path)]) == 1
+
+    assert "TEST_OIDC_UNSET, which is not set" in capsys.readouterr().err
+    assert (configs, server.served) == ([], False)
+
+
 def test_an_interrupt_exits_with_the_conventional_code(monkeypatch: pytest.MonkeyPatch) -> None:
     async def build_runtime(config: ServerConfig) -> Runtime:
         raise KeyboardInterrupt

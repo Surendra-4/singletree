@@ -1,4 +1,4 @@
--- Signing in through an identity provider. A sign-in that has left for the provider, until it
+-- Signing in through an OpenID Connect provider. A sign-in that has left for the provider, until it
 -- comes back or expires, and the session it started in the browser until that expires. Of each
 -- secret only the SHA-256 is stored. Whoever loses one of these rows in a crash signs in again,
 -- so the tables are UNLOGGED, which also keeps them out of a backup.

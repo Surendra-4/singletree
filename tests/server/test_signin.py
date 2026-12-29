@@ -268,9 +268,7 @@ async def test_the_name_of_a_new_tenant_is_one_line_that_is_nobody_elses(
         "/" + "a" * 3000,
     ],
 )
-async def test_a_sign_in_never_leads_to_another_site(
-    idp: IdentityProvider, return_to: str
-) -> None:
+async def test_a_sign_in_never_leads_to_another_site(idp: IdentityProvider, return_to: str) -> None:
     async with serving(idp) as harness:
         back = await sign_in(browser(harness), idp, return_to)
 
@@ -707,7 +705,7 @@ async def test_no_route_that_changes_something_takes_a_cookie_from_another_page(
             answer = await person.request(method, url, headers=headers)
             answers[method, path] = (answer.status_code, answer.json()["error"]["kind"])
 
-        assert answers == {route: (403, "cross_origin") for route in changing}
+        assert answers == dict.fromkeys(changing, (403, "cross_origin"))
         # Reading is as before: another site's page cannot see what is answered.
         read = await person.get("/v1/sessions", headers=headers)
         assert [session["id"] for session in read.json()["sessions"]] == [session_id]

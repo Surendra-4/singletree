@@ -31,6 +31,7 @@ from singletree.runtime import build_runtime
 from singletree.sandbox import open_sandbox_provider
 from singletree.server import build_server
 from singletree.server.hostcheck import EVERY_ADDRESS
+from singletree.server.oidc import client_secret
 from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
 from singletree.smoke import add_smoke_commands
@@ -264,6 +265,8 @@ async def _serve(args: argparse.Namespace) -> None:
             "commands in its sandboxes",
             config.host,
         )
+    if config.auth == "oidc" and config.role != "worker":
+        client_secret(config.oidc)  # a missing one ends the start before anything is opened
     runtime = await build_runtime(config)
     await build_server(runtime).serve()
 
