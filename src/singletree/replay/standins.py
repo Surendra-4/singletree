@@ -23,11 +23,13 @@ from singletree.events import (
     ContextCompacted,
     Event,
     EventData,
+    MemoryShown,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
     RunCompleted,
     SessionConfig,
+    ShownNote,
     ToolCompleted,
     ToolsOffered,
     ToolStarted,
@@ -317,6 +319,17 @@ def _offered_before(recorded: Sequence[Event], position: int) -> list[ToolSpec]:
         if isinstance(data, ToolsOffered):
             return offered_specs(data)
     return []
+
+
+class RecordedNotes:
+    """The notes the recording shows at this point, or none: a replay has no store of notes."""
+
+    def __init__(self, log: ReplayLog) -> None:
+        self._log = log
+
+    async def __call__(self, tenant_id: str) -> Sequence[ShownNote]:
+        due = self._log.due()
+        return due.notes if isinstance(due, MemoryShown) else ()
 
 
 class NoSandbox:

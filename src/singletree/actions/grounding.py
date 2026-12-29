@@ -12,6 +12,8 @@ from singletree.protocols import ExistenceCheck, RefTable, ToolSpec
 _REPLACE_DISTANCE = 2
 _SUGGEST_DISTANCE = 4
 _MAX_SUGGESTIONS = 5
+# How to come to know a value of a kind, where listing files is not the way.
+_FIND_FIRST = {"note": "find it with recall first"}
 _SHOWN_ADDRESS_CHARS = 200
 
 
@@ -62,7 +64,7 @@ async def ground_arguments(
         elif known:
             hint = f"Use a {kind} that a tool result has shown."
         else:
-            hint = f"No {kind} is known yet; list what exists first."
+            hint = f"No {kind} is known yet; {_FIND_FIRST.get(kind, 'list what exists first')}."
         problem = (
             f'"{value}" is not a known {kind}.'
             if exists is None

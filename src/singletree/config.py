@@ -259,6 +259,16 @@ class McpServerConfig(Frozen):
         return self
 
 
+class MemoryConfig(Frozen):
+    """Notes that a tenant's sessions keep across sessions. Off unless turned on."""
+
+    enabled: bool = False
+    max_notes_per_tenant: int = Field(default=200, gt=0)
+    max_note_chars: int = Field(default=400, gt=0)
+    # characters of notes, newest first, that a new session is shown; 0 shows none
+    max_shown_chars: int = Field(default=1200, ge=0)
+
+
 class WebConfig(Frozen):
     """The web tools, which the server itself carries out. Off unless turned on here."""
 
@@ -304,6 +314,7 @@ class ServerConfig(Frozen):
     admin: AdminConfig = AdminConfig()
     mcp: tuple[McpServerConfig, ...] = ()
     web: WebConfig = WebConfig()
+    memory: MemoryConfig = MemoryConfig()
     # "none" serves one local tenant without keys; "oidc" lets people sign in in a browser
     # through an identity provider, and programs still use keys
     auth: Literal["api_key", "none", "oidc"] = "api_key"

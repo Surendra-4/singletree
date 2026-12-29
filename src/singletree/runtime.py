@@ -6,6 +6,7 @@ import contextlib
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 
 from singletree.actions import DefaultStepRunner
 from singletree.bus import open_bus
@@ -15,12 +16,14 @@ from singletree.ids import new_id
 from singletree.mcpclient import McpManager
 from singletree.metrics import Metrics
 from singletree.model import open_models
+from singletree.notes import newest_notes
 from singletree.protocols import (
     Bus,
     EngineDeps,
     EventStore,
     InferenceScheduler,
     ModelRegistry,
+    NoteSource,
     SandboxProvider,
     SessionDriver,
     ToolRegistry,
@@ -29,6 +32,7 @@ from singletree.sandbox import open_sandbox_provider
 from singletree.scheduler import SlotScheduler
 from singletree.store import open_store
 from singletree.tools import builtin_registry
+from singletree.tools.memory import add_memory_tools
 from singletree.tools.web import add_web_tools
 from singletree.web.fetch import WebClient
 
@@ -81,6 +85,10 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         await sandboxes.selftest()
         tools = builtin_registry()
         add_web_tools(tools, WebClient(config.web))
+        notes: NoteSource | None = None
+        if config.memory.enabled:
+            add_memory_tools(tools, store, config.memory)
+            notes = partial(newest_notes, store, config.memory.max_shown_chars)
         mcp = McpManager(
             config.mcp, taken=lambda name: tools.get(name) is not None, metrics=metrics
         )
@@ -99,6 +107,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         now=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         metrics=metrics,
+        notes=notes,
         source=mcp,
     )
     return Runtime(

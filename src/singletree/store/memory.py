@@ -32,6 +32,8 @@ from singletree.protocols import (
     LeaseLost,
     LiveSession,
     LiveSessions,
+    Note,
+    NoteAuthor,
     NotFound,
     PendingSignIn,
     RunOutcome,
@@ -116,6 +118,7 @@ class MemoryStore:
         self._keys: dict[str, ApiKey] = {}  # secret hash -> key
         self._usage: defaultdict[tuple[str, date], Counts] = defaultdict(Counts)
         self._deleted: dict[str, str] = {}  # session whose files are still there -> tenant
+        self._notes: dict[str, Note] = {}  # id -> note
         self._admin_codes: dict[str, tuple[str, datetime]] = {}  # hash -> address, expiry
         self._admin_sessions: dict[str, AdminSession] = {}  # token hash -> session
         # state hash -> the hash of the browser's secret, the sign-in, expiry
@@ -159,6 +162,7 @@ class MemoryStore:
         self._browser_sessions = {
             h: s for h, s in self._browser_sessions.items() if s.tenant_id != tenant_id
         }
+        self._notes = {i: n for i, n in self._notes.items() if n.tenant_id != tenant_id}
         for used in [used for used in self._usage if used[0] == tenant_id]:
             del self._usage[used]
         return True
@@ -196,6 +200,58 @@ class MemoryStore:
     async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
         keys = [k for k in self._keys.values() if k.tenant_id == tenant_id]
         return sorted(keys, key=lambda k: k.created_at)
+
+    # ---- notes
+
+    async def add_note(
+        self,
+        tenant_id: str,
+        text: str,
+        *,
+        written_by: NoteAuthor,
+        session_id: str | None = None,
+        limit: int,
+    ) -> tuple[Note, bool] | None:
+        if tenant_id not in self._tenants:
+            raise NotFound(f"tenant {tenant_id}")
+        kept = [note for note in self._notes.values() if note.tenant_id == tenant_id]
+        if (same := next((note for note in kept if note.text == text), None)) is not None:
+            return same, False
+        if len(kept) >= limit:
+            return None
+        note = Note(
+            id=new_id("note"),
+            tenant_id=tenant_id,
+            text=text,
+            created_at=self._now(),
+            written_by=written_by,
+            session_id=session_id,
+        )
+        self._notes[note.id] = note
+        return note, True
+
+    async def list_notes(
+        self, tenant_id: str, *, limit: int | None = None, before: str | None = None
+    ) -> list[Note]:
+        ids = sorted(
+            (
+                i
+                for i, note in self._notes.items()
+                if note.tenant_id == tenant_id and (before is None or i < before)
+            ),
+            reverse=True,
+        )
+        return [self._notes[i] for i in ids[:limit]]
+
+    async def delete_note(self, tenant_id: str, note_id: str) -> bool:
+        note = self._notes.get(note_id)
+        if note is None or note.tenant_id != tenant_id:
+            return False
+        del self._notes[note_id]
+        return True
+
+    async def delete_notes(self, tenant_id: str) -> None:
+        self._notes = {i: n for i, n in self._notes.items() if n.tenant_id != tenant_id}
 
     # ---- sessions
 

@@ -41,6 +41,7 @@ from singletree.protocols import (
     FileChange,
     InferenceScheduler,
     ModelClient,
+    NoteSource,
     Step,
     ToolContext,
     ToolOutput,
@@ -248,6 +249,7 @@ class Kit:
         bus: MemoryBus | None = None,
         poll_s: float = 2.0,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        notes: NoteSource | None = None,
     ) -> None:
         self.clock = Clock()
         self.store = MemoryStore(now=self.clock.now, monotonic=self.clock.monotonic)
@@ -272,6 +274,7 @@ class Kit:
             now=self.clock.now,
             monotonic=self.clock.monotonic,
             metrics=self.metrics,
+            notes=notes,
         )
         self.engine = Engine(deps, sleep=sleep or self._sleep, tool_grace_s=0.0, poll_s=poll_s)
 

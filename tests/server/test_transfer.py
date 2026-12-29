@@ -299,6 +299,18 @@ async def test_fork_uses_the_last_record_when_nothing_since_can_have_changed_the
     assert harness.sandboxes.clones == [(parent_id, "snap1", child["id"], harness.tenant_id)]
 
 
+async def test_a_call_that_changes_notes_and_no_files_does_not_hold_up_a_fork(
+    harness: Harness,
+) -> None:
+    remember = ToolCall(call_id="c4", name="remember", args={"text": "tabs"})
+    parent_id = await parent_session(harness, *ran(remember))
+
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 11})
+
+    assert response.status_code == 201, response.text
+    assert harness.sandboxes.workspaces[response.json()["id"]] == {"a.txt": b"one"}
+
+
 async def test_fork_is_exact_again_once_a_later_command_is_recorded(harness: Harness) -> None:
     again = ToolCall(call_id="c4", name="run", args={"command": "echo three > c.txt"})
     recorded = WorkspaceSnapshotted(snapshot_id="snap2", call_id="c4")

@@ -24,7 +24,7 @@ from singletree.events import (
     WorkspaceSnapshotted,
 )
 from singletree.offloop import off_loop
-from singletree.protocols import EventStore, ToolRegistry
+from singletree.protocols import OUTSIDE_WORKSPACE, EventStore, ToolRegistry
 from singletree.state import PendingCall, SessionState, advance, fold
 
 _PAGE = 500
@@ -135,10 +135,10 @@ def fork_point(log: Sequence[Event], at_seq: int, tools: ToolRegistry) -> ForkPo
                 added = {spec.name for spec in offered}
             case ToolRequested(call=call):
                 names[call.call_id] = call.name
-            case ToolStarted(call_id=call_id) if names.get(
-                call_id
-            ) not in added and _may_change_files(tools, names.get(call_id)):
-                changing, completed = call_id, False
+            case ToolStarted(call_id=call_id):
+                name = names.get(call_id)
+                if name not in added and _may_change_files(tools, name):
+                    changing, completed = call_id, False
             case ToolCompleted(call_id=call_id) if call_id == changing:
                 completed = True
             case WorkspaceSnapshotted():
@@ -154,5 +154,8 @@ def fork_point(log: Sequence[Event], at_seq: int, tools: ToolRegistry) -> ForkPo
 def _may_change_files(tools: ToolRegistry, name: str | None) -> bool:
     """Whether a started call of the tool with this name can have changed the workspace. A
     call whose request is not in the log (None), or whose tool this server does not have, is
-    taken to have: an imported log can hold either, and nothing says what the call did."""
+    taken to have: an imported log can hold either, and nothing says what the call did. The
+    memory tools change notes and never files, also on a server that does not have them."""
+    if name in OUTSIDE_WORKSPACE:
+        return False
     return name is None or tools.writes_workspace(name)
