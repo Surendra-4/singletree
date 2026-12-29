@@ -4,12 +4,13 @@
 // loads after its own styles.
 
 import { type KeyboardEvent, memo, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { firstWords } from "../../format";
 import { useRewind } from "../../state/rewind";
 import type { Entry, ToolEntry } from "../../state/thread";
 import { stepTo } from "../files/keys";
 import { Ring } from "../Ring";
 import { labelled } from "./MarkLabel";
-import { callMark, firstWords, tickName, tickNote, tickParts } from "./words";
+import { callMark, tickName, tickNote, tickParts } from "./words";
 
 /** From this many calls on, the ticks of a block stand closer together. */
 const DENSE_FROM = 21;

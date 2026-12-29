@@ -287,7 +287,8 @@ button.status:hover {
   margin-top: 3px;
   transition: transform 0.2s var(--ease);
 }
-.work[data-open="true"] .work-line .icon {
+.work[data-open="true"] .work-line .icon,
+.work-line[aria-expanded="true"] .icon {
   transform: rotate(90deg);
 }
 .status .ring {
@@ -436,6 +437,25 @@ button.step[aria-expanded="true"] {
   white-space: normal;
 }
 
+/* The notes a session was shown, at the start of its thread: a line like the work line, and the
+   notes under it like the steps under that. */
+.shown-list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 6px 4px;
+  padding: 2px 0 2px 15px;
+  border-left: 1px solid var(--line);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.shown .link {
+  font-size: 13px;
+  line-height: 18px;
+}
+.thread > .shown + .user {
+  margin-top: 16px;
+}
+
 /* What a step opens to unfolds from under its line. The room around it is for the focus ring
    of what it holds, as around the list. */
 .opened {
@@ -491,6 +511,9 @@ button.step[aria-expanded="true"] {
 .detail-body {
   width: max-content;
   min-width: 100%;
+}
+.detail.wrap .detail-body {
+  width: auto;
 }
 .detail b {
   color: var(--ink);

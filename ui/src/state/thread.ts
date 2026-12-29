@@ -7,8 +7,8 @@
 // same object. The reducer keeps the identity of an item it did not touch, so only the block that
 // is still growing is built again and a memoised component skips all the others.
 
-import type { Check, Delivery, ErrorInfo, RunStatus } from "../api/types";
-import { cachedShare, summarizeTool } from "../format";
+import type { Check, Delivery, ErrorInfo, RunStatus, ShownNote } from "../api/types";
+import { cachedShare, firstWords, summarizeTool } from "../format";
 import type { OutboxMessage } from "./app";
 import {
   type Item,
@@ -63,6 +63,14 @@ export interface ForkBlock {
   key: string;
   parentId: string;
   atSeq: number;
+}
+
+/** The notes of earlier sessions that the session was shown before its first model call. */
+export interface NotesBlock {
+  kind: "notes";
+  key: string;
+  seq: number;
+  notes: readonly ShownNote[];
 }
 
 /**
@@ -255,7 +263,7 @@ export interface AgentBlock {
   forkSeq: number | null;
 }
 
-export type Block = UserBlock | AgentBlock | ForkBlock;
+export type Block = UserBlock | AgentBlock | ForkBlock | NotesBlock;
 
 // ---------------------------------------------------------------------------- wording
 
@@ -286,7 +294,36 @@ const WORDING = new Map<string, Wording>([
   ["write_file", { did: "wrote", doing: "writing", todo: "write", one: "a file", many: "files" }],
   ["edit_file", { did: "edited", doing: "editing", todo: "edit", one: "a file", many: "files" }],
   ["run", { did: "ran", doing: "running", todo: "run", one: "a command", many: "commands" }],
+  [
+    "web_search",
+    {
+      did: "searched the web for",
+      doing: "searching the web for",
+      todo: "search the web for",
+      one: "a query",
+      many: "queries",
+    },
+  ],
+  [
+    "web_fetch",
+    { did: "read", doing: "reading", todo: "read", one: "a web page", many: "web pages" },
+  ],
+  ["remember", { did: "saved", doing: "saving", todo: "save", one: "a note", many: "notes" }],
+  [
+    "recall",
+    {
+      did: "searched the notes for",
+      doing: "searching the notes for",
+      todo: "search the notes for",
+      one: "a query",
+      many: "queries",
+    },
+  ],
+  ["forget", { did: "forgot", doing: "forgetting", todo: "forget", one: "a note", many: "notes" }],
 ]);
+
+/** Tools that change what the server keeps and no file, so no record of the files follows them. */
+const OUTSIDE_WORKSPACE = new Set(["remember", "forget"]);
 
 const OTHER_TOOL: Wording = {
   did: "called",
@@ -309,12 +346,19 @@ function verb(name: string, tense: Tense): string {
 }
 
 /** What a call acts on, as its arguments name it. Null when they name nothing. */
-function subjectOf({ name, args }: ToolItem): Part | null {
+function subjectOf({ name, args, noteText }: ToolItem): Part | null {
   if (!WORDING.has(name)) return code(name);
   const { target } = summarizeTool(name, args);
   if (name === "list_files") return target === "." ? plain("the workspace") : code(target);
-  // The pattern comes back in quotation marks, which the code font would only repeat.
+  // The pattern and the queries come back in quotation marks, which the code font would only
+  // repeat.
   if (name === "search") return args.pattern ? plain(target) : null;
+  if (name === "web_search" || name === "recall") return target === "" ? null : plain(target);
+  if (name === "remember") return target === "" ? null : plain(`the note ${target}`);
+  // Its argument is an id, which says nothing to a person.
+  if (name === "forget") {
+    return noteText === null ? null : plain(`the note “${firstWords(noteText)}”`);
+  }
   return target === "" ? null : code(target);
 }
 
@@ -391,7 +435,7 @@ function toolEntry(item: ToolItem, step: StepItem | null, thought: Thought | nul
     stepNo: step?.stepNo ?? null,
     thought,
     recorded: item.snapshotId !== null ? true : item.notRecorded !== null ? false : null,
-    afterSeq: item.notRecorded === null ? item.endSeq : null,
+    afterSeq: item.notRecorded === null && !OUTSIDE_WORKSPACE.has(item.name) ? item.endSeq : null,
   };
 }
 
@@ -701,6 +745,17 @@ function finishedBlock(segment: Segment, checks: ReadonlyMap<string, Check>): Ag
   return block;
 }
 
+const shownBlocks = new WeakMap<NonNullable<Transcript["shown"]>, NotesBlock>();
+
+function notesBlock(shown: NonNullable<Transcript["shown"]>): NotesBlock {
+  let block = shownBlocks.get(shown);
+  if (!block) {
+    block = { kind: "notes", key: "notes", ...shown };
+    shownBlocks.set(shown, block);
+  }
+  return block;
+}
+
 const bubbles = new WeakMap<UserItem | OutboxMessage, UserBlock>();
 
 function loggedBubble(item: UserItem): UserBlock {
@@ -748,12 +803,13 @@ function unsentBubble(message: OutboxMessage): UserBlock {
 // ---------------------------------------------------------------------------- the thread
 
 /**
- * The thread of a session: the log's bubbles and agent blocks in order, then the messages the
- * server has queued, then the ones this tab has posted that the log does not show yet.
+ * The thread of a session: the notes it was shown, the log's bubbles and agent blocks in order,
+ * then the messages the server has queued, then the ones this tab has posted that the log does
+ * not show yet.
  */
 export function buildThread(transcript: Transcript, outbox: readonly OutboxMessage[]): Block[] {
-  const { items, snapshots, run, parentId, forkedAtSeq } = transcript;
-  const blocks: Block[] = [];
+  const { items, snapshots, run, parentId, forkedAtSeq, shown } = transcript;
+  const blocks: Block[] = shown ? [notesBlock(shown)] : [];
   const fork: ForkBlock | null =
     parentId !== null && forkedAtSeq !== null
       ? { kind: "fork", key: "fork", parentId, atSeq: forkedAtSeq }

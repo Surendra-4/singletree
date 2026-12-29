@@ -32,6 +32,8 @@ export interface Features {
   snapshots: boolean;
   /** Offer the web tools the server has on. */
   web: boolean;
+  /** Notes kept across sessions, where the server keeps them. */
+  memory: boolean;
 }
 
 export interface SessionConfig {
@@ -115,6 +117,18 @@ export interface MessageDelivered {
 export interface RunStarted {
   type: "run.started";
   run_id: string;
+}
+
+/** A note of an earlier session, as a new session was shown it. */
+export interface ShownNote {
+  id: string;
+  text: string;
+}
+
+/** The notes a session was shown before its first model call. At most once, never empty. */
+export interface MemoryShown {
+  type: "memory.shown";
+  notes: ShownNote[];
 }
 
 export interface ModelRequested {
@@ -269,7 +283,8 @@ export type EventData =
   | GuardIntervened
   | CheckCompleted
   | CancelRequested
-  | RunCompleted;
+  | RunCompleted
+  | MemoryShown;
 
 export interface SessionEvent {
   session_id: string;
@@ -391,6 +406,19 @@ export interface Meta {
   limits: Limits;
   /** Which web tools a session may ask for. */
   web: { fetch: boolean; search: boolean };
+  /** Whether a session may ask for notes kept across sessions. */
+  memory: boolean;
+}
+
+/** A note that a tenant's sessions keep across sessions, from `/v1/memories`. */
+export interface Note {
+  id: string;
+  tenant_id: string;
+  text: string;
+  created_at: string;
+  written_by: "model" | "user";
+  /** The session it was saved in. Null for one the user added. */
+  session_id: string | null;
 }
 
 export interface ApiErrorBody {

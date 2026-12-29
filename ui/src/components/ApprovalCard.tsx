@@ -44,6 +44,18 @@ function wordingOf(tool: string): Wording {
         why: "Permissions are set to ask, so every change to a file waits for you.",
         always: "Always allow edits in this session",
       };
+    case "remember":
+      return {
+        title: "Allow saving this note?",
+        why: "Permissions are set to ask, so every change to the notes waits for you.",
+        always: "Always allow saving notes in this session",
+      };
+    case "forget":
+      return {
+        title: "Allow deleting this note?",
+        why: "Permissions are set to ask, so every change to the notes waits for you.",
+        always: "Always allow deleting notes in this session",
+      };
     default:
       return {
         title: `Allow this call to ${tool}?`,
@@ -160,6 +172,11 @@ export function ApprovalCard({
           before={text(item, "old_text")}
           after={text(item, "new_text")}
         />
+      ) : item.name === "remember" || item.name === "forget" ? (
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
+        <pre className="approval-note" tabIndex={0}>
+          {item.name === "remember" ? text(item, "text") : (item.noteText ?? text(item, "id"))}
+        </pre>
       ) : (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
         <pre tabIndex={0}>{item.approval?.summary || item.name}</pre>

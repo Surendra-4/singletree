@@ -571,3 +571,40 @@ describe("forks", () => {
     expect(state).toMatchObject({ parentId: "ses_parent", forkedAtSeq: 42 });
   });
 });
+
+describe("notes", () => {
+  const note = (value: string) => ({ kind: "note", value });
+  const forget = (id: string, noteId: string) =>
+    ev.toolRequested(call(id, "forget", { id: noteId }));
+
+  it("keeps the notes a session was shown, and puts no item in the transcript for them", () => {
+    const shown = ev.memoryShown({ id: "note_1", text: "Tabs." });
+    const state = foldEvents(log(ev.created(), shown));
+    expect(state.shown).toEqual({ seq: 2, notes: [{ id: "note_1", text: "Tabs." }] });
+    expect(state.items).toEqual([]);
+  });
+
+  it("knows what a forgotten note said from where the session saw it", () => {
+    const state = foldEvents(
+      log(
+        ev.created(),
+        ev.memoryShown({ id: "note_1", text: "Shown." }),
+        ev.toolRequested(call("t1", "remember", { text: "Saved." })),
+        ev.toolCompleted("t1", true, "Saved as note note_2.", [note("note_2")]),
+        ev.toolRequested(call("t2", "recall", { query: "found" })),
+        ev.toolCompleted("t2", true, "- note_3: Found.\n- note_4: Found too.", [
+          note("note_3"),
+          note("note_4"),
+        ]),
+        forget("t3", "note_1"),
+        forget("t4", "note_2"),
+        forget("t5", "note_4"),
+        forget("t6", "note_9"),
+      ),
+    );
+    const named = state.items.flatMap((item) =>
+      item.kind === "tool" && item.name === "forget" ? [item.noteText] : [],
+    );
+    expect(named).toEqual(["Shown.", "Saved.", "Found too.", null]);
+  });
+});

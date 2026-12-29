@@ -1502,3 +1502,66 @@ describe("as more events arrive", () => {
     expect(toolEntry(lastAgent(buildThread(done, [])), "t1").outcome).toBe("ok");
   });
 });
+
+describe("the web and note tools", () => {
+  const search = call("t1", "web_search", { query: "pytest fixtures" });
+  const fetched = call("t2", "web_fetch", { url: "https://example.com/fixtures" });
+  const remember = call("t3", "remember", { text: "Tests run with make test." });
+  const recall = call("t4", "recall", { query: "how to run tests" });
+
+  const turn = (...calls: ToolCall[]) =>
+    lastAgent(
+      thread(log(...opening(), ...calls.flatMap((one, index) => toolStep(index + 1, one)))),
+    );
+
+  it("are worded by what was searched for, read or saved", () => {
+    expect(listed(turn(search, fetched, remember, recall).entries)).toEqual([
+      "Searched the web for “pytest fixtures”",
+      "Read `https://example.com/fixtures`",
+      "Saved the note “Tests run with make test.”",
+      "Searched the notes for “how to run tests”",
+    ]);
+  });
+
+  it("are counted by their kind when there are several", () => {
+    const other = call("t5", "web_fetch", { url: "https://example.com/marks" });
+    expect(turn(fetched, other).summary?.text).toBe("Read 2 web pages");
+    const second = call("t6", "remember", { text: "Tabs, not spaces." });
+    expect(turn(remember, second).summary?.text).toBe("Saved 2 notes");
+  });
+
+  it("name a forgotten note by its words when the session has seen them, never by its id", () => {
+    const forget = call("t7", "forget", { id: "note_1" });
+    const unseen = turn(forget);
+    expect(listed(unseen.entries)).toEqual(["Forgot a note"]);
+    const events = log(
+      ...opening(),
+      ev.memoryShown({ id: "note_1", text: "Tabs." }),
+      ...toolStep(1, forget),
+    );
+    expect(listed(lastAgent(thread(events)).entries)).toEqual(["Forgot the note “Tabs.”"]);
+  });
+
+  it("say that one did not go through in the words of any other failed step", () => {
+    const events = log(...opening(), ...toolStep(1, fetched, false));
+    expect(listed(lastAgent(thread(events)).entries)).toEqual([
+      "Tried to read `https://example.com/fixtures`",
+    ]);
+  });
+
+  it("offer no files and no fork after a step that only changed the notes", () => {
+    const block = turn(fetched, remember);
+    expect(toolEntry(block, "t2").afterSeq).not.toBeNull();
+    expect(toolEntry(block, "t3").afterSeq).toBeNull();
+  });
+
+  it("start the thread of a session that was shown notes with them", () => {
+    const events = log(...opening(), ev.memoryShown({ id: "note_1", text: "Tabs." }), ...answer(1, "Hi."));
+    const blocks = thread(events);
+    expect(shape(blocks)).toEqual(["notes", "user:delivered", "agent"]);
+    expect(blocks[0]).toMatchObject({ seq: 5, notes: [{ id: "note_1", text: "Tabs." }] });
+    // The same block as long as the notes are the same, so that it is not drawn again.
+    const state = foldEvents(events);
+    expect(buildThread(state, [])[0]).toBe(buildThread(state, [])[0]);
+  });
+});

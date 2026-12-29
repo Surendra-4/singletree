@@ -1,7 +1,15 @@
 // Builders for the event log used by the reducer and stream tests. Every event carries all of
 // its fields, as the server sends them.
 
-import type { EventData, SessionConfig, SessionEvent, ToolCall, Usage } from "../api/types";
+import type {
+  EventData,
+  Ref,
+  SessionConfig,
+  SessionEvent,
+  ShownNote,
+  ToolCall,
+  Usage,
+} from "../api/types";
 import { applyEvents, emptyTranscript, type Transcript } from "./transcript";
 
 const config: SessionConfig = {
@@ -20,6 +28,7 @@ const config: SessionConfig = {
     verify_completion: true,
     snapshots: true,
     web: false,
+    memory: false,
   },
   budgets: {
     max_steps: 40,
@@ -139,13 +148,14 @@ export const ev = {
     call_id: call,
     attempt,
   }),
-  toolCompleted: (call: string, ok: boolean, output = ""): EventData => ({
+  memoryShown: (...notes: ShownNote[]): EventData => ({ type: "memory.shown", notes }),
+  toolCompleted: (call: string, ok: boolean, output = "", refs: Ref[] = []): EventData => ({
     type: "tool.completed",
     call_id: call,
     ok,
     output,
     error: ok ? null : { kind: "denied", message: "denied", retryable: false },
-    refs: [],
+    refs,
     duration_ms: 12,
     truncated: false,
     full_output_path: null,

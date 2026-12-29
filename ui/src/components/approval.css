@@ -41,6 +41,12 @@
 .approval pre:focus-visible {
   outline-offset: 0;
 }
+/* A note is prose: it is read, not scrolled sideways. */
+.approval pre.approval-note {
+  font: 400 14px / 20px var(--sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .approval > .approval-file {
   display: flex;

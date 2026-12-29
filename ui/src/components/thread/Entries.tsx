@@ -105,10 +105,18 @@ function ToolDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
         </div>
       )}
       {problem && <p className="problem">{problem}</p>}
-      <DetailBlock>
+      <DetailBlock wrap={detail.wrap}>
         <div className="detail-body">
           <div>
-            <b>{detail.head}</b>
+            <b>
+              {detail.href ? (
+                <a href={detail.href} target="_blank" rel="noopener noreferrer" className="link">
+                  {detail.head}
+                </a>
+              ) : (
+                detail.head
+              )}
+            </b>
             {detail.aside && <span className="aside"> {detail.aside}</span>}
           </div>
           {detail.lines?.map((line, at) => (

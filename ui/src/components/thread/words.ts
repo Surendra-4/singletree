@@ -241,15 +241,6 @@ export function tickName(entry: ToolEntry): string {
   return `Rewind to ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
 }
 
-/** The start of a message, to tell it from the others in the name of a control. */
-export function firstWords(text: string): string {
-  const line = text.trim().replace(/\s+/g, " ");
-  if (line.length <= 48) return line;
-  const cut = line.slice(0, 48);
-  const end = cut.lastIndexOf(" ");
-  return `${(end > 24 ? cut.slice(0, end) : cut).trimEnd()}…`;
-}
-
 export function filesChangedWords(files: number): string {
   return `${count(files, "file")} changed`;
 }

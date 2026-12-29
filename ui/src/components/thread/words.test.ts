@@ -14,7 +14,6 @@ import {
   callProblem,
   endWords,
   factsLine,
-  firstWords,
   noteWords,
   queuedWords,
   repairWords,
@@ -439,22 +438,5 @@ describe("a call's tick on the line", () => {
     ).entries[0];
     if (byHarness?.kind !== "tool") throw new Error("the block has no tool call");
     expect(labelOf(byHarness)).toBe("A call by the harness: listed the workspace");
-  });
-});
-
-describe("the first words of a message", () => {
-  it("are the whole of a short message, on one line", () => {
-    expect(firstWords("  Fix the date parser.\n\nAnd add a test. ")).toBe(
-      "Fix the date parser. And add a test.",
-    );
-  });
-
-  it("stop at a word and say that more follows", () => {
-    const long = "The date parser swaps day and month for dates like 03/04/2024. Fix it.";
-    expect(firstWords(long)).toBe("The date parser swaps day and month for dates…");
-  });
-
-  it("cut a word that has no end in sight", () => {
-    expect(firstWords("x".repeat(80))).toBe(`${"x".repeat(48)}…`);
   });
 });

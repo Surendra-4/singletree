@@ -4,6 +4,7 @@
 import type { JsonValue } from "../../api/types";
 import { type DiffLine, diffLines } from "../../diff/lines";
 import { summarizeTool } from "../../format";
+import { safeHref } from "../../markdown/inline";
 import type { ChangedFile, Changes } from "../../state/thread";
 import type { ToolItem } from "../../state/transcript";
 import type { FileStat } from "../../state/workspace";
@@ -18,6 +19,10 @@ export interface CallDetail {
   /** How many lines of a long change are left out of `lines`. */
   cut: number;
   output: string;
+  /** Where `head` leads when it is a web address that can be a link. */
+  href?: string;
+  /** It is prose, a page or a note, whose lines are broken to fit. */
+  wrap?: boolean;
 }
 
 /** How many lines of a change an opened call shows. The files panel has the whole file. */
@@ -45,6 +50,25 @@ export function callDetail(item: ToolItem): CallDetail {
     }
     case "search":
       return { head: text(args.pattern), aside: detail, lines: null, cut: 0, output };
+    case "web_fetch": {
+      const head = text(args.url);
+      // Only http and https: a model wrote this address, and it may be anything.
+      const href = /^https?:/i.test(head) ? (safeHref(head) ?? undefined) : undefined;
+      return { head, aside: "", lines: null, cut: 0, output, href, wrap: true };
+    }
+    case "web_search": {
+      // The results start by repeating the query, which is the head already.
+      const found = output.replace(/^Web search results for: .*\n/, "");
+      return { head: text(args.query), aside: "", lines: null, cut: 0, output: found, wrap: true };
+    }
+    case "remember":
+      return { head: text(args.text), aside: "", lines: null, cut: 0, output, wrap: true };
+    case "recall":
+      return { head: text(args.query), aside: "", lines: null, cut: 0, output, wrap: true };
+    case "forget": {
+      const head = item.noteText ?? text(args.id);
+      return { head, aside: "", lines: null, cut: 0, output, wrap: true };
+    }
     case "read_file":
     case "list_files":
       return { head: target, aside: detail, lines: null, cut: 0, output };

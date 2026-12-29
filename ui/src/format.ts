@@ -95,6 +95,18 @@ const text = (value: JsonValue | undefined): string =>
       ? ""
       : JSON.stringify(value);
 
+/** The start of a text, to tell it from others in a line that has no room for all of it. */
+export function firstWords(text: string): string {
+  const line = text.trim().replace(/\s+/g, " ");
+  if (line.length <= 48) return line;
+  const cut = line.slice(0, 48);
+  const end = cut.lastIndexOf(" ");
+  return `${(end > 24 ? cut.slice(0, end) : cut).trimEnd()}…`;
+}
+
+/** Words that a person or a model wrote, quoted and short enough for a line. */
+const quoted = (value: string): string => `“${firstWords(value)}”`;
+
 const firstLine = (value: string): string => {
   const line = value.split("\n", 1)[0] ?? "";
   return value.includes("\n") ? `${line} …` : line;
@@ -140,6 +152,15 @@ export function summarizeTool(name: string, args: Record<string, JsonValue>): To
       };
     case "run":
       return { target: firstLine(text(args.command)), detail: "" };
+    case "web_search":
+    case "recall":
+      return { target: args.query ? quoted(text(args.query)) : "", detail: "" };
+    case "web_fetch":
+      return { target: firstWords(text(args.url)), detail: "" };
+    case "remember":
+      return { target: args.text ? quoted(text(args.text)) : "", detail: "" };
+    case "forget":
+      return { target: text(args.id), detail: "" };
     default:
       return { target: firstLine(JSON.stringify(args)), detail: "" };
   }
