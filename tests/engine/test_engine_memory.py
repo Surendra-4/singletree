@@ -17,7 +17,7 @@ from singletree.events import (
     ToolCompleted,
     WorkspaceSnapshotted,
 )
-from singletree.protocols import HarnessNote, UserTurn
+from singletree.protocols import HarnessNote, ModelError, Step, UserTurn
 from singletree.state import fold
 
 NOTES = (
@@ -66,6 +66,22 @@ async def test_a_session_with_memory_is_shown_the_notes_once_before_its_first_mo
     assert first == (UserTurn(message_id="m1", text="hello"), HarnessNote(text=SHOWN))
     assert second.count(HarnessNote(text=SHOWN)) == 1
     assert len(source.asked) == 1
+
+
+async def test_a_session_that_no_model_has_answered_yet_is_still_shown_the_notes() -> None:
+    def away(_: object) -> Step:
+        raise ModelError("connection", "refused", retryable=False)
+
+    source = Source(notes=())
+    kit = await Kit([away, step(text="one")], notes=source).open(remembering())
+
+    await kit.say("hello")
+    await kit.drive()
+    source.notes = NOTES
+    await kit.say("again")
+    await kit.drive()
+
+    assert await kit.of(MemoryShown) == [MemoryShown(notes=NOTES)]
 
 
 async def test_the_notes_come_before_the_workspace_listing() -> None:

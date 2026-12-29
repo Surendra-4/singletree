@@ -145,17 +145,11 @@ def decide(
 
 
 def notes_due(state: SessionState) -> bool:
-    """Whether the next thing toward the model is the first call of a session with memory on
-    that has not been shown the notes of earlier sessions. The driver records them then, before
-    the workspace listing where one is made: a session without any note records nothing."""
-    run = state.run
-    return (
-        state.config.features.memory
-        and not state.notes_shown
-        and state.runs == 1
-        and run is not None
-        and run.steps == 0
-    )
+    """Whether a session with memory on is still to be shown the notes of earlier sessions: it
+    has not been, and no model has answered it yet. The driver records them before it goes
+    toward the model, so before the workspace listing where one is made. Where there is no note
+    then, nothing is recorded."""
+    return state.config.features.memory and not state.notes_shown and state.answered_by is None
 
 
 def _next_call(state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec]) -> Effect:
