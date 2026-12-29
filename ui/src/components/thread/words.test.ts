@@ -109,6 +109,34 @@ describe("the status line", () => {
     expect(status && statusRing(status)).toBe("waiting");
   });
 
+  it("says whose work it is while a sub-agent has it", () => {
+    const delegation = [
+      ...proposed,
+      ev.toolRequested(call("d1", "delegate", { task: "look around" })),
+      ev.toolStarted("d1"),
+    ];
+    const own = (data: EventData): EventData => ({ ...data, delegation: "d1" }) as EventData;
+    expect(said(...delegation)).toBe("Sub-agent: starting");
+    expect(said(...delegation, own(ev.modelRequested("s1", "r1", 1)))).toBe("Sub-agent: thinking");
+    const reading = [
+      own(ev.modelRequested("s1", "r1", 1)),
+      own(ev.modelCompleted("s1", "")),
+      own(ev.toolRequested(call("t1"))),
+      own(ev.toolStarted("t1")),
+    ];
+    expect(said(...delegation, ...reading)).toBe("Sub-agent: reading `a.py`");
+
+    const asked = [
+      own(ev.toolRequested(call("t2", "edit_file"), "ask")),
+      own(ev.approvalRequested("t2")),
+    ];
+    const entry = block(...delegation, ...asked).entries.at(-1);
+    expect(entry?.kind === "tool" && callMark(entry)).toEqual({
+      text: "needs your approval",
+      tone: "warn",
+    });
+  });
+
   it("says that the model call waits for a slot, and how many were ahead when it joined", () => {
     const waiting = { kind: "waiting_for_slot", stepNo: 1, since: null } as const;
     const words = (ahead: number) => statusParts({ ...waiting, ahead });

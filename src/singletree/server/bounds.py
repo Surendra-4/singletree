@@ -82,6 +82,7 @@ def _budget_fields(budgets: Budgets, limits: Limits) -> dict[str, _Asked]:
         "max_seconds": (budgets.max_seconds, limits.max_run_seconds),
         "tool_timeout_s": (budgets.tool_timeout_s, limits.max_tool_timeout_s),
         "max_tool_output_chars": (budgets.max_tool_output_chars, limits.max_tool_output_chars),
+        "max_subagent_steps": (budgets.max_subagent_steps, limits.max_subagent_steps),
     }
     return {
         name: _Asked(f"config.budgets.{name}", value, bound, name in budgets.model_fields_set)

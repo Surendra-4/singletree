@@ -131,7 +131,11 @@ export const forkTree = (page: Page) =>
 export async function startSession(
   page: Page,
   task: string,
-  options: { permission?: "Auto" | "Ask first" | "Read only"; model?: string } = {},
+  options: {
+    permission?: "Auto" | "Ask first" | "Read only";
+    model?: string;
+    subagents?: boolean;
+  } = {},
 ) {
   await page.goto("/#/new");
   await expect(heading(page, "New session")).toBeVisible();
@@ -142,6 +146,11 @@ export async function startSession(
   if (options.model) {
     await page.getByRole("button", { name: /^Model: / }).click();
     await page.getByRole("menuitemradio", { name: new RegExp(`^${options.model} `) }).click();
+  }
+  if (options.subagents) {
+    await page.getByRole("button", { name: "Session settings" }).click();
+    await page.getByRole("switch", { name: /^Sub-agents/ }).check();
+    await page.keyboard.press("Escape");
   }
   await messageBox(page).fill(task);
   await sendButton(page).click();

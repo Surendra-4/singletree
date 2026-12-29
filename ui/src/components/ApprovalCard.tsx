@@ -148,7 +148,10 @@ export function ApprovalCard({
         <h2 id="approval-title">{title}</h2>
         {others > 0 && <span>{others} more waiting</span>}
       </header>
-      <p>{why}</p>
+      <p>
+        {item.delegation !== null && "A sub-agent is asking. "}
+        {why}
+      </p>
       {item.name === "run" ? (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
         <pre tabIndex={0}>{text(item, "command")}</pre>

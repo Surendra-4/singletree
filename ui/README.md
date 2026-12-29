@@ -155,7 +155,7 @@ They are for looking at: nothing is asserted about them.
 SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 ```
 
-The `pictures` project compares: eight screens at 1440x900 and four at 390x844, in both themes (the
+The `pictures` project compares: nine screens at 1440x900 and four at 390x844, in both themes (the
 admin page on a phone in the light one), with fixed data and a fixed clock, against the PNGs in
 `e2e/pictures.spec.ts-snapshots/`. They are
 recorded where they are compared, on GitHub's runner. After a change that is meant, record them

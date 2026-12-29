@@ -1532,6 +1532,7 @@ class RenderedWhere(ScriptedStepRunner):
         refs: RefTable,
         chars_per_token: float,
         final_only: bool = False,
+        delegated: bool = False,
     ) -> PreparedStep:
         self.threads.append(threading.get_ident())
         return super().prepare(
@@ -1543,6 +1544,7 @@ class RenderedWhere(ScriptedStepRunner):
             refs=refs,
             chars_per_token=chars_per_token,
             final_only=final_only,
+            delegated=delegated,
         )
 
 

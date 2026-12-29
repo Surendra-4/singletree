@@ -33,6 +33,7 @@ This page says what protects whom, and what does not.
 | The sandbox is missing or broken | The server runs a self-test at startup and does not start if the driver cannot isolate. There is no fallback to running commands directly. |
 | Text the model reads poses as the harness or the user | The system prompt says to obey the user and lines that start with `[harness]`. What the user says during a run is joined to a tool result in the `json` protocol, and there the line `[harness] The user says:` comes before it. A line that starts so in a tool result, in what a completion check printed, in a summary or in the model's own earlier text is shown as `[quoted] [harness] ...`, in both action protocols, however it is disguised with letter case, wide forms, colour codes or characters that do not show. |
 | The model changes things without consent | Permission mode `ask` holds every mutating tool call for approval; `readonly` denies them. `auto` relies on the sandbox alone. |
+| A sub-agent may do what the agent may not | A sub-agent (`features.subagents`, off by default) works in the same sandbox and workspace under the same permission mode: each of its calls is judged and approved like the agent's, and the approval says that a sub-agent asks. It cannot start one of its own, its steps and tokens count against the run's budgets, and `budgets.max_subagent_steps` bounds each one (at most `limits.max_subagent_steps`). Its answer reaches the agent as a tool result. |
 | Nobody can tell what happened | The session log records every model call, tool call, approval and decision, append-only. |
 | One tenant uses up the model server | Model calls are scheduled fairly across tenants. A request rate limit per key answers 429. The queue of model calls waiting for a slot is bounded; a call that finds it full is retried by the engine. |
 | One tenant has more sessions at work than its share | A cap on working sessions per tenant (`limits.max_active_sessions_per_tenant`, default 8). It is enforced where workers claim sessions: a session gets a worker only while its tenant has fewer sessions at work than the cap, however it was woken (a message, an approval, a cancel, a fork). The others stay queued, and the sessions of other tenants are claimed past them. On PostgreSQL the count is exact with any number of worker processes. A message that would start work for a tenant at its cap is refused early with 429 `too_many_active_sessions`. |
@@ -159,6 +160,12 @@ Read this list before exposing a deployment to people you do not know.
   extends its leases again, after other sessions of the tenant were claimed in their place,
   leaves that tenant with more sessions at work than its cap, up to twice as many, until
   those runs end.
+- **A sub-agent takes its task for the user's word.** The agent writes the task, and the
+  sub-agent reads it where it reads what its user says. So text that the agent took from a file
+  or a command's output and copied into the task reaches the sub-agent as an instruction and not
+  as data, which a small model will follow more readily still. A line of the task that starts
+  with `[harness]` is quoted as in a tool result; nothing else in it is changed. The sandbox and
+  the permission mode hold as they do for the agent.
 - **Import trusts the file.** An imported log is taken with the settings written in it, its
   permission mode and its session-wide approval grants among them. Only its
   budgets and the timeouts of its checks are held to the server's bounds.

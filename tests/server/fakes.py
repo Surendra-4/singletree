@@ -137,13 +137,14 @@ class _NamedTool:
 
 
 class FakeTools:
-    """A ToolRegistry that knows two tools by name: `read_file`, and `run`, which like the
-    real one can change the workspace."""
+    """A ToolRegistry that knows three tools by name: `read_file` and `delegate`, and `run`,
+    which like the real one can change the workspace."""
 
     def __init__(self) -> None:
         self._tools = {
             "read_file": _NamedTool("read_file", mutating=False),
             "run": _NamedTool("run", mutating=True),
+            "delegate": _NamedTool("delegate", mutating=False),
         }
 
     def get(self, name: str) -> Tool | None:
