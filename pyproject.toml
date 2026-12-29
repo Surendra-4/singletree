@@ -15,6 +15,7 @@ dependencies = [
   "asyncpg>=0.30",
   "jsonschema>=4.23",
   "prometheus-client>=0.21",
+  "mcp>=2.4,<3",
 ]
 
 [project.scripts]
