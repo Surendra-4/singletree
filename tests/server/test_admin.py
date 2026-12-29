@@ -31,6 +31,7 @@ from singletree.protocols import AdminSession, Capabilities
 from singletree.server import adminoverview
 from singletree.server.state import state_of
 from singletree.store.memory import MemoryStore
+from singletree.store.migrations import load_migrations
 from singletree.testing import ImmediateScheduler, NullModelClient
 
 from .harness import Harness, api_config, client_for, launch, models
@@ -452,7 +453,7 @@ async def test_the_overview_counts_users_sessions_and_today(harness: Harness) ->
     assert server == {
         "version": server["version"],
         "store": "sqlite",
-        "schema_version": 10,
+        "schema_version": load_migrations("sqlite")[-1].version,
         "role": "api",
         "auth": "api_key",
         "retention_days": None,

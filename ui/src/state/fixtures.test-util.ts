@@ -20,6 +20,7 @@ const config: SessionConfig = {
     verify_completion: true,
     snapshots: true,
     web: false,
+    subagents: false,
   },
   budgets: {
     max_steps: 40,
@@ -28,6 +29,7 @@ const config: SessionConfig = {
     tool_timeout_s: 120,
     max_tool_output_chars: 12_000,
     max_check_rounds: 2,
+    max_subagent_steps: 15,
   },
   temperature: 0.2,
   seed: null,

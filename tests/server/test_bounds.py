@@ -31,6 +31,7 @@ def test_the_default_bounds_are_about_ten_times_the_default_budgets() -> None:
     assert limits.max_tool_timeout_s == 10 * budgets.tool_timeout_s
     assert limits.max_tool_output_chars == 10 * budgets.max_tool_output_chars
     assert limits.max_check_timeout_s == 10 * Check(name="c", command="true").timeout_s
+    assert limits.max_subagent_steps == 10 * budgets.max_subagent_steps
 
 
 @pytest.mark.parametrize(
@@ -41,6 +42,7 @@ def test_the_default_bounds_are_about_ten_times_the_default_budgets() -> None:
         ("max_seconds", 18_000),
         ("tool_timeout_s", 1200),
         ("max_tool_output_chars", 120_000),
+        ("max_subagent_steps", 150),
     ],
 )
 async def test_a_budget_over_its_bound_is_refused_by_name(

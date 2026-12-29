@@ -17,6 +17,8 @@ export interface Budgets {
   tool_timeout_s: number;
   max_tool_output_chars: number;
   max_check_rounds: number;
+  /** Model steps one sub-agent may take; they count against `max_steps`. */
+  max_subagent_steps: number;
 }
 
 export interface Features {
@@ -32,6 +34,8 @@ export interface Features {
   snapshots: boolean;
   /** Offer the web tools the server has on. */
   web: boolean;
+  /** Offer `delegate`: a part of the task goes to a sub-agent with a fresh context. */
+  subagents: boolean;
 }
 
 export interface SessionConfig {
@@ -117,7 +121,13 @@ export interface RunStarted {
   run_id: string;
 }
 
-export interface ModelRequested {
+/** An event that a sub-agent's work leaves in the log as the agent's own work does. */
+interface Delegable {
+  /** The id of the `delegate` call whose sub-agent it belongs to. Left out on the agent's own. */
+  delegation?: string;
+}
+
+export interface ModelRequested extends Delegable {
   type: "model.requested";
   call_id: string;
   run_id: string;
@@ -133,7 +143,7 @@ export interface ModelRequested {
   grounded_params: number;
 }
 
-export interface ModelCompleted {
+export interface ModelCompleted extends Delegable {
   type: "model.completed";
   call_id: string;
   text: string;
@@ -148,13 +158,13 @@ export interface ModelCompleted {
   parse_error: ErrorInfo | null;
 }
 
-export interface ModelFailed {
+export interface ModelFailed extends Delegable {
   type: "model.failed";
   call_id: string;
   error: ErrorInfo;
 }
 
-export interface ToolRequested {
+export interface ToolRequested extends Delegable {
   type: "tool.requested";
   call: ToolCall;
   origin: "model" | "harness";
@@ -165,7 +175,7 @@ export interface ToolRequested {
   rule: string;
 }
 
-export interface ApprovalRequested {
+export interface ApprovalRequested extends Delegable {
   type: "approval.requested";
   call_id: string;
   summary: string;
@@ -179,13 +189,13 @@ export interface ApprovalResolved {
   note: string;
 }
 
-export interface ToolStarted {
+export interface ToolStarted extends Delegable {
   type: "tool.started";
   call_id: string;
   attempt: number;
 }
 
-export interface ToolCompleted {
+export interface ToolCompleted extends Delegable {
   type: "tool.completed";
   call_id: string;
   ok: boolean;
@@ -197,7 +207,7 @@ export interface ToolCompleted {
   full_output_path: string | null;
 }
 
-export interface WorkspaceSnapshotted {
+export interface WorkspaceSnapshotted extends Delegable {
   type: "workspace.snapshotted";
   /** Null when the workspace could not be recorded at this point. */
   snapshot_id: string | null;
@@ -207,7 +217,7 @@ export interface WorkspaceSnapshotted {
   reason: string;
 }
 
-export interface ContextCompacted {
+export interface ContextCompacted extends Delegable {
   type: "context.compacted";
   strategy: "elide" | "summarize";
   elided_call_ids: string[];
@@ -217,7 +227,7 @@ export interface ContextCompacted {
   tokens_after: number;
 }
 
-export interface GuardIntervened {
+export interface GuardIntervened extends Delegable {
   type: "guard.intervened";
   kind: "stall" | "repair_limit" | "check_failed" | "empty_output";
   note: string;
@@ -379,6 +389,7 @@ export interface Limits {
   max_tool_timeout_s: number;
   max_tool_output_chars: number;
   max_check_timeout_s: number;
+  max_subagent_steps: number;
   /** The most completion checks one message may bring. Older servers have no such limit. */
   max_checks_per_message?: number;
 }

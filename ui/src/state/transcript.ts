@@ -44,6 +44,8 @@ export interface UserItem {
 export interface StepItem {
   kind: "step";
   key: string;
+  /** The `delegate` call whose sub-agent took the step. Null for the agent's own. */
+  delegation: string | null;
   seq: number;
   ts: string;
   callId: string;
@@ -83,6 +85,8 @@ interface Approval {
 export interface ToolItem {
   kind: "tool";
   key: string;
+  /** The `delegate` call whose sub-agent made the call. Null for the agent's own. */
+  delegation: string | null;
   seq: number;
   ts: string;
   callId: string;
@@ -101,6 +105,7 @@ export interface ToolItem {
   durationMs: number | null;
   truncated: boolean;
   fullOutputPath: string | null;
+  /** The record of the files as the call left them; a delegation has that of its sub-agent. */
   snapshotId: string | null;
   /** Why the workspace was not recorded after this call, when it was not. */
   notRecorded: string | null;
@@ -137,6 +142,8 @@ type Note =
 export interface NoteItem {
   kind: "note";
   key: string;
+  /** The `delegate` call whose sub-agent the note is about. Null for the agent's own. */
+  delegation: string | null;
   seq: number;
   ts: string;
   note: Note;
@@ -357,7 +364,8 @@ function ingest(draft: Draft, event: SessionEvent): void {
 
     case "model.requested":
       if (draft.run) {
-        const steps = Math.max(draft.run.steps, data.step);
+        // A sub-agent numbers its own steps.
+        const steps = data.delegation ? draft.run.steps : Math.max(draft.run.steps, data.step);
         draft.run = { ...draft.run, steps, serverAway: false };
       }
       push(
@@ -365,6 +373,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         {
           kind: "step",
           key,
+          delegation: data.delegation ?? null,
           seq,
           ts,
           callId: data.call_id,
@@ -438,6 +447,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
         {
           kind: "tool",
           key,
+          delegation: data.delegation ?? null,
           seq,
           ts,
           callId: data.call.call_id,
@@ -510,22 +520,27 @@ function ingest(draft: Draft, event: SessionEvent): void {
       }));
       break;
 
-    case "workspace.snapshotted":
+    case "workspace.snapshotted": {
       draft.snapshots.push({ seq, id: data.snapshot_id, reason: data.reason });
+      const record = {
+        snapshotId: data.snapshot_id,
+        notRecorded: data.snapshot_id === null ? data.reason : null,
+      };
       if (data.call_id) {
-        patchTool(draft, data.call_id, (tool) => ({
-          ...tool,
-          snapshotId: data.snapshot_id,
-          notRecorded: data.snapshot_id === null ? data.reason : null,
-          endSeq: seq,
-        }));
+        patchTool(draft, data.call_id, (tool) => ({ ...tool, ...record, endSeq: seq }));
+      }
+      // The delegation a sub-agent's call belongs to leaves the files as that call did.
+      if (data.delegation) {
+        patchTool(draft, data.delegation, (tool) => ({ ...tool, ...record }));
       }
       break;
+    }
 
     case "context.compacted":
       push(draft, {
         kind: "note",
         key,
+        delegation: data.delegation ?? null,
         seq,
         ts,
         note: {
@@ -543,6 +558,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
       push(draft, {
         kind: "note",
         key,
+        delegation: data.delegation ?? null,
         seq,
         ts,
         note: {
@@ -558,6 +574,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
       push(draft, {
         kind: "note",
         key,
+        delegation: null,
         seq,
         ts,
         note: {
@@ -574,7 +591,8 @@ function ingest(draft: Draft, event: SessionEvent): void {
     case "cancel.requested":
       if (draft.run) {
         draft.cancelRequested = true;
-        push(draft, { kind: "note", key, seq, ts, note: { type: "cancel", reason: data.reason } });
+        const note = { type: "cancel", reason: data.reason } as const;
+        push(draft, { kind: "note", key, delegation: null, seq, ts, note });
       }
       break;
 

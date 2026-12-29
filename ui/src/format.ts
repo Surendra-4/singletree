@@ -140,6 +140,8 @@ export function summarizeTool(name: string, args: Record<string, JsonValue>): To
       };
     case "run":
       return { target: firstLine(text(args.command)), detail: "" };
+    case "delegate":
+      return { target: firstLine(text(args.task).trim()), detail: "" };
     default:
       return { target: firstLine(JSON.stringify(args)), detail: "" };
   }

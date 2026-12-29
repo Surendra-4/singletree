@@ -1,5 +1,6 @@
 // The unfolded work of an agent block: one line per tool call, harness note and silent step,
-// each of which opens to what a person needs to read about it.
+// each of which opens to what a person needs to read about it. A delegation opens to the task,
+// the same list of what its sub-agent did, and the sub-agent's answer.
 
 import { memo, type ReactElement, type ReactNode, useRef, useState } from "react";
 import { Toned } from "../../code/Toned";
@@ -9,7 +10,15 @@ import { formatDuration, notRecordedWhy } from "../../format";
 import { Markdown } from "../../markdown/Markdown";
 import { useApp } from "../../state/app";
 import { happenedBy, useRewind } from "../../state/rewind";
-import type { CheckEntry, Entry, NoteEntry, StepEntry, ToolEntry } from "../../state/thread";
+import type {
+  CheckEntry,
+  Entry,
+  NoteEntry,
+  StepEntry,
+  Thought,
+  ToolEntry,
+} from "../../state/thread";
+import type { ToolItem } from "../../state/transcript";
 import { useFocusHandOver } from "../focus";
 import { useThread } from "./context";
 import { DetailBlock } from "./DetailBlock";
@@ -83,19 +92,8 @@ function Row({
   );
 }
 
-function ToolDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
-  const showFiles = useApp((s) => s.showFiles);
-  const forkAt = useApp((s) => s.forkAt);
-  const rewindTo = useRewind((s) => s.to);
-  const filesLink = useRef<HTMLButtonElement>(null);
-  const rewindLink = useFocusHandOver(filesLink);
-  const { item, thought, afterSeq } = entry;
-  const detail = callDetail(item);
-  const problem = callProblem(entry);
-  const path = detail.lines !== null && item.state === "ok" ? detail.head : undefined;
-  // A call that shows a change is one on a file, and `head` is that file's path.
-  const tones = detail.lines && diffTones(detail.lines, languageOf(detail.head));
-
+/** What the step that asked for a call reasoned and said. */
+function Thoughts({ thought }: { thought: Thought | null }) {
   return (
     <>
       {thought?.reasoning.trim() && <p className="thought">{thought.reasoning.trim()}</p>}
@@ -104,6 +102,118 @@ function ToolDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
           <Markdown source={thought.text} />
         </div>
       )}
+    </>
+  );
+}
+
+function Shortened({ item }: { item: ToolItem }) {
+  if (!item.truncated) return null;
+  return (
+    <p className="note">
+      The output was shortened.
+      {item.fullOutputPath && (
+        <>
+          {" "}
+          All of it is in <code>{item.fullOutputPath}</code>.
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * The way from a call to the point right after it, or why there is none. A sub-agent's call is
+ * no point to go on from, since its delegation was in the middle: only its files are offered.
+ */
+function AfterCall({
+  entry,
+  here,
+  nested,
+  path,
+}: {
+  entry: ToolEntry;
+  here: boolean;
+  nested: boolean;
+  path?: string | undefined;
+}) {
+  const showFiles = useApp((s) => s.showFiles);
+  const forkAt = useApp((s) => s.forkAt);
+  const rewindTo = useRewind((s) => s.to);
+  const filesLink = useRef<HTMLButtonElement>(null);
+  const rewindLink = useFocusHandOver(filesLink);
+  const { item, afterSeq } = entry;
+  return (
+    <>
+      {afterSeq !== null && (
+        <div className="detail-links">
+          <button
+            ref={filesLink}
+            type="button"
+            className="link"
+            onClick={() => showFiles(afterSeq, path)}
+          >
+            Files at this step
+          </button>
+          {!nested && (
+            <button type="button" className="link" onClick={() => void forkAt(afterSeq)}>
+              Fork from this step
+            </button>
+          )}
+          {!nested && entry.recorded && !here && (
+            <button
+              ref={rewindLink}
+              type="button"
+              className="link"
+              onClick={() => rewindTo(afterSeq)}
+            >
+              Rewind to here
+            </button>
+          )}
+        </div>
+      )}
+      {item.notRecorded !== null && (
+        <p className="note">
+          The files were not recorded after this step: {notRecordedWhy(item.notRecorded)}. So they
+          cannot be shown as they were here, and a fork cannot start here.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** A delegation: what the sub-agent was asked, what it did, and what it answered. */
+function DelegationDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
+  const { item, thought, sub } = entry;
+  const task = typeof item.args.task === "string" ? item.args.task.trim() : "";
+  const problem = callProblem(entry);
+  return (
+    <>
+      <Thoughts thought={thought} />
+      {task && <p className="task">{task}</p>}
+      {sub && sub.length > 0 && <WorkList entries={sub} until={null} marked={false} nested />}
+      {problem && <p className="problem">{problem}</p>}
+      {item.state === "ok" && (
+        <div className="said">
+          <Markdown source={item.output} />
+        </div>
+      )}
+      <Shortened item={item} />
+      <AfterCall entry={entry} here={here} nested={false} />
+    </>
+  );
+}
+
+function ToolDetail({ entry, here, nested }: { entry: ToolEntry; here: boolean; nested: boolean }) {
+  const { item, thought } = entry;
+  const detail = callDetail(item);
+  const problem = callProblem(entry);
+  const path = detail.lines !== null && item.state === "ok" ? detail.head : undefined;
+  // A call that shows a change is one on a file, and `head` is that file's path.
+  const tones = detail.lines && diffTones(detail.lines, languageOf(detail.head));
+
+  return (
+    <>
+      <Thoughts thought={thought} />
       {problem && <p className="problem">{problem}</p>}
       <DetailBlock>
         <div className="detail-body">
@@ -127,48 +237,8 @@ function ToolDetail({ entry, here }: { entry: ToolEntry; here: boolean }) {
           {detail.output && <div>{detail.output}</div>}
         </div>
       </DetailBlock>
-      {item.truncated && (
-        <p className="note">
-          The output was shortened.
-          {item.fullOutputPath && (
-            <>
-              {" "}
-              All of it is in <code>{item.fullOutputPath}</code>.
-            </>
-          )}
-        </p>
-      )}
-      {afterSeq !== null && (
-        <div className="detail-links">
-          <button
-            ref={filesLink}
-            type="button"
-            className="link"
-            onClick={() => showFiles(afterSeq, path)}
-          >
-            Files at this step
-          </button>
-          <button type="button" className="link" onClick={() => void forkAt(afterSeq)}>
-            Fork from this step
-          </button>
-          {entry.recorded && !here && (
-            <button
-              ref={rewindLink}
-              type="button"
-              className="link"
-              onClick={() => rewindTo(afterSeq)}
-            >
-              Rewind to here
-            </button>
-          )}
-        </div>
-      )}
-      {item.notRecorded !== null && (
-        <p className="note">
-          The files were not recorded after this step: {notRecordedWhy(item.notRecorded)}. So they
-          cannot be shown as they were here, and a fork cannot start here.
-        </p>
-      )}
+      <Shortened item={item} />
+      <AfterCall entry={entry} here={here} nested={nested} path={path} />
     </>
   );
 }
@@ -179,9 +249,12 @@ const ToolRow = memo(function ToolRow({
   here,
   stop,
   onFocused,
+  nested,
 }: {
   entry: ToolEntry;
   future: boolean;
+  /** A sub-agent's call, which has no mark on the line beside the conversation. */
+  nested: boolean;
   /** The view is rewound to the end of this call. */
   here: boolean;
   /** The Tab key stops at this call's tick, and at no other of the list. */
@@ -198,6 +271,7 @@ const ToolRow = memo(function ToolRow({
         seq={entry.seq}
         future={future}
         tick={
+          !nested &&
           isClosedCall(entry) && (
             <Tick entry={entry} here={here} stop={stop} onFocused={onFocused} />
           )
@@ -206,7 +280,13 @@ const ToolRow = memo(function ToolRow({
         mark={mark && <span className={`mark ${mark.tone}`}>{mark.text}</span>}
         meta={ran && durationMs ? formatDuration(durationMs) : null}
       >
-        {() => <ToolDetail entry={entry} here={here} />}
+        {() =>
+          entry.item.name === "delegate" && !nested ? (
+            <DelegationDetail entry={entry} here={here} />
+          ) : (
+            <ToolDetail entry={entry} here={here} nested={nested} />
+          )
+        }
       </Row>
       {repairs.length > 0 && (
         <p className="note" data-future={future || undefined}>
@@ -285,6 +365,7 @@ function row(
   entry: Entry,
   until: number | null,
   { stop, onFocused }: ReturnType<typeof useTickStop>,
+  nested: boolean,
 ): ReactElement {
   const future = until !== null && !happenedBy(entry, until);
   switch (entry.kind) {
@@ -297,6 +378,7 @@ function row(
           here={until !== null && entry.afterSeq === until}
           stop={entry.key === stop}
           onFocused={onFocused}
+          nested={nested}
         />
       );
     case "step":
@@ -308,22 +390,27 @@ function row(
   }
 }
 
-export const Entries = memo(function Entries({
+function WorkList({
   entries,
   until,
   marked,
+  nested = false,
 }: {
   entries: readonly Entry[];
   /** The event the view is rewound to, when it lies in this block: what follows it is dimmed. */
   until: number | null;
   /** The row that says where the view stands is drawn here, before what follows that event. */
   marked: boolean;
+  /** The list of a sub-agent, inside its delegation. */
+  nested?: boolean;
 }) {
   const ticks = useTickStop(entries, until);
-  const rows = entries.map((entry) => row(entry, until, ticks));
+  const rows = entries.map((entry) => row(entry, until, ticks, nested));
   if (marked && until !== null) {
     const after = entries.findIndex((entry) => !happenedBy(entry, until));
     rows.splice(after === -1 ? rows.length : after, 0, <Here key="here" />);
   }
   return <div className="steps">{rows}</div>;
-});
+}
+
+export const Entries = memo(WorkList);

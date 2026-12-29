@@ -458,6 +458,7 @@ button.step[aria-expanded="true"] {
   overflow: hidden;
 }
 .thought,
+.task,
 .problem {
   margin: 4px 0;
   font-size: 13.5px;
@@ -467,6 +468,9 @@ button.step[aria-expanded="true"] {
 }
 .thought {
   color: var(--ink-3);
+}
+.task {
+  color: var(--ink-2);
 }
 .problem {
   color: var(--bad);
@@ -528,6 +532,10 @@ button.step[aria-expanded="true"] {
   margin: 3px 0 11px;
   font-size: 13px;
   line-height: 18px;
+}
+/* A sub-agent's answer is text, and text needs more room above links than a block does. */
+.said + .detail-links {
+  margin-top: 8px;
 }
 .facts {
   margin: 8px 0 0 4px;

@@ -73,7 +73,29 @@ class Recorder {
   push(data, ms = 0) {
     this.clock += ms;
     const ts = new Date(this.clock).toISOString();
-    this.events.push({ session_id: this.id, seq: this.events.length + 1, ts, data });
+    // What a sub-agent does is tagged with the call that started it: see `delegate`.
+    const tagged = this.delegation ? { ...data, delegation: this.delegation } : data;
+    this.events.push({ session_id: this.id, seq: this.events.length + 1, ts, data: tagged });
+  }
+
+  /**
+   * Run a proposed `delegate` call: `work` records what the sub-agent does, on its own step
+   * numbers, and its last answer is the call's result.
+   */
+  delegate(call, work) {
+    this.push(E.toolStarted(call.call_id), 5);
+    const began = this.clock;
+    const { steps } = this.run;
+    this.run.steps = 0;
+    this.delegation = call.call_id;
+    work();
+    this.delegation = null;
+    this.run.delegated = this.run.steps;
+    this.run.steps = steps;
+    const output = this.run.finalText;
+    const duration_ms = this.clock - began;
+    this.push(E.toolCompleted({ call_id: call.call_id, ok: true, output, duration_ms }), 8);
+    this.context += tokens(output);
   }
 
   /** Move the clock, for a later turn in the same session. */
@@ -207,7 +229,7 @@ class Recorder {
         status,
         final_text: status === "completed" ? this.run.finalText : "",
         verified,
-        steps: this.run.steps,
+        steps: this.run.steps + (this.run.delegated ?? 0),
         usage: this.run.usage,
         duration_ms: this.clock - this.run.started,
         error,
@@ -1219,4 +1241,53 @@ export function seedSessions(boot) {
   return [datesSession, cliSession, layoutSession, stalledSession, reviewSession].map((make) =>
     make(boot),
   );
+}
+
+/**
+ * A finished session in which the agent handed a part of its task to a sub-agent. The mock
+ * serves it on request: see POST /__mock/delegation in server.mjs.
+ */
+export function delegationSession(boot) {
+  const s = new Recorder({
+    id: "ses_sub07",
+    title: "Which date formats are tested?",
+    config: { features: { subagents: true } },
+    files: DATES_FILES,
+    minutesAgo: 3,
+    boot,
+  });
+  const read = (path) => {
+    const [call] = s.step({
+      reasoning: `Read ${path}.`,
+      calls: [{ name: "read_file", args: { path } }],
+      ms: 1700,
+    });
+    s.exec(call, { ms: 9, ok: true });
+  };
+
+  s.user("Which date formats does parse_date accept, and is each of them tested?");
+  s.startRun();
+  s.brief();
+  const task =
+    "Read src/dates.py and tests/test_dates.py. Say which date formats parse_date accepts and which test covers each.";
+  const [call] = s.step({
+    reasoning: "Both files would fill much of my context. A sub-agent can read them and report.",
+    calls: [{ name: "delegate", args: { task } }],
+    ms: 2100,
+  });
+  s.delegate(call, () => {
+    s.brief();
+    read("src/dates.py");
+    read("tests/test_dates.py");
+    s.step({
+      text: "`parse_date` reads ISO dates and slashed dates. Its docstring also promises dotted dates, which it does not read. The tests cover all three.",
+      ms: 2600,
+    });
+  });
+  s.step({
+    text: "It reads two of the three formats: ISO and slashed dates. Dotted dates are promised and tested, but not implemented. I changed nothing.",
+    ms: 2200,
+  });
+  s.finish();
+  return s.build();
 }
