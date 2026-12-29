@@ -37,12 +37,11 @@ from singletree.protocols import (
     FileChange,
     NotFound,
     SandboxError,
-    Tool,
-    ToolSpec,
 )
 from singletree.runtime import Runtime
 from singletree.store.memory import MemoryStore
 from singletree.testing import ImmediateScheduler, StaticModels
+from singletree.tools.base import BuiltinRegistry
 
 
 def micro_suite(root: Path, count: int) -> list[Task]:
@@ -169,17 +168,6 @@ class DirSandboxes:
 
     async def close(self) -> None:
         return None
-
-
-class NoTools:
-    def get(self, name: str) -> Tool | None:
-        return None
-
-    def writes_workspace(self, name: str) -> bool:
-        return True
-
-    def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        return []
 
 
 def always(task: Task, config: SessionConfig) -> bool:
@@ -347,7 +335,7 @@ def fake_runtime(
         models=StaticModels(),
         scheduler=ImmediateScheduler(),
         sandboxes=sandboxes,
-        tools=NoTools(),
+        tools=BuiltinRegistry(()),
         engine=driver,
     )
     return runtime, driver

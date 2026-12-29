@@ -421,6 +421,18 @@ Six tools, in this fixed order:
 
 `delegate` comes after these for a session with `features.subagents`: see "Sub-agents".
 
+**What a session is offered beyond the six is in its log.** The other tools (`delegate`, the web
+tools, the memory tools and those of MCP servers) depend on the server: what it has on and which
+of its MCP servers answer. So before the first model call of a run their specs are appended as
+`tools.offered`, when they differ from the last such event, with the MCP servers that have none
+and why (`unreachable`, `pin_mismatch`, `not_configured`). The run takes them from the log: a
+process with other tools goes by it, and a sub-agent is offered what its parent's run was. A
+session that was never offered any has no such event.
+
+**Only the six built-in tools touch the workspace** (`ToolRegistry.writes_workspace`). No added
+tool does, whether it is recorded or not: no snapshot follows one, and `fork_point` does not wait
+for one. A tool nobody knows, as an imported log can name one, is taken to have.
+
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes
 to `.singletree/outputs/<call_id>.txt` in the workspace and the result says so.
 
@@ -442,8 +454,7 @@ redirect the same way (NAT64 addresses are refused too, so a server without IPv4
 IPv4-only sites). It takes no proxy, cookie or credential, reads text types only, unpacks
 gzip and deflate itself so that `web.max_bytes` bounds the unpacked body, and holds a call to
 `web.timeout_s`. `web/page.py` turns HTML into lines of text without scripts and styles, with
-the links listed after it, those of menus, headers and footers last. A replay registers both
-tools and tells from the recorded `tools_digest` which of them the server had on.
+the links listed after it, those of menus, headers and footers last.
 
 Sandbox drivers implement `SandboxProvider`:
 
@@ -504,14 +515,7 @@ declares no capability.
   descriptions of at most 160 characters, and each argument schema rewritten to what llama.cpp
   turns into a grammar (local references resolved, depth, size and number of nodes bounded,
   free-form arguments where that fails). A call is checked against the server's own schema.
-- **Recorded, so a run and a replay need no server.** Before the first model call of a run the
-  offered specs are appended as `tools.offered` when they differ from the last such event, with
-  the servers that have none and why (`unreachable`, `pin_mismatch`, `not_configured`). The run
-  uses the recorded specs. The event is not particular to MCP: it is for any tool beyond the six
-  built-in ones whose spec depends on something outside the log.
-- **Only the six built-in tools touch the workspace** (`ToolRegistry.writes_workspace`). No
-  added tool does, and no MCP tool: no snapshot follows one, and `fork_point` does not wait for
-  one.
+- **Recorded, so a run and a replay need no server,** like every tool beyond the six (above).
 - **Connections** (`manager.py`): the list is fetched at start through a short connection and
   again after `list_changed` or a failed call, with growing pauses while the server is away; a
   server that is down never stops a start. A session gets its own connection (a stdio process)
@@ -535,10 +539,8 @@ single spaces. A tenant keeps at most `memory.max_notes_per_tenant` notes (200) 
   every store ranks alike. `id` is a reference parameter of the kind `note`: with grounding on,
   a session can forget only a note it has been shown, by its start, `remember` or `recall`.
 - **Changes, but not of the workspace.** `remember` and `forget` are mutating, so permission mode
-  `ask` holds them for approval and `readonly` denies them. They are named in
-  `OUTSIDE_WORKSPACE` (`protocols.py`): no snapshot follows them and a fork does not wait for
-  one. A field of `ToolSpec` would say the same and change the recorded `tools_digest` of every
-  session.
+  `ask` holds them for approval and `readonly` denies them. Like every added tool they leave the
+  workspace alone, so no snapshot follows them and a fork does not wait for one.
 - **What a new session is shown.** Before its first model call the engine records `memory.shown`
   with the newest notes that fit, as lines, in `memory.max_shown_chars` characters (1200). The
   model reads them among its messages, after a `[harness]` line that says they are data, and
@@ -1200,7 +1202,9 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   event type the engine produced instead, the fields that differ, or that the engine had
   nothing more to do. It exits with 0 when the replay is identical, 1 when it diverged and 2
   when the file is not a session log. A recorded session is a zero-token regression test.
-  Three of them are kept in `tests/replay/golden/` and replayed by the test suite.
+  Three of them are kept in `tests/replay/golden/` and replayed by the test suite. In a replay the
+  six built-in tools' specs are those of the code under test, and every other tool is as the log
+  has it.
 - `singletree bench run --config FILE` runs a task suite (each task: a prompt, workspace files,
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one

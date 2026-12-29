@@ -21,6 +21,7 @@ from singletree.events import (
     SessionConfig,
     SessionCreated,
     ToolRequested,
+    ToolsOffered,
     UserMessage,
 )
 from singletree.protocols import SeqConflict, SingletreeError
@@ -59,6 +60,7 @@ class ReplayLog(MemoryStore):
         super().__init__(now=self.now)
         self.recorded = _checked(recorded)
         self.head = 0  # events in the replayed log; `recorded[head]` is the next to reproduce
+        self.offered = ToolsOffered()  # as the replayed log last recorded it
         self.session_id = ""
         self._fresh_ids = 0
 
@@ -162,6 +164,8 @@ class ReplayLog(MemoryStore):
     async def _keep(self, data: EventData) -> Event:
         (event,) = await super().append(self.session_id, [data])
         self.head += 1
+        if isinstance(data, ToolsOffered):
+            self.offered = data
         return event
 
 

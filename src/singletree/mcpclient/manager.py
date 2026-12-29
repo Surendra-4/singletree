@@ -126,10 +126,8 @@ class McpManager:
 
     # ---- the engine's side
 
-    async def offer(self, config: SessionConfig, last: ToolsOffered | None) -> ToolsOffered | None:
+    async def offer(self, config: SessionConfig) -> ToolsOffered:
         wanted = config.features.mcp
-        if not wanted and last is None:
-            return None  # nothing is asked for, and the log offers nothing that has to go
         offerable = self._offerable()
         specs: list[ToolSpec] = []
         unavailable: dict[str, str] = {}

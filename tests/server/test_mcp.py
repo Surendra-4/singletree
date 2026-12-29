@@ -81,8 +81,7 @@ async def test_deleting_a_session_closes_its_connection(tmp_path: Path) -> None:
     async with with_servers() as (harness, manager):
         session_id = await harness.session()
         config = SessionConfig.model_validate({"features": {"mcp": ["demo"]}})
-        offered = await manager.offer(config, None)
-        assert offered is not None
+        offered = await manager.offer(config)
         context = ToolContext(
             call_id="call_1",
             sandbox=await harness.sandboxes.get(session_id, harness.tenant_id),

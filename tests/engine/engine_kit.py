@@ -32,6 +32,7 @@ from singletree.events import (
     Usage,
     UserMessage,
 )
+from singletree.mcpclient import McpManager
 from singletree.metrics import Metrics
 from singletree.protocols import (
     Capabilities,
@@ -52,6 +53,7 @@ from singletree.protocols import (
 from singletree.state import SessionState, apply, canonical, fold
 from singletree.store.memory import MemoryStore
 from singletree.testing import ImmediateScheduler, NullModelClient, ScriptedStepRunner, StaticModels
+from singletree.tools.base import BuiltinRegistry
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 PASS = ExecResult(exit_code=0, stdout="", stderr="")
@@ -150,28 +152,18 @@ class FakeTool:
         return await self._handler(args, ctx)
 
 
-class FakeTools:
-    """A registry whose `ran` lists the ids of the calls that reached any of its tools, in order."""
+class FakeTools(BuiltinRegistry):
+    """The real registry over fake tools: built-in ones, and `added` ones that every session
+    asks for. `ran` lists the ids of the calls that reached any of them, in order."""
 
-    def __init__(self, *tools: FakeTool, real: Sequence[Tool] = ()) -> None:
-        self._tools: dict[str, Tool] = {tool.spec.name: tool for tool in (*tools, *real)}
+    def __init__(
+        self, *tools: FakeTool, real: Sequence[Tool] = (), added: Sequence[FakeTool] = ()
+    ) -> None:
+        super().__init__([*tools, *real])
+        self.add(added, lambda config: True)
         self.ran: list[str] = []
-        for tool in tools:
+        for tool in (*tools, *added):
             tool.ran = self.ran
-
-    def get(self, name: str) -> Tool | None:
-        return self._tools.get(name)
-
-    def writes_workspace(self, name: str) -> bool:
-        tool = self._tools.get(name)
-        return tool is None or tool.spec.mutating
-
-    def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        return [
-            tool.spec
-            for tool in self._tools.values()
-            if config.tools is None or tool.spec.name in config.tools
-        ]
 
 
 async def _list_files(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
@@ -275,6 +267,7 @@ class Kit:
             new_id=ids or Ids(),
             now=self.clock.now,
             monotonic=self.clock.monotonic,
+            source=McpManager(()),
             metrics=self.metrics,
             notes=notes,
         )

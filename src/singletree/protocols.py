@@ -6,7 +6,7 @@ what lets the store, the model client, the sandbox and the scheduler be swapped 
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence, Set
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -840,11 +840,6 @@ class StepRunner(Protocol):
 # The harness's own directory in a workspace, where it saves long tool outputs. The model may
 # read what is in it and may never write to it.
 HARNESS_DIR = ".singletree"
-# Tools whose calls are changes, which the permission modes ask about, but not changes of the
-# workspace: no snapshot follows them. Named here, because a new field of `ToolSpec` would change
-# the recorded `tools_digest` of every session.
-OUTSIDE_WORKSPACE = frozenset({"remember", "forget"})
-
 # The tool that hands a part of the task to a sub-agent. The engine carries it out itself: the
 # sub-agent's conversation is part of the session's log, and its answer is the tool's result.
 DELEGATE_TOOL = "delegate"
@@ -949,26 +944,36 @@ class Tool(Protocol):
 
 
 class ToolRegistry(Protocol):
+    """The tools a server has of its own. The built-in ones go to every session as they are.
+    What else a session is offered can change with the server, so it is recorded in the
+    session's log, and a run is offered what its log says."""
+
     def get(self, name: str) -> Tool | None: ...
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        """The tools a session with this configuration is offered, in a stable order (it is
-        part of the prompt, and so of the prefix cache)."""
+        """The built-in tools a session with this configuration is given, in a stable order (it
+        is part of the prompt, and so of the prefix cache)."""
         ...
 
-    def writes_workspace(self, name: str) -> bool:
-        """Whether a call of this tool can have changed the workspace. Only the mutating ones
-        of the built-in tools do, and no tool that was added. A name the registry does not know
-        is taken to: nothing says what such a call did."""
+    def added(self, config: SessionConfig) -> list[ToolSpec]:
+        """The tools beyond those that this server offers such a session now, in a stable
+        order."""
+        ...
+
+    def writes_workspace(self, name: str, offered: Set[str]) -> bool:
+        """Whether a call of the tool with this name can have changed the workspace. Only the
+        mutating ones of the built-in tools do. No added tool does, and none that the session's
+        log records as offered (`offered`), wherever it comes from. A name nobody knows is taken
+        to: nothing says what such a call did."""
         ...
 
 
 class ToolSource(Protocol):
-    """Tools from outside the registry. What they are can change, so what a run is offered of
-    them is recorded in its log, and a tool is made from the recorded spec."""
+    """Tools from outside the registry, such as those of MCP servers. What a session is offered
+    of them is recorded with the registry's added tools, and a tool is made from the recorded
+    spec."""
 
-    async def offer(self, config: SessionConfig, last: ToolsOffered | None) -> ToolsOffered | None:
-        """What a session with this configuration is offered now; None when it has nothing to
-        record. `last` is what its log says it was offered before."""
+    async def offer(self, config: SessionConfig) -> ToolsOffered:
+        """What a session with this configuration is offered of them now."""
         ...
 
     def tool(self, spec: ToolSpec) -> Tool: ...
@@ -1042,6 +1047,6 @@ class EngineDeps:
     new_id: Callable[[str], str]
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
+    source: ToolSource
     metrics: Metrics = field(default_factory=Metrics)
-    source: ToolSource | None = None  # None: a session is offered only the registry's tools
     notes: NoteSource | None = None  # None where the server keeps no notes

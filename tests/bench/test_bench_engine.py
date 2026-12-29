@@ -19,6 +19,7 @@ from singletree.config import EndpointConfig
 from singletree.engine import Engine
 from singletree.events import Budgets, Features, ProposedCall, SessionConfig, ToolCall, Usage
 from singletree.ids import new_id
+from singletree.mcpclient import McpManager
 from singletree.protocols import EngineDeps, ModelError, QueueFull, Step, TranscriptItem
 from singletree.runtime import Runtime
 from singletree.store.memory import MemoryStore
@@ -48,6 +49,7 @@ def engine_runtime(root: Path, tasks: Sequence[Task], steps: ScriptedStepRunner)
         new_id=new_id,
         now=lambda: T0,
         monotonic=lambda: 0.0,
+        source=McpManager(()),
     )
     return dataclasses.replace(runtime, engine=Engine(deps, sleep=no_sleep))
 
