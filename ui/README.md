@@ -222,8 +222,8 @@ The same run draws the PNGs in `public/` again, with `scripts/images.mjs`.
 `npm run mock` serves the API from memory with seeded sessions, a few notes and a scripted
 model, so the interface can be developed and tested with Node alone. It offers the web tools,
 with a few pages of its own for a web, memory, and three MCP servers, one of them away. Its
-options, the directives its model follows
-and its test routes are described at the top of `mock/server.mjs`.
+options, the directives its model follows and its test routes are described at the top of
+`mock/server.mjs`.
 
 A session in the mock starts with three files, which its log records as a first snapshot. A
 session on a real server starts with an empty workspace.
