@@ -25,6 +25,7 @@ from singletree.engine.decide import (
     Brief,
     CallModel,
     Idle,
+    Return,
     RunCheck,
     RunTool,
     StartRun,
@@ -90,6 +91,7 @@ from singletree.state import (
     Entry,
     SessionState,
     advance,
+    conversation,
     elided,
     offered_specs,
     summarized,
@@ -240,6 +242,7 @@ class _Drive:
         self._specs: dict[str, ToolSpec] = {}
         self._base: list[ToolSpec] = []  # the registry's tools for this session
         self._recorded: dict[str, ToolSpec] = {}  # the source's, as the log last offered them
+        self._writers: frozenset[str] = frozenset()  # tools that can change the workspace
         self._input = asyncio.Event()  # the bus announced events beyond our head
         self._stale = False  # external events were folded in since the last decision
         # The last model call that was cut off, by id, and what it had used by then.
@@ -266,7 +269,13 @@ class _Drive:
         while True:
             self._stale = False
             endpoint = self._endpoint()
-            effect = decide(self._state, now=self._deps.now(), specs=self._specs, endpoint=endpoint)
+            effect = decide(
+                self._state,
+                now=self._deps.now(),
+                specs=self._specs,
+                endpoint=endpoint,
+                writers=self._writers,
+            )
             if isinstance(effect, Brief | CallModel) and await self._show_notes():
                 continue  # they are in the log now: decide again
             match effect:
@@ -287,10 +296,19 @@ class _Drive:
                         args={"path": ".", "depth": 2},
                     )
                     await self._try_append(
-                        [ToolRequested(call=listing, origin="harness", rule="harness")]
+                        [
+                            ToolRequested(
+                                call=listing,
+                                origin="harness",
+                                rule="harness",
+                                delegation=self._delegation(),
+                            )
+                        ]
                     )
                 case RunTool(call, attempt):
                     await self._run_tool(call, attempt)
+                case Return(call, answer):
+                    await self._return(call, answer)
                 case RunCheck(check):
                     await self._run_check(check)
                 case CallModel(backoff_s, fallback):
@@ -324,6 +342,12 @@ class _Drive:
 
     # ---- the log
 
+    def _delegation(self) -> str | None:
+        """What the events of the work at hand carry: the id of the open delegation, if the
+        work is its sub-agent's."""
+        run = self._state.run
+        return None if run is None or run.sub is None else run.sub.call_id
+
     async def _require_session(self) -> None:
         """Raise NotFound when the session is gone: then its sandbox is gone with it, and that
         is no fault to report."""
@@ -355,11 +379,14 @@ class _Drive:
         except SeqConflict:
             await self._reload()
             return False
+        delegation = self._delegation()
         self._advance_to(advance(self._state, stored))
         for event in events:
             if isinstance(event, RunCompleted):
                 verified = "none" if event.verified is None else str(event.verified).lower()
                 self._deps.metrics.runs.labels(event.status, verified).inc()
+            elif isinstance(event, ToolCompleted) and event.call_id == delegation:
+                self._deps.metrics.delegations.labels(delegation_outcome(event)).inc()
         await self._deps.bus.publish(self._session_id, Appended(seq=stored[-1].seq))
         return True
 
@@ -376,6 +403,15 @@ class _Drive:
         self._recorded = {spec.name: spec for spec in recorded}
         self._tools = [*self._base, *recorded]
         self._specs = {spec.name: spec for spec in self._tools}
+        # Only built-in tools touch the workspace: none that was added, and none that was
+        # recorded, whatever it says it changes.
+        self._writers = frozenset(
+            name
+            for name in self._specs
+            if name not in self._recorded
+            and name not in OUTSIDE_WORKSPACE
+            and self._deps.tools.writes_workspace(name)
+        )
 
     async def _record(self, *events: EventData) -> None:
         """Append the result of work already done. Input that moved the head does not undo the
@@ -429,13 +465,33 @@ class _Drive:
     # ---- tools and checks
 
     async def _run_tool(self, call: ToolCall, attempt: int) -> None:
-        if not await self._try_append([ToolStarted(call_id=call.call_id, attempt=attempt)]):
+        delegation = self._delegation()
+        started_event = ToolStarted(call_id=call.call_id, attempt=attempt, delegation=delegation)
+        if not await self._try_append([started_event]):
             return
         started = self._deps.monotonic()
         result = await self._watch(self._invoke(call), _cancelled)
         if result is _Watch.ABORTED:
             return
         seconds = self._deps.monotonic() - started
+        await self._record_result(call, result, seconds, delegation)
+        if call.name in self._writers and self._state.config.features.snapshots:
+            await self._snapshot(call.call_id, delegation)
+
+    async def _return(self, call: ToolCall, answer: str) -> None:
+        """End a delegation with its sub-agent's answer. The call was started when the
+        sub-agent was, so what is left is its result, which the tool cuts to the budget."""
+        sub = self._state.run.sub if self._state.run else None
+        assert sub is not None  # `decide` returns an answer only while the delegation is open
+        result = await self._watch(self._invoke(call, answer), _cancelled)
+        if result is _Watch.ABORTED:
+            return
+        seconds = (self._deps.now() - sub.started_at).total_seconds()
+        await self._record_result(call, result, seconds, None)
+
+    async def _record_result(
+        self, call: ToolCall, result: ToolOutput, seconds: float, delegation: str | None
+    ) -> None:
         self._deps.metrics.tool_call_seconds.labels(call.name).observe(seconds)
         if result.error is not None:
             self._deps.metrics.tool_failures.labels(call.name, result.error.kind).inc()
@@ -449,18 +505,11 @@ class _Drive:
                 duration_ms=seconds * 1000,
                 truncated=result.truncated,
                 full_output_path=result.full_output_path,
+                delegation=delegation,
             )
         )
-        # A tool that was added may change things, but never the workspace.
-        changes_files = (
-            call.name not in self._recorded
-            and call.name not in OUTSIDE_WORKSPACE
-            and self._deps.tools.writes_workspace(call.name)
-        )
-        if changes_files and self._state.config.features.snapshots:
-            await self._snapshot(call.call_id)
 
-    async def _invoke(self, call: ToolCall) -> ToolOutput:
+    async def _invoke(self, call: ToolCall, answer: str = "") -> ToolOutput:
         """Run one tool call. Whatever goes wrong comes back as a failed result the model can
         read: a tool that hangs or raises must not take the run down with it.
 
@@ -489,6 +538,7 @@ class _Drive:
                     budgets=budgets,
                     session_id=self._session_id,
                     tenant_id=self._tenant_id,
+                    answer=answer,
                 )
                 return await tool.run(call.args, tool_context)
         except TimeoutError:
@@ -506,7 +556,7 @@ class _Drive:
             logger.exception("tool crashed", extra={**self._log_fields(), "tool": call.name})
             return _tool_failure("tool_crashed", f"{call.name} crashed: {_text(exc)}")
 
-    async def _snapshot(self, call_id: str) -> None:
+    async def _snapshot(self, call_id: str, delegation: str | None) -> None:
         """Record the workspace after a call that may have changed it. When that cannot be
         done the run goes on, because the tool did run, and the log says so: a fork from this
         point must not hand out an older snapshot's files as if they were current."""
@@ -528,6 +578,7 @@ class _Drive:
                 call_id=call_id,
                 files_changed=files_changed,
                 reason=reason,
+                delegation=delegation,
             )
         )
 
@@ -582,7 +633,7 @@ class _Drive:
         """Where the next model call goes unless `decide` turns to a fallback: where the run's
         last one went, or the session's own endpoint when that one is not configured any more."""
         own = self._state.config.model
-        run = self._state.run
+        run = conversation(self._state).run
         for name in (own if run is None else run.endpoint, own):
             with contextlib.suppress(NotFound):
                 return self._deps.models.get(name)[0]
@@ -609,10 +660,12 @@ class _Drive:
             await self._model_unavailable(call_id, name, self._fault(exc))
             return
         prepared = await self._fit(call_id, endpoint, client, capabilities)
-        run = self._state.run
+        run = conversation(self._state).run
         if prepared is None or run is None or self._stale:
             return
+        delegation = self._delegation()
         requested = ModelRequested(
+            delegation=delegation,
             call_id=call_id,
             run_id=run.run_id,
             step=run.steps + 1,
@@ -644,10 +697,11 @@ class _Drive:
         if isinstance(outcome, ErrorInfo):
             # A server that never began to answer may not have been there at all.
             usage = spent.usage(self._state.chars_per_token) if spent.chars else None
-            await self._record(ModelFailed(call_id=call_id, error=outcome, usage=usage))
+            failed = ModelFailed(call_id=call_id, error=outcome, usage=usage, delegation=delegation)
+            await self._record(failed)
             return
         step, lease = outcome
-        completed = _completed(call_id, step, lease, capabilities)
+        completed = _completed(call_id, step, lease, capabilities, delegation)
         while not await self._try_append([completed, *self._requests(step, call_id)]):
             pass
 
@@ -656,7 +710,8 @@ class _Drive:
         that is not what the log last said. The run uses what is recorded. False when input came
         first, and the call has to be decided again."""
         run = self._state.run
-        if self._deps.source is None or run is None or run.steps:
+        # What is offered is the session's: a sub-agent has the tools its parent's run has.
+        if self._deps.source is None or run is None or run.sub is not None or run.steps:
             return True
         offered = await self._deps.source.offer(self._state.config, self._state.offered)
         if offered is None or offered == self._state.offered:
@@ -681,6 +736,7 @@ class _Drive:
         await self._deps.bus.publish(self._session_id, delta)
 
     def _requests(self, step: Step, call_id: str) -> list[ToolRequested]:
+        delegation = self._delegation()
         return [
             permissions.request(
                 proposed,
@@ -688,7 +744,7 @@ class _Drive:
                 mode=self._state.config.permission_mode,
                 grants=self._state.grants,
                 specs=self._specs,
-            )
+            ).model_copy(update={"delegation": delegation})
             for proposed in step.calls
         ]
 
@@ -746,7 +802,9 @@ class _Drive:
         """Record a model call that could not even be requested. `decide` then retries or ends
         the run from the log, as it does for any other fault."""
         fallback = endpoint if endpoint != self._state.config.model else None
-        await self._record(ModelFailed(call_id=call_id, error=error, endpoint=fallback))
+        delegation = self._delegation()
+        failed = ModelFailed(call_id=call_id, error=error, endpoint=fallback, delegation=delegation)
+        await self._record(failed)
 
     def _fault(self, exc: ModelError | QueueFull) -> ErrorInfo:
         """A fault of the model server or its queue, as the log records it. Anything else
@@ -773,6 +831,7 @@ class _Drive:
         """Render the request for these entries. The work grows with the transcript, so a
         long one is rendered off the event loop, like the fold of a long log."""
         state, tools, final_only = self._state, self._tools, self._final_only()
+        delegated = self._delegation() is not None
         return await off_loop(
             len(entries),
             lambda: self._deps.steps.prepare(
@@ -784,6 +843,7 @@ class _Drive:
                 refs=state.refs,
                 chars_per_token=state.chars_per_token,
                 final_only=final_only,
+                delegated=delegated,
             ),
         )
 
@@ -791,7 +851,7 @@ class _Drive:
         """Whether the next model step may use no tool, because the stall guard has asked for
         the final answer. It is read from the folded log, so a call retried after a fault or
         resumed by another worker is prepared and read the same way."""
-        run = self._state.run
+        run = conversation(self._state).run
         return run is not None and run.forced_answer == "due"
 
     async def _fit(
@@ -805,7 +865,7 @@ class _Drive:
         the budget. None means no request can be made now and the driver must decide again."""
         budget = context.token_budget(capabilities, endpoint)
         mode = self._state.config.features.compaction
-        prepared = await self._prepare(endpoint, capabilities, self._state.entries)
+        prepared = await self._prepare(endpoint, capabilities, conversation(self._state).entries)
         if mode != "off" and prepared.est_prompt_tokens > context.COMPACT_ABOVE * budget:
             prepared = await self._elide(endpoint, capabilities, prepared)
             if (
@@ -844,16 +904,18 @@ class _Drive:
         before: PreparedStep,
         keep: int = context.KEEP_RECENT,
     ) -> PreparedStep:
-        call_ids = context.elidable(self._state.transcript, keep)
+        talk = conversation(self._state)
+        call_ids = context.elidable(talk.transcript, keep)
         if not call_ids:
             return before
-        after = await self._prepare(endpoint, capabilities, elided(self._state.entries, call_ids))
+        after = await self._prepare(endpoint, capabilities, elided(talk.entries, call_ids))
         await self._record(
             ContextCompacted(
                 strategy="elide",
                 elided_call_ids=call_ids,
                 tokens_before=before.est_prompt_tokens,
                 tokens_after=after.est_prompt_tokens,
+                delegation=self._delegation(),
             )
         )
         return after
@@ -868,7 +930,7 @@ class _Drive:
     ) -> PreparedStep | None:
         """Replace the oldest steps with a summary. Returns `before` when there is nothing to
         summarise or no summary could be had, and None when the run was cancelled meanwhile."""
-        upto_seq = context.summary_cut(self._state.entries)
+        upto_seq = context.summary_cut(conversation(self._state).entries)
         if upto_seq is None:
             return before
         summary = await self._watch(self._summary(endpoint, client, upto_seq, budget), _cancelled)
@@ -876,9 +938,8 @@ class _Drive:
             return None
         if not summary:
             return before
-        after = await self._prepare(
-            endpoint, capabilities, summarized(self._state.entries, upto_seq, summary)
-        )
+        entries = conversation(self._state).entries
+        after = await self._prepare(endpoint, capabilities, summarized(entries, upto_seq, summary))
         await self._record(
             ContextCompacted(
                 strategy="summarize",
@@ -886,6 +947,7 @@ class _Drive:
                 summarized_upto_seq=upto_seq,
                 tokens_before=before.est_prompt_tokens,
                 tokens_after=after.est_prompt_tokens,
+                delegation=self._delegation(),
             )
         )
         return after
@@ -898,7 +960,7 @@ class _Drive:
         try:
             async with self._lease(endpoint) as lease:
                 request = context.summary_request(
-                    self._state.entries,
+                    conversation(self._state).entries,
                     upto_seq,
                     model=endpoint.model,
                     config=self._state.config,
@@ -940,8 +1002,22 @@ def _cancelled_or_interrupted(state: SessionState) -> bool:
     return state.cancel_requested or any(m.delivery == "interrupt" for m in state.queued)
 
 
+def delegation_outcome(result: ToolCompleted) -> str:
+    """How a delegation ended, as the metric counts it: one of `metrics.DELEGATION_OUTCOMES`."""
+    if result.ok:
+        return "completed"
+    kind = result.error.kind if result.error else ""
+    if kind in ("step_cap", "stalled", "interrupted", "cancelled"):
+        return kind
+    return "budget_exhausted" if kind in ("max_steps", "max_tokens", "max_seconds") else "failed"
+
+
 def _completed(
-    call_id: str, step: Step, lease: SlotLease, capabilities: Capabilities
+    call_id: str,
+    step: Step,
+    lease: SlotLease,
+    capabilities: Capabilities,
+    delegation: str | None,
 ) -> ModelCompleted:
     cache: CacheOutcome = "n/a"
     if step.usage.cached_tokens > 0:
@@ -960,6 +1036,7 @@ def _completed(
         cache=cache,
         raw=step.raw,
         parse_error=step.parse_error,
+        delegation=delegation,
     )
 
 

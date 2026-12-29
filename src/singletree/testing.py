@@ -54,6 +54,7 @@ class ScriptedStepRunner:
         refs: RefTable,
         chars_per_token: float,
         final_only: bool = False,
+        delegated: bool = False,
     ) -> PreparedStep:
         self._transcript = tuple(transcript)
         dumped = [item.model_dump() for item in transcript]

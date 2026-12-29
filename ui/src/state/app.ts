@@ -216,7 +216,8 @@ function waitingCall(transcript: Transcript, callId: string): string {
   const words = callLabel(item)
     .map((part) => part.text)
     .join("");
-  return `the agent ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
+  const who = item.delegation === null ? "the agent" : "a sub-agent";
+  return `${who} ${words.charAt(0).toLowerCase()}${words.slice(1)}`;
 }
 
 /**

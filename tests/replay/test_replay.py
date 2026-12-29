@@ -22,6 +22,7 @@ from singletree.events import (
     CancelRequested,
     Check,
     ContextCompacted,
+    Delegable,
     Event,
     Features,
     GuardIntervened,
@@ -54,6 +55,9 @@ WORKER = "recorder"
 UNMARKED = Path(__file__).with_name("recorded") / "forced-answer.jsonl"
 # Two runs that called the tools of an MCP server, `tests/mcpclient/demo_server.py`.
 WITH_MCP = Path(__file__).with_name("recorded") / "mcp-tools.jsonl"
+# Two delegations with the scripted model: a sub-agent that writes a file, and one that tries to
+# delegate in turn.
+DELEGATED = Path(__file__).with_name("recorded") / "delegation.jsonl"
 # A session that used both web tools, recorded with a scripted model and a faked web.
 WEB = Path(__file__).with_name("recorded") / "web.jsonl"
 # A session with memory: shown a note at its start, then one `remember` and one `recall`.
@@ -285,6 +289,50 @@ async def test_a_recorded_session_that_used_mcp_tools_replays_with_no_server() -
 
     report = await replay(events)
 
+    assert report.identical, report.describe()
+
+
+def delegate(task: str) -> str:
+    return f"!tool delegate {json.dumps({'task': task})}"
+
+
+async def test_a_recorded_delegation_replays_identically() -> None:
+    events = [Event.model_validate_json(line) for line in DELEGATED.read_text().splitlines()]
+    nested = [e.data for e in events if isinstance(e.data, Delegable) and e.data.delegation]
+    assert len({data.delegation for data in nested}) == 2
+    refused = [d.error for d in nested if isinstance(d, ToolCompleted) and not d.ok]
+    assert [error.kind for error in refused if error] == ["no_nesting"]
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_sub_agents_long_answer_is_cut_saved_and_replayed_as_it_was(
+    tmp_path: Path,
+) -> None:
+    config = SessionConfig(
+        features=Features(subagents=True), budgets={"max_tool_output_chars": 400}
+    )
+    answer = "word " * 200
+
+    async with recording(tmp_path, config) as recorder:
+        await recorder.run(delegate(f"!say {answer}"))
+        events = await recorder.log()
+        (result,) = [
+            e.data for e in events if isinstance(e.data, ToolCompleted) and e.data.truncated
+        ]
+        assert result.full_output_path is not None
+        saved = (recorder.workspace / result.full_output_path).read_text()
+
+    assert saved.strip() == answer.strip()
+    assert result.delegation is None
+    assert len(result.output) < len(saved)
+    requests = [e.data for e in events if isinstance(e.data, ToolRequested)]
+    assert [r.call.args for r in requests if r.call.name == "delegate"] == [
+        {"task": f"!say {answer}"}
+    ]
+    report = await replay(events)
     assert report.identical, report.describe()
 
 

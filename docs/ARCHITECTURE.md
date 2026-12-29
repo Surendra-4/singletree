@@ -44,6 +44,9 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   stop at once.
 - **Record before acting.** `model.requested` is appended before the model call, `tool.started`
   before a tool runs. Resume never repeats an effect whose result is in the log.
+- An event of a sub-agent's work (a model call, a tool call, an approval that is asked for, a
+  snapshot, a compaction, a harness note) has `delegation`, the id of the `delegate` call it
+  belongs to. Every other event is written without the field (see "Sub-agents").
 - Live output (`Delta`) goes only to the bus. A reader that missed deltas still gets the final
   event. When a model call ends the engine publishes `Delta(kind="status", text="done")`.
 - A model call that has to wait for an inference slot publishes
@@ -89,6 +92,9 @@ Decision order, first match wins:
 
 1. **No open run.** Undelivered messages exist: append `run.started` and one
    `message.delivered` per queued message. Otherwise the outcome is `idle`.
+
+   While a delegation is open, only rule 2 and the run's budgets of rule 3 are applied to the
+   run. The rest is applied to the sub-agent's conversation (see "Sub-agents").
 2. **Cancel requested.** Close an open model call with `model.failed` and every pending tool
    call with `tool.completed(ok=false, error.kind="cancelled")`, then
    `run.completed(status="cancelled")`.
@@ -253,6 +259,55 @@ between compactions:
 
 User messages are never elided or summarised: constraints the user stated survive compaction.
 
+### Sub-agents
+
+With `features.subagents` the session is offered one more tool, `delegate {task}`, listed after
+the six. A sub-agent is not a session of its own. It is a conversation inside the session's log,
+driven by the same worker in the same sandbox and workspace, so resume, replay, the event
+stream, export, deletion and the lease work for it as they are.
+
+- **Start.** `tool.started` of a `delegate` call opens it. `fold` keeps the sub-agent's
+  transcript, calls, model call and guard counters in the run (`Delegation`) until the call's
+  `tool.completed`. It starts with the task as its user's message (a line that starts with
+  `[harness]` quoted) and, with `features.env_brief`, with a workspace listing of its own.
+  Nothing else of the session is in it, and nothing else that opens a session fires for it:
+  it is not shown the notes of earlier sessions. A call with a blank task fails without
+  starting anything.
+- **The same rules.** `state.conversation` shows the delegation as a session, and `decide` runs
+  its own rules on that: tool calls, approvals, repair, grounding, the stall and invalid-call
+  guards, compaction, model faults. The permission mode, session-wide grants, the reference
+  table and the run's clock are the session's. Completion checks are run on the agent's answer
+  only.
+- **One level.** A sub-agent's request has the same system text and the same tools as the
+  agent's, so it begins with what the model server has cached. Where the `json` schema is
+  enforced the schema leaves `delegate` out; where a call is made all the same, it is closed
+  with a short failure. Tools of MCP servers are among them, called through the session's own
+  connections; `tools.offered` is the session's and is never written for a delegation.
+- **End.** A usable answer is the call's result, cut to `budgets.max_tool_output_chars` and
+  saved in full like any tool's output. The delegation fails, with one sentence that says how,
+  when the sub-agent reaches `budgets.max_subagent_steps` (15), stalls, gives no usable output,
+  or its model call fails for good. The sentence ends with "Files it changed stay changed."
+  when a call of it that can change files had started. The run goes on. An answer on the last
+  allowed step counts.
+- **Budgets and time.** A sub-agent's model steps and tokens count against the run's, and
+  `run.completed.steps` includes them. A run that is out of budget, or cancelled, closes the
+  sub-agent's open calls, then the delegation, then itself. `budgets.tool_timeout_s` bounds
+  each call of a sub-agent and not the delegation as a whole: the step cap and the run's
+  budgets bound that.
+- **Messages.** `after_turn` and `next_step` wait as ever; a `next_step` message is delivered
+  before the agent's next model call, so after the delegation. An `interrupt` ends the
+  delegation where it would act on the agent, in place of the next model call, and is delivered
+  to the agent: a tool call that is running or waits for approval finishes first.
+- **A model server that is away** is retried from inside the delegation as from outside it, and
+  the run keeps the fallback a sub-agent turned to. Once it is given up, the delegation fails
+  and the run does not wait for the server a second time. A fault of the sub-agent's own
+  request (its prompt does not fit) fails the delegation alone.
+- **Forks** cannot start between a delegation's `tool.started` and its `tool.completed`
+  (409 `inside_delegation`). The finished call is a point like any other.
+- **Cost.** A delegation spares the agent's context the sub-agent's work, not the model
+  server's: with one slot, the sub-agent's calls take over the slot's prompt cache, and the
+  agent's next call is read again from the end of the system text on.
+
 ## The step runner (`actions/`, `model/`)
 
 `prepare` builds the request; `execute` calls the model and returns a `Step` whose calls are
@@ -363,6 +418,8 @@ Six tools, in this fixed order:
 | `write_file` | `path`, `content` | mutating; creates parents; returns a `file` ref |
 | `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one; `path` is a `file` ref |
 | `run` | `command`, `timeout_s=null` | mutating, not idempotent; shell in the sandbox; the timeout is `budgets.tool_timeout_s` unless `timeout_s` is shorter |
+
+`delegate` comes after these for a session with `features.subagents`: see "Sub-agents".
 
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes
 to `.singletree/outputs/<call_id>.txt` in the workspace and the result says so.
@@ -635,7 +692,7 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 | 413 `too_many_events` | an import of more events than `limits.max_session_events` |
 | 415 `unsupported_media_type` | an import whose `Content-Type` is neither `application/x-ndjson` nor `application/json` |
 | 421 `host_not_allowed` | the Host header names a host outside `allowed_hosts` |
-| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_tokens`, `max_run_seconds`, `max_tool_timeout_s` or `max_tool_output_chars`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
+| 422 `invalid_request` | a number that is infinite or not a number; a session config whose `budgets` ask for more than `limits.max_steps`, `max_tokens`, `max_run_seconds`, `max_tool_timeout_s`, `max_tool_output_chars` or `max_subagent_steps`; a check whose `timeout_s` is over `limits.max_check_timeout_s`; a message with more checks than `limits.max_checks_per_message`; an import with any of these. The message names each field and its limit |
 | 429 `too_many_sessions` | create, fork or import when the tenant keeps `limits.max_sessions_per_tenant` sessions |
 | 429 `daily_quota_used` | a message of a tenant that has used its tokens or its runs of the day, see "Tenants, usage and retention" |
 | 429 `too_many_streams` | opening an event stream when the tenant has `limits.max_streams_per_tenant` open in this process |
@@ -669,6 +726,7 @@ Configuration options behind the above, with their defaults:
 | `limits.max_tool_timeout_s` | 1200 | the most `budgets.tool_timeout_s` may be (default budget 120) |
 | `limits.max_tool_output_chars` | 120000 | the most `budgets.max_tool_output_chars` may be (default budget 12000) |
 | `limits.max_check_timeout_s` | 1200 | the most a check's `timeout_s` may be (default 120) |
+| `limits.max_subagent_steps` | 150 | the most `budgets.max_subagent_steps` may be (default budget 15) |
 | `limits.max_checks_per_message` | 8 | completion checks one message may bring |
 | `retention_days` | unset | days without a new event after which a session is deleted |
 | `admin.emails` | `[]` | who may sign in to the admin page; empty, there is none |
@@ -693,6 +751,10 @@ sessions (429). A fork: `at_seq` (422), the tenant's limit on sessions (429), th
 workspace was recorded there (409). The `message_id` stays an idempotency key on a full
 session and after the day is used up: a message that is already in the log gets its first
 answer again, not 409 or 429.
+
+A fork whose `at_seq` lies inside a sub-agent's work is refused with 409 and kind
+`inside_delegation`, before anything else is looked at but `at_seq` itself and the tenant's
+limit on sessions.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
@@ -1011,6 +1073,7 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 | `mcp_calls_total` | server, outcome | calls of MCP tools: `ok`, `tool_error`, `invalid_arguments`, `timeout`, `busy`, `unavailable` or `cancelled` |
 | `mcp_connection_failures_total` | server | connections that could not be made or did not last |
 | `mcp_pin_mismatch` | server | 1 while the server's tools differ from its pin |
+| `delegations_total` | outcome | sub-agents ended: `completed`, `step_cap`, `stalled`, `failed`, `interrupted`, `cancelled` or `budget_exhausted` |
 | `runs_total` | status, verified | runs ended; `verified` is `true`, `false` or `none` |
 | `worker_failures_total` | kind | `drive`, `loop`, `heartbeat`, `settle`, `crash` |
 | `sessions_poisoned_total` | | sessions parked after five failed drives |

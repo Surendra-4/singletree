@@ -24,6 +24,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from singletree import urls
+from singletree.actions.render import quoted
 from singletree.events import (
     ApprovalRequested,
     ApprovalResolved,
@@ -32,6 +33,7 @@ from singletree.events import (
     CheckCompleted,
     ContextCompacted,
     Decision,
+    Delegable,
     ErrorInfo,
     Event,
     GuardIntervened,
@@ -57,6 +59,7 @@ from singletree.events import (
 )
 from singletree.notes import shown_text
 from singletree.protocols import (
+    DELEGATE_TOOL,
     AssistantStep,
     HarnessNote,
     RefTable,
@@ -153,6 +156,21 @@ class OpenRun:
     # The stall guard asked for the final answer: "due" while the next model step must give it
     # and is offered no tools, "missed" once that step came back as anything else.
     forced_answer: Literal["due", "missed"] | None = None
+    nested: bool = False  # this is a sub-agent's conversation, which cannot delegate
+    delegated_steps: int = 0  # model steps of its sub-agents; their tokens are in `usage`
+    sub: Delegation | None = None  # set while a `delegate` call is being carried out
+
+
+@dataclass(frozen=True, slots=True)
+class Delegation:
+    """A `delegate` call that is open: the sub-agent's conversation, kept like the run's own."""
+
+    call_id: str
+    started_at: datetime
+    entries: tuple[Entry, ...]  # its transcript, which starts with the task
+    run: OpenRun  # its calls, model call, answer and guards
+    briefed: bool = False  # the harness has listed the workspace for it
+    tools_started: frozenset[str] = frozenset()  # names, to say whether files may have changed
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +220,22 @@ def apply(state: SessionState, event: Event) -> SessionState:
     """The state after one more event. For many events use `advance`: this builds a whole
     state each time it is called."""
     return advance(state, (event,))
+
+
+def conversation(state: SessionState) -> SessionState:
+    """The conversation that has the next move, seen as a session: the sub-agent's while a
+    delegation is open, else the session's own. The rules that drive one drive the other."""
+    run = state.run
+    if run is None or run.sub is None:
+        return state
+    sub = run.sub
+    return replace(
+        state,
+        entries=sub.entries,
+        run=replace(sub.run, started_at=run.started_at, waited_s=run.waited_s),
+        queued=(),
+        briefed=sub.briefed,
+    )
 
 
 def approval(pending: PendingCall, grants: frozenset[str]) -> Literal["allow", "deny", "open"]:
@@ -277,7 +311,7 @@ def _waited(state: _Fold, now: datetime) -> None:
     run = state.run
     if run is None or state.last_ts is None:
         return
-    tool = run.calls.awaited()
+    tool = (run if run.sub is None else run.sub.run).calls.awaited()
     if tool is not None and not state.granted(tool):
         run.waited_s += max((now - state.last_ts).total_seconds(), 0.0)
 
@@ -322,7 +356,9 @@ def _apply(state: _Fold, event: Event) -> None:
         case WorkspaceSnapshotted():
             state.last_snapshot_id = data.snapshot_id or state.last_snapshot_id
         case ContextCompacted():
-            _compact(state, data)
+            compacted = _talk(state, data.delegation)
+            if compacted is not None:
+                _compact(compacted, data)
         case MemoryShown():
             state.entries.add(Entry(event.seq, HarnessNote(text=shown_text(data.notes))))
             state.refs.add(tuple(Ref(kind="note", value=note.id) for note in data.notes))
@@ -332,31 +368,92 @@ def _apply(state: _Fold, event: Event) -> None:
                 _apply_in_run(state, state.run, event, data)
 
 
+def _talk(state: _Fold, delegation: str | None) -> _Fold | _Sub | None:
+    """The conversation an event is of: the session's own, the open delegation's, or none."""
+    if delegation is None:
+        return state
+    sub = None if state.run is None else state.run.sub
+    return sub if sub is not None and sub.call_id == delegation else None
+
+
 def _apply_in_run(state: _Fold, run: _Run, event: Event, data: _RunEvent) -> None:
+    sub = run.sub
+    if isinstance(data, Delegable) and data.delegation is not None:
+        if sub is None or sub.call_id != data.delegation:
+            return
+        _apply_to(state, sub, sub.run, event, data)
+        # What a sub-agent uses is the run's to pay for, and its tools may change files.
+        if isinstance(data, ModelCompleted):
+            run.delegated_steps += 1
+            run.add_usage(data.usage)
+        elif isinstance(data, ToolStarted):
+            sub.start(data.call_id)
+    elif (
+        isinstance(data, ApprovalResolved)
+        and sub is not None
+        and sub.run.calls.proposed(data.call_id) is not None
+    ):
+        _apply_to(state, sub, sub.run, event, data)  # input does not say which one it is for
+    else:
+        _apply_to(state, state, run, event, data)
+
+
+def _apply_to(state: _Fold, talk: _Fold | _Sub, run: _Run, event: Event, data: _RunEvent) -> None:
+    """Apply an event to one conversation: `talk` holds its transcript, `run` its calls."""
     seq = event.seq
     match data:
         case ModelRequested():
             run.model_call = data
             _turn_to(run, data.endpoint)
         case ModelCompleted():
-            _model_completed(state, run, seq, data)
+            _model_completed(state, talk, run, seq, data)
         case ModelFailed():
             _model_failed(run, data, event.ts)
         case ToolRequested():
-            _tool_requested(state, run, seq, data)
+            _tool_requested(talk, run, seq, data)
         case ApprovalRequested():
             run.calls.asked(data.call_id)
         case ApprovalResolved():
             _approval_resolved(state, run, data)
         case ToolStarted():
-            run.calls.started(data.call_id, data.attempt)
+            _tool_started(run, event, data)
         case ToolCompleted():
-            _tool_completed(state, run, seq, data)
+            if run.sub is not None and run.sub.call_id == data.call_id:
+                _close_delegation(run, run.sub)
+            _tool_completed(state, talk, run, seq, data)
         case GuardIntervened():
             _intervened(run, data)
-            state.entries.add(Entry(seq, HarnessNote(text=data.note)))
+            talk.entries.add(Entry(seq, HarnessNote(text=data.note)))
         case CheckCompleted():
             run.check_results.append(data)
+
+
+def _tool_started(run: _Run, event: Event, data: ToolStarted) -> None:
+    run.calls.started(data.call_id, data.attempt)
+    pending = run.calls.proposed(data.call_id)
+    if pending is None or pending.call.name != DELEGATE_TOOL or run.nested or run.sub is not None:
+        return
+    # The task stands where the sub-agent reads what its user says, and the model wrote it.
+    task = pending.call.args.get("task")
+    turn = UserTurn(message_id=data.call_id, text=quoted(task if isinstance(task, str) else ""))
+    own = OpenRun(
+        run_id=run.run_id,
+        started_at=run.started_at,
+        endpoint=run.endpoint,
+        messages=1,
+        faults=run.faults,
+        nested=True,
+    )
+    run.sub = _Sub(Delegation(data.call_id, event.ts, (Entry(event.seq, turn),), own))
+
+
+def _close_delegation(run: _Run, sub: _Sub) -> None:
+    """A run goes on with the model server its sub-agent ended with, and learns that it is away.
+    A fault of the sub-agent's own request (its prompt does not fit, say) ends with it."""
+    run.endpoint = sub.run.endpoint
+    faults = sub.run.faults
+    run.faults = faults if faults is not None and faults.error.retryable else None
+    run.sub = None
 
 
 def _deliver(state: _Fold, seq: int, message_id: str) -> None:
@@ -379,14 +476,16 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
         state.refs.add([Ref(kind=urls.KIND, value=url) for url in urls.found_in(message.text)])
 
 
-def _compact(state: _Fold, data: ContextCompacted) -> None:
+def _compact(talk: _Fold | _Sub, data: ContextCompacted) -> None:
     if data.strategy == "elide":
-        state.entries.elide(data.elided_call_ids)
+        talk.entries.elide(data.elided_call_ids)
     elif data.summary is not None and data.summarized_upto_seq is not None:
-        state.entries.summarize(data.summarized_upto_seq, data.summary)
+        talk.entries.summarize(data.summarized_upto_seq, data.summary)
 
 
-def _model_completed(state: _Fold, run: _Run, seq: int, data: ModelCompleted) -> None:
+def _model_completed(
+    state: _Fold, talk: _Fold | _Sub, run: _Run, seq: int, data: ModelCompleted
+) -> None:
     state.chars_per_token = _corrected(state.chars_per_token, run.model_call, data)
     answer = None if data.calls else Answer(text=data.text, error=data.parse_error)
     empty = answer is not None and not answer.usable
@@ -400,9 +499,7 @@ def _model_completed(state: _Fold, run: _Run, seq: int, data: ModelCompleted) ->
             )
         )
     run.steps += 1
-    run.prompt_tokens += data.usage.prompt_tokens
-    run.completion_tokens += data.usage.completion_tokens
-    run.cached_tokens += data.usage.cached_tokens
+    run.add_usage(data.usage)
     run.model_call = None
     run.answer = answer
     run.empty_streak = run.empty_streak + 1 if empty else 0
@@ -417,7 +514,7 @@ def _model_completed(state: _Fold, run: _Run, seq: int, data: ModelCompleted) ->
             reasoning=data.reasoning,
             calls=tuple(c.call for c in data.calls),
         )
-        state.entries.add(Entry(seq, step))
+        talk.entries.add(Entry(seq, step))
 
 
 def _corrected(
@@ -453,7 +550,7 @@ def _model_failed(run: _Run, data: ModelFailed, now: datetime) -> None:
     )
 
 
-def _tool_requested(state: _Fold, run: _Run, seq: int, data: ToolRequested) -> None:
+def _tool_requested(talk: _Fold | _Sub, run: _Run, seq: int, data: ToolRequested) -> None:
     if data.origin == "model":
         run.calls.decided(data.call.call_id, data.decision, data.rule)
         return
@@ -463,8 +560,8 @@ def _tool_requested(state: _Fold, run: _Run, seq: int, data: ToolRequested) -> N
         PendingCall(call=data.call, origin="harness", decision=data.decision, rule=data.rule)
     )
     step = AssistantStep(call_id=data.call.call_id, calls=(data.call,))
-    state.entries.add(Entry(seq, step))
-    state.briefed = True
+    talk.entries.add(Entry(seq, step))
+    talk.briefed = True
 
 
 def _approval_resolved(state: _Fold, run: _Run, data: ApprovalResolved) -> None:
@@ -476,7 +573,9 @@ def _approval_resolved(state: _Fold, run: _Run, data: ApprovalResolved) -> None:
     run.calls.resolved(data.call_id, data)
 
 
-def _tool_completed(state: _Fold, run: _Run, seq: int, data: ToolCompleted) -> None:
+def _tool_completed(
+    state: _Fold, talk: _Fold | _Sub, run: _Run, seq: int, data: ToolCompleted
+) -> None:
     pending = run.calls.proposed(data.call_id)
     if pending is None:
         return
@@ -485,7 +584,7 @@ def _tool_completed(state: _Fold, run: _Run, seq: int, data: ToolCompleted) -> N
         run.acted(_Done(pending.call, data.ok, output))
     run.calls.remove(data.call_id)
     outcome = ToolOutcome(call_id=data.call_id, name=pending.call.name, ok=data.ok, output=output)
-    state.entries.add(Entry(seq, outcome))
+    talk.entries.add(Entry(seq, outcome))
     state.refs.add(data.refs)
 
 
@@ -623,6 +722,7 @@ class _Run:
         "check_results",
         "check_rounds",
         "completion_tokens",
+        "delegated_steps",
         "empty_streak",
         "endpoint",
         "faults",
@@ -630,12 +730,14 @@ class _Run:
         "invalid_streak",
         "messages",
         "model_call",
+        "nested",
         "prompt_tokens",
         "repair_noted",
         "run_id",
         "stall_triggers",
         "started_at",
         "steps",
+        "sub",
         "waited_s",
     )
 
@@ -664,6 +766,14 @@ class _Run:
         self.actions: list[Action | _Done] = list(run.actions)
         self.stall_triggers = run.stall_triggers
         self.forced_answer = run.forced_answer
+        self.nested = run.nested
+        self.delegated_steps = run.delegated_steps
+        self.sub = None if run.sub is None else _Sub(run.sub)
+
+    def add_usage(self, usage: Usage) -> None:
+        self.prompt_tokens += usage.prompt_tokens
+        self.completion_tokens += usage.completion_tokens
+        self.cached_tokens += usage.cached_tokens
 
     def restate(self, checks: Iterable[Check]) -> None:
         """Take the checks of a delivered message. A later message can restate a check: one
@@ -713,6 +823,38 @@ class _Run:
             ),
             stall_triggers=self.stall_triggers,
             forced_answer=self.forced_answer,
+            nested=self.nested,
+            delegated_steps=self.delegated_steps,
+            sub=None if self.sub is None else self.sub.freeze(),
+        )
+
+
+class _Sub:
+    """A Delegation being built. A field added to `Delegation` is added here and in `freeze`."""
+
+    __slots__ = ("briefed", "call_id", "entries", "run", "started_at", "tools_started")
+
+    def __init__(self, sub: Delegation) -> None:
+        self.call_id = sub.call_id
+        self.started_at = sub.started_at
+        self.entries = _Transcript(sub.entries)
+        self.run = _Run(sub.run)
+        self.briefed = sub.briefed
+        self.tools_started = sub.tools_started
+
+    def start(self, call_id: str) -> None:
+        pending = self.run.calls.proposed(call_id)
+        if pending is not None:
+            self.tools_started |= {pending.call.name}
+
+    def freeze(self) -> Delegation:
+        return Delegation(
+            call_id=self.call_id,
+            started_at=self.started_at,
+            entries=self.entries.freeze(),
+            run=self.run.freeze(),
+            briefed=self.briefed,
+            tools_started=self.tools_started,
         )
 
 

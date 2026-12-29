@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
 from mcp_kit import eventually, stdio, using
 
 from singletree.config import EndpointConfig, McpServerConfig, SandboxConfig, ServerConfig
 from singletree.events import (
+    Budgets,
     Event,
+    Features,
     ModelRequested,
     RunCompleted,
     SessionConfig,
@@ -21,6 +25,7 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
+from singletree.protocols import DeltaSink, ModelRequest, ModelResult
 from singletree.replay import replay
 from singletree.runtime import Runtime, build_runtime
 from singletree.server.history import fork_point
@@ -158,3 +163,49 @@ async def test_the_keys_of_a_recorded_schema_may_come_back_in_any_order(tmp_path
         return [spec.model_dump_json() for spec in offered_specs(record)]
 
     assert shown(turned) == shown(offered)
+
+
+async def test_a_sub_agent_calls_an_mcp_tool_and_no_file_is_said_to_have_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tool changes things, on its server. A sub-agent that fails says that files stay
+    changed only after a call that can have changed one."""
+
+    def reply(**fields: object) -> ModelResult:
+        return ModelResult(text=json.dumps({"thought": "Next.", **fields}))
+
+    replies = iter(
+        [
+            reply(tool="delegate", args={"task": "Note it twice."}),
+            reply(tool="demo_note", args={}),
+            reply(tool="demo_note", args={}),  # closed by the cap on the sub-agent's steps
+            reply(final="It did not finish."),
+        ]
+    )
+
+    async def scripted(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        return next(replies)
+
+    config = SessionConfig(
+        features=Features(mcp=("demo",), subagents=True, env_brief=False),
+        budgets=Budgets(max_subagent_steps=2),
+    )
+    async with session(tmp_path, stdio(), config=config) as demo:
+        _, client = demo.runtime.models.get("default")
+        monkeypatch.setattr(client, "complete", scripted)
+        events = await demo.run("Have a helper note it.")
+
+    requested = {r.call.call_id: r.call.name for r in of(events, ToolRequested)}
+    done = {result.call_id: result for result in of(events, ToolCompleted)}
+    delegated = next(call_id for call_id, name in requested.items() if name == "delegate")
+    note = next(done[call_id] for call_id, name in requested.items() if name == "demo_note")
+    assert (note.ok, note.output, note.delegation) == (True, "notes: 1", delegated)
+    failed = done[delegated].error
+    assert failed is not None
+    assert failed.message == "The sub-agent used all 2 of its steps without giving an answer."
+    assert not of(events, WorkspaceSnapshotted)
+    assert len(of(events, ToolsOffered)) == 1
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()

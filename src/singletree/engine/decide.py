@@ -6,7 +6,7 @@ gives the same effect, which is what replay and crash recovery rely on.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,6 +17,7 @@ from singletree.events import (
     Budgets,
     Check,
     CheckCompleted,
+    Delegable,
     ErrorInfo,
     EventData,
     GuardIntervened,
@@ -27,15 +28,18 @@ from singletree.events import (
     RunStatus,
     ToolCall,
     ToolCompleted,
+    ToolStarted,
 )
-from singletree.protocols import ToolSpec
+from singletree.protocols import DELEGATE_TOOL, ToolSpec
 from singletree.state import (
     Answer,
+    Delegation,
     Faults,
     OpenRun,
     PendingCall,
     SessionState,
     approval,
+    conversation,
     describe,
 )
 
@@ -58,6 +62,22 @@ _INTERRUPTED_TOOL = ErrorInfo(
 _INTERRUPTED_MODEL = ErrorInfo(
     kind="interrupted", message="The model call was stopped before it finished.", retryable=True
 )
+_NO_NESTING = ErrorInfo(
+    kind="no_nesting",
+    message="A sub-agent cannot delegate. Do the task yourself with the other tools.",
+)
+_NO_TASK = ErrorInfo(
+    kind="invalid_arguments",
+    message="Give the sub-agent a task: say what to do and which files.",
+)
+_STOPPED_FOR_MESSAGE = ErrorInfo(
+    kind="interrupted", message="The sub-agent was stopped because the user sent a message."
+)
+_SUB_AGENT_STALLED = ErrorInfo(
+    kind="stalled",
+    message="The sub-agent stalled: it kept repeating itself and gave no answer.",
+)
+_FILES_CHANGED = " Files it changed stay changed."
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,12 +121,20 @@ class RunCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class Return:
+    """Close the open `delegate` call with what its sub-agent answered."""
+
+    call: ToolCall
+    answer: str
+
+
+@dataclass(frozen=True, slots=True)
 class CallModel:
     backoff_s: float = 0.0  # wait this long first: the previous call failed
     fallback: str | None = None  # call this endpoint and stay with it: the run's own is away
 
 
-Effect = Idle | Wait | Append | StartRun | Brief | RunTool | RunCheck | CallModel
+Effect = Idle | Wait | Append | StartRun | Brief | RunTool | RunCheck | Return | CallModel
 
 
 def decide(
@@ -115,10 +143,15 @@ def decide(
     now: datetime,
     specs: Mapping[str, ToolSpec],
     endpoint: EndpointConfig | None = None,
+    writers: Set[str] = frozenset(),
 ) -> Effect:
-    """The next effect. `specs` are the tools this session may use, by name. `endpoint` is the
-    one the run's model calls go to, whose settings say how long its faults are put up with;
-    None when it is not configured (any more)."""
+    """The next effect. `specs` are the tools this session may use, by name, and `writers` the
+    names among them of those that can change the workspace. `endpoint` is the one the run's
+    model calls go to, whose settings say how long its faults are put up with; None when it is
+    not configured (any more).
+
+    While a delegation is open the sub-agent has the next move, and `specs` and `endpoint` are
+    its as well."""
     run = state.run
     if run is None:
         if state.queued:
@@ -126,6 +159,19 @@ def decide(
         return Idle()
     if state.cancel_requested:
         return Append(_end(run, now, "cancelled"))
+    if run.sub is not None:
+        return _delegated(state, run.sub, now, specs, endpoint, writers)
+    return _next(state, run, now, specs, endpoint)
+
+
+def _next(
+    state: SessionState,
+    run: OpenRun,
+    now: datetime,
+    specs: Mapping[str, ToolSpec],
+    endpoint: EndpointConfig | None,
+) -> Effect:
+    """What one conversation does next: the session's own, or a sub-agent's."""
     if run.forced_answer == "missed":
         # Asked for its answer with no tools on offer, the model gave none. Whatever calls it
         # wrote instead are closed, not run: it was already going in circles.
@@ -144,11 +190,93 @@ def decide(
     return _toward_model(state, run, now, specs, endpoint)
 
 
+def _delegated(
+    state: SessionState,
+    sub: Delegation,
+    now: datetime,
+    specs: Mapping[str, ToolSpec],
+    endpoint: EndpointConfig | None,
+    writers: Set[str],
+) -> Effect:
+    """A delegation is open: the sub-agent's conversation goes on by the rules of any other,
+    within the run's budgets and its own cap on steps. What would end a run there ends the
+    delegation here."""
+    run = state.run
+    assert run is not None
+    view = conversation(state)
+    own = view.run
+    assert own is not None
+    answered = not own.calls and own.answer is not None and own.answer.usable
+    if not answered:
+        used_up = _used_up(run, state.config.budgets, now)
+        if used_up is not None:
+            return Append(_end(run, now, "budget_exhausted", error=used_up))
+        cap = state.config.budgets.max_subagent_steps
+        if own.steps >= cap:
+            capped = ErrorInfo(
+                kind="step_cap",
+                message=f"The sub-agent used all {cap} of its steps without giving an answer.",
+            )
+            return _give_up(run, sub, now, writers, capped)
+    effect = _next(view, own, now, specs, endpoint)
+    match effect:
+        case Append(events) if isinstance(ended := events[-1], RunCompleted):
+            if ended.status == "completed":
+                return Return(run.calls[0].call, ended.final_text)
+            assert ended.error is not None  # a run that does not complete says why
+            failed = _SUB_AGENT_STALLED
+            if ended.status != "stalled":
+                message = f"The sub-agent failed: {ended.error.message}"
+                failed = ErrorInfo(kind=ended.error.kind, message=message)
+            return _give_up(run, sub, now, writers, failed)
+        case Append(events):
+            return Append(_tagged(events, sub.call_id))
+        case CallModel() if any(message.delivery == "interrupt" for message in state.queued):
+            # An interrupt acts where it always does, in place of a model call. The message is
+            # the agent's and not the sub-agent's, which has none of the conversation it is in.
+            return _give_up(run, sub, now, writers, _STOPPED_FOR_MESSAGE)
+        case _:
+            return effect
+
+
+def _give_up(
+    run: OpenRun,
+    sub: Delegation,
+    now: datetime,
+    writers: Set[str],
+    error: ErrorInfo,
+) -> Append:
+    """Close what the sub-agent left open, then the delegation as a failed call. The sentence
+    says so when the sub-agent may have changed files: the agent cannot know that otherwise."""
+    closing = _tagged(_still_open(sub.run, error), sub.call_id)
+    if writers & sub.tools_started:
+        error = error.model_copy(update={"message": error.message + _FILES_CHANGED})
+    failed = ToolCompleted(
+        call_id=sub.call_id,
+        ok=False,
+        error=error,
+        duration_ms=(now - sub.started_at).total_seconds() * 1000,
+    )
+    return Append((*closing, failed))
+
+
+def _tagged(events: Sequence[EventData], delegation: str) -> tuple[EventData, ...]:
+    return tuple(
+        event.model_copy(update={"delegation": delegation})
+        if isinstance(event, Delegable)
+        else event
+        for event in events
+    )
+
+
 def notes_due(state: SessionState) -> bool:
     """Whether a session with memory on is still to be shown the notes of earlier sessions: it
     has not been, and no model has answered it yet. The driver records them before it goes
     toward the model, so before the workspace listing where one is made. Where there is no note
-    then, nothing is recorded."""
+    then, nothing is recorded. A sub-agent is never shown them: its conversation starts with
+    what `_opening` names, and these open the session alone."""
+    if state.run is not None and state.run.sub is not None:
+        return False
     return state.config.features.memory and not state.notes_shown and state.answered_by is None
 
 
@@ -191,12 +319,25 @@ def _next_call(state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec])
     if spec is None:
         gone = ErrorInfo(kind="unknown_tool", message=f"There is no tool named {head.call.name}.")
         return Append((_failed(head, gone),))
+    if head.call.name == DELEGATE_TOOL:
+        return _delegate(run, head)
     if head.attempt == 0:
         return RunTool(head.call, attempt=1)
     # The call was started and has no result: the harness crashed while it ran.
     if spec.idempotent and head.attempt < _TOOL_ATTEMPTS:
         return RunTool(head.call, attempt=head.attempt + 1)
     return Append((_failed(head, _INTERRUPTED_TOOL),))
+
+
+def _delegate(run: OpenRun, head: PendingCall) -> Effect:
+    """Start a sub-agent: from its `tool.started` on, the log holds its conversation. A crash
+    leaves that open, so it goes on where it stood and is never started a second time."""
+    if run.nested:
+        return Append((_failed(head, _NO_NESTING),))
+    task = head.call.args.get("task")
+    if not (isinstance(task, str) and task.strip()):
+        return Append((_failed(head, _NO_TASK),))
+    return Append((ToolStarted(call_id=head.call.call_id),))
 
 
 def _conclude(state: SessionState, run: OpenRun, answer: Answer, now: datetime) -> Effect:
@@ -227,18 +368,9 @@ def _toward_model(
     if run.model_call is not None:
         # Requested with no result: a crash, or an interrupt that cancelled the call.
         return Append((ModelFailed(call_id=run.model_call.call_id, error=_INTERRUPTED_MODEL),))
-    if run.messages == 0 and state.queued:
-        # Only a log cut inside the append that opened the run gets here: the run has nothing
-        # to work on until the messages it was opened for are delivered.
-        return Append(tuple(MessageDelivered(message_id=m.message_id) for m in state.queued))
-    if (
-        features.env_brief
-        and not state.briefed
-        and state.runs == 1
-        and run.steps == 0
-        and BRIEF_TOOL in specs
-    ):
-        return Brief()
+    opening = _opening(state, run, specs)
+    if opening is not None:
+        return opening
     early = tuple(
         MessageDelivered(message_id=message.message_id)
         for message in state.queued
@@ -257,6 +389,26 @@ def _toward_model(
     if run.faults is not None:
         return _after_faults(state, run, run.faults, now, endpoint)
     return CallModel()
+
+
+def _opening(
+    state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec]
+) -> Append | Brief | None:
+    """What a conversation is given before its first model call, one thing at a time; None
+    when it has all of it. What opens a session does not open a sub-agent's conversation, so
+    each has its own list."""
+    brief = state.config.features.env_brief and not state.briefed and BRIEF_TOOL in specs
+    if run.nested:
+        # Its task, which the fold gave it, and the workspace listing: it starts with none of
+        # the agent's conversation, and the files may have changed since the agent's listing.
+        return Brief() if brief else None
+    if run.messages == 0 and state.queued:
+        # Only a log cut inside the append that opened the run gets here: the run has nothing
+        # to work on until the messages it was opened for are delivered.
+        return Append(tuple(MessageDelivered(message_id=m.message_id) for m in state.queued))
+    if brief and state.runs == 1 and run.steps == 0:
+        return Brief()
+    return None
 
 
 def _after_faults(
@@ -321,16 +473,16 @@ def _end(
     `model.requested` and every proposed call in the log has an outcome."""
     reason = error or ErrorInfo(kind=status, message=f"The run ended first ({status}).")
     closing: list[EventData] = []
-    if run.model_call is not None:
-        closing.append(ModelFailed(call_id=run.model_call.call_id, error=reason))
-    closing.extend(_failed(pending, reason) for pending in run.calls)
+    if run.sub is not None:
+        closing.extend(_tagged(_still_open(run.sub.run, reason), run.sub.call_id))
+    closing.extend(_still_open(run, reason))
     answer = run.answer
     completed = RunCompleted(
         run_id=run.run_id,
         status=status,
         final_text=answer.text if answer is not None and answer.usable else "",
         verified=verified,
-        steps=run.steps,
+        steps=run.steps + run.delegated_steps,
         usage=run.usage,
         duration_ms=(now - run.started_at).total_seconds() * 1000,
         error=error,
@@ -338,8 +490,17 @@ def _end(
     return (*closing, completed)
 
 
+def _still_open(run: OpenRun, reason: ErrorInfo) -> list[EventData]:
+    """The events that close what a conversation has open: its model call and its calls."""
+    closing: list[EventData] = []
+    if run.model_call is not None:
+        closing.append(ModelFailed(call_id=run.model_call.call_id, error=reason))
+    closing.extend(_failed(pending, reason) for pending in run.calls)
+    return closing
+
+
 def _used_up(run: OpenRun, budgets: Budgets, now: datetime) -> ErrorInfo | None:
-    if run.steps >= budgets.max_steps:
+    if run.steps + run.delegated_steps >= budgets.max_steps:
         return ErrorInfo(kind="max_steps", message=f"The run used all {budgets.max_steps} steps.")
     tokens = run.usage.prompt_tokens + run.usage.completion_tokens
     if tokens >= budgets.max_tokens:

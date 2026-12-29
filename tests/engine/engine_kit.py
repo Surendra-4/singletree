@@ -43,6 +43,7 @@ from singletree.protocols import (
     ModelClient,
     NoteSource,
     Step,
+    Tool,
     ToolContext,
     ToolOutput,
     ToolSpec,
@@ -152,13 +153,13 @@ class FakeTool:
 class FakeTools:
     """A registry whose `ran` lists the ids of the calls that reached any of its tools, in order."""
 
-    def __init__(self, *tools: FakeTool) -> None:
-        self._tools = {tool.spec.name: tool for tool in tools}
+    def __init__(self, *tools: FakeTool, real: Sequence[Tool] = ()) -> None:
+        self._tools: dict[str, Tool] = {tool.spec.name: tool for tool in (*tools, *real)}
         self.ran: list[str] = []
         for tool in tools:
             tool.ran = self.ran
 
-    def get(self, name: str) -> FakeTool | None:
+    def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
     def writes_workspace(self, name: str) -> bool:
@@ -178,13 +179,14 @@ async def _list_files(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOu
     return ToolOutput(ok=True, output="a.py\nb.py", refs=files)
 
 
-def standard_tools(**handlers: Handler) -> FakeTools:
+def standard_tools(*, real: Sequence[Tool] = (), **handlers: Handler) -> FakeTools:
     """The four tools the tests use, with the given handlers in place of the default answers."""
     return FakeTools(
         FakeTool("list_files", handlers.get("list_files", _list_files)),
         FakeTool("read_file", handlers.get("read_file")),
         FakeTool("write_file", handlers.get("write_file"), mutating=True),
         FakeTool("run", handlers.get("run"), mutating=True, idempotent=False),
+        real=real,
     )
 
 

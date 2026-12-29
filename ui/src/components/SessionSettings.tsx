@@ -15,7 +15,13 @@ export interface SettingsDraft {
 export const NO_SETTINGS: SettingsDraft = { title: "", features: {}, budgets: {} };
 
 type Toggle =
-  "repair" | "stall_guard" | "final_on_stall" | "env_brief" | "verify_completion" | "snapshots";
+  | "repair"
+  | "stall_guard"
+  | "final_on_stall"
+  | "env_brief"
+  | "verify_completion"
+  | "snapshots"
+  | "subagents";
 
 const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
   {
@@ -51,6 +57,12 @@ const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
     label: "Snapshots",
     explain:
       "Record the workspace after every call that changes it. The files at a step and forks rely on this.",
+  },
+  {
+    key: "subagents",
+    label: "Sub-agents",
+    explain:
+      "Let the agent hand a part of the task to a helper that starts with a fresh context and returns only its answer.",
   },
 ];
 
