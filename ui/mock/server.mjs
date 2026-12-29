@@ -41,6 +41,8 @@
 // limit} adds that many notes, or sets how many are kept; POST /__mock/web-session adds a session
 // that searched, read and saved a note, with fixed times; POST /__mock/hold-tools makes every web
 // and note call wait while it runs, until POST /__mock/release-tools or the next reset.
+// It also has the MCP servers of mcp.mjs, which /__mock/offers changes with {mcp: [{name, tools,
+// problem}]}; POST /__mock/mcp-session adds a session that used them and did without one.
 // POST /__mock/delegation adds a finished session in which a sub-agent did a part of the work, and
 // answers with its record.
 // In a session with `features.subagents`, `!tool delegate {"task": "..."}` starts a sub-agent,
@@ -56,6 +58,7 @@ import { createAdmin } from "./admin.mjs";
 import {
   attemptSessions,
   delegationSession,
+  mcpSession,
   SCRIPTS,
   STARTER_FILES,
   seedSessions,
@@ -75,6 +78,7 @@ import {
   validateCall,
   zeroUsage,
 } from "./harness.mjs";
+import { isMcpTool, MCP_SERVERS, mcpChanges, mcpTool, offeredTools } from "./mcp.mjs";
 import { createNotes } from "./notes.mjs";
 import { createSignIn } from "./signin.mjs";
 import { webTool } from "./web.mjs";
@@ -129,7 +133,7 @@ const META = {
 };
 
 /** The tools a session may ask for: see /__mock/offers. */
-const OFFERS = { web: { fetch: true, search: true }, memory: true };
+const OFFERS = { web: { fetch: true, search: true }, memory: true, mcp: MCP_SERVERS };
 let offers = OFFERS;
 /** Set by /__mock/hold-tools: web and note calls wait while they run. */
 let toolsHeld = false;
@@ -453,7 +457,7 @@ function plan(text) {
 /** The decision and the rule name, in the order of the server's `engine/permissions.py`. */
 function decide(session, { call, invalid }) {
   if (invalid) return { decision: "deny", rule: "invalid" };
-  const mutating = MUTATING.has(call.name);
+  const mutating = MUTATING.has(call.name) || mcpChanges(call.name);
   const path = typeof call.args.path === "string" ? call.args.path.replace(/^\.\//, "") : "";
   if (mutating && path.startsWith(".singletree/")) return { decision: "deny", rule: "harness_dir" };
   const mode = session.config.permission_mode;
@@ -674,6 +678,15 @@ async function waitForServer(session) {
   publish(session, "status", session.comingCall, session.cancelRequested ? "done" : "started");
 }
 
+/** Records what the session is offered beyond the built-in tools, when that has changed. */
+function recordOffer(session) {
+  const offer = offeredTools(session.config, offers.mcp);
+  const last = session.events.findLast(({ data }) => data.type === "tools.offered")?.data;
+  if (!offer && !last) return;
+  const next = E.toolsOffered(offer ?? { tools: [], unavailable: {} });
+  if (JSON.stringify(next) !== JSON.stringify(last)) append(session, [next]);
+}
+
 async function modelStep(session) {
   const run = session.run;
   const talk = talking(run);
@@ -700,6 +713,9 @@ async function modelStep(session) {
     session.queue = session.queue.filter((message) => message.delivery === "after_turn");
     append(session, deliver(session, midRun));
   }
+
+  // As the server: before a run's first model call, when it differs from the record before.
+  if (!run.sub && run.steps === 0) recordOffer(session);
 
   const step = talk.script.shift() ?? { text: "Done." };
   const call_id = session.comingCall ?? nextId("mc");
@@ -769,11 +785,14 @@ async function modelStep(session) {
   publish(session, "status", call_id, "done");
 
   const calls = (step.calls ?? []).map((raw) => {
-    // The mock's harness knows nothing of `delegate`, which only a session with sub-agents has.
-    const checked =
-      raw.name === "delegate" && session.config.features.subagents
-        ? { name: raw.name, args: raw.args, repairs: [], invalid: null }
-        : validateCall(session.workspace, raw.name, raw.args, session.config.features);
+    // The mock's harness knows nothing of `delegate`, which only a session with sub-agents has,
+    // nor of the tools of the MCP servers.
+    const unchecked =
+      (raw.name === "delegate" && session.config.features.subagents) ||
+      isMcpTool(session.config, raw.name);
+    const checked = unchecked
+      ? { name: raw.name, args: raw.args, repairs: [], invalid: null }
+      : validateCall(session.workspace, raw.name, raw.args, session.config.features);
     const call = { call_id: nextId("tc"), name: checked.name, args: checked.args };
     return { call, repairs: checked.repairs, invalid: checked.invalid };
   });
@@ -909,6 +928,9 @@ async function execute(session, call) {
   let result;
   if (call.name === "run") {
     result = await shell(session, call);
+  } else if (isMcpTool(session.config, call.name)) {
+    await pause(session, 60);
+    result = session.cancelRequested ? null : mcpTool(call.name, call.args);
   } else if (["web_search", "web_fetch", "remember", "recall", "forget"].includes(call.name)) {
     await pause(session, 60);
     while (toolsHeld && !session.dead && !session.cancelRequested) {
@@ -1162,6 +1184,14 @@ async function createSession(req) {
   }
   if (config.features.memory && !offers.memory)
     throw invalid("config.features.memory: memory is off on this server");
+  const servers = offers.mcp.map(({ name }) => name);
+  const missing = (config.features.mcp ?? []).filter((name) => !servers.includes(name));
+  if (missing.length > 0) {
+    const named = missing.map((name) => `'${name}'`).join(", ");
+    throw invalid(
+      `config.features.mcp: no MCP server is named ${named}; configured servers: ${servers.join(", ") || "none"}`,
+    );
+  }
   const session = newSession({
     id: nextId("ses"),
     title: typeof body.title === "string" ? body.title : "",
@@ -1501,6 +1531,9 @@ async function route(req, res) {
   if (method === "POST" && path === "/__mock/notes") {
     return send(res, 200, notes.set(await readJson(req)));
   }
+  if (method === "POST" && path === "/__mock/mcp-session") {
+    return send(res, 201, record(load(mcpSession(seededAt))));
+  }
   if (method === "POST" && path === "/__mock/web-session") {
     const session = load(webSession(seededAt));
     notes.add("A fixture that yields cleans up after the test.", "model", session.id);
@@ -1600,7 +1633,9 @@ async function route(req, res) {
     });
   }
   if (method === "GET" && path === "/v1/meta") {
-    return send(res, 200, { ...META, ...offers, auth });
+    // What the mock keeps of why a server has no tools is not the server's to say.
+    const mcp = offers.mcp.map(({ name, tools }) => ({ name, tools }));
+    return send(res, 200, { ...META, ...offers, mcp, auth });
   }
   if (path === "/v1/memories" || path.startsWith("/v1/memories/")) {
     const body = method === "POST" ? await readJson(req) : null;

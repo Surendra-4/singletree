@@ -12,6 +12,7 @@ import {
   tokens,
   zeroUsage,
 } from "./harness.mjs";
+import { MCP_SERVERS, mcpTool, offeredTools } from "./mcp.mjs";
 import { webTool } from "./web.mjs";
 
 const MINUTE = 60_000;
@@ -1096,6 +1097,37 @@ export function attemptSessions(boot) {
   cut.finish({ status: "cancelled" });
 
   return [first, second, third, onwards, cut].map((r) => r.build());
+}
+
+/** A finished session with three MCP servers, one of them away: it reads and opens a ticket. */
+export function mcpSession(boot) {
+  const r = new Recorder({
+    id: "ses_mcp12",
+    title: "Why do the slow tests not run?",
+    config: { features: { mcp: ["docs", "tickets", "billing"] } },
+    files: STARTER_FILES,
+    minutesAgo: 9,
+    boot,
+  });
+  r.user("The slow tests never run in CI. Look in our docs, and open a ticket about it.");
+  r.startRun();
+  r.brief();
+  r.push(E.toolsOffered(offeredTools(r.config, MCP_SERVERS)), 3);
+  /** One step with one call of a server's tool, answered as the mock's servers answer it. */
+  const use = (name, args, ms) => {
+    const [call] = r.step({ calls: [{ name, args }], ms: 1700 });
+    r.exec(call, { ms, ...mcpTool(name, args) });
+  };
+  use("docs_search", { query: "slow tests in CI" }, 310);
+  use("docs_read_page", { page: "ci" }, 45);
+  use("docs_read_page", { page: "testing" }, 52);
+  use("tickets_create_ticket", { title: "CI does not pass --runslow" }, 480);
+  r.step({
+    text: "The slow tests run only with `--runslow`, which the CI job does not pass. I opened ticket T-1 about it.",
+    ms: 2300,
+  });
+  r.finish();
+  return r.build();
 }
 
 /** A finished session with the web and memory: shown a note, it searches, reads and saves one. */

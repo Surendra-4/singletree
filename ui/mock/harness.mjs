@@ -71,6 +71,7 @@ export const E = {
   }),
   messageDelivered: (message_id) => ({ type: "message.delivered", message_id }),
   memoryShown: (notes) => ({ type: "memory.shown", notes }),
+  toolsOffered: ({ tools, unavailable }) => ({ type: "tools.offered", tools, unavailable }),
   runStarted: (run_id) => ({ type: "run.started", run_id }),
   modelRequested: ({
     call_id,
