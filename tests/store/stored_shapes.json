@@ -1,7 +1,7 @@
 {
   "migrations": {
-    "sqlite": 7,
-    "postgres": 9
+    "sqlite": 8,
+    "postgres": 10
   },
   "models": {
     "ApprovalRequested": "329c4c4a51571eb6",

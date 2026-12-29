@@ -29,6 +29,7 @@ import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 from pydantic import JsonValue, TypeAdapter
 
+from singletree.emails import compared
 from singletree.events import Event, EventData, RunStatus, SessionConfig, SessionCreated
 from singletree.ids import new_id
 from singletree.metrics import Metrics
@@ -39,6 +40,7 @@ from singletree.protocols import (
     ActiveTenants,
     AdminSession,
     ApiKey,
+    BrowserSession,
     DayUsage,
     FamilyMember,
     LeaseLost,
@@ -46,6 +48,7 @@ from singletree.protocols import (
     LiveSessions,
     NotFound,
     Overloaded,
+    PendingSignIn,
     RunOutcome,
     SeqConflict,
     SessionRecord,
@@ -58,6 +61,8 @@ from singletree.protocols import (
 from singletree.store.keys import (
     ADMIN_CODE_PREFIX,
     ADMIN_SESSION_PREFIX,
+    SIGNIN_SESSION_PREFIX,
+    SIGNIN_STATE_PREFIX,
     hash_secret,
     new_secret,
     secret_prefix,
@@ -318,6 +323,17 @@ async def _init_connection(conn: asyncpg.Connection[asyncpg.Record]) -> None:
 
 def _tenant(row: asyncpg.Record) -> Tenant:
     return Tenant(id=row["id"], name=row["name"], created_at=row["created_at"], email=row["email"])
+
+
+def _browser_session(row: asyncpg.Record) -> BrowserSession:
+    return BrowserSession(
+        tenant_id=row["tenant_id"],
+        email=row["email"],
+        name=row["name"],
+        verified=row["verified"],
+        created_at=row["created_at"],
+        expires_at=row["expires_at"],
+    )
 
 
 def _admin_session(row: asyncpg.Record) -> AdminSession:
@@ -966,3 +982,113 @@ class PostgresStore:
             " DELETE FROM admin_sessions WHERE email <> ALL($1::text[])",
             list(emails),
         )
+
+    # ---- signing in through an identity provider
+
+    async def tenant_for_email(self, email: str, *, name: str) -> Tenant:
+        async with self._connection() as conn, conn.transaction():
+            # Callers that look for one address wait for one another, so only one makes it.
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"tenant of {email}"
+            )
+            # Compared here, by the same rule as in the other stores.
+            for row in await conn.fetch(
+                "SELECT * FROM tenants WHERE email IS NOT NULL ORDER BY created_at, id"
+            ):
+                if compared(row["email"]) == email:
+                    return _tenant(row)
+            made = await conn.fetchrow(
+                "INSERT INTO tenants (id, name, email) VALUES ($1, $2, $3) RETURNING *",
+                new_id("ten"),
+                name,
+                email,
+            )
+            assert made is not None
+            return _tenant(made)
+
+    async def create_pending_sign_in(
+        self, pending: PendingSignIn, *, browser: str, ttl_s: float
+    ) -> str:
+        state = new_secret(SIGNIN_STATE_PREFIX)
+        await self._fetch(
+            "WITH expired AS (DELETE FROM signin_states WHERE expires_at <= clock_timestamp())"
+            " INSERT INTO signin_states"
+            " (state_hash, browser_hash, nonce, verifier, return_to, expires_at)"
+            " VALUES ($1, $2, $3, $4, $5, clock_timestamp() + make_interval(secs => $6))",
+            hash_secret(state),
+            hash_secret(browser),
+            pending.nonce,
+            pending.verifier,
+            pending.return_to,
+            ttl_s,
+        )
+        return state
+
+    async def redeem_pending_sign_in(self, state: str, *, browser: str) -> PendingSignIn | None:
+        row = await self._fetchrow(
+            "DELETE FROM signin_states WHERE state_hash = $1 AND browser_hash = $2"
+            " AND expires_at > clock_timestamp() RETURNING nonce, verifier, return_to",
+            hash_secret(state),
+            hash_secret(browser),
+        )
+        if row is None:
+            return None
+        return PendingSignIn(
+            nonce=row["nonce"], verifier=row["verifier"], return_to=row["return_to"]
+        )
+
+    async def create_browser_session(
+        self, tenant_id: str, *, email: str, name: str, verified: bool, session_s: float
+    ) -> tuple[BrowserSession, str]:
+        token = new_secret(SIGNIN_SESSION_PREFIX)
+        try:
+            row = await self._fetchrow(
+                "WITH expired AS"
+                " (DELETE FROM browser_sessions WHERE expires_at <= clock_timestamp())"
+                " INSERT INTO browser_sessions"
+                " (token_hash, tenant_id, email, name, verified, created_at, expires_at)"
+                " VALUES ($1, $2, $3, $4, $5, now(), now() + make_interval(secs => $6))"
+                " RETURNING *",
+                hash_secret(token),
+                tenant_id,
+                email,
+                name,
+                verified,
+                session_s,
+            )
+        except asyncpg.ForeignKeyViolationError:
+            raise NotFound(f"tenant {tenant_id}") from None
+        assert row is not None
+        return _browser_session(row), token
+
+    async def get_browser_session(self, token: str) -> BrowserSession | None:
+        row = await self._fetchrow(
+            "SELECT * FROM browser_sessions"
+            " WHERE token_hash = $1 AND expires_at > clock_timestamp()",
+            hash_secret(token),
+        )
+        return None if row is None else _browser_session(row)
+
+    async def delete_browser_session(self, token: str) -> None:
+        await self._fetch("DELETE FROM browser_sessions WHERE token_hash = $1", hash_secret(token))
+
+    async def list_browser_sessions(self) -> list[BrowserSession]:
+        rows = await self._fetch(
+            "SELECT * FROM browser_sessions WHERE expires_at > clock_timestamp()"
+            " ORDER BY created_at, email"
+        )
+        return [_browser_session(row) for row in rows]
+
+    async def delete_browser_sessions(
+        self, *, email: str | None = None, tenant_id: str | None = None
+    ) -> int:
+        row = await self._fetchrow(
+            "WITH ended AS ("
+            "DELETE FROM browser_sessions WHERE email = $1 OR tenant_id = $2 RETURNING expires_at"
+            ") SELECT count(*) FILTER (WHERE expires_at > clock_timestamp()) AS live FROM ended",
+            email,
+            tenant_id,
+        )
+        assert row is not None
+        live: int = row["live"]
+        return live
