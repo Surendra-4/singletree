@@ -48,7 +48,8 @@ async function call(path: string, { method = "GET", token, body, signal }: Reque
 const json = async <T>(path: string, request: Request): Promise<T> =>
   (await (await call(path, request)).json()) as T;
 
-export const login = (code: string) =>
+/** Without a code, the way in is the cookie of a sign-in through an identity provider. */
+export const login = (code?: string) =>
   json<SignedIn>("/v1/admin/login", { method: "POST", body: { code } });
 
 export const me = (token: string) =>

@@ -46,6 +46,10 @@
 // In a session with `features.subagents`, `!tool delegate {"task": "..."}` starts a sub-agent,
 // which follows the directives in its task.
 // The admin page's routes under /v1/admin/, its sign-in code and its switches are in admin.mjs.
+// The sign-in through an identity provider, the routes under /v1/auth/, is in signin.mjs: POST
+// /__mock/oidc turns it on, and from then on every other route wants its cookie or
+// `Bearer mock-key`. POST /__mock/end-sign-ins ends every sign-in and, unless {quietly}, ends the
+// streams with the `error` frame.
 
 import http from "node:http";
 import { createAdmin } from "./admin.mjs";
@@ -72,6 +76,7 @@ import {
   zeroUsage,
 } from "./harness.mjs";
 import { createNotes } from "./notes.mjs";
+import { createSignIn } from "./signin.mjs";
 import { webTool } from "./web.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -1062,6 +1067,7 @@ class HttpError extends Error {
 
 const admin = createAdmin(HttpError);
 const notes = createNotes(HttpError);
+const signIn = createSignIn(HttpError);
 
 /** Set by POST /__mock/overload: how many more requests to which path are turned away. */
 let overload = { count: 0, retry_after: 1, path: "" };
@@ -1071,6 +1077,20 @@ const unauthorized = () =>
   new HttpError(401, "unauthorized", "send a valid API key as 'Authorization: Bearer <key>'", {
     "WWW-Authenticate": "Bearer",
   });
+
+/** Ends every stream with the frame of a request that shows nobody, and counts them. */
+function refuseStreams() {
+  const { kind, message } = unauthorized();
+  const body = JSON.stringify({ error: { kind, message } });
+  let ended = 0;
+  for (const session of sessions.values()) {
+    for (const stream of session.streams) {
+      stream.end(`event: error\ndata: ${body}\n\n`);
+      ended += 1;
+    }
+  }
+  return ended;
+}
 
 function send(res, status, body, headers = {}) {
   if (body === undefined) {
@@ -1502,6 +1522,7 @@ async function route(req, res) {
     notes.reset(now);
     seed(now);
     admin.reset(now);
+    signIn.reset();
     overload.count = 0;
     keyRevoked = false;
     return send(res, 200, { sessions: sessions.size });
@@ -1535,16 +1556,16 @@ async function route(req, res) {
   }
   if (method === "POST" && path === "/__mock/revoke-key") {
     keyRevoked = true;
-    const { kind, message } = unauthorized();
-    const body = JSON.stringify({ error: { kind, message } });
-    let ended = 0;
-    for (const session of sessions.values()) {
-      for (const stream of session.streams) {
-        stream.end(`event: error\ndata: ${body}\n\n`);
-        ended += 1;
-      }
-    }
-    return send(res, 200, { ended });
+    return send(res, 200, { ended: refuseStreams() });
+  }
+  if (method === "POST" && path === "/__mock/oidc") {
+    signIn.set(await readJson(req));
+    return send(res, 200, {});
+  }
+  if (method === "POST" && path === "/__mock/end-sign-ins") {
+    const { quietly } = await readJson(req);
+    signIn.end();
+    return send(res, 200, { ended: quietly ? 0 : refuseStreams() });
   }
   if (method === "POST" && path === "/__mock/overload") {
     overload = { count: 0, retry_after: 1, path: "", ...(await readJson(req)) };
@@ -1555,13 +1576,23 @@ async function route(req, res) {
   }
   if (!path.startsWith("/v1/"))
     throw new HttpError(404, "not_found", `No route ${method} ${path}.`);
+  const provider = signIn.provider();
+  const auth = provider ? "oidc" : keyRevoked ? "api_key" : "none";
+  if (method === "GET" && path === "/v1/auth/config") return send(res, 200, { auth, provider });
+  if (path.startsWith("/v1/auth/")) return send(res, ...signIn.answer(method, path, query, req));
   // Admin sign-ins have nothing to do with the API keys of the chat.
   if (path.startsWith("/v1/admin/")) {
     const body = method === "POST" ? await readJson(req) : null;
-    const [status, answer] = admin.answer(method, path, query, req.headers.authorization, body);
+    const browser = provider ? { person: signIn.who(req) } : null;
+    const asked = req.headers.authorization;
+    const [status, answer] = admin.answer(method, path, query, asked, body, browser);
     return send(res, status, answer);
   }
-  if (keyRevoked && req.headers.authorization !== MOCK_KEY) throw unauthorized();
+  const keyed = req.headers.authorization === MOCK_KEY;
+  const wrong = req.headers.authorization !== undefined && !keyed;
+  if (keyRevoked && !keyed) throw unauthorized();
+  // As the server: a wrong key is refused even with a good cookie.
+  if (provider && !keyed && (wrong || !signIn.who(req))) throw unauthorized();
   if (overload.count > 0 && path.endsWith(overload.path)) {
     overload.count -= 1;
     throw new HttpError(503, "overloaded", "the server is overloaded", {
@@ -1569,7 +1600,7 @@ async function route(req, res) {
     });
   }
   if (method === "GET" && path === "/v1/meta") {
-    return send(res, 200, { ...META, ...offers, auth: keyRevoked ? "api_key" : "none" });
+    return send(res, 200, { ...META, ...offers, auth });
   }
   if (path === "/v1/memories" || path.startsWith("/v1/memories/")) {
     const body = method === "POST" ? await readJson(req) : null;

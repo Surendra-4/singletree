@@ -91,6 +91,8 @@ provider. It opens the admin page only if the person is an admin. It ends at sig
 `singletree signins end EMAIL` (for an admin use `singletree admin signout EMAIL`, which also ends
 the admin sessions already made from it), with the tenant, and when the address leaves the lists.
 The cookie is `HttpOnly`, so script on the page cannot read it, though it can still act with it.
+For an admin, script on the page can also start an admin session with it, which the admin page does
+by itself.
 
 **Other sites' pages.** A browser sends the cookie along with requests that other pages make it
 send. A request that changes something is therefore taken only when the browser says it comes
@@ -100,6 +102,9 @@ from the deployment's own pages (`Sec-Fetch-Site`, or else `Origin`), and is ans
 
 **What is not defended.**
 
+- A sign-in that ends by itself, unlike a sign-out in the UI, leaves an admin session that the
+  browser holds good until it expires, and until then the admin page there opens for whoever sits
+  at it.
 - Disabling a person at the provider stops their next sign-in, not the sessions they have: end
   those with `signins end`, or keep `session_hours` short. No logout notice from the provider is
   taken, and signing out here does not sign the person out at the provider.
@@ -244,8 +249,9 @@ Read this list before exposing a deployment to people you do not know.
 - **No TLS and no roles.** Put a TLS-terminating reverse proxy in front: without it a key, a
   sign-in code, a session token and a cookie cross the network in the clear. There are no roles
   within a tenant.
-- **The browser keeps the API key,** and the admin page's session token, in local storage.
-  Anything that can run script on the UI's origin can read them.
+- **The browser keeps the API key,** and the admin page's session token, in local storage, and
+  while a sign-in that ended is being renewed, what was typed and not sent, in the tab's session
+  storage. Anything that can run script on the UI's origin can read them.
 - **`unsafe-process`** runs commands as the server's user with no isolation. It exists for
   development and tests. Its name is the warning.
 

@@ -11,11 +11,13 @@ import {
   filesPanel,
   heading,
   messageBox,
+  openSignedOut,
   rail,
   runEnded,
   send,
   sendButton,
   sessionRow,
+  signInButton,
   test,
   thread,
   tool,
@@ -266,5 +268,24 @@ test("the admin page stacks, lists the users and opens one as a sheet", async ({
     .toEqual([0, 390, 844]);
   await sheet.getByRole("button", { name: "Close" }).tap();
   await expect(sheet).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+});
+
+test("the sign-in screen and the account in the drawer fit the phone", async ({ page, mock }) => {
+  await openSignedOut(page, mock);
+  await expectNoSidewaysScroll(page);
+  await expectWithinWindow("the sign-in button", signInButton(page));
+  const withKey = page.getByRole("button", { name: "Use an API key" });
+  await expectWithinWindow("the way with a key", withKey);
+
+  await signInButton(page).tap();
+  await openDrawer(page).click();
+  const account = rail(page).getByRole("button", { name: /^Account: / });
+  await expectWithinWindow("the account", account);
+  await account.tap();
+  const out = page.getByRole("menuitem", { name: "Sign out" });
+  await expectWithinWindow("sign out", out);
+  await out.tap();
+  await expect(signInButton(page)).toBeVisible();
   await expectNoSidewaysScroll(page);
 });

@@ -104,6 +104,12 @@ describe("the list of notes", () => {
     expect(notes().notes).toBeNull();
   });
 
+  it("is gone when the person signs out", () => {
+    useApp.setState({ signIn: { at: "out", provider: "Example ID", why: null } });
+    expect(notes().notes).toBeNull();
+    useApp.setState({ signIn: { at: "none" } });
+  });
+
   it("asks once for a session that a note came from, and knows when it is deleted", async () => {
     notes().findSources(["ses_gone", "ses_gone"]);
     await vi.waitFor(() => expect(notes().sources).toEqual({ ses_gone: null }));

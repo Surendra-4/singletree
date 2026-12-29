@@ -46,8 +46,9 @@ export const useNotes = create<NotesState>()((set, get) => {
   };
 
   useApp.subscribe((app, before) => {
-    // Another server has other notes.
-    if (app.connection === before.connection) return;
+    // Another server has other notes, and nothing of a person who has signed out stays.
+    const signedOut = app.signIn.at === "out" && before.signIn.at !== "out";
+    if (app.connection === before.connection && !signedOut) return;
     asked += 1;
     sought.clear();
     set(UNREAD);

@@ -15,11 +15,13 @@ import {
   heading,
   holdAnswers,
   messageBox,
+  oidc,
   openApp,
   openAttempt,
   openSession,
   rail,
   sessionRow,
+  signInButton,
   startSession,
   test,
   thread,
@@ -156,6 +158,26 @@ const SCREENS: Record<string, (page: Page, mock: string) => Promise<void>> = {
     await page.route("**/v1/meta", (route) => route.fulfill({ json: {} }));
     await page.reload();
     await expect(heading(page, "This page stopped working")).toBeVisible();
+  },
+  "the sign-in screen, after a sign-in that did not work": async (page, mock) => {
+    await oidc(page, mock);
+    await page.goto("/?signin_error=not_allowed");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(signInButton(page)).toBeVisible();
+  },
+  "the account menu": async (page, mock) => {
+    await oidc(page, mock);
+    await page.reload();
+    await signInButton(page).click();
+    await rail(page)
+      .getByRole("button", { name: /^Account: / })
+      .click();
+    await expect(page.getByRole("menu", { name: "Account" })).toBeVisible();
+  },
+  "the admin page's sign-in through a provider": async (page, mock) => {
+    await oidc(page, mock);
+    await page.goto("/admin");
+    await expect(page.getByRole("link", { name: "Sign in with Example ID" })).toBeVisible();
   },
   "the admin sign-in screen": async (page) => {
     await page.goto("/admin");

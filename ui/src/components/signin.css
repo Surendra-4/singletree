@@ -1,0 +1,38 @@
+/* The sign-in screen: one narrow column in the middle of the page. */
+
+.signin {
+  display: grid;
+  grid-template-columns: minmax(0, 320px);
+  align-content: safe center;
+  justify-content: center;
+  justify-items: center;
+  gap: 16px;
+  height: 100dvh;
+  overflow: auto;
+  padding: 24px 16px 12vh;
+  text-align: center;
+}
+.signin h1 {
+  margin-bottom: 8px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+}
+.signin p {
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 22px;
+}
+/* The one button is as wide as the column and a little taller than the others: it is all
+   there is to do. A long name of a provider takes a second line. */
+.signin .btn {
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+  white-space: normal;
+}
+.signin .link {
+  font-size: 13.5px;
+}

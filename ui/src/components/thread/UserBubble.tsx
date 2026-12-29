@@ -1,7 +1,16 @@
-import { type FormEvent, type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useApp } from "../../state/app";
 import type { Attempts } from "../../state/family";
 import { useRewind } from "../../state/rewind";
+import { typing } from "../../state/signin";
 import type { UserBlock } from "../../state/thread";
 import { useFocusAfterEdit, useFocusHandOver } from "../focus";
 import { Icon } from "../Icon";
@@ -20,6 +29,8 @@ function Editor({ block, seq, onClose }: { block: UserBlock; seq: number; onClos
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  // New words are not lost with a sign-in that ends: they come back in the message box.
+  useEffect(() => typing(text === block.text ? "" : text), [text, block.text]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text
   useLayoutEffect(() => {
