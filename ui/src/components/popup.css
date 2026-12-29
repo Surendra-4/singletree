@@ -228,8 +228,8 @@
 .switch:checked::after {
   transform: translateX(12px);
 }
-/* One of several to choose, in ink like a switch. It stands under the switches' middle. */
-.check {
+/* One of several servers to choose, in ink like a switch. It stands under the switches' middle. */
+.server-box {
   flex: none;
   width: 16px;
   height: 16px;
@@ -237,11 +237,11 @@
   accent-color: var(--ink);
   cursor: pointer;
 }
-.switch-row:has(.check:disabled) {
+.switch-row:has(.server-box:disabled) {
   cursor: default;
 }
-.switch-row:has(.check:disabled) .text,
-.check:disabled {
+.switch-row:has(.server-box:disabled) .text,
+.server-box:disabled {
   color: var(--ink-3);
   cursor: default;
 }

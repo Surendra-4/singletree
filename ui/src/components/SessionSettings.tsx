@@ -270,7 +270,7 @@ export function SessionSettings({
                   </span>
                   <input
                     type="checkbox"
-                    className="check"
+                    className="server-box"
                     checked={chosen.includes(server.name)}
                     disabled={server.tools.length === 0}
                     onChange={(event) => setServer(server.name, event.target.checked)}
