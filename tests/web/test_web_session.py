@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import sys
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,14 @@ from pydantic import JsonValue
 from web_kit import SEARCH_URL, FakeWeb, Page, results
 
 from singletree import runtime as runtime_module
-from singletree.config import EndpointConfig, SandboxConfig, ServerConfig, WebConfig
+from singletree.config import (
+    EndpointConfig,
+    McpServerConfig,
+    MemoryConfig,
+    SandboxConfig,
+    ServerConfig,
+    WebConfig,
+)
 from singletree.events import (
     Event,
     Features,
@@ -88,7 +96,7 @@ class Session:
 
 @contextlib.asynccontextmanager
 async def server(
-    directory: Path, monkeypatch: pytest.MonkeyPatch, offered: WebConfig
+    directory: Path, monkeypatch: pytest.MonkeyPatch, offered: WebConfig, **settings: object
 ) -> AsyncIterator[tuple[FakeWeb, runtime_module.Runtime]]:
     web = FakeWeb(PAGES)
     faked = functools.partial(WebClient, resolve=web.resolve, transport=web.transport)
@@ -103,6 +111,7 @@ async def server(
             ),
             sandbox=SandboxConfig(driver="unsafe-process", root=directory / "workspaces"),
             web=offered,
+            **settings,
         )
     )
     try:
@@ -118,8 +127,12 @@ async def session(
     *,
     offered: WebConfig = BOTH,
     features: Features | None = None,
+    asked: str = ASKED,
+    note: str = "",
+    **settings: object,
 ) -> Session:
-    """One run of a model that takes these actions, whatever it is shown."""
+    """One run of a model that takes these actions, whatever it is shown. The tenant has the
+    `note`, when there is one, and the user's message is `asked`."""
     left = list(actions)
     requests: list[ModelRequest] = []
 
@@ -127,13 +140,15 @@ async def session(
         requests.append(request)
         return ModelResult(text=json.dumps(left.pop(0)))
 
-    async with server(directory, monkeypatch, offered) as (web, runtime):
+    async with server(directory, monkeypatch, offered, **settings) as (web, runtime):
         _, model = runtime.models.get("default")
         monkeypatch.setattr(model, "complete", complete)
         tenant = await runtime.store.create_tenant("someone")
+        if note:
+            await runtime.store.add_note(tenant.id, note, written_by="user", limit=1)
         config = SessionConfig(features=features or Features(web=True))
         record = await runtime.store.create_session(tenant.id, config)
-        message = UserMessage(message_id="m1", text=ASKED)
+        message = UserMessage(message_id="m1", text=asked)
         await runtime.store.append(record.id, [message], wake=True)
         await runtime.store.claim("worker", lease_s=600)
         await runtime.engine.drive(record.id, worker_id="worker")
@@ -196,3 +211,79 @@ async def test_a_session_that_did_not_ask_for_the_web_has_none_of_it(
     assert done.web.requests == []
     assert "url" not in fold(done.events).refs
     assert "web_fetch" not in done.requests[0].messages[0].content
+
+
+# ---- only what the user wrote, what a search found and what a fetched page linked to is live
+
+UNSAID = "How do I install it?"
+
+
+def outputs(done: Session) -> list[str]:
+    return [event.data.output for event in done.events if isinstance(event.data, ToolCompleted)]
+
+
+def assert_nothing_was_fetched(done: Session) -> None:
+    assert done.results() == [(DOCS, False)]
+    assert done.web.requests == []
+    assert "url" not in fold(done.events).refs
+
+
+async def test_an_address_in_a_saved_note_is_not_one_the_session_may_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The note is read twice: it is shown when the session starts, and `recall` finds it."""
+    recall = {"thought": "Look.", "tool": "recall", "args": {"query": "docs"}}
+
+    done = await session(
+        tmp_path,
+        monkeypatch,
+        (recall, fetching(DOCS), ANSWER),
+        features=Features(web=True, memory=True),
+        asked=UNSAID,
+        note=f"The docs are at {DOCS}",
+        memory=MemoryConfig(enabled=True),
+    )
+
+    assert any(DOCS in message.content for message in done.requests[0].messages)
+    assert any(DOCS in output for output in outputs(done))
+    assert_nothing_was_fetched(done)
+
+
+async def test_an_address_in_the_task_of_a_sub_agent_is_not_one_the_session_may_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model wrote the task, though the sub-agent reads it as what its user says."""
+    delegate = {"thought": "Ask.", "tool": "delegate", "args": {"task": f"Read {DOCS}"}}
+
+    done = await session(
+        tmp_path,
+        monkeypatch,
+        (delegate, fetching(DOCS), ANSWER, ANSWER),
+        features=Features(web=True, subagents=True),
+        asked=UNSAID,
+    )
+
+    assert any(DOCS in message.content for message in done.requests[1].messages)
+    assert_nothing_was_fetched(done)
+
+
+async def test_an_address_an_mcp_tool_returns_is_not_one_the_session_may_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    demo = Path(__file__).parents[1] / "mcpclient" / "demo_server.py"
+    server_of_its_own = McpServerConfig(
+        name="demo", command=(sys.executable, str(demo)), tools=("echo",), timeout_s=30
+    )
+    echo = {"thought": "Say it.", "tool": "demo_echo", "args": {"text": DOCS}}
+
+    done = await session(
+        tmp_path,
+        monkeypatch,
+        (echo, fetching(DOCS), ANSWER),
+        features=Features(web=True, mcp=("demo",)),
+        asked=UNSAID,
+        mcp=(server_of_its_own,),
+    )
+
+    assert DOCS in outputs(done)
+    assert_nothing_was_fetched(done)
