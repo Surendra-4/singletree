@@ -40,13 +40,13 @@ async def test_a_note_is_kept_with_who_wrote_it_and_where(backend: Backend) -> N
     tenant = await store.create_tenant("acme")
 
     added = await store.add_note(
-        tenant.id, "Ünïcode \"quoted\" \\N", written_by="model", session_id="ses_1", limit=LIMIT
+        tenant.id, 'Ünïcode "quoted" \\N', written_by="model", session_id="ses_1", limit=LIMIT
     )
 
     assert added is not None
     note, created = added
     assert created
-    assert (note.tenant_id, note.text) == (tenant.id, "Ünïcode \"quoted\" \\N")
+    assert (note.tenant_id, note.text) == (tenant.id, 'Ünïcode "quoted" \\N')
     assert (note.written_by, note.session_id) == ("model", "ses_1")
     assert note.created_at.utcoffset() is not None
     assert await store.list_notes(tenant.id) == [note]
@@ -140,9 +140,7 @@ async def test_a_note_stays_when_the_session_it_was_saved_in_is_deleted(backend:
     store = backend.store
     tenant = await store.create_tenant("acme")
     session = await store.create_session(tenant.id, SessionConfig())
-    await store.add_note(
-        tenant.id, "kept", written_by="model", session_id=session.id, limit=LIMIT
-    )
+    await store.add_note(tenant.id, "kept", written_by="model", session_id=session.id, limit=LIMIT)
 
     await store.delete_session(session.id)
 
