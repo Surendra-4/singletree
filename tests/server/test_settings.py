@@ -286,7 +286,7 @@ def test_every_bad_option_in_a_file_is_named(tmp_path: Path) -> None:
         ("SINGLETREE_PORT", "eighty", "port: Input should be a valid integer"),
         ("SINGLETREE_ENDPOINTS", "[{]", "SINGLETREE_ENDPOINTS: not a valid JSON array"),
         ("SINGLETREE_ENDPOINTS", '[{"name": "x"}]', "endpoints.0.base_url: required"),
-        ("SINGLETREE_AUTH", "password", "auth: Input should be 'api_key' or 'none'"),
+        ("SINGLETREE_AUTH", "password", "auth: Input should be 'api_key', 'none' or 'oidc'"),
     ],
 )
 def test_a_bad_environment_override_is_reported(
