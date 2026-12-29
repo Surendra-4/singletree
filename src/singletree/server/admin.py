@@ -1,10 +1,10 @@
 """The routes of the admin page, under /v1/admin: signing in, and what the page shows.
 
 Who may sign in is `admin.emails`. With none the page is off and every route here answers 404.
-A sign-in starts with a one-time code made on the command line (`singletree admin link`), and
-what comes of it is a session token of its own kind: an API key opens nothing here, and a
-session token opens nothing anywhere else. Apart from signing in and out, every route only
-reads.
+A sign-in starts with a one-time code made on the command line (`singletree admin link`), or,
+with `auth = "oidc"`, from the browser a listed person is signed in on. What comes of either is
+a session token of its own kind: an API key opens nothing here, and a session token opens
+nothing anywhere else. Apart from signing in and out, every route only reads.
 """
 
 from __future__ import annotations
@@ -39,8 +39,10 @@ from singletree.server.adminschemas import (
 from singletree.server.errors import ApiError, invalid, not_found, retry_after
 from singletree.server.state import (
     API_PREFIX,
+    AppState,
     State,
     bearer_secret,
+    browser_session,
     client_address,
     state_of,
 )
@@ -51,6 +53,7 @@ logger = logging.getLogger(__name__)
 SortBy = Literal["last_active", "name", "created", "runs", "tokens"]
 Order = Literal["asc", "desc"]
 _DETAIL_DAYS = 30
+_OWN_CODE_S = 60.0  # how long the code lives that signs a browser's person in; used at once
 
 
 class _WhenOn(APIRoute):
@@ -91,12 +94,14 @@ _SIGNED_IN = [Depends(_signed_in)]
 
 @router.post("/login")
 async def login(body: SignIn, request: Request, state: State) -> SignedIn:
+    code = body.code if body.code is not None else await _code_of_browser(request, state)
     config = state.runtime.config.admin
     redeemed = await state.runtime.store.redeem_admin_code(
-        body.code, emails=config.emails, session_s=config.session_hours * 3600
+        code, emails=config.emails, session_s=config.session_hours * 3600
     )
     if redeemed is None:
-        raise _refused(request, state)
+        message = "this sign-in link is wrong, used or expired"
+        raise _refused(request, state, ApiError(401, "invalid_code", message))
     session, token = redeemed
     state.metrics.admin_signins.labels("ok").inc()
     # The line has the request's id, as every line written during a request has.
@@ -104,10 +109,32 @@ async def login(body: SignIn, request: Request, state: State) -> SignedIn:
     return SignedIn(token=token, email=session.email, expires_at=session.expires_at)
 
 
-def _refused(request: Request, state: State) -> ApiError:
-    """The answer to a code that is wrong, used or expired: one for all three. Refusals are
-    counted with the requests without a valid key of the same address, and too many of them
-    are answered 429. A good code is never refused for them."""
+async def _code_of_browser(request: Request, state: AppState) -> str:
+    """The way in without a link, with `auth = "oidc"`: a code, used at once and seen by
+    nobody, for the person signed in to this browser, when the provider has verified their
+    address and it is one of `admin.emails`."""
+    if state.runtime.config.auth != "oidc":
+        raise invalid("body.code: Field required")
+    person = await browser_session(request, state)
+    if person is None:
+        raise ApiError(
+            401,
+            "unauthorized",
+            "sign in first, or use a sign-in link",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not (person.verified and person.email in state.runtime.config.admin.emails):
+        message = "this account may not open the admin page"
+        raise _refused(request, state, ApiError(403, "not_admin", message))
+    code, _ = await state.runtime.store.create_admin_code(person.email, ttl_s=_OWN_CODE_S)
+    return code
+
+
+def _refused(request: Request, state: AppState, answer: ApiError) -> ApiError:
+    """`answer`, for a sign-in that is refused: a code that is wrong, used or expired, one for
+    all three, or a person who is not an admin. Refusals are counted with the requests without a
+    valid key of the same address, and too many of them are answered 429. A good code is never
+    refused for them."""
     wait_s = state.failed_auth.take(client_address(request))
     outcome = "limited" if wait_s > 0 else "refused"
     state.metrics.admin_signins.labels(outcome).inc()
@@ -119,7 +146,7 @@ def _refused(request: Request, state: State) -> ApiError:
             "too many failed sign-ins from this address",
             headers=retry_after(wait_s),
         )
-    return ApiError(401, "invalid_code", "this sign-in link is wrong, used or expired")
+    return answer
 
 
 @router.get("/me")
