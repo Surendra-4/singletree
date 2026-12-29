@@ -11,7 +11,9 @@ import type { RunItem, StepItem, ToolItem, Transcript } from "../../state/transc
  */
 function overBy(tool: ToolItem, at: number): boolean {
   if (tool.endSeq === null) return false;
-  const followed = tool.snapshotId !== null || tool.notRecorded !== null;
+  // A delegation's record came from its sub-agent's calls, before its own result.
+  const followed =
+    tool.name !== "delegate" && (tool.snapshotId !== null || tool.notRecorded !== null);
   return tool.endSeq - (followed ? 1 : 0) <= at;
 }
 
@@ -21,6 +23,8 @@ export function describePoint(transcript: Transcript, at: number): string {
   let ended: RunItem | null = null;
   let callsOver = true;
   for (const item of transcript.items) {
+    // A sub-agent numbers its own steps: the point is named by the agent's.
+    if ((item.kind === "step" || item.kind === "tool") && item.delegation !== null) continue;
     if (item.kind === "step") {
       if (item.seq > at) break;
       step = item;

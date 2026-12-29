@@ -19,6 +19,16 @@ const plain = (text: string): Part => ({ text, code: false });
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function statusParts(status: Status): Part[] {
+  const parts = doingParts(status);
+  if (!status.subAgent) return parts;
+  const [first, ...rest] = parts;
+  if (!first) return parts;
+  // A file name or a command keeps its letters; a word after the colon starts small.
+  const text = first.code ? first.text : first.text.charAt(0).toLowerCase() + first.text.slice(1);
+  return [plain("Sub-agent: "), { ...first, text }, ...rest];
+}
+
+function doingParts(status: Status): Part[] {
   switch (status.kind) {
     case "preparing":
       return [plain(status.stepNo === null ? "Starting" : "Working")];
@@ -187,6 +197,10 @@ export function stepProblem(entry: StepEntry): string | null {
 
 /** The word that marks a call which did not go through, beside its label. */
 export function callMark(entry: ToolEntry): { text: string; tone: "bad" | "warn" } | null {
+  // A delegation whose sub-agent waits for an approval needs it as much as the call itself.
+  if (entry.sub?.some((line) => line.kind === "tool" && line.outcome === "waiting")) {
+    return { text: "needs your approval", tone: "warn" };
+  }
   switch (entry.outcome) {
     case "failed":
       return { text: entry.item.error?.kind === "cancelled" ? "stopped" : "failed", tone: "bad" };

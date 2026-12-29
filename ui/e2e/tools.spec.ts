@@ -75,7 +75,7 @@ test("the web and memory are switched on for a new session, which says so afterw
   await expect(panel).toContainText("A session keeps the tools it started with.");
 });
 
-test("a session has no chip without them, and a switch is drawn only for what the server has", async ({
+test("a session has no chip without tools, and a switch is drawn only for what the server has", async ({
   page,
   mock,
 }) => {
@@ -100,9 +100,9 @@ test("a session has no chip without them, and a switch is drawn only for what th
   });
   await page.reload();
   await settingsButton(page).click();
-  await expect(settings(page).getByRole("switch", { name: /^Workspace brief/ })).toBeVisible();
+  // Sub-agents need nothing turned on, so they are offered by any server.
+  await expect(settings(page).getByRole("switch", { name: /^Sub-agents/ })).toBeVisible();
   await expect(settings(page).getByRole("switch", { name: /^(Web|Memory)/ })).toHaveCount(0);
-  await expect(settings(page).getByText("Tools", { exact: true })).toHaveCount(0);
 });
 
 test("a server that has stopped offering one says why the session was not made", async ({

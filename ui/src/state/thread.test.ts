@@ -11,6 +11,7 @@ import type {
 } from "../api/types";
 import type { OutboxMessage } from "./app";
 import { call, ev, foldEvents, log } from "./fixtures.test-util";
+import { pointsOf } from "./rewind";
 import {
   type AgentBlock,
   type Block,
@@ -1563,5 +1564,105 @@ describe("the web and note tools", () => {
     // The same block as long as the notes are the same, so that it is not drawn again.
     const state = foldEvents(events);
     expect(buildThread(state, [])[0]).toBe(buildThread(state, [])[0]);
+  });
+});
+
+// ---------------------------------------------------------------------------- sub-agents
+
+const inside = (...events: EventData[]): EventData[] =>
+  events.map((data) => ({ ...data, delegation: "d1" }) as EventData);
+
+const delegate = call("d1", "delegate", { task: "write the notes" });
+
+/** The agent's first step delegates, and the sub-agent's first step asks for a write. */
+const delegating = (): EventData[] => [
+  ...opening(),
+  ev.modelRequested("c1", "r1", 1),
+  modelCompleted("c1", {}),
+  proposed(delegate),
+  ev.toolStarted("d1"),
+  ...inside(
+    ev.modelRequested("s_c1", "r1", 1),
+    modelCompleted("s_c1", {}),
+    proposed(write("s1", "a.py")),
+  ),
+];
+
+/** The write runs, the sub-agent answers, and that is the result of the delegation. */
+const written: EventData[] = [
+  ...inside(
+    ev.toolStarted("s1"),
+    ev.toolCompleted("s1", true),
+    ev.snapshot("snap1", "s1"),
+    ev.modelRequested("s_c2", "r1", 2),
+    modelCompleted("s_c2", { text: "Wrote it." }),
+  ),
+  ev.toolCompleted("d1", true, "Wrote it."),
+];
+
+describe("a delegation", () => {
+  const finished = () => log(...delegating(), ...written, ...answer(2, "Done."), ended());
+
+  it("is one line of the work that holds the sub-agent's own lines", () => {
+    const block = lastAgent(thread(finished()));
+    expect(listed(block.entries)).toEqual(["Delegated “write the notes”"]);
+    expect(listed(toolEntry(block, "d1").sub ?? [])).toEqual(["Wrote `a.py`"]);
+    expect(block.summary && marked(block.summary.parts)).toBe("Delegated a task");
+    expect(block.answer?.text).toBe("Done.");
+  });
+
+  it("counts what the sub-agent changed as the block's, and is a point once it is over", () => {
+    const events = finished();
+    const block = lastAgent(thread(events));
+    const end = events.find(
+      (e) => e.data.type === "tool.completed" && e.data.call_id === "d1",
+    )?.seq;
+    expect(block.changes).toMatchObject({
+      files: [{ path: "a.py", change: "written" }],
+      after: "snap1",
+    });
+    expect(toolEntry(block, "d1")).toMatchObject({ recorded: true, afterSeq: end });
+    expect(toolEntry(block, "d1").sub?.[0]).toMatchObject({ recorded: true });
+    const points = pointsOf(foldEvents(events)).map((point) => point.where);
+    expect(points).toContain("step 1");
+    expect(points.filter((where) => where.includes("step"))).toEqual(["step 1"]);
+  });
+
+  it("says what its sub-agent is doing while it is at work", () => {
+    const waiting = [
+      ...delegating().slice(0, -1),
+      ...inside(proposed(write("s1", "a.py"), { decision: "ask" }), ev.approvalRequested("s1")),
+    ];
+    const block = lastAgent(thread(log(...waiting)));
+    expect(block.status).toMatchObject({
+      kind: "waiting_for_approval",
+      subAgent: true,
+      stepNo: 1,
+    });
+    expect(foldEvents(log(...waiting)).pendingApprovals).toEqual(["s1"]);
+  });
+
+  it("keeps the streaming text of the sub-agent out of the block's answer", () => {
+    const open = foldEvents(
+      log(...delegating(), ...written.slice(0, 3), ...inside(ev.modelRequested("s_c2", "r1", 2))),
+    );
+    const streaming = applyDeltas(open, [delta("text", "s_c2", "Writing")]);
+    const block = lastAgent(buildThread(streaming, []));
+    expect(block.answer).toBeNull();
+    expect(block.status).toMatchObject({ kind: "writing", subAgent: true, stepNo: 2 });
+    expect(toolEntry(block, "d1").sub?.at(-1)).toMatchObject({ kind: "step", text: "Writing" });
+  });
+
+  it("that gave up is worded as work done, with the files it changed", () => {
+    const failed = [
+      ...delegating(),
+      ...written.slice(0, 3),
+      toolFailed("d1", "step_cap"),
+      ...answer(2, "I could not."),
+      ended(),
+    ];
+    const block = lastAgent(thread(log(...failed)));
+    expect(toolEntry(block, "d1")).toMatchObject({ outcome: "failed" });
+    expect(marked(toolEntry(block, "d1").label)).toBe("Delegated “write the notes”");
   });
 });

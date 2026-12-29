@@ -22,6 +22,7 @@ const DEFAULT_CONFIG = Object.freeze({
     snapshots: true,
     web: false,
     memory: false,
+    subagents: false,
   }),
   budgets: Object.freeze({
     max_steps: 40,
@@ -30,6 +31,7 @@ const DEFAULT_CONFIG = Object.freeze({
     tool_timeout_s: 120,
     max_tool_output_chars: 12_000,
     max_check_rounds: 2,
+    max_subagent_steps: 15,
   }),
   temperature: 0.2,
   seed: null,

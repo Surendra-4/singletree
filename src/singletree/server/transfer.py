@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
@@ -56,6 +56,14 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
     await require_session_room(state, session.tenant_id)
     following = read_after(runtime.store, session.id, upto_seq=body.at_seq + 1)
     log = [event async for event in following]
+    run = (await off_loop(body.at_seq, lambda: fold(log[: body.at_seq]))).run
+    if run is not None and run.sub is not None:
+        raise ApiError(
+            409,
+            "inside_delegation",
+            "that point is in the middle of a sub-agent's work; fork from before the "
+            "delegation or from after it has finished",
+        )
     point = fork_point(log, body.at_seq, runtime.tools)
     if point is None:
         raise _not_recorded(
@@ -85,7 +93,8 @@ async def fork_session(body: Fork, session: Owned, state: State) -> SessionRecor
         await delete_session(runtime.store, runtime.sandboxes, child.id)
         raise
     state.metrics.sessions_created.inc()
-    return await _settled(runtime, child, prefix)
+    # The copy ends inside a run exactly when the log up to `at_seq` does: a record ends none.
+    return child if run is None else await _settled(runtime, child)
 
 
 @router.get("/sessions/{session_id}/export")
@@ -183,12 +192,10 @@ def _imported(body: bytes, limits: Limits) -> tuple[SessionConfig, list[EventDat
     return config, events
 
 
-async def _settled(runtime: Runtime, record: SessionRecord, log: Sequence[Event]) -> SessionRecord:
+async def _settled(runtime: Runtime, record: SessionRecord) -> SessionRecord:
     """A fork's log can stop in the middle of a run that nothing here is carrying out. Ask the
     engine to close it, so the new session starts from a finished state. Like all work, that
     waits its turn under the tenant's cap on working sessions."""
-    if (await off_loop(len(log), lambda: fold(log))).run is None:
-        return record
     stored = await runtime.store.append(record.id, [CancelRequested(reason="fork")], wake=True)
     await announce(runtime, record.id, stored[-1].seq)
     return await require_session(runtime.store, record.id, record.tenant_id)

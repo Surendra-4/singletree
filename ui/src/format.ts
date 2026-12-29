@@ -161,6 +161,8 @@ export function summarizeTool(name: string, args: Record<string, JsonValue>): To
       return { target: args.text ? quoted(text(args.text)) : "", detail: "" };
     case "forget":
       return { target: text(args.id), detail: "" };
+    case "delegate":
+      return { target: firstLine(text(args.task).trim()), detail: "" };
     default:
       return { target: firstLine(JSON.stringify(args)), detail: "" };
   }

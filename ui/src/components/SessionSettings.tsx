@@ -1,6 +1,6 @@
-// What a new session is created with besides its model and permissions: a title, the tools the
-// server offers besides the files and the shell, the harness features and the budgets of a run.
-// Only what is changed here is sent; the server fills in the rest from its own defaults.
+// What a new session is created with besides its model and permissions: a title, the tools it
+// can have besides the files and the shell, the harness features and the budgets of a run. Only
+// what is changed here is sent; the server fills in the rest from its own defaults.
 
 import type { Budgets, Features, Limits, SessionConfig } from "../api/types";
 import { Icon } from "./Icon";
@@ -184,7 +184,7 @@ export function SessionSettings({
 }: {
   defaults: SessionConfig;
   limits: Limits;
-  /** What the server offers besides the files and the shell. */
+  /** What the server offers besides the files and the shell. Sub-agents always are. */
   tools: SessionTool[];
   draft: SettingsDraft;
   onChange: (draft: SettingsDraft) => void;
@@ -240,21 +240,17 @@ export function SessionSettings({
             />
           </label>
           <hr className="panel-rule" />
-          {tools.length > 0 && (
-            <>
-              <p className="panel-title">Tools</p>
-              {tools.map((tool) => (
-                <Switch
-                  key={tool.key}
-                  label={tool.label}
-                  explain={tool.explain}
-                  checked={features[tool.key]}
-                  onChange={(on) => setFeature(tool.key, on)}
-                />
-              ))}
-              <hr className="panel-rule" />
-            </>
-          )}
+          <p className="panel-title">Tools</p>
+          {tools.map((tool) => (
+            <Switch
+              key={tool.key}
+              label={tool.label}
+              explain={tool.explain}
+              checked={features[tool.key]}
+              onChange={(on) => setFeature(tool.key, on)}
+            />
+          ))}
+          <hr className="panel-rule" />
           <p className="panel-title">Harness</p>
           {SWITCHES.map((item) => (
             <Switch

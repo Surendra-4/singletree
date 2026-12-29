@@ -1,13 +1,13 @@
-// What a session can be given besides its files and its shell, where the server offers it: the
-// switches of a new session, and the chip of a session that has some of it.
+// What a session can be given besides its files and its shell: the switches of a new session, and
+// the chip of a session that has some of it.
 
 import type { Meta } from "../api/types";
 
 export interface SessionTool {
   /** The switch of it in a session's features. */
-  key: "web" | "memory";
+  key: "web" | "memory" | "subagents";
   label: string;
-  /** The server has it on. */
+  /** The server has it on. Sub-agents need nothing turned on. */
   offered: boolean;
   /** One line: what it lets the agent do on this server. */
   explain: string;
@@ -36,6 +36,13 @@ export function sessionTools({ web, memory }: Pick<Meta, "web" | "memory">): Ses
       label: "Memory",
       offered: memory,
       explain: memory ? "Save short notes for later sessions, and read the ones saved before." : OFF,
+    },
+    {
+      key: "subagents",
+      label: "Sub-agents",
+      offered: true,
+      explain:
+        "Let the agent hand a part of the task to a helper that starts with a fresh context and returns only its answer.",
     },
   ];
 }

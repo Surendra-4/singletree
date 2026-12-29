@@ -156,6 +156,29 @@ test.describe("a server without keys", () => {
     await expect(log.getByText(/No such file or directory/)).toBeVisible();
   });
 
+  test("a sub-agent does its part in the same sandbox, and asks before it writes", async ({
+    page,
+  }) => {
+    const write = tool("write_file", { path: "notes.txt", content: "from the helper\n" });
+    await startSession(page, tool("delegate", { task: write }), {
+      permission: "Ask first",
+      subagents: true,
+    });
+    const card = page.getByRole("region", { name: "Allow writing this file?" });
+    await expect(card).toContainText("A sub-agent is asking.");
+    await card.getByRole("button", { name: "Allow", exact: true }).click();
+    const told = /^Done\. The tool returned: Done\. The tool returned: Wrote notes\.txt/;
+    await expect(answer(page, told)).toBeVisible();
+    await runEnded(page);
+
+    await expect(filesButton(page)).toHaveAccessibleName("Files 1 changed");
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Delegated a task/ }).click();
+    await log.getByRole("button", { name: /^Delegated “/ }).click();
+    await expect(log.getByRole("button", { name: /^Wrote notes\.txt/ })).toBeVisible();
+    await expect(log.getByRole("button", { name: "Fork from this step" })).toBeVisible();
+  });
+
   test("in ask mode a write waits for approval: allowed once, allowed for the session, and a command denied", async ({
     page,
   }) => {

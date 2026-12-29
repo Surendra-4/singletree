@@ -188,12 +188,14 @@ max_session_events = 20000
 #   max_tool_timeout_s     seconds one tool call may take          (default budget: 120)
 #   max_tool_output_chars  characters of a tool's output kept      (default budget: 12000)
 #   max_check_timeout_s    seconds one completion check may take   (default: 120)
+#   max_subagent_steps     model steps one sub-agent may take      (default budget: 15)
 max_steps = 400
 max_tokens = 4000000
 max_run_seconds = 18000
 max_tool_timeout_s = 1200.0
 max_tool_output_chars = 120000
 max_check_timeout_s = 1200.0
+max_subagent_steps = 150
 # Completion checks one message may bring. The server runs each of them once per check round.
 # A message with more gets 422.
 max_checks_per_message = 8

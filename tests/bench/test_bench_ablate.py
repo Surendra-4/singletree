@@ -121,6 +121,7 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
         "compaction=elide",
         "verify_completion=false",
         "snapshots=false",
+        "subagents=true",
     ]
     assert len(variants(Features())) == sum(
         1 if field.annotation is bool else 2
