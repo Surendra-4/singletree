@@ -8,6 +8,7 @@ from singletree.config import (
     AdminConfig,
     EndpointConfig,
     Limits,
+    MemoryConfig,
     SandboxConfig,
     ServerConfig,
 )
@@ -143,6 +144,20 @@ def test_the_example_file_documents_the_defaults() -> None:
     )
 
     assert load_config(EXAMPLE) == ServerConfig(endpoints=(example_endpoint,))
+
+
+def test_memory_is_off_until_a_file_or_the_environment_turns_it_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert load_config(None).memory == MemoryConfig(
+        enabled=False, max_notes_per_tenant=200, max_note_chars=400, max_shown_chars=1200
+    )
+    path = write(tmp_path, "[memory]\nenabled = true\nmax_note_chars = 100\n")
+    monkeypatch.setenv("SINGLETREE_MEMORY__MAX_SHOWN_CHARS", "0")
+
+    assert load_config(path).memory == MemoryConfig(
+        enabled=True, max_note_chars=100, max_shown_chars=0
+    )
 
 
 def test_the_admin_page_is_set_in_a_file_or_the_environment(

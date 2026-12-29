@@ -137,6 +137,11 @@ def test_a_restore_after_a_wipe_gives_back_every_row_and_every_file(
     deployment: Deployment, tmp_path: Path
 ) -> None:
     filled = fill(deployment)
+    deployment.use(
+        lambda store: store.add_note(
+            filled.tenant_id, "kept", written_by="model", session_id=filled.session_id, limit=1
+        )
+    )
     rows_before, files_before = rows(deployment), files(deployment.root)
 
     made = write_backup(deployment.config, tmp_path / "backup")
@@ -144,6 +149,7 @@ def test_a_restore_after_a_wipe_gives_back_every_row_and_every_file(
     restored = restore_backup(deployment.config, tmp_path / "backup")
 
     assert restored == made
+    assert made.tables["notes"] == 1
     assert rows(deployment) == rows_before
     assert files(deployment.root) == files_before
 
