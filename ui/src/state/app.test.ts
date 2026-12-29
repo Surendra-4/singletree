@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Check, Delta, FamilyMember, SessionRecord } from "../api/types";
 import { liveStatus, useApp } from "./app";
 import { ev, foldEvents, log } from "./fixtures.test-util";
@@ -13,6 +13,12 @@ const server = vi.hoisted(() => {
   const requests: { method: string; path: string; body: unknown }[] = [];
   const answers = new Map<string, () => Response>();
   const stored = new Map<string, string>();
+  const kept = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  });
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => void stored.set(key, value),
@@ -30,7 +36,7 @@ const server = vi.hoisted(() => {
       status: 404,
     });
   });
-  return { requests, answers, stored };
+  return { requests, answers, stored, kept };
 });
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
@@ -406,6 +412,46 @@ describe("a refused key", () => {
     expect(app().keyRefused).toBe(true);
     expect(server.requests.filter((request) => request.path === "/v1/sessions")).toHaveLength(1);
     useApp.setState({ keyRefused: false });
+  });
+});
+
+describe("a person signed in through the identity provider", () => {
+  const email = "ada@example.com";
+  const person = { at: "in", provider: "Example ID", email, name: "Ada" } as const;
+  const kept = () => JSON.parse(server.kept.get("singletree.kept") ?? "null") as unknown;
+
+  beforeEach(() => {
+    server.kept.clear();
+    useApp.setState({ signIn: person, keyRefused: false });
+  });
+  afterEach(() => useApp.setState({ signIn: { at: "none" } }));
+
+  it("is sent to the sign-in screen by a refused request, with nothing of theirs left", async () => {
+    useApp.setState({ sessions: [record("ses_1")] });
+    server.answers.set("GET /v1/sessions", () => refusal(401, "unauthorized"));
+    await app().refreshSessions();
+    expect(app().signIn).toEqual({
+      at: "out",
+      provider: "Example ID",
+      why: "Your sign-in has ended. Sign in again to go on where you were.",
+    });
+    expect(app()).toMatchObject({ keyRefused: false, sessions: [], open: null });
+  });
+
+  it("keeps a message the server refused, for the box it was sent from", async () => {
+    server.answers.set("POST /v1/sessions/ses_1/messages", () => refusal(401, "unauthorized"));
+    app().send("do not lose this", "after_turn");
+    await vi.waitFor(() => expect(app().signIn.at).toBe("out"));
+    expect(kept()).toEqual({ hash: "#/s/ses_1", text: "do not lose this" });
+  });
+
+  it("has nothing asked for while the sign-in screen is shown", async () => {
+    server.answers.set("GET /v1/sessions", () => refusal(401, "unauthorized"));
+    await app().refreshSessions();
+    server.requests.length = 0;
+    app().navigate({ view: "session", id: "ses_2" });
+    expect(app().open).toBeNull();
+    expect(server.requests).toEqual([]);
   });
 });
 

@@ -64,12 +64,15 @@ beforeEach(() => vi.unstubAllGlobals());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("signing in", () => {
-  it("shows what the page is when there is no link and no session", () => {
+  it("shows what the page is when there is no link and no session", async () => {
     const at = browser();
     const gate = gateOf();
     gate.actions().boot();
-    expect(gate.now()).toMatchObject({ at: "out", reason: "none", resume: false });
-    expect(at.requests).toEqual([]);
+    await vi.waitFor(() =>
+      expect(gate.now()).toMatchObject({ at: "out", reason: "none", resume: false, sso: null }),
+    );
+    // Only how one signs in here is asked, which is open to everybody.
+    expect(at.requests.map((request) => request.path)).toEqual(["/v1/auth/config"]);
   });
 
   it("exchanges the code of a link for a token, and takes the code out of the address", async () => {
@@ -185,7 +188,7 @@ describe("a session from before", () => {
     gate.actions().fail(new TypeError("offline"));
     expect(gate.now().at).toBe("in");
     gate.actions().fail(new ApiError(401, "unauthorized", "no"));
-    expect(gate.now()).toMatchObject({ reason: "ended" });
+    await vi.waitFor(() => expect(gate.now()).toMatchObject({ reason: "ended" }));
     expect(at.stored()).toBeNull();
   });
 
@@ -209,7 +212,7 @@ describe("a session from before", () => {
     // Another tab signed in while this one stood open.
     localStorage.setItem("singletree.admin", JSON.stringify({ ...SESSION, token: "adm_9" }));
     gate.actions().fail(new ApiError(401, "unauthorized", "no"));
-    expect(gate.now()).toMatchObject({ reason: "ended" });
+    await vi.waitFor(() => expect(gate.now()).toMatchObject({ reason: "ended" }));
     expect(at.stored()).toContain("adm_9");
   });
 
@@ -227,5 +230,133 @@ describe("a session from before", () => {
     await gate.actions().signOut();
     expect(gate.now()).toMatchObject({ at: "out", reason });
     expect(at.stored()).toBeNull();
+  });
+});
+
+/** A server that signs people in through a provider, which has this person signed in. */
+function provider(at: ReturnType<typeof browser>, email: string | null) {
+  at.answers.set("GET /v1/auth/config", () => json(200, { auth: "oidc", provider: "Example ID" }));
+  at.answers.set("GET /v1/auth/me", () =>
+    email === null
+      ? refusal(401, "unauthorized")
+      : json(200, { email, name: "Sam", tenant_id: "ten_1", expires_at: UNTIL }),
+  );
+}
+
+const logins = (at: ReturnType<typeof browser>) =>
+  at.requests.filter((request) => request.path === "/v1/admin/login");
+
+describe("with an identity provider", () => {
+  it("offers to sign in with it, and asks for no admin session", async () => {
+    const at = browser();
+    provider(at, null);
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() =>
+      expect(gate.now()).toMatchObject({
+        reason: "none",
+        sso: { provider: "Example ID", email: null },
+      }),
+    );
+    expect(logins(at)).toEqual([]);
+  });
+
+  it("opens the dashboard by itself for a person who is signed in, with no code", async () => {
+    const at = browser();
+    provider(at, "owner@example.com");
+    at.answers.set("POST /v1/admin/login", () => json(200, SIGNED_IN));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    expect(logins(at)).toEqual([
+      { method: "POST", path: "/v1/admin/login", key: undefined, body: {} },
+    ]);
+  });
+
+  it("says which account may not open the page, and signs it out on request", async () => {
+    const at = browser();
+    provider(at, "guest@example.com");
+    at.answers.set("POST /v1/admin/login", () => refusal(403, "not_admin"));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() =>
+      expect(gate.now()).toMatchObject({
+        reason: "not_admin",
+        sso: { email: "guest@example.com" },
+      }),
+    );
+    provider(at, null);
+    at.answers.set("POST /v1/auth/logout", () => new Response(null, { status: 204 }));
+    await gate.actions().leaveProvider();
+    expect(gate.now()).toMatchObject({ reason: "signed_out", sso: { email: null } });
+    expect(logins(at)).toHaveLength(1);
+  });
+
+  it("does not sign a person back in by itself after they signed out, until they ask", async () => {
+    const at = browser("", SESSION);
+    provider(at, "owner@example.com");
+    at.answers.set("GET /v1/admin/me", () => json(200, ME));
+    at.answers.set("POST /v1/admin/logout", () => new Response(null, { status: 204 }));
+    at.answers.set("POST /v1/admin/login", () => json(200, SIGNED_IN));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    await gate.actions().signOut();
+    expect(gate.now()).toMatchObject({ reason: "signed_out" });
+
+    // The page is opened again, in this visit or the next.
+    const later = gateOf();
+    later.actions().boot();
+    await vi.waitFor(() =>
+      expect(later.now()).toMatchObject({
+        reason: "signed_out",
+        sso: { email: "owner@example.com" },
+      }),
+    );
+    expect(logins(at)).toEqual([]);
+    later.actions().openSignedIn();
+    await vi.waitFor(() => expect(later.now().at).toBe("in"));
+    expect(logins(at)).toHaveLength(1);
+  });
+
+  it("opens again by itself when an admin session has run out before the page is opened", async () => {
+    const at = browser("", SESSION);
+    provider(at, "owner@example.com");
+    at.answers.set("GET /v1/admin/me", () => refusal(401, "unauthorized"));
+    at.answers.set("POST /v1/admin/login", () => json(200, SIGNED_IN));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    expect(at.stored()).toContain("adm_2");
+  });
+
+  it("does not sign in again by itself under a page whose session ends", async () => {
+    const at = browser("", SESSION);
+    provider(at, "owner@example.com");
+    at.answers.set("GET /v1/admin/me", () => json(200, ME));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    gate.actions().fail(new ApiError(401, "unauthorized", "no"));
+    await vi.waitFor(() =>
+      expect(gate.now()).toMatchObject({ reason: "ended", sso: { email: "owner@example.com" } }),
+    );
+    expect(logins(at)).toEqual([]);
+  });
+
+  it("takes a link that arrives while it is still asking who is signed in", async () => {
+    const at = browser();
+    let answer: (response: Response) => void = () => undefined;
+    at.answers.set("GET /v1/auth/config", () => new Promise((done) => void (answer = done)));
+    at.answers.set("POST /v1/admin/login", () => json(200, SIGNED_IN));
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() => expect(at.requests).toHaveLength(1));
+    at.location.hash = "#code=later";
+    gate.actions().follow();
+    await vi.waitFor(() => expect(gate.now().at).toBe("in"));
+    answer(json(200, { auth: "none", provider: null }));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(gate.now().at).toBe("in");
   });
 });

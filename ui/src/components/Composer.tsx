@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import type { Check, Delivery } from "../api/types";
+import { dropKept, keptText, typing } from "../state/signin";
 import { ChecksEditor, usableChecks } from "./ChecksEditor";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
@@ -75,7 +76,8 @@ export function Composer({
   /** The controls between the completion checks and the send button. */
   children: ReactNode;
 }) {
-  const [text, setText] = useState("");
+  // It starts with what was typed here when a sign-in ended, if anything was.
+  const [text, setText] = useState(keptText);
   const [delivery, setDelivery] = useState<Delivery>("after_turn");
   const [draftChecks, setDraftChecks] = useState<Check[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -92,6 +94,9 @@ export function Composer({
   useEffect(() => {
     if (takesFocus && matchMedia("(hover: hover)").matches) inputRef.current?.focus();
   }, []);
+
+  useEffect(() => dropKept(), []);
+  useEffect(() => typing(text), [text]);
 
   // Grow with the text up to a third of the window, then scroll inside.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height depends on the text, and on the rows the kind starts with

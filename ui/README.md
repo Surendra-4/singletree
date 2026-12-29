@@ -42,6 +42,19 @@ proxy in `vite.config.ts` (`npm run preview` has the same one). Two things follo
 - A server with `auth = "api_key"` asks for a key on every request. The interface opens
   **Connection** by itself when the key is missing or refused; the key is kept in the
   browser's localStorage.
+- A server with `auth = "oidc"` shows a sign-in screen. The sign-in comes back to the address in
+  `oidc.public_url`, so to try it through the dev server set that to the dev server's own.
+
+### Signing in
+
+With `auth = "oidc"` the interface asks `/v1/auth/config` and `/v1/auth/me` before anything else,
+and only when it talks to the server its page came from and holds no API key: a key is used
+instead of a sign-in, and a browser sends the sign-in's cookie nowhere else. Signing in is a link
+that leaves the page. What was typed and not sent when a sign-in ended waits in the tab's session
+storage until signing in has brought the page back.
+
+Against the mock, `POST /__mock/oidc` turns it on, and `POST /__mock/end-sign-ins` ends every
+sign-in: see the top of `mock/server.mjs`.
 
 ### The admin page
 
@@ -84,8 +97,8 @@ npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 
 ### Against the mock
 
-`npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, the
-new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
+`npm run e2e` builds the app and runs every flow in `e2e/*.spec.ts`: the connection, signing in,
+the new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
 attempts at a message and the tree of forks, the command bar, the sidebar, the phone layout at
 390 px, the keyboard, a page that fails, a slow network and a server that never answers, the
 admin page, and the main screens against the WCAG 2.2 AA rules that axe can check. Each test resets the mock and runs
@@ -115,8 +128,8 @@ annotation names.
 
 `npm run e2e:real` needs what the server needs: `uv sync` done in the repository root, Docker
 running and the sandbox image built (see the repository's README). It builds the interface into
-the server package, then starts three servers on 127.0.0.1 with the scripted model, the Docker
-sandbox and SQLite, runs `e2e/real/flows.spec.ts` against them, stops them and removes their
+the server package, then starts four servers on 127.0.0.1 with the scripted model, the Docker
+sandbox and SQLite, runs the flows in `e2e/real/` against them, stops them and removes their
 containers and files:
 
 - one with `auth = "none"`, for the core path: a session, a file written and its diff, a
@@ -124,9 +137,12 @@ containers and files:
   and a wait for the one slot of a model server;
 - one with `auth = "api_key"`: a missing, a wrong and the right key, and a key revoked while a
   session is open;
-- one with `snapshot_max_mb = 0`, where no workspace is recorded and a fork is refused.
+- one with `snapshot_max_mb = 0`, where no workspace is recorded and a fork is refused;
+- one with `auth = "oidc"`, against the stand-in identity provider of `e2e/real/idp.ts`: signing
+  in and out, a refused address, a sign-in ended from the command line and the admin page.
 
-The servers take three consecutive ports from `E2E_REAL_PORT` (default 18740) and keep their
+The servers and the provider take five consecutive ports from `E2E_REAL_PORT` (default 18740), and
+the servers keep their
 files in `E2E_REAL_DIR` (default: a folder in the system's temporary directory). With
 `E2E_REAL_KEEP=1` that folder, with the servers' logs, is left behind.
 
@@ -139,7 +155,7 @@ They are for looking at: nothing is asserted about them.
 SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 ```
 
-The `pictures` project compares: six screens at 1440x900 and three at 390x844, in both themes (the
+The `pictures` project compares: eight screens at 1440x900 and four at 390x844, in both themes (the
 admin page on a phone in the light one), with fixed data and a fixed clock, against the PNGs in
 `e2e/pictures.spec.ts-snapshots/`. They are
 recorded where they are compared, on GitHub's runner. After a change that is meant, record them
@@ -171,6 +187,7 @@ The same run draws the PNGs in `public/` again, with `scripts/images.mjs`.
 | `src/state/groups.ts` | the rows of the session list: a session together with its forks, which of them a row opens and what it is doing |
 | `src/state/commands.ts` | what the command bar offers for the open session as it stands, and what matches the typed words |
 | `src/state/settings.ts` | what the browser keeps: connection, theme, completion checks, whether the sidebar is shown, single-key shortcuts |
+| `src/state/signin.ts`, `src/api/auth.ts` | signing in through an identity provider: its sentences, what is kept over the way to the provider, and the calls |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
 | `src/components/` | the sidebar, the bar with the tree of forks, the new-session screen, the composer, the approval card, the command bar, dialogs and popups |
 | `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, `MarkLabel.tsx` the label a mark shows, and `AttemptSwitch.tsx` the switcher under a message that has more than one attempt |

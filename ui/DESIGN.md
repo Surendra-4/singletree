@@ -613,6 +613,13 @@ Pressing a node or a recorded tick rewinds the view, and so does "Rewind to here
 - **Top bar:** the session title (click to rename), the Forks button with their count when there are any, the Files button with its count of changes, and a menu. No line under it.
 - **Mobile:** the rail is a drawer up to 300px wide, opened by a menu button at the left of the bar.
 
+### Signing in
+
+For a server with an identity provider.
+
+- **Sign-in screen:** no shell. The mark at 48px, the name at the Display size, one primary button "Sign in with <provider>" across a 320px column, 40px high, and under it a text link "Use an API key", all centred. What became of the last sign-in stands above the button as one 15px Ink 2 sentence.
+- **Account:** where the foot of the rail names the server, a signed-in person's name stands after their initial on a 24px Surface 2 disc. It opens a menu with the name and address, "Connection" and "Sign out". While the connection is in trouble the row says that instead, with the ring.
+
 ### Popovers, menus and dialogs
 
 - **Popover:** raised fill, Hairline 2 outline, 12px corners, 6px padding, the Float shadow, 8px from the control that opens it. It scales in from 0.97 at the corner nearest that control over 180 ms and fades out over 120 ms.

@@ -1,11 +1,11 @@
 // The session rail: the brand, new session, the way to the command bar, the tenant's sessions by
-// day of last activity, a session and its forks in one row, and at the foot the connection and the
-// settings.
+// day of last activity, a session and its forks in one row, and at the foot the connection, or the
+// account of a person who is signed in, and the settings.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SessionRecord, SessionStatus } from "../api/types";
 import { type Day, dayOf } from "../format";
-import { liveStatus, useApp } from "../state/app";
+import { liveStatus, type SignIn, useApp } from "../state/app";
 import { faceOf, groupStatus } from "../state/groups";
 import { useGroups } from "../state/useGroups";
 import { useFocusAfterEdit } from "./focus";
@@ -176,6 +176,84 @@ function Connection({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/**
+ * Who is signed in, where a chat has its account: the foot of the sidebar. While the connection
+ * is in trouble the button says that instead, and opens the same menu.
+ */
+function Account({
+  person,
+  onConnection,
+}: {
+  person: Extract<SignIn, { at: "in" }>;
+  onConnection: () => void;
+}) {
+  const { state, text } = useConnection();
+  const signOut = useApp((s) => s.signOut);
+  const { name, email } = person;
+  const trouble = state === "bad" || state === "live";
+  const named = `Account: ${name}, ${email}`;
+
+  return (
+    <Popup
+      kind="menu"
+      label="Account"
+      place="above-start"
+      trigger={(props) => (
+        <button
+          type="button"
+          className="server account"
+          aria-label={trouble ? `${named}. ${text}` : named}
+          title={trouble ? text : email}
+          {...props}
+        >
+          {trouble ? (
+            <Ring state={state} />
+          ) : (
+            <span className="avatar" aria-hidden="true">
+              {[...name][0]?.toUpperCase()}
+            </span>
+          )}
+          <span>{trouble ? text : name}</span>
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          <div className="account-who">
+            {name}
+            {name !== email && <span className="explain">{email}</span>}
+          </div>
+          <hr className="panel-rule" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              close();
+              onConnection();
+            }}
+          >
+            <Icon name="plug" />
+            Connection
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              close();
+              void signOut();
+            }}
+          >
+            <Icon name="signOut" />
+            Sign out
+          </button>
+        </>
+      )}
+    </Popup>
+  );
+}
+
 export function Rail({
   singleKeys,
   hideLabel,
@@ -199,6 +277,7 @@ export function Rail({
   onDelete: (record: SessionRecord) => void;
   settings: ReactNode;
 }) {
+  const signIn = useApp((s) => s.signIn);
   const visited = useApp((s) => s.visited);
   const load = useApp((s) => s.sessionsLoad);
   const route = useApp((s) => s.route);
@@ -322,7 +401,11 @@ export function Rail({
       </div>
 
       <div className="rail-foot">
-        <Connection onOpen={onConnection} />
+        {signIn.at === "in" ? (
+          <Account person={signIn} onConnection={onConnection} />
+        ) : (
+          <Connection onOpen={onConnection} />
+        )}
         {settings}
       </div>
     </nav>

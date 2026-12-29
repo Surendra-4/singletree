@@ -791,6 +791,13 @@ unknown, used, older than 10 minutes or begun in another browser), `invalid_toke
 `singletree signins list` shows who is signed in, `singletree signins end EMAIL` signs an address
 out of every browser.
 
+**In the UI.** At its own origin and without a key, it asks `/v1/auth/config` and `/v1/auth/me`
+before anything else, and shows a sign-in screen in place of the chat to somebody who is not
+signed in. A refused request or stream brings that screen back, and what was typed and not sent
+waits in the tab's session storage until the person has signed in again. Signing out ends the
+browser's admin session too. The admin page asks `POST /v1/admin/login` with `{}` by itself when
+it is opened by a person who is signed in, and after its own sign-out only when asked to.
+
 ## Admin page (`server/admin.py`, `server/adminoverview.py`)
 
 Numbers about a deployment's users, for the people who run it: the UI's page at `/admin`, which

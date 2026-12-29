@@ -266,6 +266,33 @@
   white-space: nowrap;
 }
 
+/* A signed-in person's account takes the place of the server's address. */
+.rail-foot > .popup:first-child {
+  flex: 1;
+}
+.server.account {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  /* Drawn where the browser takes the fill out. */
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.account-who {
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Main pane ---------- */
 
 .main {
