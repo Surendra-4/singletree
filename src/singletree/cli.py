@@ -226,7 +226,10 @@ def add_mcp_commands(subparsers: Subparsers) -> None:
     listing = commands.add_parser(
         "list",
         help="connect to each server and print its tools, which are offered and which are left "
-        "out, what each adds to the prompt, and the hash to pin",
+        "out, what each offered one tells the model and adds to the prompt, and the hash to pin",
+    )
+    listing.add_argument(
+        "--schemas", action="store_true", help="print each offered tool's argument schema too"
     )
     _add_config_option(listing)
     listing.set_defaults(func=_list_mcp)
@@ -481,7 +484,9 @@ async def _list_mcp(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     tools = builtin_registry()
     add_web_tools(tools, WebClient(config.web))  # a server's tool can take a name of theirs
-    text, well = await report_servers(config.mcp, taken=lambda name: tools.get(name) is not None)
+    text, well = await report_servers(
+        config.mcp, taken=lambda name: tools.get(name) is not None, schemas=args.schemas
+    )
     sys.stdout.write(text)
     return 0 if well else 1
 

@@ -1104,9 +1104,13 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 
 `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds` and their
 relatives come with them on Linux. A label takes its values from a fixed set or from the
-configuration, never from a caller. `deploy/prometheus/alerts.yml` has alert rules on these
-names, and a test runs a session and fails when a rule asks for a metric, a label or a
-scheduler number that `/metrics` does not have.
+configuration, never from a caller, with one exception: the `tool` label of an MCP tool is made
+from a name in the server's own list, and gets its series when the tool is first called. With a
+`tools` list there can be no other names than the listed ones. Without one, `max_tools` bounds
+how many are offered at a time and not how many over time: a `pin` stops new names, and a server
+without a pin that keeps renaming its tools adds series until the process restarts.
+`deploy/prometheus/alerts.yml` has alert rules on these names, and a test runs a session and
+fails when a rule asks for a metric, a label or a scheduler number that `/metrics` does not have.
 
 **Readiness.** `/readyz` is 200 when every check passes: `store`, `sandbox` (with the `docker`
 driver, whether the daemon lists its containers) and `model:<endpoint>`. A model server that is
@@ -1114,11 +1118,22 @@ down does not count while a fallback of its endpoint, followed along the chain, 
 runs go there, and a proxy must not take the instance out of service. `checks` in the answer and
 the metric `ready` still say that it is down. Otherwise the answer is 503. Each part is asked at
 most once every five seconds, however many monitors ask, and counts as down when it has not
-answered in two. So a part that dies shows within seconds, and so does its return.
-Nothing but `/readyz` and `/metrics` waits for a check. The log has a line when a part stops
-answering and one when it answers again. `/healthz` is about the process alone: it is 503 only
-when its worker loop has died. Each configured MCP server is a check too, `mcp:<name>`, false
-while it does not answer or differs from its pin; it never makes the answer 503.
+answered in two. So a store, sandbox driver or model server that dies shows within seconds, and
+so does its return. Nothing but `/readyz` and `/metrics` waits for a check. The log has a line
+when a part stops answering and one when it answers again. `/healthz` is about the process alone:
+it is 503 only when its worker loop has died.
+
+Each configured MCP server is a check too, `mcp:<name>`, which never makes the answer 503. It
+asks the server nothing: it says how the last fetch of the server's tool list went, false when
+that got no list or one that differs from the pin. A list is fetched at start, again when an open
+connection says that it has changed, and after a connection for a call breaks, cannot be made or
+is slow to be made. A server that gave no list is asked again after pauses that grow to a minute,
+so its return shows by itself. Nothing else looks: a server that dies while no session calls it
+reads true, and its alert stays quiet, until a call finds it gone. A call that only runs out of
+time does not make the list be fetched. A connection at rest is pinged before its session calls
+through it again; a dead one is replaced, and the check changes only if the new one cannot be
+made either. A list that differs from the pin is not fetched again by itself: the check stays
+false until a restart, or until a connection that is still open says that the list changed.
 
 ## Backup and restore (`backup/`)
 
