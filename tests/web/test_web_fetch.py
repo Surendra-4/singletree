@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import ipaddress
 import itertools
+import logging
 import shutil
 import ssl
 import subprocess
@@ -332,6 +333,18 @@ async def test_a_failing_connection_is_a_result_the_model_can_read(
 
     assert failed.kind == "connection_failed"
     assert failed.message.startswith(says)
+
+
+async def test_why_a_connection_could_not_be_made_is_logged_for_the_operator(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="singletree.web.fetch")
+    refused = httpx.ConnectError("certificate verify failed")
+
+    await failure(client(FakeWeb({HOME: refused})).fetch(HOME))
+
+    (record,) = [each for each in caplog.records if each.name == "singletree.web.fetch"]
+    assert record.error == "certificate verify failed"
 
 
 @pytest.mark.parametrize(

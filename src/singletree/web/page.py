@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import logging
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -11,6 +12,8 @@ from urllib.parse import urljoin
 
 from singletree import urls
 from singletree.tools.base import ToolFailure
+
+logger = logging.getLogger(__name__)
 
 MAX_LINKS = 40  # addresses one page makes fetchable
 MAX_LINK_CHARS = 500  # a longer address is passed over: it would crowd out the others
@@ -103,11 +106,12 @@ def _from_text(url: str, text: str) -> Document:
 
 def _from_html(url: str, html: str) -> Document:
     reader = _Reader(url)
-    # The parser gives up with an AssertionError on some broken declarations. What it had read
-    # up to there is the page.
-    with contextlib.suppress(AssertionError):
+    try:
         reader.feed(html)
         reader.close()
+    except AssertionError:
+        # The parser gives up so on some broken declarations. What it had read is the page.
+        logger.info("a page was read only up to a declaration that the parser cannot read")
     reader.finish()
     links: dict[str, str] = {}  # address -> the first words that name it
     for address, label in (*reader.links, *reader.aside_links):
@@ -159,7 +163,7 @@ class _Reader(HTMLParser):
         elif tag == "pre":
             self._pre += 1
         elif tag == "base" and values.get("href"):
-            with contextlib.suppress(ValueError):
+            with contextlib.suppress(ValueError):  # no address: ignored, as a browser does
                 self._base = urljoin(self._base, values["href"])
         elif tag == "a":
             self._end_link()
