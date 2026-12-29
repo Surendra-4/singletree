@@ -16,6 +16,7 @@ import logging
 import re
 import secrets
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
@@ -24,6 +25,7 @@ from singletree.config import OidcConfig, is_protected_url
 from singletree.protocols import Overloaded, PendingSignIn
 from singletree.runtime import Runtime
 from singletree.server.errors import ApiError
+from singletree.server.hostcheck import host_of
 from singletree.server.oidc import Provider, SignInFailed
 from singletree.server.schemas import AuthConfig, SignedInUser
 from singletree.server.state import (
@@ -78,29 +80,45 @@ async def auth_config(state: State) -> AuthConfig:
 
 
 @router.get("/login")
-async def login(request: Request, state: State, return_to: str = "/") -> Response:
+async def login(
+    request: Request,
+    state: State,
+    return_to: str = "/",
+    choose: bool = False,
+    moved: bool = False,
+) -> Response:
+    """`choose` asks the provider to offer its accounts; `moved` is set by this route itself."""
+    config, provider = state.runtime.config.oidc, _provider(state)
+    # The cookie that ties the sign-in to this browser is that of the host it is set at, and the
+    # provider sends the browser to the host of `public_url`: the sign-in has to begin there.
+    # By the name alone, since a browser shares cookies between the ports of a host.
+    public_host = host_of(urlsplit(config.public_url).netloc)
+    if not moved and host_of(request.headers.get("host", "")) != public_host:
+        # `moved` ends it after one step, also behind a proxy that names the host otherwise.
+        query = "&".join(filter(None, (request.url.query, "moved=1")))
+        own_address = f"{config.public_url}{API_PREFIX}/auth/login?{query}"
+        return RedirectResponse(own_address, status_code=303)
+    back = return_to if _OWN_PATH.fullmatch(return_to) else "/"
     if state.signin_starts.take(client_address(request)) > 0:
         detail = "too many sign-ins were begun from this address"
-        return _sent_back(state, SignInFailed("rate_limited", detail))
-    config, provider = state.runtime.config.oidc, _provider(state)
+        return _sent_back(state, SignInFailed("rate_limited", detail), back)
     # One secret for a browser, so that signing in from two of its tabs works.
     flow = request.cookies.get(_flow_cookie(config)) or new_secret(SIGNIN_FLOW_PREFIX)
     pending = PendingSignIn(
-        nonce=secrets.token_urlsafe(32),
-        verifier=secrets.token_urlsafe(48),
-        return_to=return_to if _OWN_PATH.fullmatch(return_to) else "/",
+        nonce=secrets.token_urlsafe(32), verifier=secrets.token_urlsafe(48), return_to=back
     )
     try:
         sent_as = await state.runtime.store.create_pending_sign_in(
             pending, browser=flow, ttl_s=_PENDING_S
         )
         url = await provider.authorization_url(
-            state=sent_as, nonce=pending.nonce, verifier=pending.verifier
+            state=sent_as, nonce=pending.nonce, verifier=pending.verifier, choose=choose
         )
     except SignInFailed as failed:
-        return _failed(request, state, failed)
+        return _failed(request, state, failed, back)
     except Overloaded:
-        return _failed(request, state, SignInFailed("server_busy", "the store is overloaded"))
+        busy = SignInFailed("server_busy", "the store is overloaded")
+        return _failed(request, state, busy, back)
     response = RedirectResponse(url, status_code=303)
     _set_cookie(response, config, _flow_cookie(config), flow, max_age=_PENDING_S)
     return response
@@ -114,24 +132,37 @@ async def callback(
     sent_as: Annotated[str | None, Query(alias="state")] = None,
     error: str | None = None,
 ) -> Response:
+    back = "/"  # where a failure is told while it is not known where the sign-in began
     try:
-        return await _sign_in(request, state, code=code, sent_as=sent_as, error=error)
+        pending = await _redeem(request, state, sent_as)
+        back = pending.return_to
+        return await _sign_in(request, state, pending, code=code, error=error)
     except SignInFailed as failed:
-        return _failed(request, state, failed)
+        return _failed(request, state, failed, back)
     except Overloaded:
-        return _failed(request, state, SignInFailed("server_busy", "the store is overloaded"))
+        busy = SignInFailed("server_busy", "the store is overloaded")
+        return _failed(request, state, busy, back)
+
+
+async def _redeem(request: Request, state: AppState, sent_as: str | None) -> PendingSignIn:
+    """The sign-in that this browser began with the state `sent_as`, which is thereby used up."""
+    flow = request.cookies.get(_flow_cookie(state.runtime.config.oidc))
+    if sent_as is not None and flow is not None:
+        pending = await state.runtime.store.redeem_pending_sign_in(sent_as, browser=flow)
+        if pending is not None:
+            return pending
+    raise SignInFailed("invalid_state", "unknown, used, expired or begun in another browser")
 
 
 async def _sign_in(
-    request: Request, state: AppState, *, code: str | None, sent_as: str | None, error: str | None
+    request: Request,
+    state: AppState,
+    pending: PendingSignIn,
+    *,
+    code: str | None,
+    error: str | None,
 ) -> Response:
     config, store = state.runtime.config.oidc, state.runtime.store
-    flow = request.cookies.get(_flow_cookie(config))
-    pending = None
-    if sent_as is not None and flow is not None:
-        pending = await store.redeem_pending_sign_in(sent_as, browser=flow)
-    if pending is None:
-        raise SignInFailed("invalid_state", "unknown, used, expired or begun in another browser")
     if error is not None:
         reason = "cancelled" if error == "access_denied" else "provider_error"
         raise SignInFailed(reason, f"the provider answered {error[:100]!r}")
@@ -164,20 +195,31 @@ async def _sign_in(
     return response
 
 
-def _failed(request: Request, state: AppState, failed: SignInFailed) -> Response:
+def _failed(request: Request, state: AppState, failed: SignInFailed, back: str) -> Response:
     """A sign-in that did not work. These are counted with the requests without a valid key of
     the same address, and past their limit the interface is told that there are too many."""
     if state.failed_auth.take(client_address(request)) > 0:
         failed = SignInFailed("rate_limited", failed.detail)
-    return _sent_back(state, failed)
+    return _sent_back(state, failed, back)
 
 
-def _sent_back(state: AppState, failed: SignInFailed) -> Response:
-    """Send the browser to the interface, with the reason in the address."""
+def _sent_back(state: AppState, failed: SignInFailed, back: str) -> Response:
+    """Send the browser to the page the sign-in was begun at, with the reason in its address."""
     state.metrics.signins.labels(failed.reason).inc()
     logger.warning("sign-in", extra={"outcome": failed.reason, "detail": failed.detail})
     public_url = state.runtime.config.oidc.public_url
-    return RedirectResponse(f"{public_url}/?signin_error={failed.reason}", status_code=303)
+    address = f"{public_url}{_with_reason(back, failed.reason)}"
+    return RedirectResponse(address, status_code=303)
+
+
+def _with_reason(path: str, reason: str) -> str:
+    """`path` with `signin_error=reason` in its query, in place of one it had, and so before its
+    fragment."""
+    address, hash_mark, fragment = path.partition("#")
+    address, _, query = address.partition("?")
+    kept = [pair for pair in query.split("&") if pair.partition("=")[0] not in ("", "signin_error")]
+    query = "&".join([*kept, f"signin_error={reason}"])
+    return f"{address}?{query}{hash_mark}{fragment}"
 
 
 @router.get("/me")

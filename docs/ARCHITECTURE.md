@@ -657,7 +657,8 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 
 | status and kind | when |
 |---|---|
-| 403 `cross_origin` | `auth = "none"` and the request's `Origin` is another site's; or a request signed in by cookie would change something and does not come from the deployment's own pages |
+| 403 `cross_origin` | `auth = "none"` and the request's `Origin` is another site's |
+| 403 `signin_cross_origin` | a request signed in by cookie would change something and does not come from the deployment's own pages |
 | 403 `not_admin` | a person signed in through the identity provider asks for an admin session and is not an admin |
 | 409 `session_full` | a message for a session whose log holds `limits.max_session_events` events |
 | 413 `file_too_large` | a file of the workspace or of a snapshot is over 1 MB |
@@ -880,9 +881,13 @@ registered with the provider as a web client whose redirect address is
 | `require_verified_email` | `true` | the provider must say the address is verified |
 | `session_hours` | 12 | how long a sign-in lasts, 1 to 720 |
 
-**Flow.** Authorization code with PKCE (S256), `state` and `nonce`. `GET /v1/auth/login` keeps the
-nonce, the verifier and the path to return to under the hash of a new `state`, for 10 minutes,
-tied to the browser by a cookie of its own, and sends the browser to the provider.
+**Flow.** Authorization code with PKCE (S256), `state` and `nonce`. A browser that came to
+`GET /v1/auth/login` under another host name than that of `public_url` is first sent to the same
+address there, with `moved=1` so that it happens once: the sign-in's cookie must be set where the
+callback reads it. The route keeps the nonce, the verifier and the path to return to under the
+hash of a new `state`, for 10 minutes, tied to the browser by a cookie of its own, and sends the
+browser to the provider. With `choose=1` it asks the provider, by `prompt=select_account`, to let
+the person pick an account; a provider may ignore that.
 `GET /v1/auth/callback` takes that row (it works once), exchanges the code, and checks the ID
 token: its signature against the provider's published keys (RSA, ECDSA or EdDSA only), issuer,
 audience and `azp`, expiry with 60 seconds for clock difference, and nonce. When the token has no
@@ -906,10 +911,13 @@ alone. Cross-origin requests with credentials are never allowed, whatever `cors_
 | method and path | answer |
 |---|---|
 | `GET /v1/auth/config` | open, in every mode: `{auth, provider}` |
-| `GET /v1/auth/login?return_to=` | 303 to the provider. `return_to` is a path of this deployment, anything else is read as `/` |
-| `GET /v1/auth/callback` | 303 to `return_to` with the session cookie, or to `/?signin_error=<reason>` |
+| `GET /v1/auth/login?return_to=&choose=` | 303 to the provider. `return_to` is a path of this deployment, anything else is read as `/` |
+| `GET /v1/auth/callback` | 303 to `return_to` with the session cookie |
 | `GET /v1/auth/me` | `{email, name, tenant_id, expires_at}`; 401 without a sign-in |
 | `POST /v1/auth/logout` | 204, the session ends and the cookie is taken back; 401 without a sign-in |
+
+A sign-in that fails sends the browser back to `return_to` with `signin_error=<reason>` in its
+query, or to `/?signin_error=<reason>` when the server cannot tell where it began.
 
 The reasons: `cancelled` (the person said no at the provider), `invalid_state` (the sign-in is
 unknown, used, older than 10 minutes or begun in another browser), `invalid_token`, `no_email`,
@@ -923,7 +931,9 @@ out of every browser.
 
 **In the UI.** At its own origin and without a key, it asks `/v1/auth/config` and `/v1/auth/me`
 before anything else, and shows a sign-in screen in place of the chat to somebody who is not
-signed in. A refused request or stream brings that screen back, and what was typed and not sent
+signed in. It asks for `choose` after a sign-out, and after `not_allowed`, `email_not_verified`
+and `no_email`, until a sign-in works; not when a sign-in merely ended. A sign-in begun on the
+admin page that fails is said there. A refused request or stream brings that screen back, and what was typed and not sent
 waits in the tab's session storage until the person has signed in again. Signing out ends the
 browser's admin session too. The admin page asks `POST /v1/admin/login` with `{}` by itself when
 it is opened by a person who is signed in, and after its own sign-out only when asked to.

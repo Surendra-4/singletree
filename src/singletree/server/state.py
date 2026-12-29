@@ -136,7 +136,7 @@ async def browser_session(request: Request, state: AppState) -> BrowserSession |
     if changes and not from_own_pages(request.headers, config.public_url):
         raise ApiError(
             403,
-            "cross_origin",
+            "signin_cross_origin",
             "a request signed in by cookie may only change something from this deployment's own "
             "pages; a program sends an API key",
         )

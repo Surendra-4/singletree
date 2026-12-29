@@ -110,6 +110,11 @@ class HostCheck:
         return bool(has_host) and _split(authority) == addressed_to
 
 
+def host_of(authority: str) -> str:
+    """The host name of `host[:port]`: in lower case, without brackets or a dot at its end."""
+    return _split(authority)[0]
+
+
 def _split(authority: str) -> tuple[str, str]:
     """The host and the port of `host[:port]`, in lower case; the port is empty when none is
     written. An IPv6 address is taken with or without its brackets, and without them it has
