@@ -125,6 +125,7 @@ async def rename_session(body: RenameSession, session: Owned, state: State) -> S
 @router.delete("/sessions/{session_id}", status_code=204)
 async def delete_session(session: Owned, state: State) -> None:
     await deletion.delete_session(state.runtime.store, state.runtime.sandboxes, session.id)
+    await state.runtime.mcp.end_session(session.id)
 
 
 @router.post("/sessions/{session_id}/messages", status_code=202)

@@ -21,6 +21,7 @@ from singletree.engine import context
 from singletree.events import (
     CheckCompleted,
     ContextCompacted,
+    Event,
     EventData,
     MemoryShown,
     ModelCompleted,
@@ -30,6 +31,7 @@ from singletree.events import (
     SessionConfig,
     ShownNote,
     ToolCompleted,
+    ToolsOffered,
     ToolStarted,
     WorkspaceSnapshotted,
 )
@@ -58,6 +60,7 @@ from singletree.protocols import (
 )
 from singletree.replay.log import Diverged, ReplayLog, Restart
 from singletree.replay.report import Divergence
+from singletree.state import offered_specs
 
 _OVERFLOW = "context_overflow"
 _ROOM_IN_MESSAGE = re.compile(r"room for (-?\d+)")  # how the engine words an overflow
@@ -244,6 +247,9 @@ class RecordedTools:
         tool = self._tools.get(name)
         return None if tool is None else _RecordedTool(tool.spec, self._log)
 
+    def writes_workspace(self, name: str) -> bool:
+        return self._tools.writes_workspace(name)
+
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
         """The session's tools as the recording had them. Which web tools a server has on is in
         its configuration and not in the log, so the digest of a recorded request tells."""
@@ -258,9 +264,10 @@ class RecordedTools:
         for position in chain(range(head, len(recorded)), range(head - 1, -1, -1)):
             data = recorded[position].data
             if isinstance(data, ModelRequested):
+                beside = _offered_before(recorded, position)
                 for choice in choices:
                     # A request that was asked for the final answer offered no tool at all.
-                    if choice and tools_digest(choice) == data.tools_digest:
+                    if choice and tools_digest([*choice, *beside]) == data.tools_digest:
                         return choice
         return offered
 
@@ -285,6 +292,33 @@ class _RecordedTool:
                     full_output_path=data.full_output_path,
                 )
         raise await self._log.cut_short()
+
+
+class RecordedSource:
+    """What the recording says was offered from outside the registry, and what those tools
+    answered."""
+
+    def __init__(self, log: ReplayLog) -> None:
+        self._log = log
+
+    async def offer(self, config: SessionConfig, last: ToolsOffered | None) -> ToolsOffered | None:
+        due = self._log.due()
+        return due if isinstance(due, ToolsOffered) else last
+
+    def tool(self, spec: ToolSpec) -> Tool:
+        return _RecordedTool(spec, self._log)
+
+    async def end_session(self, session_id: str) -> None:
+        return None
+
+
+def _offered_before(recorded: Sequence[Event], position: int) -> list[ToolSpec]:
+    """The specs that a request at this position offered beside the registry's."""
+    for earlier in range(position - 1, -1, -1):
+        data = recorded[earlier].data
+        if isinstance(data, ToolsOffered):
+            return offered_specs(data)
+    return []
 
 
 class RecordedNotes:

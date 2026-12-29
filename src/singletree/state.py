@@ -51,6 +51,7 @@ from singletree.events import (
     ToolCall,
     ToolCompleted,
     ToolRequested,
+    ToolsOffered,
     ToolStarted,
     Usage,
     UserMessage,
@@ -64,6 +65,7 @@ from singletree.protocols import (
     RefTable,
     Summary,
     ToolOutcome,
+    ToolSpec,
     TranscriptItem,
     UserTurn,
 )
@@ -188,6 +190,7 @@ class SessionState:
     briefed: bool = False  # the harness has listed the workspace for the model
     notes_shown: bool = False  # the model has been shown the notes of earlier sessions
     answered_by: str | None = None  # the endpoint of the last model call that completed
+    offered: ToolsOffered | None = None  # tools beyond the built-in ones, as last recorded
 
     @property
     def transcript(self) -> tuple[TranscriptItem, ...]:
@@ -251,6 +254,17 @@ def describe(call: ToolCall) -> str:
     """The call on one short line, for harness notes and approval prompts."""
     text = f"{call.name}({canonical(call.args)})"
     return text if len(text) <= _DESCRIPTION_CHARS else f"{text[:_DESCRIPTION_CHARS]}...)"
+
+
+def offered_specs(offered: ToolsOffered | None) -> list[ToolSpec]:
+    """The recorded specs as the model is shown them. The keys of their schemas are sorted: a
+    store may give them back in another order, and the prompt has to come out the same."""
+    if offered is None:
+        return []
+    return [
+        spec.model_copy(update={"parameters": json.loads(canonical(spec.parameters))})
+        for spec in offered.tools
+    ]
 
 
 def elision_stub(output: str) -> str:
@@ -325,6 +339,8 @@ def _apply(state: _Fold, event: Event) -> None:
             state.queued.add(data)
         case MessageDelivered():
             _deliver(state, event.seq, data.message_id)
+        case ToolsOffered():
+            state.offered = data
         case RunStarted():
             state.run = _Run(
                 OpenRun(run_id=data.run_id, started_at=event.ts, endpoint=state.config.model)
@@ -638,6 +654,7 @@ class _Fold:
         "last_snapshot_id",
         "last_ts",
         "notes_shown",
+        "offered",
         "queued",
         "refs",
         "run",
@@ -662,6 +679,7 @@ class _Fold:
         self.briefed = state.briefed
         self.notes_shown = state.notes_shown
         self.answered_by = state.answered_by
+        self.offered = state.offered
 
     def granted(self, tool: str) -> bool:
         return tool in self._new_grants or tool in self._grants
@@ -686,6 +704,7 @@ class _Fold:
             briefed=self.briefed,
             notes_shown=self.notes_shown,
             answered_by=self.answered_by,
+            offered=self.offered,
         )
 
 

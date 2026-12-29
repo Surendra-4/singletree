@@ -64,15 +64,17 @@ def system_text(
     """
     parts = [BASE_PROMPT]
     if protocol == "json":
-        catalogue = [
-            json.dumps(
-                {"name": spec.name, "description": spec.description, "parameters": spec.parameters},
-                ensure_ascii=False,
-            )
-            for spec in tools
-        ]
+        catalogue = [catalogue_line(spec) for spec in tools]
         shape = _JSON_ENFORCED if enforced else _JSON_REQUESTED
         parts.append("\n".join([shape, *(catalogue or ["(none)"])]))
     if session_prompt:
         parts.append(session_prompt)
     return "\n\n".join(parts)
+
+
+def catalogue_line(spec: ToolSpec) -> str:
+    """A tool as the `json` protocol's prompt lists it: one JSON line."""
+    return json.dumps(
+        {"name": spec.name, "description": spec.description, "parameters": spec.parameters},
+        ensure_ascii=False,
+    )

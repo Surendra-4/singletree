@@ -175,6 +175,9 @@ class NoTools:
     def get(self, name: str) -> Tool | None:
         return None
 
+    def writes_workspace(self, name: str) -> bool:
+        return True
+
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
         return []
 
