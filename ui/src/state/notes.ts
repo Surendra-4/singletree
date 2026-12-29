@@ -84,6 +84,8 @@ export const useNotes = create<NotesState>()((set, get) => {
       const { notes, cursor } = get();
       // A note that was kept already may be further down than the list has been read.
       if (!kept && notes) list([note, ...notes], cursor);
+      // A list that is still on its way was asked for before the note was there.
+      else if (!kept) void get().read();
       return kept ? "kept" : "added";
     },
 

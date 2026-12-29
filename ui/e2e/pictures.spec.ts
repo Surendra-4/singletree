@@ -44,6 +44,16 @@ async function waiting(page: Page) {
   await expect(page.getByRole("region", { name: "Allow this edit?" })).toBeVisible();
 }
 
+/** The notes, once the sessions they came from have been looked up. */
+async function memory(page: Page) {
+  if (page.viewportSize()?.width === PHONE.width) {
+    await page.getByRole("button", { name: "Open the sidebar" }).click();
+  }
+  await rail(page).getByRole("button", { name: "Memory", exact: true }).click();
+  await expect(page.getByRole("link", { name: DATES })).toBeVisible();
+  await expect(page.getByText("from a deleted session")).toBeVisible();
+}
+
 /** The admin page, the whole of it, signed in by the mock's link. */
 async function dashboard(page: Page) {
   await page.goto("/admin#code=mock-code");
@@ -73,11 +83,26 @@ const DESKTOP: Pictures = {
     await openAttempt(page, mock, "second");
     await expect(attempts(page)).toContainText("Attempt 2 of 3");
   },
+  "session-settings": async (page) => {
+    await page.getByRole("button", { name: "Session settings" }).click();
+    await expect(page.getByRole("switch", { name: /^Memory/ })).toBeVisible();
+  },
+  "web-and-memory": async (page, mock) => {
+    await page.request.post(`${mock}/__mock/web-session`);
+    await open(page, "Look up how pytest fixtures work");
+    const log = thread(page);
+    await log.getByRole("button", { name: /^The agent was shown 2 notes/ }).click();
+    await log.getByRole("button", { name: /^Searched the web for .* and 1 more step/ }).click();
+    await log.getByRole("button", { name: /^Searched the web for .* 640 ms$/ }).click();
+    await expect(log.getByText(/1\. How to use fixtures/)).toBeVisible();
+  },
+  memory,
   admin: dashboard,
 };
 const ON_A_PHONE: Pictures = {
   "phone-conversation": finished,
   "phone-approval": waiting,
+  "phone-memory": memory,
   "phone-admin": dashboard,
 };
 

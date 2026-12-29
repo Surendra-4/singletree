@@ -71,6 +71,26 @@ test("the session list is a drawer that opens over the page and closes on a choi
   await expectNoSidewaysScroll(page);
 });
 
+test("the memory page is reached from the drawer and fits the screen", async ({ page }) => {
+  await openDrawer(page).click();
+  await rail(page).getByRole("button", { name: "Memory", exact: true }).click();
+  await expectRailAway(page);
+  await expect(heading(page, "Memory")).toBeInViewport();
+  const notes = page.getByRole("list", { name: "Notes" }).getByRole("listitem");
+  await expect(notes).toHaveCount(3);
+  await expectNoSidewaysScroll(page);
+
+  await page.getByRole("textbox", { name: "New note" }).fill("w".repeat(120));
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(notes).toHaveCount(4);
+  // A word that is longer than the screen is broken rather than pushing the page sideways.
+  await expectNoSidewaysScroll(page);
+  const bin = notes.first().getByRole("button", { name: /^Delete the note/ });
+  await expectWithinWindow("the button that deletes a note", bin);
+  await bin.click();
+  await expect(notes).toHaveCount(3);
+});
+
 test("the drawer closes from its own button, from the page behind it and with Escape", async ({
   page,
 }) => {
