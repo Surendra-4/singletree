@@ -33,8 +33,8 @@ def default_config(models: ModelRegistry, limits: Limits) -> SessionConfig:
 
 async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) -> SessionConfig:
     """The session's config: what the client set, then the feature profile the bench measured
-    for the model, then the defaults. Refuses a model or tool this server does not have, and
-    a budget over the deployment's bound for it."""
+    for the model, then the defaults. Refuses a model or tool this server does not have, a
+    feature it does not offer, and a budget over the deployment's bound for it."""
     limits = runtime.config.limits
     try:
         config = SessionConfig.model_validate(partial)
@@ -65,9 +65,9 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
         )
     if config.features.memory and not runtime.config.memory.enabled:
         raise invalid("config.features.memory: memory is off on this server")
-    # After what the switches ask for: a tool this server lacks for want of a switch's feature is
-    # not an unknown name. A tool of a session's MCP server is named after the server, which may
-    # be away just now.
+    # The switches come first: a tool that is missing because its feature is off is not an
+    # unknown name. A tool of a session's MCP server is named after the server, which may be away
+    # just now.
     prefixes = tuple(f"{name}_" for name in config.features.mcp)
     unknown = [
         name
