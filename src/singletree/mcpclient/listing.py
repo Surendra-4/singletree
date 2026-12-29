@@ -207,12 +207,15 @@ class _Rewrite:
         if "const" in schema and _is_scalar(schema["const"]):
             return {"const": schema["const"], **note}
         values = schema.get("enum")
-        few = isinstance(values, list) and 0 < len(values) <= _MAX_ENUM_VALUES
-        if few and all(_is_scalar(value) for value in values):
+        if (
+            isinstance(values, list)
+            and 0 < len(values) <= _MAX_ENUM_VALUES
+            and all(_is_scalar(value) for value in values)
+        ):
             return {"enum": values, **note}
         declared = schema.get("type")
-        kinds = declared if isinstance(declared, list) else [declared]
-        kinds = [kind for kind in kinds if kind in _TYPES]
+        candidates = declared if isinstance(declared, list) else [declared]
+        kinds = [kind for kind in candidates if isinstance(kind, str) and kind in _TYPES]
         if not kinds:
             if isinstance(schema.get("properties"), dict):
                 kinds = ["object"]
@@ -223,7 +226,7 @@ class _Rewrite:
                 if isinstance(branches, list) and len(branches) <= _MAX_BRANCHES:
                     return {"anyOf": [self.node(each, depth) for each in branches], **note}
                 return {**_ANY_VALUE, **note}
-        out: dict[str, JsonValue] = {"type": kinds[0] if len(kinds) == 1 else kinds, **note}
+        out: dict[str, JsonValue] = {"type": kinds[0] if len(kinds) == 1 else [*kinds], **note}
         if depth < _MAX_DEPTH:
             if "object" in kinds:
                 self._object(schema, out, depth)
