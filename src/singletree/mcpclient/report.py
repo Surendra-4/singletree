@@ -4,9 +4,11 @@ be shown of them."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Sequence
 
 from mcp.types import Tool
+from pydantic import JsonValue
 
 from singletree.actions.prompt import catalogue_line
 from singletree.config import McpServerConfig
@@ -14,11 +16,14 @@ from singletree.mcpclient.connection import list_tools, reason
 from singletree.mcpclient.listing import pin, shortlist
 
 
+_UNDER = " " * 12  # what a model is told of a tool stands under the tool's name
+
+
 async def report_servers(
-    servers: Sequence[McpServerConfig], *, taken: Callable[[str], bool]
+    servers: Sequence[McpServerConfig], *, taken: Callable[[str], bool], schemas: bool = False
 ) -> tuple[str, bool]:
     """The report, and whether every server answers, matches its pin and has no tool whose
-    name is taken."""
+    name is taken. With `schemas` each offered tool's argument schema is printed too."""
     if not servers:
         return "no MCP server is configured\n", True
     answers = await asyncio.gather(*map(list_tools, servers), return_exceptions=True)
@@ -32,7 +37,7 @@ async def report_servers(
             well = False
             lines.append(f"  does not answer: {reason(tools)}")
         else:
-            well = _report_tools(lines, server, tools, taken, names) and well
+            well = _report_tools(lines, server, tools, taken, names, schemas) and well
     return "\n".join(lines) + "\n", well
 
 
@@ -42,6 +47,7 @@ def _report_tools(
     tools: Sequence[Tool],
     taken: Callable[[str], bool],
     names: dict[str, str],
+    schemas: bool,
 ) -> bool:
     listing = shortlist(server, tools)
     digest = pin(tools)
@@ -66,6 +72,16 @@ def _report_tools(
             line += f"; its name is taken by {holder}"
         names.setdefault(name, f"the server {server.name}")
         lines.append(line)
+        lines.append(_UNDER + (tool.spec.description or "(no description)"))
+        if schemas:
+            lines.append(_UNDER + _compact(tool.spec.parameters))
     lines.extend(f"  left out  {name!r}: {why}" for name, why in listing.left_out)
     lines.append(f"  {len(listing.offered)} offered, {total} characters of the prompt")
     return well
+
+
+def _compact(schema: dict[str, JsonValue]) -> str:
+    """The schema as compact JSON, its keys in the order the model is shown them. A character
+    that does not show is written as an escape: this is read to find what a server says."""
+    text = json.dumps(schema, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in text)

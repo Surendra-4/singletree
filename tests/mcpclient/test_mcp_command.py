@@ -7,9 +7,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from mcp import types
 from mcp_kit import SERVER
 
 from singletree import cli
+from singletree.config import McpServerConfig
+from singletree.mcpclient import report
 
 
 def configured(directory: Path, *servers: str, more: str = "") -> str:
@@ -38,10 +41,48 @@ def test_the_command_says_what_each_server_offers_leaves_out_and_adds_to_the_pro
     assert len(lines[1].removeprefix("  pin: ")) == 64
     assert lines[2] == "  no pin is configured"
     assert lines[3].startswith("  offered   demo_echo ('echo'), ")
-    assert lines[4].startswith("  offered   demo_note ('note'), ")
+    assert lines[4] == "            Say the text back."
+    assert lines[5].startswith("  offered   demo_note ('note'), ")
+    assert lines[6] == "            Remember a note and count the notes."
+    assert "{" not in "".join(lines)
     assert "  left out  'sum': over the limit of 2 tools (max_tools)" in lines
     assert "  left out  'nothing': the server has no tool of this name" in lines
     assert lines[-1].startswith("  2 offered, ")
+
+
+def test_with_schemas_the_command_prints_the_arguments_as_the_model_is_shown_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = configured(tmp_path, demo("demo", options='tools = ["echo"]'))
+
+    code = cli.main(["mcp", "list", "--schemas", "--config", config])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert lines[4] == "            Say the text back."
+    assert lines[5] == (
+        '            {"additionalProperties":false,"properties":{"text":{"description":'
+        '"What to say.","type":"string"}},"required":["text"],"type":"object"}'
+    )
+
+
+async def test_a_character_that_does_not_show_is_printed_as_an_escape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hidden = "a\u202eb\U000e0041"
+
+    async def listed(config: McpServerConfig) -> list[types.Tool]:
+        schema = {"type": "object", "properties": {"unit": {"enum": [hidden, "\u00e9"]}}}
+        return [types.Tool(name="t", input_schema=schema)]
+
+    monkeypatch.setattr(report, "list_tools", listed)
+    server = McpServerConfig(name="demo", command=("unused",))
+
+    output, well = await report.report_servers([server], taken=lambda name: False, schemas=True)
+
+    assert well
+    assert "(no description)" in output
+    assert '{"enum":["a\\u202eb\\udb40\\udc41","\u00e9"]}' in output
 
 
 def test_the_command_fails_for_a_server_that_is_away_and_for_a_name_that_a_web_tool_has(
