@@ -144,6 +144,14 @@ def decide(
     return _toward_model(state, run, now, specs, endpoint)
 
 
+def notes_due(state: SessionState) -> bool:
+    """Whether a session with memory on is still to be shown the notes of earlier sessions: it
+    has not been, and no model has answered it yet. The driver records them before it goes
+    toward the model, so before the workspace listing where one is made. Where there is no note
+    then, nothing is recorded."""
+    return state.config.features.memory and not state.notes_shown and state.answered_by is None
+
+
 def _next_call(state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec]) -> Effect:
     """Pending calls are handled one at a time, in the order the model proposed them."""
     undecided = [pending for pending in run.calls if pending.decision is None]

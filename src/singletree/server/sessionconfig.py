@@ -59,6 +59,8 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
     unknown = [name for name in config.tools or () if runtime.tools.get(name) is None]
     if unknown:
         raise invalid(f"config.tools: no tool is named {', '.join(unknown)}")
+    if config.features.memory and not runtime.config.memory.enabled:
+        raise invalid("config.features.memory: memory is off on this server")
     profile = await _profile(runtime.config.profiles_dir, endpoint.model)
     return config if profile is None else apply_profile(config, profile)
 

@@ -452,7 +452,7 @@ async def test_the_overview_counts_users_sessions_and_today(harness: Harness) ->
     assert server == {
         "version": server["version"],
         "store": "sqlite",
-        "schema_version": 9,
+        "schema_version": 10,
         "role": "api",
         "auth": "api_key",
         "retention_days": None,
@@ -797,8 +797,8 @@ async def test_an_id_that_names_no_user_is_not_found(harness: Harness) -> None:
 
 async def test_no_answer_holds_anything_a_user_or_a_model_wrote(harness: Harness) -> None:
     told = ("TITLE-7q", "SYSTEM-7q", "MESSAGE-7q", "ANSWER-7q", "THOUGHT-7q", "ARGUMENT-7q")
-    told += ("OUTPUT-7q", "FILE-7q.txt", "CONTENT-7q")
-    title, system, message, answer, thought, argument, output, file, content = told
+    told += ("OUTPUT-7q", "FILE-7q.txt", "CONTENT-7q", "NOTE-7q")
+    title, system, message, answer, thought, argument, output, file, content, note = told
     call = ToolCall(call_id="c1", name="read_file", args={"path": argument})
     session = await harness.store.create_session(
         harness.tenant_id, SessionConfig(system_prompt=system), title=title
@@ -815,6 +815,7 @@ async def test_no_answer_holds_anything_a_user_or_a_model_wrote(harness: Harness
         wake=True,
     )
     harness.sandboxes.workspaces[session.id] = {file: content.encode()}
+    await harness.store.add_note(harness.tenant_id, note, written_by="model", limit=1)
     admin = await signed_in(harness)
 
     answers = [
