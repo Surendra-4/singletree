@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from singletree.bus.memory import MemoryBus
 from singletree.config import EndpointConfig, Limits, ServerConfig
 from singletree.events import Event, EventData, SessionConfig
+from singletree.mcpclient import McpManager
 from singletree.protocols import Capabilities, ModelClient
 from singletree.runtime import Runtime
 from singletree.server import create_app
@@ -127,6 +128,7 @@ def make_runtime(
     config: ServerConfig | None = None,
     store: MemoryStore | None = None,
     registry: StaticModels | None = None,
+    mcp: McpManager | None = None,
 ) -> Runtime:
     return Runtime(
         config=config or api_config(),
@@ -137,6 +139,7 @@ def make_runtime(
         sandboxes=FakeSandboxes(),
         tools=FakeTools(),
         engine=NeverDriver(),
+        mcp=mcp or McpManager(()),
     )
 
 
@@ -146,10 +149,11 @@ async def launch(
     config: ServerConfig | None = None,
     store: MemoryStore | None = None,
     registry: StaticModels | None = None,
+    mcp: McpManager | None = None,
     idp_transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[Harness]:
     """Start an app with one tenant and its key, and shut it down afterwards."""
-    runtime = make_runtime(config, store, registry)
+    runtime = make_runtime(config, store, registry, mcp)
     assert isinstance(runtime.store, MemoryStore)
     assert isinstance(runtime.bus, MemoryBus)
     assert isinstance(runtime.sandboxes, FakeSandboxes)

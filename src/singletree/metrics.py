@@ -158,6 +158,23 @@ class Metrics:
             "tool",
             "kind",
         )
+        self.mcp_calls = self._counter(
+            "mcp_calls",
+            "Calls of MCP tools, by outcome: ok, tool_error, invalid_arguments, timeout, busy, "
+            "unavailable or cancelled.",
+            "server",
+            "outcome",
+        )
+        self.mcp_connection_failures = self._counter(
+            "mcp_connection_failures",
+            "Connections to an MCP server that could not be made or did not last.",
+            "server",
+        )
+        self.mcp_pin_mismatch = self._gauge(
+            "mcp_pin_mismatch",
+            "1 while the tools of an MCP server differ from its pin and are not offered.",
+            "server",
+        )
         self.runs = self._counter(
             "runs",
             "Runs ended, by status and by whether their completion checks passed (true, false, "

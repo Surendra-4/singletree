@@ -96,7 +96,7 @@ class BuiltinTool[A: Args]:
             return failure(failed.kind, failed.message)
         except SandboxError as refused:
             return failure("refused", str(refused))
-        return await _within_budget(result, ctx)
+        return await within_budget(result, ctx)
 
 
 class BuiltinRegistry:
@@ -118,6 +118,10 @@ class BuiltinRegistry:
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
+
+    def writes_workspace(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is None or (name not in self._asked_for and tool.spec.mutating)
 
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
         """Always in registration order, whatever the order of `config.tools`."""
@@ -143,7 +147,7 @@ def _explain(error: ValidationError, args: type[Args]) -> str:
     return " ".join(sentences)
 
 
-async def _within_budget(result: ToolOutput, ctx: ToolContext) -> ToolOutput:
+async def within_budget(result: ToolOutput, ctx: ToolContext) -> ToolOutput:
     """Cut an output that is over the budget to its head and tail, saving all of it to a file."""
     output = result.output
     limit = ctx.budgets.max_tool_output_chars

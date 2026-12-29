@@ -56,7 +56,20 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
             "config.features.web: this server has no web tools; its operator turns them on with "
             "web.fetch or web.search_url"
         )
-    unknown = [name for name in config.tools or () if runtime.tools.get(name) is None]
+    servers = runtime.mcp.names()
+    missing = [name for name in config.features.mcp if name not in servers]
+    if missing:
+        raise invalid(
+            f"config.features.mcp: no MCP server is named {', '.join(map(repr, missing))}; "
+            f"configured servers: {', '.join(servers) or 'none'}"
+        )
+    # A tool of a session's MCP server is named after the server, which may be away just now.
+    prefixes = tuple(f"{name}_" for name in config.features.mcp)
+    unknown = [
+        name
+        for name in config.tools or ()
+        if runtime.tools.get(name) is None and not name.startswith(prefixes)
+    ]
     if unknown:
         raise invalid(f"config.tools: no tool is named {', '.join(unknown)}")
     if config.features.memory and not runtime.config.memory.enabled:

@@ -82,6 +82,7 @@ async def test_meta_describes_the_deployment(harness: Harness) -> None:
         "limits": harness.runtime.config.limits.model_dump(),
         "web": {"fetch": False, "search": False},
         "memory": False,
+        "mcp": [],
     }
 
 

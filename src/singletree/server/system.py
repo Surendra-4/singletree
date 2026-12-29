@@ -12,7 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from singletree import __version__
 from singletree.config import EndpointConfig
 from singletree.protocols import Capabilities, ModelClient, ModelRegistry
-from singletree.server.schemas import Meta, ModelInfo, WebTools
+from singletree.server.schemas import McpServerInfo, Meta, ModelInfo, WebTools
 from singletree.server.sessionconfig import default_config
 from singletree.server.state import API_PREFIX, State, caller
 
@@ -40,6 +40,10 @@ async def meta(state: State) -> Meta:
             fetch=runtime.config.web.fetch, search=runtime.config.web.search_url is not None
         ),
         memory=runtime.config.memory.enabled,
+        mcp=tuple(
+            McpServerInfo(name=name, tools=runtime.mcp.offered(name))
+            for name in runtime.mcp.names()
+        ),
     )
 
 
@@ -56,7 +60,8 @@ async def healthz(state: State) -> JSONResponse:
 @ops_router.api_route("/readyz", methods=["GET", "HEAD"])
 async def readyz(state: State) -> JSONResponse:
     """Ready when the store, the sandbox driver and every model server answer. In place of a
-    model server a fallback of its endpoint will do; `checks` still says which one is down."""
+    model server a fallback of its endpoint will do; `checks` still says which one is down, and
+    names every MCP server, which the server does without."""
     checks = await state.readiness.checks()
     ready = state.readiness.enough(checks)
     return JSONResponse(
