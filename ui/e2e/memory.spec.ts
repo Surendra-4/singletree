@@ -1,16 +1,7 @@
 // The Memory page: the notes that sessions keep across sessions, and what a person does with them.
 
 import type { Page } from "@playwright/test";
-import {
-  commandBar,
-  expect,
-  heading,
-  messageBox,
-  openApp,
-  option,
-  rail,
-  test,
-} from "./util";
+import { commandBar, expect, heading, messageBox, openApp, option, rail, test } from "./util";
 
 const DATES = "Fix the failing date parser test";
 // The mock's notes, newest first. The first was saved by DATES, the last by a deleted session.
@@ -136,9 +127,7 @@ test("all notes are deleted after a question that says their copies stay in old 
   await page.getByRole("button", { name: "Delete all" }).click();
   await question.getByRole("button", { name: "Delete all notes" }).click();
   await expect(
-    page.getByText(
-      "No notes yet. A session with memory on saves them, and you can add your own.",
-    ),
+    page.getByText("No notes yet. A session with memory on saves them, and you can add your own."),
   ).toBeVisible();
   await expect(said(page)).toContainText("All notes deleted.");
   await expect(newNote(page)).toBeFocused();
@@ -163,7 +152,9 @@ test("with memory off, the way to old notes stays: they can be deleted and none 
   await page.request.post(`${mock}/__mock/offers`, { data: { memory: false } });
   await page.reload();
   await openMemory(page);
-  await expect(page.getByText(/^Memory is off on this server: sessions read no notes/)).toBeVisible();
+  await expect(
+    page.getByText(/^Memory is off on this server: sessions read no notes/),
+  ).toBeVisible();
   await expect(newNote(page)).toHaveCount(0);
   await expect(notes(page)).toHaveCount(3);
 

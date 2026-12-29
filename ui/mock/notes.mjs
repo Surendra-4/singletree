@@ -82,7 +82,10 @@ export function createNotes(HttpError) {
     if (name === "recall") {
       const wanted = words(args.query);
       const found = newest()
-        .map((note) => ({ note, shared: [...words(note.text)].filter((w) => wanted.has(w)).length }))
+        .map((note) => ({
+          note,
+          shared: [...words(note.text)].filter((w) => wanted.has(w)).length,
+        }))
         .filter(({ shared }) => shared > 0)
         .sort((a, b) => b.shared - a.shared)
         .slice(0, 5)
@@ -129,7 +132,11 @@ export function createNotes(HttpError) {
         );
       }
       if (!enabled)
-        throw new HttpError(409, "memory_off", "memory is off on this server, so it takes no notes");
+        throw new HttpError(
+          409,
+          "memory_off",
+          "memory is off on this server, so it takes no notes",
+        );
       const text = oneLine(body.text);
       if (text === "") throw new HttpError(422, "invalid_request", "text: the note is empty");
       if (text.length > MAX_NOTE_CHARS) {

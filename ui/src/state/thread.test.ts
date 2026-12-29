@@ -1557,7 +1557,11 @@ describe("the web and note tools", () => {
   });
 
   it("start the thread of a session that was shown notes with them", () => {
-    const events = log(...opening(), ev.memoryShown({ id: "note_1", text: "Tabs." }), ...answer(1, "Hi."));
+    const events = log(
+      ...opening(),
+      ev.memoryShown({ id: "note_1", text: "Tabs." }),
+      ...answer(1, "Hi."),
+    );
     const blocks = thread(events);
     expect(shape(blocks)).toEqual(["notes", "user:delivered", "agent"]);
     expect(blocks[0]).toMatchObject({ seq: 5, notes: [{ id: "note_1", text: "Tabs." }] });

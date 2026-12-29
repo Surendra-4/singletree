@@ -35,7 +35,9 @@ export function sessionTools({ web, memory }: Pick<Meta, "web" | "memory">): Ses
       key: "memory",
       label: "Memory",
       offered: memory,
-      explain: memory ? "Save short notes for later sessions, and read the ones saved before." : OFF,
+      explain: memory
+        ? "Save short notes for later sessions, and read the ones saved before."
+        : OFF,
     },
     {
       key: "subagents",

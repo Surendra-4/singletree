@@ -159,7 +159,9 @@ export function ToolsChip({
 }) {
   const has = tools.filter((tool) => features[tool.key]);
   if (has.length === 0) return null;
-  const label = has.map((tool, at) => (at === 0 ? tool.label : tool.label.toLowerCase())).join(", ");
+  const label = has
+    .map((tool, at) => (at === 0 ? tool.label : tool.label.toLowerCase()))
+    .join(", ");
   return (
     <Popup
       kind="dialog"

@@ -40,8 +40,10 @@ const note = (id: string): Note => ({
   session_id: null,
 });
 
-const page = (ids: string[], next: string | null = null) => () =>
-  json(200, { memories: ids.map(note), next_before: next });
+const page =
+  (ids: string[], next: string | null = null) =>
+  () =>
+    json(200, { memories: ids.map(note), next_before: next });
 
 const notes = () => useNotes.getState();
 const listed = () => notes().notes?.map(({ id }) => id);
