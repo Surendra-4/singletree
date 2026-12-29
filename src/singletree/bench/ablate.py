@@ -62,14 +62,18 @@ def _choices(annotation: object) -> tuple[bool | str, ...]:
     raise TypeError(f"cannot enumerate the values of a switch of type {annotation!r}")
 
 
+# `mcp` names servers of one deployment: it is no switch of the harness to measure.
+_SWITCHES = {name: info for name, info in Features.model_fields.items() if name != "mcp"}
+
+
 def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
     """Every one-switch change from the baseline, over all switches or just those named."""
-    unknown = sorted(set(fields) - set(Features.model_fields))
+    unknown = sorted(set(fields) - set(_SWITCHES))
     if unknown:
         raise ValueError(f"not a switch: {', '.join(unknown)}")
     return [
         Variant(field=name, value=value)
-        for name, info in Features.model_fields.items()
+        for name, info in _SWITCHES.items()
         if not fields or name in fields
         for value in _choices(info.annotation)
         if value != getattr(baseline, name)
@@ -78,7 +82,7 @@ def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
 
 def variant_of(baseline: Features, field: str, value: str) -> Variant:
     """One named change, e.g. `grounding` and `off`, checked against the switch's values."""
-    if field not in Features.model_fields:
+    if field not in _SWITCHES:
         raise ValueError(f"not a switch: {field}")
     changed = getattr(Features.model_validate({field: value}), field)
     if changed == getattr(baseline, field):

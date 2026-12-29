@@ -103,9 +103,15 @@ class ModelInfo(Frozen):
     slots: int | None
 
 
+class McpServerInfo(Frozen):
+    name: str  # what a session's `config.features.mcp` lists
+    tools: tuple[str, ...]  # what a session would be offered now; empty while the server is away
+
+
 class Meta(Frozen):
     version: str
     models: tuple[ModelInfo, ...]
     auth: Literal["api_key", "none"]
     default_config: SessionConfig
     limits: Limits
+    mcp: tuple[McpServerInfo, ...]

@@ -25,6 +25,7 @@ from singletree.config import ServerConfig
 from singletree.deletion import delete_tenant
 from singletree.emails import compared, is_email
 from singletree.logs import configure_logging
+from singletree.mcpclient.report import report_servers
 from singletree.protocols import EventStore, NotFound, SingletreeError, TenantUsage
 from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
@@ -35,6 +36,7 @@ from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
 from singletree.smoke import add_smoke_commands
 from singletree.store import open_store
+from singletree.tools import builtin_registry
 
 logger = logging.getLogger(__name__)
 
@@ -215,11 +217,24 @@ def add_admin_commands(subparsers: Subparsers) -> None:
     signout.set_defaults(func=_admin_signout)
 
 
+def add_mcp_commands(subparsers: Subparsers) -> None:
+    group = subparsers.add_parser("mcp", help="the MCP servers of the configuration")
+    commands = group.add_subparsers(metavar="ACTION", required=True)
+    listing = commands.add_parser(
+        "list",
+        help="connect to each server and print its tools, which are offered and which are left "
+        "out, what each adds to the prompt, and the hash to pin",
+    )
+    _add_config_option(listing)
+    listing.set_defaults(func=_list_mcp)
+
+
 _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_serve_commands,
     add_tenants_commands,
     add_keys_commands,
     add_admin_commands,
+    add_mcp_commands,
     add_usage_commands,
     add_export_commands,
     add_backup_commands,
@@ -415,6 +430,16 @@ async def _admin_signout(args: argparse.Namespace) -> None:
     async with _open_store(args) as store:
         sessions, codes = await store.delete_admin_signins(email)
     sys.stderr.write(f"ended {sessions} session(s) and {codes} unused link(s) of {email}\n")
+
+
+async def _list_mcp(args: argparse.Namespace) -> int:
+    """Exit code 1 when a server does not answer, differs from its pin or has a tool whose
+    name is taken."""
+    tools = builtin_registry()
+    config = load_config(args.config)
+    text, well = await report_servers(config.mcp, taken=lambda name: tools.get(name) is not None)
+    sys.stdout.write(text)
+    return 0 if well else 1
 
 
 async def _usage(args: argparse.Namespace) -> None:

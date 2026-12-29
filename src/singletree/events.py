@@ -53,6 +53,9 @@ class Features(Frozen):
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
     snapshots: bool = True  # record the workspace after each mutating tool call
+    # Names of configured MCP servers whose tools the session uses. Not written while empty: a
+    # session without them stays readable field for field.
+    mcp: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
 
 
 class SessionConfig(Frozen):
@@ -203,6 +206,32 @@ class ToolRequested(Frozen):
     rule: str = ""  # which permission rule decided
 
 
+class McpTool(Frozen):
+    """A tool of an MCP server as the model is shown it."""
+
+    name: str  # what the model calls it
+    server: str  # the configured server
+    tool: str  # what the server calls it
+    description: str = ""
+    parameters: dict[str, JsonValue]  # only what a grammar can be made from
+    mutating: bool = True
+    idempotent: bool = False
+
+
+McpProblem = Literal["unreachable", "pin_mismatch", "not_configured"]
+
+
+class McpOffered(Frozen):
+    """The tools from MCP servers that the model is offered from here on. A server's list
+    comes from outside and can change, so it is part of the log: a run is offered what is
+    recorded here, and a replay needs no server."""
+
+    type: Literal["mcp.offered"] = "mcp.offered"
+    tools: tuple[McpTool, ...] = ()
+    # configured for the session and without tools here: server name -> why
+    unavailable: dict[str, McpProblem] = Field(default_factory=dict)
+
+
 class ApprovalRequested(Frozen):
     type: Literal["approval.requested"] = "approval.requested"
     call_id: str
@@ -294,6 +323,7 @@ EventData = Annotated[
     | ModelRequested
     | ModelCompleted
     | ModelFailed
+    | McpOffered
     | ToolRequested
     | ApprovalRequested
     | ApprovalResolved

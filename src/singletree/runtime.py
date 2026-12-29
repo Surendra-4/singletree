@@ -12,6 +12,7 @@ from singletree.bus import open_bus
 from singletree.config import ServerConfig
 from singletree.engine import Engine
 from singletree.ids import new_id
+from singletree.mcpclient import McpManager
 from singletree.metrics import Metrics
 from singletree.model import open_models
 from singletree.protocols import (
@@ -41,8 +42,10 @@ class Runtime:
     tools: ToolRegistry
     engine: SessionDriver
     metrics: Metrics = field(default_factory=Metrics)
+    mcp: McpManager = field(default_factory=lambda: McpManager(()))
 
     async def close(self) -> None:
+        await self.mcp.close()
         await self.models.close()
         await self.sandboxes.close()
         await self.bus.close()
@@ -74,8 +77,13 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         sandboxes = open_sandbox_provider(config.sandbox)
         opened.push_async_callback(sandboxes.close)
         await sandboxes.selftest()
+        tools = builtin_registry()
+        mcp = McpManager(
+            config.mcp, taken=lambda name: tools.get(name) is not None, metrics=metrics
+        )
+        opened.push_async_callback(mcp.close)
+        await mcp.start()
         opened.pop_all()  # all open: from here on closing them is the Runtime's job
-    tools = builtin_registry()
     deps = EngineDeps(
         store=store,
         bus=bus,
@@ -88,6 +96,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         now=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         metrics=metrics,
+        mcp=mcp,
     )
     return Runtime(
         config=config,
@@ -99,4 +108,5 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         tools=tools,
         engine=Engine(deps),
         metrics=metrics,
+        mcp=mcp,
     )

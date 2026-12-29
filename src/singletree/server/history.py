@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from singletree.events import (
     Event,
+    McpOffered,
     RunCompleted,
     RunStarted,
     ToolCompleted,
@@ -120,17 +121,23 @@ def fork_point(log: Sequence[Event], at_seq: int, tools: ToolRegistry) -> ForkPo
     - Otherwise the files at that point were never recorded: the call was still running, the
       session takes no snapshots, or the engine stopped between the result and the record.
 
-    A call that was refused (invalid or denied) never started, and changes nothing.
+    A call that was refused (invalid or denied) never started, and changes nothing. Neither
+    does a call of an MCP server's tool: it works outside the workspace.
     """
     names: dict[str, str] = {}  # call id -> tool name
+    outside: set[str] = set()  # names of MCP tools, as last offered
     recorded: WorkspaceSnapshotted | None = None
     changing: str | None = None  # the last mutating call started since `recorded`
     completed = False
     for event in log[:at_seq]:
         match event.data:
+            case McpOffered(tools=offered):
+                outside = {tool.name for tool in offered}
             case ToolRequested(call=call):
                 names[call.call_id] = call.name
-            case ToolStarted(call_id=call_id) if _may_change_files(tools, names.get(call_id)):
+            case ToolStarted(call_id=call_id) if names.get(call_id) not in outside and (
+                _may_change_files(tools, names.get(call_id))
+            ):
                 changing, completed = call_id, False
             case ToolCompleted(call_id=call_id) if call_id == changing:
                 completed = True

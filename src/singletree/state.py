@@ -34,6 +34,8 @@ from singletree.events import (
     ErrorInfo,
     Event,
     GuardIntervened,
+    McpOffered,
+    McpTool,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
@@ -58,6 +60,7 @@ from singletree.protocols import (
     RefTable,
     Summary,
     ToolOutcome,
+    ToolSpec,
     TranscriptItem,
     UserTurn,
 )
@@ -166,6 +169,7 @@ class SessionState:
     chars_per_token: float = INITIAL_CHARS_PER_TOKEN
     briefed: bool = False  # the harness has listed the workspace for the model
     answered_by: str | None = None  # the endpoint of the last model call that completed
+    offered: McpOffered | None = None  # the tools of MCP servers the model was last offered
 
     @property
     def transcript(self) -> tuple[TranscriptItem, ...]:
@@ -213,6 +217,32 @@ def describe(call: ToolCall) -> str:
     """The call on one short line, for harness notes and approval prompts."""
     text = f"{call.name}({canonical(call.args)})"
     return text if len(text) <= _DESCRIPTION_CHARS else f"{text[:_DESCRIPTION_CHARS]}...)"
+
+
+def offered_tools(state: SessionState) -> dict[str, McpTool]:
+    """The tools of MCP servers the session may call, by name: what its log last offered it, of
+    the servers and tools its configuration asks for."""
+    config = state.config
+    if state.offered is None:
+        return {}
+    return {
+        tool.name: tool
+        for tool in state.offered.tools
+        if tool.server in config.features.mcp
+        and (config.tools is None or tool.name in config.tools)
+    }
+
+
+def mcp_spec(tool: McpTool) -> ToolSpec:
+    """The spec of a recorded tool. The keys of its schema are sorted: a store may give them back
+    in another order, and the prompt has to come out the same."""
+    return ToolSpec(
+        name=tool.name,
+        description=tool.description,
+        parameters=json.loads(canonical(tool.parameters)),
+        mutating=tool.mutating,
+        idempotent=tool.idempotent,
+    )
 
 
 def elision_stub(output: str) -> str:
@@ -287,6 +317,8 @@ def _apply(state: _Fold, event: Event) -> None:
             state.queued.add(data)
         case MessageDelivered():
             _deliver(state, event.seq, data.message_id)
+        case McpOffered():
+            state.offered = data
         case RunStarted():
             state.run = _Run(
                 OpenRun(run_id=data.run_id, started_at=event.ts, endpoint=state.config.model)
@@ -527,6 +559,7 @@ class _Fold:
         "entries",
         "last_snapshot_id",
         "last_ts",
+        "offered",
         "queued",
         "refs",
         "run",
@@ -550,6 +583,7 @@ class _Fold:
         self.chars_per_token = state.chars_per_token
         self.briefed = state.briefed
         self.answered_by = state.answered_by
+        self.offered = state.offered
 
     def granted(self, tool: str) -> bool:
         return tool in self._new_grants or tool in self._grants
@@ -573,6 +607,7 @@ class _Fold:
             chars_per_token=self.chars_per_token,
             briefed=self.briefed,
             answered_by=self.answered_by,
+            offered=self.offered,
         )
 
 

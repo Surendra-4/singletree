@@ -10,7 +10,13 @@ from singletree.events import Event
 from singletree.protocols import EngineDeps
 from singletree.replay.log import Diverged, Finished, ReplayLog, Restart
 from singletree.replay.report import Divergence, ReplayReport
-from singletree.replay.standins import NoSandbox, RecordedModel, RecordedSteps, RecordedTools
+from singletree.replay.standins import (
+    NoSandbox,
+    RecordedMcp,
+    RecordedModel,
+    RecordedSteps,
+    RecordedTools,
+)
 from singletree.testing import ImmediateScheduler
 from singletree.tools import builtin_registry
 
@@ -37,6 +43,7 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
             new_id=log.new_id,
             now=log.now,
             monotonic=lambda: 0.0,
+            mcp=RecordedMcp(log),
         ),
         sleep=_no_sleep,
     )

@@ -54,6 +54,10 @@ def _between_options(config: ServerConfig) -> list[str]:
     if repeated:
         problems.append(f"endpoints: more than one is named {', '.join(repeated)}")
     problems += _fallback_problems(config.endpoints)
+    servers = [server.name for server in config.mcp]
+    twice = sorted({name for name in servers if servers.count(name) > 1})
+    if twice:
+        problems.append(f"mcp: more than one server is named {', '.join(twice)}")
     # Half a server needs its other half in another process, on a store both can open.
     if config.role != "all" and config.database_url.startswith(_SINGLE_PROCESS_STORES):
         problems.append(

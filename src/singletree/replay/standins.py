@@ -21,6 +21,8 @@ from singletree.events import (
     CheckCompleted,
     ContextCompacted,
     EventData,
+    McpOffered,
+    McpTool,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
@@ -55,6 +57,7 @@ from singletree.protocols import (
 )
 from singletree.replay.log import Diverged, ReplayLog, Restart
 from singletree.replay.report import Divergence
+from singletree.state import mcp_spec
 
 _OVERFLOW = "context_overflow"
 _ROOM_IN_MESSAGE = re.compile(r"room for (-?\d+)")  # how the engine words an overflow
@@ -265,6 +268,23 @@ class _RecordedTool:
                     full_output_path=data.full_output_path,
                 )
         raise await self._log.cut_short()
+
+
+class RecordedMcp:
+    """What the recording says the MCP servers offered, and what their tools answered."""
+
+    def __init__(self, log: ReplayLog) -> None:
+        self._log = log
+
+    async def offer(self, config: SessionConfig, last: McpOffered | None) -> McpOffered | None:
+        due = self._log.due()
+        return due if isinstance(due, McpOffered) else last
+
+    def tool(self, record: McpTool) -> Tool:
+        return _RecordedTool(mcp_spec(record), self._log)
+
+    async def end_session(self, session_id: str) -> None:
+        return None
 
 
 class NoSandbox:

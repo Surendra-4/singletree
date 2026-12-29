@@ -25,6 +25,8 @@ from singletree.events import (
     EventData,
     FinishReason,
     Frozen,
+    McpOffered,
+    McpTool,
     ProposedCall,
     Ref,
     RunStatus,
@@ -843,6 +845,22 @@ class ToolRegistry(Protocol):
         ...
 
 
+class McpSource(Protocol):
+    """Tools of MCP servers. A server's list can change, so what a run is offered is recorded in
+    its log, and a tool is made from that record."""
+
+    async def offer(self, config: SessionConfig, last: McpOffered | None) -> McpOffered | None:
+        """What a session with this configuration is offered now. `last` is what its log says it
+        was offered before."""
+        ...
+
+    def tool(self, record: McpTool) -> Tool: ...
+
+    async def end_session(self, session_id: str) -> None:
+        """Close what is held for this session only."""
+        ...
+
+
 # ---------------------------------------------------------------------------- scheduling
 
 
@@ -904,3 +922,4 @@ class EngineDeps:
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
     metrics: Metrics = field(default_factory=Metrics)
+    mcp: McpSource | None = None  # None: no session is offered a tool of an MCP server

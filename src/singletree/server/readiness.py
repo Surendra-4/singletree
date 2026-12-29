@@ -1,5 +1,5 @@
 """Whether the parts a server needs answer right now: the store, the sandbox driver and every
-model server.
+model server. The MCP servers are reported with them, though the server can do without.
 
 Each is asked at most once every few seconds, however many ask about it, and is given up on
 after a short wait. So neither a crowd of monitors nor a part that hangs costs more than that.
@@ -11,6 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 
 from singletree.runtime import Runtime
 
@@ -31,6 +32,8 @@ class Readiness:
         }
         for name in runtime.models.names():
             asks[f"model:{name}"] = runtime.models.get(name)[1].check
+        for name in runtime.mcp.names():
+            asks[f"mcp:{name}"] = partial(runtime.mcp.check, name)
         self._checks = [_Check(name, ask, monotonic) for name, ask in asks.items()]
 
     async def checks(self) -> dict[str, bool]:
@@ -44,9 +47,10 @@ class Readiness:
     def enough(self, found: Mapping[str, bool]) -> bool:
         """Whether the server can do its work with the parts that were found to answer. It can
         do without a model server for as long as a fallback of that endpoint answers, which is
-        where its runs then turn."""
+        where its runs then turn. It can always do without an MCP server, whose tools are then
+        not offered."""
         models = self._runtime.models.names()
-        others = (ok for check, ok in found.items() if not check.startswith("model:"))
+        others = (ok for check, ok in found.items() if not check.startswith(("model:", "mcp:")))
         return all(others) and all(self._is_served(name, found) for name in models)
 
     def _is_served(self, name: str, found: Mapping[str, bool]) -> bool:
