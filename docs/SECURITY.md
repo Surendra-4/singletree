@@ -63,12 +63,13 @@ names it (`features.mcp`). A tenant cannot add one: a command would run on the h
 address would be a request the server makes for a stranger. **Configure only servers you
 trust.**
 
-- **A command is not sandboxed.** A stdio server is a program on the host with the rights of
-  Singletree itself. It can read what the server's user can read: the database, every
-  workspace and, on Linux, the environment of the server process with its keys. It is started
-  with a few harmless variables and the ones named in `env`, which keeps an honest program
-  apart from your secrets and stops no hostile one. A malicious command owns the deployment,
-  and so does a later version of one that is fetched when it starts.
+- **A command is not sandboxed.** A stdio server is a program with the rights of Singletree
+  itself. It can read what the server's user can read (the database, every workspace and, on
+  Linux, the environment of the server process with its keys) and use what that user can use,
+  the Docker socket included, which is root on the host. It is started with a few harmless
+  variables and the ones named in `env`, which keeps an honest program apart from your secrets
+  and stops no hostile one. A malicious command owns the deployment, and so does a later
+  version of one that is fetched when it starts.
 - **A remote server reaches the host only through what it says.** It is sent the configured
   headers and the arguments of each call, which can hold whatever the model has read. A
   redirect is followed only within its own origin, so the headers go nowhere else.
