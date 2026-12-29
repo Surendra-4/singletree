@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 
 from pydantic import JsonValue
 
+from singletree.events import SessionConfig
 from singletree.protocols import (
     DirEntry,
     DriveResult,
@@ -148,8 +149,9 @@ class FakeTools:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
-    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
-        return [tool.spec for name, tool in self._tools.items() if not allowed or name in allowed]
+    def specs(self, config: SessionConfig) -> list[ToolSpec]:
+        named = config.tools
+        return [tool.spec for name, tool in self._tools.items() if not named or name in named]
 
 
 class CountingScheduler(ImmediateScheduler):

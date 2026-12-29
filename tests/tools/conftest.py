@@ -34,4 +34,6 @@ def ctx(sandbox: Sandbox) -> ToolContext:
         call_id="call_1",
         sandbox=sandbox,
         budgets=Budgets(),
+        session_id="ses_1",
+        tenant_id="tenant_1",
     )

@@ -160,11 +160,11 @@ class FakeTools:
     def get(self, name: str) -> FakeTool | None:
         return self._tools.get(name)
 
-    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
+    def specs(self, config: SessionConfig) -> list[ToolSpec]:
         return [
             tool.spec
             for tool in self._tools.values()
-            if allowed is None or tool.spec.name in allowed
+            if config.tools is None or tool.spec.name in config.tools
         ]
 
 
@@ -183,7 +183,7 @@ def standard_tools(**handlers: Handler) -> FakeTools:
     )
 
 
-SPECS = {spec.name: spec for spec in standard_tools().specs()}
+SPECS = {spec.name: spec for spec in standard_tools().specs(SessionConfig())}
 
 
 def quiet(features: Features | None = None, **fields: object) -> SessionConfig:

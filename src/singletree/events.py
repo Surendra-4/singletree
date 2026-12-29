@@ -59,7 +59,7 @@ class SessionConfig(Frozen):
     model: str = "default"  # name of a configured endpoint
     system_prompt: str = ""  # added after the built-in prompt
     permission_mode: PermissionMode = "auto"
-    tools: tuple[str, ...] | None = None  # None means every registered tool
+    tools: tuple[str, ...] | None = None  # None leaves every tool the session is offered
     features: Features = Features()
     budgets: Budgets = Budgets()
     temperature: float = 0.2

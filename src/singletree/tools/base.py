@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-from singletree.events import ErrorInfo, Ref
+from singletree.events import ErrorInfo, Ref, SessionConfig
 from singletree.protocols import (
     HARNESS_DIR,
     SandboxError,
@@ -100,18 +100,32 @@ class BuiltinTool[A: Args]:
 
 
 class BuiltinRegistry:
+    """Every tool the server has. The tools it starts with are offered to every session, the
+    ones added later to the sessions whose configuration asks for them: each tool a model is
+    shown takes room in a small context window."""
+
     def __init__(self, tools: Sequence[Tool]) -> None:
         self._tools = {tool.spec.name: tool for tool in tools}
+        self._asked_for: dict[str, Callable[[SessionConfig], bool]] = {}
+
+    def add(self, tools: Sequence[Tool], asked_for: Callable[[SessionConfig], bool]) -> None:
+        """Tools for the sessions that `asked_for` accepts, listed after the tools before them."""
+        for tool in tools:
+            if tool.spec.name in self._tools:
+                raise ValueError(f"two tools are named {tool.spec.name}")
+            self._tools[tool.spec.name] = tool
+            self._asked_for[tool.spec.name] = asked_for
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
-    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
-        """Always in registration order, whatever the order of `allowed`."""
+    def specs(self, config: SessionConfig) -> list[ToolSpec]:
+        """Always in registration order, whatever the order of `config.tools`."""
         return [
             tool.spec
-            for tool in self._tools.values()
-            if allowed is None or tool.spec.name in allowed
+            for name, tool in self._tools.items()
+            if (config.tools is None or name in config.tools)
+            and (name not in self._asked_for or self._asked_for[name](config))
         ]
 
 

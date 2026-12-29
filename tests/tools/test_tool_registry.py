@@ -8,8 +8,10 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic_core import PydanticUndefined
 
+from singletree.events import SessionConfig
+from singletree.protocols import ToolContext, ToolOutput, ToolSpec
 from singletree.tools import builtin_registry
-from singletree.tools.base import BuiltinTool
+from singletree.tools.base import Args, BuiltinTool
 
 NAMES = ["list_files", "read_file", "search", "write_file", "edit_file", "run"]
 
@@ -17,17 +19,52 @@ NAMES = ["list_files", "read_file", "search", "write_file", "edit_file", "run"]
 def test_the_six_tools_come_in_the_fixed_order() -> None:
     registry = builtin_registry()
 
-    assert [spec.name for spec in registry.specs()] == NAMES
+    assert [spec.name for spec in registry.specs(SessionConfig())] == NAMES
 
 
 def test_allowed_tools_keep_the_fixed_order_and_unknown_names_are_ignored() -> None:
     registry = builtin_registry()
 
-    assert [spec.name for spec in registry.specs(["run", "nope", "read_file"])] == [
-        "read_file",
+    named = SessionConfig(tools=("run", "nope", "read_file"))
+
+    assert [spec.name for spec in registry.specs(named)] == ["read_file", "run"]
+    assert registry.specs(SessionConfig(tools=())) == []
+
+
+def _extra(name: str) -> BuiltinTool[Args]:
+    async def answer(args: Args, ctx: ToolContext) -> ToolOutput:
+        return ToolOutput(ok=True, output="")
+
+    spec = ToolSpec(name=name, description="", parameters={"type": "object"})
+    return BuiltinTool(spec, Args, answer)
+
+
+def test_an_added_tool_is_offered_only_to_the_sessions_that_ask_for_it() -> None:
+    registry = builtin_registry()
+    registry.add([_extra("fetch")], lambda config: config.system_prompt == "online")
+    asking = SessionConfig(system_prompt="online")
+
+    assert [spec.name for spec in registry.specs(SessionConfig())] == NAMES
+    assert [spec.name for spec in registry.specs(asking)] == [*NAMES, "fetch"]
+    assert registry.get("fetch") is not None
+
+
+def test_a_session_that_names_its_tools_gets_an_added_tool_only_by_naming_it() -> None:
+    registry = builtin_registry()
+    registry.add([_extra("fetch")], lambda config: True)
+
+    assert [spec.name for spec in registry.specs(SessionConfig(tools=("run",)))] == ["run"]
+    assert [spec.name for spec in registry.specs(SessionConfig(tools=("fetch", "run")))] == [
         "run",
+        "fetch",
     ]
-    assert registry.specs([]) == []
+
+
+def test_a_second_tool_of_a_name_is_refused() -> None:
+    registry = builtin_registry()
+
+    with pytest.raises(ValueError, match="two tools are named run"):
+        registry.add([_extra("run")], lambda config: True)
 
 
 def test_get_finds_a_tool_by_name() -> None:
@@ -41,7 +78,7 @@ def test_get_finds_a_tool_by_name() -> None:
 
 
 def test_flags_and_reference_parameters() -> None:
-    specs = {spec.name: spec for spec in builtin_registry().specs()}
+    specs = {spec.name: spec for spec in builtin_registry().specs(SessionConfig())}
 
     assert {name: (spec.mutating, spec.idempotent) for name, spec in specs.items()} == {
         "list_files": (False, True),
@@ -63,7 +100,7 @@ def test_arguments_and_defaults_are_as_documented() -> None:
             name: schema.get("default", "required")
             for name, schema in spec.parameters["properties"].items()
         }
-        for spec in builtin_registry().specs()
+        for spec in builtin_registry().specs(SessionConfig())
     }
 
     assert properties == {
@@ -103,7 +140,7 @@ def test_the_schema_shown_to_the_model_matches_what_the_tool_accepts(name: str) 
 
 
 def test_the_tool_part_of_the_prompt_stays_small() -> None:
-    specs = builtin_registry().specs()
+    specs = builtin_registry().specs(SessionConfig())
     shown = json.dumps([[spec.name, spec.description, spec.parameters] for spec in specs])
 
     assert all(len(spec.description) <= 160 for spec in specs)

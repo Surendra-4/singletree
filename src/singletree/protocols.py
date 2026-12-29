@@ -814,6 +814,8 @@ class ToolContext:
     call_id: str
     sandbox: Sandbox
     budgets: Budgets
+    session_id: str
+    tenant_id: str
 
 
 class ToolOutput(Frozen):
@@ -835,8 +837,9 @@ class Tool(Protocol):
 
 class ToolRegistry(Protocol):
     def get(self, name: str) -> Tool | None: ...
-    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
-        """Specs in a stable order (it is part of the prompt, and so of the prefix cache)."""
+    def specs(self, config: SessionConfig) -> list[ToolSpec]:
+        """The tools a session with this configuration is offered, in a stable order (it is
+        part of the prompt, and so of the prefix cache)."""
         ...
 
 
