@@ -63,7 +63,11 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
             f"config.features.mcp: no MCP server is named {', '.join(map(repr, missing))}; "
             f"configured servers: {', '.join(servers) or 'none'}"
         )
-    # A tool of a session's MCP server is named after the server, which may be away just now.
+    if config.features.memory and not runtime.config.memory.enabled:
+        raise invalid("config.features.memory: memory is off on this server")
+    # After what the switches ask for: a tool this server lacks for want of a switch's feature is
+    # not an unknown name. A tool of a session's MCP server is named after the server, which may
+    # be away just now.
     prefixes = tuple(f"{name}_" for name in config.features.mcp)
     unknown = [
         name
@@ -72,8 +76,6 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
     ]
     if unknown:
         raise invalid(f"config.tools: no tool is named {', '.join(unknown)}")
-    if config.features.memory and not runtime.config.memory.enabled:
-        raise invalid("config.features.memory: memory is off on this server")
     profile = await _profile(runtime.config.profiles_dir, endpoint.model)
     return config if profile is None else apply_profile(config, profile)
 
