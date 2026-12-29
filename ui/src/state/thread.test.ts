@@ -1628,7 +1628,10 @@ describe("a delegation", () => {
       ),
     );
     const sub = toolEntry(lastAgent(thread(events)), "d1").sub ?? [];
-    expect(listed(sub)).toEqual(["Searched the web for “fixtures”", "Saved the note “Tabs.”"]);
+    expect(listed(sub)).toEqual([
+      "Searched the web for “fixtures”",
+      "Saved the note “Tabs.”",
+    ]);
     expect(sub[1]).toMatchObject({ afterSeq: null });
   });
 

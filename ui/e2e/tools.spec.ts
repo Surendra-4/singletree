@@ -205,7 +205,9 @@ test("a sub-agent's web calls are worded like the agent's own, at work and after
 
   const log = thread(page);
   await expect(
-    log.getByRole("button", { name: /^Sub-agent: searching the web for “pytest fixtures” step 1/ }),
+    log.getByRole("button", {
+      name: /^Sub-agent: searching the web for “pytest fixtures” step 1/,
+    }),
   ).toBeVisible();
   await page.request.post(`${mock}/__mock/release-tools`);
   await expect(said(page, "All done.")).toBeVisible();
