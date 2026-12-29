@@ -126,6 +126,11 @@ class WebTools(Frozen):
     search: bool
 
 
+class McpServerInfo(Frozen):
+    name: str  # what a session's `config.features.mcp` lists
+    tools: tuple[str, ...]  # what a session would be offered now; empty while the server is away
+
+
 class Meta(Frozen):
     version: str
     models: tuple[ModelInfo, ...]
@@ -134,6 +139,7 @@ class Meta(Frozen):
     limits: Limits
     web: WebTools
     memory: bool  # whether a session may ask for notes kept across sessions
+    mcp: tuple[McpServerInfo, ...]
 
 
 class AuthConfig(Frozen):

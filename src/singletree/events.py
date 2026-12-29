@@ -57,6 +57,9 @@ class Features(Frozen):
     web: bool = False  # offer the web tools the server has on; a bench sweeps it only if named
     memory: bool = False  # notes kept across sessions, where the server keeps them
     subagents: bool = False  # offer `delegate`: a part of the task goes to a fresh context
+    # Names of configured MCP servers whose tools the session uses. Not written while empty: a
+    # session without them stays readable field for field.
+    mcp: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
 
 
 class SessionConfig(Frozen):
@@ -125,6 +128,18 @@ class ShownNote(Frozen):
 
     id: str
     text: str
+
+
+class ToolSpec(Frozen):
+    """A tool as a model is shown it, and what the harness has to know to run it."""
+
+    name: str
+    description: str
+    parameters: dict[str, JsonValue]  # JSON Schema of type object
+    mutating: bool = False  # changes the workspace or anything outside it
+    idempotent: bool = True  # safe to run again if the harness crashed mid-call
+    # parameter name -> reference kind it must name, e.g. {"path": "file"}
+    ref_params: dict[str, str] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------- events
@@ -229,6 +244,18 @@ class ToolRequested(Delegable):
     rule: str = ""  # which permission rule decided
 
 
+class ToolsOffered(Frozen):
+    """The tools a session is offered beyond the built-in ones, from here on, as the model is
+    shown them. What they are can depend on things that are not in the log and can change, so
+    they are part of it: a run is offered what is recorded here, and a replay needs nothing
+    else. Recorded when it differs from the one before."""
+
+    type: Literal["tools.offered"] = "tools.offered"
+    tools: tuple[ToolSpec, ...] = ()
+    # asked for by the session and without tools here: the name of a source of tools -> why
+    unavailable: dict[str, str] = Field(default_factory=dict)
+
+
 class ApprovalRequested(Delegable):
     type: Literal["approval.requested"] = "approval.requested"
     call_id: str
@@ -321,6 +348,7 @@ EventData = Annotated[
     | ModelRequested
     | ModelCompleted
     | ModelFailed
+    | ToolsOffered
     | ToolRequested
     | ApprovalRequested
     | ApprovalResolved

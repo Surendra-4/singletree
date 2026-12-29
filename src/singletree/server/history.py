@@ -19,6 +19,7 @@ from singletree.events import (
     RunStarted,
     ToolCompleted,
     ToolRequested,
+    ToolsOffered,
     ToolStarted,
     WorkspaceSnapshotted,
 )
@@ -121,18 +122,24 @@ def fork_point(log: Sequence[Event], at_seq: int, tools: ToolRegistry) -> ForkPo
     - Otherwise the files at that point were never recorded: the call was still running, the
       session takes no snapshots, or the engine stopped between the result and the record.
 
-    A call that was refused (invalid or denied) never started, and changes nothing.
+    A call that was refused (invalid or denied) never started, and changes nothing. Neither
+    does a call of a tool that was added to the built-in ones.
     """
     names: dict[str, str] = {}  # call id -> tool name
+    added: set[str] = set()  # names of the tools the log says were offered beside the registry's
     recorded: WorkspaceSnapshotted | None = None
     changing: str | None = None  # the last mutating call started since `recorded`
     completed = False
     for event in log[:at_seq]:
         match event.data:
+            case ToolsOffered(tools=offered):
+                added = {spec.name for spec in offered}
             case ToolRequested(call=call):
                 names[call.call_id] = call.name
-            case ToolStarted(call_id=call_id) if _may_change_files(tools, names.get(call_id)):
-                changing, completed = call_id, False
+            case ToolStarted(call_id=call_id):
+                name = names.get(call_id)
+                if name not in added and _may_change_files(tools, name):
+                    changing, completed = call_id, False
             case ToolCompleted(call_id=call_id) if call_id == changing:
                 completed = True
             case WorkspaceSnapshotted():
@@ -152,5 +159,4 @@ def _may_change_files(tools: ToolRegistry, name: str | None) -> bool:
     memory tools change notes and never files, also on a server that does not have them."""
     if name in OUTSIDE_WORKSPACE:
         return False
-    tool = tools.get(name) if name is not None else None
-    return tool is None or tool.spec.mutating
+    return name is None or tools.writes_workspace(name)

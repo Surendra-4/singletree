@@ -31,11 +31,11 @@ def test_allowed_tools_keep_the_fixed_order_and_unknown_names_are_ignored() -> N
     assert registry.specs(SessionConfig(tools=())) == []
 
 
-def _extra(name: str) -> BuiltinTool[Args]:
+def _extra(name: str, *, mutating: bool = False) -> BuiltinTool[Args]:
     async def answer(args: Args, ctx: ToolContext) -> ToolOutput:
         return ToolOutput(ok=True, output="")
 
-    spec = ToolSpec(name=name, description="", parameters={"type": "object"})
+    spec = ToolSpec(name=name, description="", parameters={"type": "object"}, mutating=mutating)
     return BuiltinTool(spec, Args, answer)
 
 
@@ -145,3 +145,13 @@ def test_the_tool_part_of_the_prompt_stays_small() -> None:
 
     assert all(len(spec.description) <= 160 for spec in specs)
     assert len(shown) < 4000
+
+
+def test_only_a_mutating_built_in_tool_or_an_unknown_one_can_have_changed_the_workspace() -> None:
+    registry = builtin_registry()
+    registry.add([_extra("send", mutating=True)], lambda config: True)
+
+    assert registry.writes_workspace("write_file")
+    assert not registry.writes_workspace("read_file")
+    assert not registry.writes_workspace("send")  # it changes things, somewhere else
+    assert registry.writes_workspace("teleport")  # nothing says what such a call did

@@ -15,6 +15,7 @@ from singletree.replay.standins import (
     NoSandbox,
     RecordedModel,
     RecordedNotes,
+    RecordedSource,
     RecordedSteps,
     RecordedTools,
 )
@@ -50,6 +51,7 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
             now=log.now,
             monotonic=lambda: 0.0,
             notes=RecordedNotes(log),
+            source=RecordedSource(log),
         ),
         sleep=_no_sleep,
     )

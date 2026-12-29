@@ -6,7 +6,7 @@ gives the same effect, which is what replay and crash recovery rely on.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -30,7 +30,7 @@ from singletree.events import (
     ToolCompleted,
     ToolStarted,
 )
-from singletree.protocols import DELEGATE_TOOL, OUTSIDE_WORKSPACE, ToolSpec
+from singletree.protocols import DELEGATE_TOOL, ToolSpec
 from singletree.state import (
     Answer,
     Delegation,
@@ -143,10 +143,12 @@ def decide(
     now: datetime,
     specs: Mapping[str, ToolSpec],
     endpoint: EndpointConfig | None = None,
+    writers: Set[str] = frozenset(),
 ) -> Effect:
-    """The next effect. `specs` are the tools this session may use, by name. `endpoint` is the
-    one the run's model calls go to, whose settings say how long its faults are put up with;
-    None when it is not configured (any more).
+    """The next effect. `specs` are the tools this session may use, by name, and `writers` the
+    names among them of those that can change the workspace. `endpoint` is the one the run's
+    model calls go to, whose settings say how long its faults are put up with; None when it is
+    not configured (any more).
 
     While a delegation is open the sub-agent has the next move, and `specs` and `endpoint` are
     its as well."""
@@ -158,7 +160,7 @@ def decide(
     if state.cancel_requested:
         return Append(_end(run, now, "cancelled"))
     if run.sub is not None:
-        return _delegated(state, run.sub, now, specs, endpoint)
+        return _delegated(state, run.sub, now, specs, endpoint, writers)
     return _next(state, run, now, specs, endpoint)
 
 
@@ -194,6 +196,7 @@ def _delegated(
     now: datetime,
     specs: Mapping[str, ToolSpec],
     endpoint: EndpointConfig | None,
+    writers: Set[str],
 ) -> Effect:
     """A delegation is open: the sub-agent's conversation goes on by the rules of any other,
     within the run's budgets and its own cap on steps. What would end a run there ends the
@@ -214,7 +217,7 @@ def _delegated(
                 kind="step_cap",
                 message=f"The sub-agent used all {cap} of its steps without giving an answer.",
             )
-            return _give_up(run, sub, now, specs, capped)
+            return _give_up(run, sub, now, writers, capped)
     effect = _next(view, own, now, specs, endpoint)
     match effect:
         case Append(events) if isinstance(ended := events[-1], RunCompleted):
@@ -225,13 +228,13 @@ def _delegated(
             if ended.status != "stalled":
                 message = f"The sub-agent failed: {ended.error.message}"
                 failed = ErrorInfo(kind=ended.error.kind, message=message)
-            return _give_up(run, sub, now, specs, failed)
+            return _give_up(run, sub, now, writers, failed)
         case Append(events):
             return Append(_tagged(events, sub.call_id))
         case CallModel() if any(message.delivery == "interrupt" for message in state.queued):
             # An interrupt acts where it always does, in place of a model call. The message is
             # the agent's and not the sub-agent's, which has none of the conversation it is in.
-            return _give_up(run, sub, now, specs, _STOPPED_FOR_MESSAGE)
+            return _give_up(run, sub, now, writers, _STOPPED_FOR_MESSAGE)
         case _:
             return effect
 
@@ -240,14 +243,13 @@ def _give_up(
     run: OpenRun,
     sub: Delegation,
     now: datetime,
-    specs: Mapping[str, ToolSpec],
+    writers: Set[str],
     error: ErrorInfo,
 ) -> Append:
     """Close what the sub-agent left open, then the delegation as a failed call. The sentence
     says so when the sub-agent may have changed files: the agent cannot know that otherwise."""
     closing = _tagged(_still_open(sub.run, error), sub.call_id)
-    changing = {name for name, spec in specs.items() if spec.mutating} - OUTSIDE_WORKSPACE
-    if changing & sub.tools_started:
+    if writers & sub.tools_started:
         error = error.model_copy(update={"message": error.message + _FILES_CHANGED})
     failed = ToolCompleted(
         call_id=sub.call_id,

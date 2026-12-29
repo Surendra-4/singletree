@@ -25,6 +25,7 @@ from singletree.config import ServerConfig
 from singletree.deletion import delete_tenant
 from singletree.emails import compared, is_email
 from singletree.logs import configure_logging
+from singletree.mcpclient.report import report_servers
 from singletree.protocols import EventStore, NotFound, SingletreeError, TenantUsage
 from singletree.replay import add_replay_commands
 from singletree.runtime import build_runtime
@@ -36,6 +37,9 @@ from singletree.server.transfer import export_lines
 from singletree.settings import CONFIG_PATH_ENV, load_config
 from singletree.smoke import add_smoke_commands
 from singletree.store import open_store
+from singletree.tools import builtin_registry
+from singletree.tools.web import add_web_tools
+from singletree.web.fetch import WebClient
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +220,18 @@ def add_admin_commands(subparsers: Subparsers) -> None:
     signout.set_defaults(func=_admin_signout)
 
 
+def add_mcp_commands(subparsers: Subparsers) -> None:
+    group = subparsers.add_parser("mcp", help="the MCP servers of the configuration")
+    commands = group.add_subparsers(metavar="ACTION", required=True)
+    listing = commands.add_parser(
+        "list",
+        help="connect to each server and print its tools, which are offered and which are left "
+        "out, what each adds to the prompt, and the hash to pin",
+    )
+    _add_config_option(listing)
+    listing.set_defaults(func=_list_mcp)
+
+
 def add_signins_commands(subparsers: Subparsers) -> None:
     group = subparsers.add_parser("signins", help="who is signed in through the identity provider")
     commands = group.add_subparsers(metavar="ACTION", required=True)
@@ -235,6 +251,7 @@ _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_tenants_commands,
     add_keys_commands,
     add_admin_commands,
+    add_mcp_commands,
     add_signins_commands,
     add_usage_commands,
     add_export_commands,
@@ -456,6 +473,17 @@ async def _end_signins(args: argparse.Namespace) -> None:
     async with _open_store(args) as store:
         ended = await store.delete_browser_sessions(email=email)
     sys.stderr.write(f"signed {email} out of {ended} browser(s)\n")
+
+
+async def _list_mcp(args: argparse.Namespace) -> int:
+    """Exit code 1 when a server does not answer, differs from its pin or has a tool whose
+    name is taken."""
+    config = load_config(args.config)
+    tools = builtin_registry()
+    add_web_tools(tools, WebClient(config.web))  # a server's tool can take a name of theirs
+    text, well = await report_servers(config.mcp, taken=lambda name: tools.get(name) is not None)
+    sys.stdout.write(text)
+    return 0 if well else 1
 
 
 async def _usage(args: argparse.Namespace) -> None:

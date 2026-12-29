@@ -65,7 +65,7 @@ def _choices(annotation: object) -> tuple[bool | str, ...]:
 # Switches that ask for something a server offers, which is a choice of a session's user and not a
 # harness behaviour to tune. Where the server does not offer it they change nothing, so a sweep
 # over all switches leaves them out; they are measured only when named.
-_ASKED_FOR = frozenset({"web", "memory"})
+_ASKED_FOR = frozenset({"web", "memory", "mcp"})
 
 
 def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from singletree import urls
 from singletree.emails import compared, is_email
@@ -192,6 +193,73 @@ class OidcConfig(Frozen):
         return None
 
 
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+
+class McpServerConfig(Frozen):
+    """One MCP server whose tools sessions may use. `command` makes it a program that Singletree
+    starts and talks to over its standard input and output, `url` a streamable-HTTP server. Only
+    the operator names servers: a command runs on the host, and the server makes the requests."""
+
+    name: str = Field(pattern=r"^[A-Za-z0-9_-]+$", max_length=32)  # what `features.mcp` lists
+    command: tuple[str, ...] = ()  # the program and its arguments
+    url: str | None = None
+    env: tuple[str, ...] = ()  # environment variables the command is given, by name
+    # header name -> the environment variable that holds its value: no secret is written here
+    headers: dict[str, str] = Field(default_factory=dict)
+    tools: tuple[str, ...] | None = None  # by the server's names; None offers all it has
+    max_tools: int = Field(default=8, gt=0)
+    timeout_s: float = Field(default=60, gt=0)  # to connect, and for one call
+    shared: bool = False  # one connection for all sessions, for a server without state
+    max_running: int = Field(default=8, gt=0)  # connections of sessions open at once
+    idle_stop_s: float = Field(default=300, gt=0)
+    pin: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    ignore_annotations: bool = False  # take every tool to change things and be unsafe to repeat
+
+    # These say what is wrong without the value: someone may have written a secret there.
+
+    @field_validator("env")
+    @classmethod
+    def _names_of_variables(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        if not all(_VARIABLE.fullmatch(name) for name in names):
+            raise ValueError("lists the names of environment variables, not values")
+        return names
+
+    @field_validator("headers")
+    @classmethod
+    def _headers_from_variables(cls, headers: dict[str, str]) -> dict[str, str]:
+        for header, variable in headers.items():
+            if not _HEADER.fullmatch(header):
+                raise ValueError(f"{header!r} is not a header name")
+            if not _VARIABLE.fullmatch(variable):
+                raise ValueError(
+                    f"{header} names the environment variable that holds its value, "
+                    "not the value itself"
+                )
+        return headers
+
+    @field_validator("url")
+    @classmethod
+    def _an_address(cls, url: str | None) -> str | None:
+        if url is None:
+            return None
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+            raise ValueError("must be an http or https address without a user name or password")
+        return url
+
+    @model_validator(mode="after")
+    def _one_transport(self) -> McpServerConfig:
+        if bool(self.command) == (self.url is not None):
+            raise ValueError(f"MCP server {self.name}: set either command or url")
+        if self.env and not self.command:
+            raise ValueError(f"MCP server {self.name}: env is for a command")
+        if self.headers and self.url is None:
+            raise ValueError(f"MCP server {self.name}: headers are for a url")
+        return self
+
+
 class MemoryConfig(Frozen):
     """Notes that a tenant's sessions keep across sessions. Off unless turned on."""
 
@@ -245,6 +313,7 @@ class ServerConfig(Frozen):
     sandbox: SandboxConfig = SandboxConfig()
     limits: Limits = Limits()
     admin: AdminConfig = AdminConfig()
+    mcp: tuple[McpServerConfig, ...] = ()
     web: WebConfig = WebConfig()
     memory: MemoryConfig = MemoryConfig()
     # "none" serves one local tenant without keys; "oidc" lets people sign in in a browser
