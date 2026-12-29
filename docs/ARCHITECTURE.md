@@ -407,6 +407,29 @@ command nested deeper than a path can say (4,096 bytes) are recorded, forked and
 others. A snapshot leaves out what is more than 128 levels deep, the workspace being the first, and
 the log has a warning with their number. A deletion has no such limit.
 
+### Tools of MCP servers (`mcpclient/`)
+
+A session whose `features.mcp` names configured servers (`[[mcp]]`) is offered their tools after
+the registry's, as `<server>_<tool>`. Only tools are used, through the `mcp` SDK; the client
+declares no capability.
+
+- **Fit for a small model** (`listing.py`): an allow-list and at most `max_tools` tools a server,
+  descriptions of at most 160 characters, and each argument schema rewritten to what llama.cpp
+  turns into a grammar (local references resolved, depth, size and number of nodes bounded,
+  free-form arguments where that fails). A call is checked against the server's own schema.
+- **Recorded, so a run and a replay need no server.** Before the first model call of a run the
+  offered specs are appended as `mcp.offered` when they differ from the last such event, with the
+  servers that have none and why (`unreachable`, `pin_mismatch`, `not_configured`). The run uses
+  the recorded specs. No `ToolSpec` field marks them: the engine and `fork_point` know them by
+  that event, and take no snapshot after one, since it cannot touch the workspace.
+- **Connections** (`manager.py`): the list is fetched at start through a short connection and
+  again after `list_changed` or a failed call, with growing pauses while the server is away; a
+  server that is down never stops a start. A session gets its own connection (a stdio process)
+  at its first call, unless the server is `shared`; `max_running` of them are open at once, one
+  at rest is closed for another or after `idle_stop_s`, and a connection at rest is pinged before
+  it is used again. They are held by the process that drives the session, so what a server keeps
+  for a session ends with an idle stop, a restart or a move to another worker.
+
 ## Scheduling (`scheduler/`)
 
 `SlotScheduler.lease(endpoint, session_id, tenant_id)`:
@@ -470,7 +493,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `mcp` (each server's name and the tools a session would be offered now) |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -847,6 +870,9 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 | `model_tokens_total` | endpoint, direction | `in` (cached ones included) and `out` |
 | `tool_call_seconds` | tool | histogram |
 | `tool_failures_total` | tool, kind | the `error.kind` of the result |
+| `mcp_calls_total` | server, outcome | calls of MCP tools: `ok`, `tool_error`, `invalid_arguments`, `timeout`, `busy`, `unavailable` or `cancelled` |
+| `mcp_connection_failures_total` | server | connections that could not be made or did not last |
+| `mcp_pin_mismatch` | server | 1 while the server's tools differ from its pin |
 | `runs_total` | status, verified | runs ended; `verified` is `true`, `false` or `none` |
 | `worker_failures_total` | kind | `drive`, `loop`, `heartbeat`, `settle`, `crash` |
 | `sessions_poisoned_total` | | sessions parked after five failed drives |
@@ -870,7 +896,8 @@ most once every five seconds, however many monitors ask, and counts as down when
 answered in two. So a part that dies shows within seconds, and so does its return.
 Nothing but `/readyz` and `/metrics` waits for a check. The log has a line when a part stops
 answering and one when it answers again. `/healthz` is about the process alone: it is 503 only
-when its worker loop has died.
+when its worker loop has died. Each configured MCP server is a check too, `mcp:<name>`, false
+while it does not answer or differs from its pin; it never makes the answer 503.
 
 ## Backup and restore (`backup/`)
 

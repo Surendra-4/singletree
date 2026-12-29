@@ -123,6 +123,43 @@ retry_window_s = 60.0
 # conversation. Left out, the run fails.
 # fallback = "backup"
 
+# One [[mcp]] table per MCP server whose tools sessions may use. None is configured by default:
+# the tables below are examples. Only tools are used, no resources or prompts, and there is no
+# OAuth sign-in to a server: fixed headers only. A session asks for servers by name
+# (`features.mcp`); `singletree mcp list` shows what each offers. Read the section on MCP in
+# docs/SECURITY.md first: a command runs on this host with the server's rights, outside the
+# sandbox, and every tenant may use every server configured here.
+#
+# [[mcp]]
+# # Letters, digits, `_` and `-`. A tool is offered to the model as <name>_<tool>.
+# name = "tickets"
+# # Exactly one of command and url. A command is started here and talked to over its standard
+# # input and output. It gets only HOME, PATH and a few like them, and the variables named in env.
+# command = ["tickets-mcp", "--stdio"]
+# env = ["TICKETS_TOKEN"]
+# # The address of a streamable-HTTP server, and headers whose values are read from the named
+# # environment variables: no secret is written in this file.
+# # url = "https://tickets.example.com/mcp"
+# # headers = { Authorization = "TICKETS_AUTHORIZATION" }
+# # The only tools offered, by the server's names. Left out, all it has are candidates.
+# tools = ["search", "read"]
+# # At most this many of them are offered: each costs room in the model's context.
+# max_tools = 8
+# # Seconds to connect, and for one call (never more than the session's tool time limit).
+# timeout_s = 60.0
+# # One connection for all sessions, for a server that keeps nothing per caller. Otherwise each
+# # session has its own: a stdio server is one process per session that uses it.
+# shared = false
+# # Connections of sessions open at once. A call beyond that waits a little, then fails as busy.
+# max_running = 8
+# # Seconds without a call after which a connection is closed, and its process stopped.
+# idle_stop_s = 300.0
+# # The hash `singletree mcp list` prints. While the server's tools hash differently, none of
+# # them is offered: it cannot change what the model is told after you have read it.
+# # pin = "0000000000000000000000000000000000000000000000000000000000000000"
+# # Take every tool to change things and to be unsafe to run twice, whatever the server says.
+# ignore_annotations = false
+
 [sandbox]
 # How tool commands are isolated.
 #   docker          one locked-down container per session

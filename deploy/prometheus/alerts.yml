@@ -14,7 +14,7 @@ groups:
           description: The process is gone, stuck or cut off. Look at its log and restart it.
 
       - alert: SingletreeNotReady
-        expr: singletree_ready == 0
+        expr: singletree_ready{check!~"mcp:.*"} == 0
         for: 2m
         labels:
           severity: critical
@@ -25,6 +25,18 @@ groups:
             server of that endpoint. The server cannot do its work without it, with one
             exception: while a fallback of the endpoint answers, its runs go there and /readyz
             stays 200. Bring the model server back before the fallback fails too.
+
+      - alert: SingletreeMcpServerAway
+        expr: singletree_ready{check=~"mcp:.*"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "the tools of {{ $labels.check }} are not offered on {{ $labels.instance }}"
+          description: >-
+            The MCP server does not answer, or its tools differ from the pin in the
+            configuration (then `singletree_mcp_pin_mismatch` is 1). Sessions go on without its
+            tools. `singletree mcp list` says which it is.
 
       - alert: SingletreeWorkerStopped
         expr: singletree_worker_failures_total{kind="crash"} > 0

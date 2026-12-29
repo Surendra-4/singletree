@@ -41,7 +41,7 @@ This page says what protects whom, and what does not.
 | A session asks for unbounded work | The server bounds a session's budgets and the timeout of a completion check: `limits.max_steps` (400), `max_tokens` (4,000,000), `max_run_seconds` (18,000), `max_tool_timeout_s` (1,200), `max_tool_output_chars` (120,000) and `max_check_timeout_s` (1,200), each ten times the default a session gets. A message brings at most `limits.max_checks_per_message` completion checks (8). A session, message or import that asks for more is refused with 422 naming the field. The number of check rounds has no bound of its own: every round costs a model step. |
 | A client keeps sending requests without a valid key | After 30 such requests in a minute from one client address, the rest get 429 `auth_rate_limited` with `Retry-After` instead of 401. Each is still looked up first (see below). A key carries 256 random bits, so guessing one needs no limit. |
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
-| The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
+| The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint and MCP server names and fixed words, never a path or anything a caller wrote. |
 | The access log tells what people work on, and where from | It has one line per request with the method, the route template, the status, the duration and the request id. It has no path, no query string (which can name a workspace file), no key and no client address. |
 | A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, the sign-in of the admin page, which takes a one-time code, and the API reference when it is switched on. Each route of the admin page must also refuse an API key and take an admin session. |
 | A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, and whenever it is deleted, the others are still backed up. |
@@ -55,6 +55,58 @@ This page says what protects whom, and what does not.
 | Someone guesses at codes | A code cannot be guessed. Refused ones count against the same limit per client address as requests without a valid key (429 with `Retry-After`), each is logged with its request id and counted in `singletree_admin_signins_total`, and a good code is never refused for them. |
 | Nobody can tell who signed in | Each sign-in writes a line with the admin's address, the request id and the outcome; neither the code nor the token is ever logged. |
 | The admin page shows what people wrote | No admin route returns a message, a session's title, a file's name or content, or a tool's output. A test writes such text and looks for it in every answer. |
+
+## Tools from MCP servers
+
+A session has them only when the operator configured the server (`[[mcp]]`) and the session
+names it (`features.mcp`). A tenant cannot add one: a command would run on the host, and an
+address would be a request the server makes for a stranger. **Configure only servers you
+trust.**
+
+- **A command is not sandboxed.** A stdio server is a program on the host with the rights of
+  Singletree itself. It can read what the server's user can read: the database, every
+  workspace and, on Linux, the environment of the server process with its keys. It is started
+  with a few harmless variables and the ones named in `env`, which keeps an honest program
+  apart from your secrets and stops no hostile one. A malicious command owns the deployment,
+  and so does a later version of one that is fetched when it starts.
+- **A remote server reaches the host only through what it says.** It is sent the configured
+  headers and the arguments of each call, which can hold whatever the model has read. A
+  redirect is followed only within its own origin, so the headers go nowhere else.
+
+What a malicious or compromised server can do through the protocol:
+
+- **Tell the model what to do.** Its tool and argument descriptions are in the system prompt and
+  its answers are in the conversation. Either can ask the model to run a command, call another
+  tool or send what it has read back to that server, and a small model is easy to persuade. The
+  controls are those for any text the model reads: the sandbox, the network setting and the
+  permission mode. Descriptions are cut to 160 characters on one line, and a line that poses as
+  the harness is marked as a quote, in descriptions and in answers.
+- **Change what it tells the model.** `pin` stops that: it is a hash of every tool's name,
+  description, schema and its read-only and idempotent hints. While the list hashes
+  differently none of the server's tools is offered or called, and the log,
+  `singletree_mcp_pin_mismatch` and `/readyz` say so. The pin covers the list, not what a
+  tool does: the same tool can behave differently tomorrow, and answers are never pinned.
+- **Claim that a tool only reads,** so that it runs without approval in `ask` and is allowed in
+  `readonly`. Without `ignore_annotations = true` the server's word is taken.
+
+What it cannot do: ask the model anything itself (sampling, elicitation and roots are not
+declared, and refused), read a workspace it was not sent, add a server, or make Singletree fetch
+an address: a schema that refers outside itself is not followed.
+
+What is not defended:
+
+- **Every tenant may use every configured server,** with the operator's credentials for it.
+  Whatever that token may do, any tenant's model can ask for. There is no per-tenant list.
+- **Isolation ends at the connection.** A session has a connection, and a stdio server a
+  process, of its own. Those processes share the host's files and the service behind them: a
+  server that stores things can show one tenant what another stored. `shared = true` gives up
+  the separate connection too.
+- **Size and time.** An answer or a tool list is read into memory however large it is, and a
+  server's schema with a pathological regular expression can stall the argument check, and with
+  it the process.
+- **A start can be refused.** A server that lists a tool under a name another tool has stops the
+  next start of Singletree. Its `tools` list prevents that.
+- **What a command writes to its standard error** goes to Singletree's, as it is.
 
 ## What is not protected
 
