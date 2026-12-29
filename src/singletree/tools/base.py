@@ -51,6 +51,16 @@ def failure(kind: str, message: str, *, detail: str = "") -> ToolOutput:
     return ToolOutput(ok=False, output=output, error=ErrorInfo(kind=kind, message=message))
 
 
+def one_string(name: str, description: str) -> dict[str, JsonValue]:
+    """The parameters of a tool that takes one string."""
+    return {
+        "type": "object",
+        "properties": {name: {"type": "string", "description": description}},
+        "required": [name],
+        "additionalProperties": False,
+    }
+
+
 def workspace_path(path: str) -> str:
     """A path argument in its one workspace-relative spelling, as used in references."""
     try:

@@ -8,13 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from pydantic import JsonValue
-
 from singletree.config import MemoryConfig
 from singletree.events import Ref
 from singletree.notes import note_line, note_text, ranked
 from singletree.protocols import EventStore, Tool, ToolContext, ToolOutput, ToolSpec
-from singletree.tools.base import Args, BuiltinRegistry, BuiltinTool, ToolFailure
+from singletree.tools.base import Args, BuiltinRegistry, BuiltinTool, ToolFailure, one_string
 
 
 class RememberArgs(Args):
@@ -29,23 +27,13 @@ class ForgetArgs(Args):
     id: str
 
 
-def _one_string(name: str, description: str) -> dict[str, JsonValue]:
-    """The parameters of a tool that takes one string."""
-    return {
-        "type": "object",
-        "properties": {name: {"type": "string", "description": description}},
-        "required": [name],
-        "additionalProperties": False,
-    }
-
-
 _REMEMBER = ToolSpec(
     name="remember",
     description=(
         "Save a short note for later sessions to read: a lasting fact or preference, not a step "
         "of the current task."
     ),
-    parameters=_one_string("text", "The fact to keep, in one or two sentences."),
+    parameters=one_string("text", "The fact to keep, in one or two sentences."),
     mutating=True,
 )
 _RECALL = ToolSpec(
@@ -54,12 +42,12 @@ _RECALL = ToolSpec(
         "Search the notes saved by earlier sessions. Returns up to 5 that share words with the "
         "query, each with its id."
     ),
-    parameters=_one_string("query", "Words to look for."),
+    parameters=one_string("query", "Words to look for."),
 )
 _FORGET = ToolSpec(
     name="forget",
     description="Delete a saved note by its id, when it is wrong or no longer true.",
-    parameters=_one_string("id", "The id of the note, as you were shown it."),
+    parameters=one_string("id", "The id of the note, as you were shown it."),
     mutating=True,
     ref_params={"id": "note"},
 )
