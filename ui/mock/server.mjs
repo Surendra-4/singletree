@@ -35,11 +35,23 @@
 // POST /__mock/model-back ends the wait of every run that `!away` holds;
 // POST /__mock/attempts adds a session with three attempts at one message that ended in different
 // ways, one of them forked twice more, and answers with their records.
+// The server offers the web tools and memory; POST /__mock/offers with {web: {fetch, search},
+// memory} changes that until the next reset. What `web_fetch` and `web_search` answer is in
+// web.mjs, and the notes, with `/v1/memories`, are in notes.mjs. POST /__mock/notes with {count,
+// limit} adds that many notes, or sets how many are kept; POST /__mock/web-session adds a session
+// that searched, read and saved a note, with fixed times; POST /__mock/hold-tools makes every web
+// and note call wait while it runs, until POST /__mock/release-tools or the next reset.
 // The admin page's routes under /v1/admin/, its sign-in code and its switches are in admin.mjs.
 
 import http from "node:http";
 import { createAdmin } from "./admin.mjs";
-import { attemptSessions, SCRIPTS, STARTER_FILES, seedSessions } from "./fixtures.mjs";
+import {
+  attemptSessions,
+  SCRIPTS,
+  STARTER_FILES,
+  seedSessions,
+  webSession,
+} from "./fixtures.mjs";
 import {
   diffWorkspaces,
   dirEntries,
@@ -47,12 +59,15 @@ import {
   errorInfo,
   MUTATING,
   mergeConfig,
+  OUTSIDE_WORKSPACE,
   planCommand,
   runTool,
   tokens,
   validateCall,
   zeroUsage,
 } from "./harness.mjs";
+import { createNotes } from "./notes.mjs";
+import { webTool } from "./web.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
@@ -100,8 +115,16 @@ const META = {
     max_check_timeout_s: 1200,
     max_checks_per_message: MAX_CHECKS,
   },
-  web: { fetch: false, search: false },
 };
+
+/** The tools a session may ask for: see /__mock/offers. */
+const OFFERS = { web: { fetch: true, search: true }, memory: true };
+let offers = OFFERS;
+/** Set by /__mock/hold-tools: web and note calls wait while they run. */
+let toolsHeld = false;
+
+/** Whether a call changes files, which is then recorded and limits where a fork can start. */
+const changesFiles = (name) => MUTATING.has(name) && !OUTSIDE_WORKSPACE.has(name);
 
 /** @type {Map<string, any>} */
 let sessions = new Map();
@@ -546,6 +569,11 @@ function releaseStreams() {
   for (const session of sessions.values()) signal(session);
 }
 
+function releaseTools() {
+  toolsHeld = false;
+  for (const session of sessions.values()) signal(session);
+}
+
 /**
  * The model call's wait for a slot, in ms. Every third call waits for a moment, and one that
  * `!queue` holds until POST /__mock/free-slots, or until it is stopped.
@@ -580,6 +608,12 @@ async function waitForServer(session) {
 
 async function modelStep(session) {
   const run = session.run;
+  // Before the first answer of a session with memory on: the notes of earlier sessions.
+  const due =
+    session.config.features.memory &&
+    !session.events.some(({ data }) => ["memory.shown", "model.completed"].includes(data.type));
+  const shown = due ? notes.shown() : [];
+  if (shown.length > 0) append(session, [E.memoryShown(shown)]);
   if (!session.briefed) {
     session.briefed = true;
     if (session.config.features.env_brief) {
@@ -657,7 +691,7 @@ async function modelStep(session) {
   publish(session, "status", call_id, "done");
 
   const calls = (step.calls ?? []).map((raw) => {
-    const checked = validateCall(session.workspace, raw.name, raw.args);
+    const checked = validateCall(session.workspace, raw.name, raw.args, session.config.features);
     const call = { call_id: nextId("tc"), name: checked.name, args: checked.args };
     return { call, repairs: checked.repairs, invalid: checked.invalid };
   });
@@ -762,6 +796,14 @@ async function execute(session, call) {
   let result;
   if (call.name === "run") {
     result = await shell(session, call);
+  } else if (["web_search", "web_fetch", "remember", "recall", "forget"].includes(call.name)) {
+    await pause(session, 60);
+    while (toolsHeld && !session.dead && !session.cancelRequested) {
+      await pause(session, Number.POSITIVE_INFINITY);
+    }
+    if (session.cancelRequested) result = null;
+    else if (call.name.startsWith("web_")) result = webTool(call.name, call.args);
+    else result = notes.tool(call.name, call.args, session.id);
   } else {
     await pause(session, 60);
     result = session.cancelRequested ? null : runTool(session.workspace, call.name, call.args);
@@ -786,7 +828,8 @@ async function execute(session, call) {
   append(session, [
     E.toolCompleted({ call_id: call.call_id, ...result, ...clipped, duration_ms: elapsed(began) }),
   ]);
-  if (MUTATING.has(call.name) && session.config.features.snapshots) snapshot(session, call.call_id);
+  if (changesFiles(call.name) && session.config.features.snapshots)
+    snapshot(session, call.call_id);
 }
 
 async function shell(session, call) {
@@ -908,6 +951,7 @@ class HttpError extends Error {
 }
 
 const admin = createAdmin(HttpError);
+const notes = createNotes(HttpError);
 
 /** Set by POST /__mock/overload: how many more requests to which path are turned away. */
 let overload = { count: 0, retry_after: 1, path: "" };
@@ -981,6 +1025,13 @@ async function createSession(req) {
   const config = mergeConfig(body.config ?? {});
   if (!MODELS.some((model) => model.name === config.model))
     throw invalid(`There is no model named ${config.model}.`);
+  if (config.features.web && !offers.web.fetch && !offers.web.search) {
+    throw invalid(
+      "config.features.web: this server has no web tools; its operator turns them on with web.fetch or web.search_url",
+    );
+  }
+  if (config.features.memory && !offers.memory)
+    throw invalid("config.features.memory: memory is off on this server");
   const session = newSession({
     id: nextId("ses"),
     title: typeof body.title === "string" ? body.title : "",
@@ -1089,7 +1140,7 @@ function forkPoint(events, at_seq) {
         names.set(data.call.call_id, data.call.name);
         break;
       case "tool.started":
-        if (MUTATING.has(names.get(data.call_id))) {
+        if (changesFiles(names.get(data.call_id))) {
           changing = data.call_id;
           completed = false;
         }
@@ -1313,9 +1364,32 @@ async function route(req, res) {
     releaseStreams();
     return send(res, 200, {});
   }
+  if (method === "POST" && path === "/__mock/offers") {
+    offers = { ...offers, ...(await readJson(req)) };
+    return send(res, 200, offers);
+  }
+  if (method === "POST" && path === "/__mock/notes") {
+    return send(res, 200, notes.set(await readJson(req)));
+  }
+  if (method === "POST" && path === "/__mock/web-session") {
+    const session = load(webSession(seededAt));
+    notes.add("A fixture that yields cleans up after the test.", "model", session.id);
+    return send(res, 201, record(session));
+  }
+  if (method === "POST" && path === "/__mock/hold-tools") {
+    toolsHeld = true;
+    return send(res, 200, {});
+  }
+  if (method === "POST" && path === "/__mock/release-tools") {
+    releaseTools();
+    return send(res, 200, {});
+  }
   if (method === "POST" && path === "/__mock/reset") {
     const { now } = await readJson(req);
     releaseStreams();
+    releaseTools();
+    offers = OFFERS;
+    notes.reset(now);
     seed(now);
     admin.reset(now);
     overload.count = 0;
@@ -1382,7 +1456,12 @@ async function route(req, res) {
     });
   }
   if (method === "GET" && path === "/v1/meta") {
-    return send(res, 200, { ...META, auth: keyRevoked ? "api_key" : "none" });
+    return send(res, 200, { ...META, ...offers, auth: keyRevoked ? "api_key" : "none" });
+  }
+  if (path === "/v1/memories" || path.startsWith("/v1/memories/")) {
+    const body = method === "POST" ? await readJson(req) : null;
+    const [status, answer] = notes.answer(method, path, query, body, offers.memory);
+    return send(res, status, answer);
   }
   if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
   if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
@@ -1453,6 +1532,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
+notes.reset();
 seed();
 admin.reset();
 server.listen(PORT, "127.0.0.1", () => {

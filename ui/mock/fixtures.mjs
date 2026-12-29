@@ -7,10 +7,12 @@ import {
   errorInfo,
   MUTATING,
   mergeConfig,
+  OUTSIDE_WORKSPACE,
   runTool,
   tokens,
   zeroUsage,
 } from "./harness.mjs";
+import { webTool } from "./web.mjs";
 
 const MINUTE = 60_000;
 
@@ -165,12 +167,15 @@ class Recorder {
     return proposed.map((p) => p.call);
   }
 
-  /** Run a proposed call. `run` commands take their result from `given`; the rest really run. */
+  /**
+   * Run a proposed call. One given its `output`, as every `run` command is, takes its result
+   * from `given`; the rest really run.
+   */
   exec(call, { ms = 40, ...given } = {}) {
     this.push(E.toolStarted(call.call_id), 5);
     const result =
-      call.name === "run"
-        ? { ok: given.ok, output: given.output, error: given.error ?? null, refs: [] }
+      given.output !== undefined
+        ? { ok: given.ok, output: given.output, error: given.error ?? null, refs: given.refs ?? [] }
         : runTool(this.workspace, call.name, call.args);
     if (given.ok !== undefined && result.ok !== given.ok) {
       throw new Error(
@@ -179,7 +184,8 @@ class Recorder {
     }
     this.push(E.toolCompleted({ call_id: call.call_id, ...result, duration_ms: ms }), ms);
     this.context += tokens(result.output);
-    if (MUTATING.has(call.name) && this.config.features.snapshots) this.snapshot(call.call_id);
+    const changes = MUTATING.has(call.name) && !OUTSIDE_WORKSPACE.has(call.name);
+    if (changes && this.config.features.snapshots) this.snapshot(call.call_id);
   }
 
   /** Close a call that never ran: invalid after repair, or denied by the permission mode. */
@@ -1068,6 +1074,54 @@ export function attemptSessions(boot) {
   cut.finish({ status: "cancelled" });
 
   return [first, second, third, onwards, cut].map((r) => r.build());
+}
+
+/** A finished session with the web and memory: shown a note, it searches, reads and saves one. */
+export function webSession(boot) {
+  const r = new Recorder({
+    id: "ses_web11",
+    title: "Look up how pytest fixtures work",
+    config: { features: { web: true, memory: true } },
+    files: STARTER_FILES,
+    minutesAgo: 12,
+    boot,
+  });
+  r.user("How do pytest fixtures clean up after a test? Look it up and keep a note.");
+  r.startRun();
+  r.push(
+    E.memoryShown([
+      { id: "note_000003", text: "Run the tests with python -m pytest -q from the project root." },
+      { id: "note_000002", text: "Answer in British English." },
+    ]),
+    3,
+  );
+  r.brief();
+  /** One step with one call of a web tool, answered as the mock's web answers it. */
+  const web = (name, args, ms) => {
+    const [call] = r.step({ calls: [{ name, args }], ms: 1800 });
+    r.exec(call, { ms, ...webTool(name, args) });
+  };
+  web("web_search", { query: "pytest fixtures clean up" }, 640);
+  web("web_fetch", { url: "https://docs.example.com/pytest/fixtures" }, 420);
+  web("web_fetch", { url: "http://wiki.corp.internal/testing" }, 8);
+  const [save] = r.step({
+    calls: [
+      { name: "remember", args: { text: "A fixture that yields cleans up after the test." } },
+    ],
+    ms: 1500,
+  });
+  r.exec(save, {
+    ms: 5,
+    ok: true,
+    output: "Saved as note note_000004.",
+    refs: [{ kind: "note", value: "note_000004" }],
+  });
+  r.step({
+    text: "A fixture that uses `yield` runs the code after the `yield` once the test is over, so that is where it cleans up. I have kept a note of it.",
+    ms: 2600,
+  });
+  r.finish();
+  return r.build();
 }
 
 /** The workspace a session created through the API starts with. */
