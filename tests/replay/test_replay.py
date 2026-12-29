@@ -51,6 +51,8 @@ from singletree.tools import files
 WORKER = "recorder"
 # A real model's session with a forced answer, recorded before such an answer was marked as cut.
 UNMARKED = Path(__file__).with_name("recorded") / "forced-answer.jsonl"
+# A session that used both web tools, recorded with a scripted model and a faked web.
+WEB = Path(__file__).with_name("recorded") / "web.jsonl"
 WRITE = '!tool write_file {"path": "notes.txt", "content": "one\\n"}'
 READ = '!tool read_file {"path": "notes.txt"}'
 
@@ -263,6 +265,27 @@ async def test_a_forced_answer_recorded_before_the_mark_replays_identically() ->
     events = [Event.model_validate_json(line) for line in UNMARKED.read_text().splitlines()]
     answer = [e.data for e in events if isinstance(e.data, ModelCompleted)][-1]
     assert (len(answer.text), answer.finish_reason) == (MAX_FORCED_ANSWER_CHARS, "stop")
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_recorded_session_that_used_the_web_replays_without_one() -> None:
+    events = [Event.model_validate_json(line) for line in WEB.read_text().splitlines()]
+    ok = {e.data.call_id: e.data.ok for e in events if isinstance(e.data, ToolCompleted)}
+    used = [
+        (e.data.call.name, ok[e.data.call.call_id])
+        for e in events
+        if isinstance(e.data, ToolRequested) and e.data.origin == "model"
+    ]
+    assert used == [
+        ("web_fetch", True),
+        ("web_fetch", True),
+        ("web_fetch", False),  # an address the session had not seen
+        ("web_search", True),
+        ("web_fetch", True),
+    ]
 
     report = await replay(events)
 

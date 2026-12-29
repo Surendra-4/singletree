@@ -196,9 +196,3 @@ async def test_a_session_that_did_not_ask_for_the_web_has_none_of_it(
     assert done.web.requests == []
     assert "url" not in fold(done.events).refs
     assert "web_fetch" not in done.requests[0].messages[0].content
-
-
-async def test_print_the_recording(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    done = await session(tmp_path, monkeypatch, EVERYTHING)
-    print("\n".join(event.model_dump_json() for event in done.events))
-    raise AssertionError("copy the lines above into tests/replay/recorded/web.jsonl")
