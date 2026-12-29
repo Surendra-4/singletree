@@ -569,6 +569,18 @@ Drawn on screens wider than 760 px, in the gutter left of the column.
 - **Keyboard:** the ticks of a stack are one stop of the Tab key, and the arrow keys, Home and End go along them and on past the point of a rewound view. The ticks of an unfolded list are one stop too: each step is a stop of its own already, and its tick would double them.
 - **Running:** the line from the node of the message that started the run down to the ring is Deep Sky at half strength, and the block's four newest ticks stand on it just above the ring. With the work unfolded the line runs on beside the steps. While nothing works on the run, because its model call waits for a slot, the model server is away or it is stopping, that part is grey like the rest and its ring is Ink.
 
+### Tools and notes
+
+What a session can be given besides its files and shell is off until it asks for it. What a server does not offer is not drawn.
+
+- **Switches:** a "Tools" group at the top of a new session's settings: web, memory and sub-agents, each with its one line.
+- **Servers:** under the switches, where the operator configured MCP servers: one line that says what they are, "Tools from services the operator connected. They run outside the sandbox.", and a checkbox in ink for each, with its name and how many tools it adds. One with none reads "Unavailable now" and cannot be chosen.
+- **Chip:** a session that has any of these names them in a chip beside its model, which opens to the same lines. A session with none has no chip.
+- **Without a server:** a run that had no tools of a server the session asked for says why in one 13.5px Ink 3 line above its work: that it could not be reached, that its tools changed after the operator approved them, or that it is no longer set up. The log records it only when that changes, so the line stands at the run where it did.
+- **Shown notes:** a session that was shown the notes of earlier sessions has one line at the start of its thread, in the manner of the work line, that opens to them.
+- **Steps:** worded like the built-in tools, by what was searched for, which page was read and what was saved or forgotten, a sub-agent's among them. A server's tool is "Called `search` on docs" and opens to its arguments and answer. A note's id is never what a step is named by. A page and search results open in the block a command's output uses, with its lines broken to fit. An address is text; the address of a page that was read is also a link, for http and https only, to a new tab. A step that changed something outside the workspace, a note or a server's, offers no files and no fork.
+- **Memory page:** a row in the rail and an entry in the command bar, there while the server keeps notes or still has some. One column where the conversation's stands: a line of what notes are, the field and "Add", then the notes between hairlines, each with who wrote it, when and from which session in 13px Ink 3, and a trash button that deletes at once. "Delete all" asks first. Both say that copies stay in the logs of old sessions.
+
 ### Attempts
 
 An attempt is a way the conversation went on from one point: the session's own, and every fork that was made right before the same message, by "Try again", by an edited message or from a rewound view. Each is a session, so nothing is ever replaced.

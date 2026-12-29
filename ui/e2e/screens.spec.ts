@@ -474,6 +474,58 @@ for (const size of ["desktop", "phone"] as const) {
       await shot("54-files-not-recorded");
       await panel.getByRole("button", { name: "Close files" }).click();
 
+      // The web and the notes: a session that used both, the notes, and a note that waits.
+      await page.request.post(`${mock}/__mock/web-session`);
+      await open("Look up how pytest fixtures work");
+      await log.getByRole("button", { name: /^The agent was shown/ }).click();
+      await log.getByRole("button", { name: /and 1 more step/ }).click();
+      await log.getByRole("button", { name: /^Read https:.* 420 ms$/ }).click();
+      await shot("71-web-and-memory");
+      await page.getByRole("button", { name: "Tools: Web, memory" }).click();
+      await shot("72-tools");
+      await page.keyboard.press("Escape");
+      if (!phone) {
+        await log.getByRole("button", { name: /^Rewind to before this message/ }).click();
+        await shot("73-rewound-before-the-notes");
+        await page.keyboard.press("Escape");
+      }
+      if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();
+      await rail(page).getByRole("button", { name: "Memory", exact: true }).click();
+      await expect(page.getByText("from a deleted session")).toBeVisible();
+      await shot("74-memory");
+      await page.getByRole("button", { name: "Delete all" }).click();
+      await shot("75-memory-delete-all");
+      await page.getByRole("button", { name: "Delete all notes" }).click();
+      await expect(page.getByText(/^No notes yet\./)).toBeVisible();
+      await shot("76-memory-empty");
+      await newSession();
+      await page.getByRole("button", { name: "Permissions: Auto" }).click();
+      await page.getByRole("menuitemradio", { name: /^Ask first/ }).click();
+      await page.getByRole("button", { name: /^Session settings/ }).click();
+      await page.getByRole("switch", { name: /^Memory/ }).check();
+      await page.keyboard.press("Escape");
+      await messageBox(page).fill(tool("remember", { text: "Use tabs, not spaces." }));
+      await sendButton(page).click();
+      await expect(page.getByRole("region", { name: "Allow saving this note?" })).toBeVisible();
+      await shot("77-note-approval");
+      await page.getByRole("button", { name: "Deny" }).click();
+      await runEnded(page);
+
+      // MCP servers: their boxes, a session that used them and did without one, and an approval.
+      await newSession();
+      await page.getByRole("button", { name: /^Session settings/ }).click();
+      await page.getByRole("checkbox", { name: /^billing/ }).scrollIntoViewIfNeeded();
+      await shot("78-settings-servers");
+      await page.keyboard.press("Escape");
+      await page.request.post(`${mock}/__mock/mcp-session`);
+      await open("Why do the slow tests not run?");
+      await log.getByRole("button", { name: /and 1 more step/ }).click();
+      await log.getByRole("button", { name: /^Tried to call read_page/ }).click();
+      await shot("79-servers-work");
+      await page.getByRole("button", { name: /^Tools: docs/ }).click();
+      await shot("79b-servers-chip");
+      await page.keyboard.press("Escape");
+
       // Dialogs.
       const fromRail = async (name: string | RegExp) => {
         if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();

@@ -35,6 +35,14 @@
 // POST /__mock/model-back ends the wait of every run that `!away` holds;
 // POST /__mock/attempts adds a session with three attempts at one message that ended in different
 // ways, one of them forked twice more, and answers with their records.
+// The server offers the web tools and memory; POST /__mock/offers with {web: {fetch, search},
+// memory} changes that until the next reset. What `web_fetch` and `web_search` answer is in
+// web.mjs, and the notes, with `/v1/memories`, are in notes.mjs. POST /__mock/notes with {count,
+// limit} adds that many notes, or sets how many are kept; POST /__mock/web-session adds a session
+// that searched, read and saved a note, with fixed times; POST /__mock/hold-tools makes every web
+// and note call wait while it runs, until POST /__mock/release-tools or the next reset.
+// It also has the MCP servers of mcp.mjs, which /__mock/offers changes with {mcp: [{name, tools,
+// problem}]}; POST /__mock/mcp-session adds a session that used them and did without one.
 // POST /__mock/delegation adds a finished session in which a sub-agent did a part of the work, and
 // answers with its record.
 // In a session with `features.subagents`, `!tool delegate {"task": "..."}` starts a sub-agent,
@@ -50,9 +58,11 @@ import { createAdmin } from "./admin.mjs";
 import {
   attemptSessions,
   delegationSession,
+  mcpSession,
   SCRIPTS,
   STARTER_FILES,
   seedSessions,
+  webSession,
 } from "./fixtures.mjs";
 import {
   diffWorkspaces,
@@ -61,13 +71,17 @@ import {
   errorInfo,
   MUTATING,
   mergeConfig,
+  OUTSIDE_WORKSPACE,
   planCommand,
   runTool,
   tokens,
   validateCall,
   zeroUsage,
 } from "./harness.mjs";
+import { isMcpTool, MCP_SERVERS, mcpChanges, mcpTool, offeredTools } from "./mcp.mjs";
+import { createNotes } from "./notes.mjs";
 import { createSignIn } from "./signin.mjs";
+import { webTool } from "./web.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const SPEED = Math.max(0.05, Number(process.env.MOCK_SPEED ?? 1));
@@ -116,8 +130,16 @@ const META = {
     max_checks_per_message: MAX_CHECKS,
     max_subagent_steps: 150,
   },
-  web: { fetch: false, search: false },
 };
+
+/** The tools a session may ask for: see /__mock/offers. */
+const OFFERS = { web: { fetch: true, search: true }, memory: true, mcp: MCP_SERVERS };
+let offers = OFFERS;
+/** Set by /__mock/hold-tools: web and note calls wait while they run. */
+let toolsHeld = false;
+
+/** Whether a call changes files, which is then recorded and limits where a fork can start. */
+const changesFiles = (name) => MUTATING.has(name) && !OUTSIDE_WORKSPACE.has(name);
 
 /** @type {Map<string, any>} */
 let sessions = new Map();
@@ -435,7 +457,7 @@ function plan(text) {
 /** The decision and the rule name, in the order of the server's `engine/permissions.py`. */
 function decide(session, { call, invalid }) {
   if (invalid) return { decision: "deny", rule: "invalid" };
-  const mutating = MUTATING.has(call.name);
+  const mutating = MUTATING.has(call.name) || mcpChanges(call.name);
   const path = typeof call.args.path === "string" ? call.args.path.replace(/^\.\//, "") : "";
   if (mutating && path.startsWith(".singletree/")) return { decision: "deny", rule: "harness_dir" };
   const mode = session.config.permission_mode;
@@ -619,6 +641,11 @@ function releaseStreams() {
   for (const session of sessions.values()) signal(session);
 }
 
+function releaseTools() {
+  toolsHeld = false;
+  for (const session of sessions.values()) signal(session);
+}
+
 /**
  * The model call's wait for a slot, in ms. Every third call waits for a moment, and one that
  * `!queue` holds until POST /__mock/free-slots, or until it is stopped.
@@ -651,9 +678,25 @@ async function waitForServer(session) {
   publish(session, "status", session.comingCall, session.cancelRequested ? "done" : "started");
 }
 
+/** Records what the session is offered beyond the built-in tools, when that has changed. */
+function recordOffer(session) {
+  const offer = offeredTools(session.config, offers.mcp);
+  const last = session.events.findLast(({ data }) => data.type === "tools.offered")?.data;
+  if (!offer && !last) return;
+  const next = E.toolsOffered(offer ?? { tools: [], unavailable: {} });
+  if (JSON.stringify(next) !== JSON.stringify(last)) append(session, [next]);
+}
+
 async function modelStep(session) {
   const run = session.run;
   const talk = talking(run);
+  // Before the first answer of a session with memory on: the notes of earlier sessions. A
+  // sub-agent comes after that answer, so it is shown none.
+  const due =
+    session.config.features.memory &&
+    !session.events.some(({ data }) => ["memory.shown", "model.completed"].includes(data.type));
+  const shown = due ? notes.shown() : [];
+  if (shown.length > 0) append(session, [E.memoryShown(shown)]);
   // The session is briefed once, and every sub-agent once.
   const briefed = run.sub ?? session;
   if (!briefed.briefed) {
@@ -670,6 +713,9 @@ async function modelStep(session) {
     session.queue = session.queue.filter((message) => message.delivery === "after_turn");
     append(session, deliver(session, midRun));
   }
+
+  // As the server: before a run's first model call, when it differs from the record before.
+  if (!run.sub && run.steps === 0) recordOffer(session);
 
   const step = talk.script.shift() ?? { text: "Done." };
   const call_id = session.comingCall ?? nextId("mc");
@@ -739,11 +785,14 @@ async function modelStep(session) {
   publish(session, "status", call_id, "done");
 
   const calls = (step.calls ?? []).map((raw) => {
-    // The mock's six tools know nothing of `delegate`, which only a session with sub-agents has.
-    const checked =
-      raw.name === "delegate" && session.config.features.subagents
-        ? { name: raw.name, args: raw.args, repairs: [], invalid: null }
-        : validateCall(session.workspace, raw.name, raw.args);
+    // The mock's harness knows nothing of `delegate`, which only a session with sub-agents has,
+    // nor of the tools of the MCP servers.
+    const unchecked =
+      (raw.name === "delegate" && session.config.features.subagents) ||
+      isMcpTool(session.config, raw.name);
+    const checked = unchecked
+      ? { name: raw.name, args: raw.args, repairs: [], invalid: null }
+      : validateCall(session.workspace, raw.name, raw.args, session.config.features);
     const call = { call_id: nextId("tc"), name: checked.name, args: checked.args };
     return { call, repairs: checked.repairs, invalid: checked.invalid };
   });
@@ -879,6 +928,17 @@ async function execute(session, call) {
   let result;
   if (call.name === "run") {
     result = await shell(session, call);
+  } else if (isMcpTool(session.config, call.name)) {
+    await pause(session, 60);
+    result = session.cancelRequested ? null : mcpTool(call.name, call.args);
+  } else if (["web_search", "web_fetch", "remember", "recall", "forget"].includes(call.name)) {
+    await pause(session, 60);
+    while (toolsHeld && !session.dead && !session.cancelRequested) {
+      await pause(session, Number.POSITIVE_INFINITY);
+    }
+    if (session.cancelRequested) result = null;
+    else if (call.name.startsWith("web_")) result = webTool(call.name, call.args);
+    else result = notes.tool(call.name, call.args, session.id);
   } else {
     await pause(session, 60);
     result = session.cancelRequested ? null : runTool(session.workspace, call.name, call.args);
@@ -903,7 +963,7 @@ async function execute(session, call) {
   record(
     E.toolCompleted({ call_id: call.call_id, ...result, ...clipped, duration_ms: elapsed(began) }),
   );
-  if (MUTATING.has(call.name) && session.config.features.snapshots) {
+  if (changesFiles(call.name) && session.config.features.snapshots) {
     snapshot(session, call.call_id, tag);
   }
 }
@@ -1028,6 +1088,7 @@ class HttpError extends Error {
 }
 
 const admin = createAdmin(HttpError);
+const notes = createNotes(HttpError);
 const signIn = createSignIn(HttpError);
 
 /** Set by POST /__mock/overload: how many more requests to which path are turned away. */
@@ -1116,6 +1177,21 @@ async function createSession(req) {
   const config = mergeConfig(body.config ?? {});
   if (!MODELS.some((model) => model.name === config.model))
     throw invalid(`There is no model named ${config.model}.`);
+  if (config.features.web && !offers.web.fetch && !offers.web.search) {
+    throw invalid(
+      "config.features.web: this server has no web tools; its operator turns them on with web.fetch or web.search_url",
+    );
+  }
+  if (config.features.memory && !offers.memory)
+    throw invalid("config.features.memory: memory is off on this server");
+  const servers = offers.mcp.map(({ name }) => name);
+  const missing = (config.features.mcp ?? []).filter((name) => !servers.includes(name));
+  if (missing.length > 0) {
+    const named = missing.map((name) => `'${name}'`).join(", ");
+    throw invalid(
+      `config.features.mcp: no MCP server is named ${named}; configured servers: ${servers.join(", ") || "none"}`,
+    );
+  }
   const session = newSession({
     id: nextId("ses"),
     title: typeof body.title === "string" ? body.title : "",
@@ -1224,7 +1300,7 @@ function forkPoint(events, at_seq) {
         names.set(data.call.call_id, data.call.name);
         break;
       case "tool.started":
-        if (MUTATING.has(names.get(data.call_id))) {
+        if (changesFiles(names.get(data.call_id))) {
           changing = data.call_id;
           completed = false;
         }
@@ -1448,9 +1524,35 @@ async function route(req, res) {
     releaseStreams();
     return send(res, 200, {});
   }
+  if (method === "POST" && path === "/__mock/offers") {
+    offers = { ...offers, ...(await readJson(req)) };
+    return send(res, 200, offers);
+  }
+  if (method === "POST" && path === "/__mock/notes") {
+    return send(res, 200, notes.set(await readJson(req)));
+  }
+  if (method === "POST" && path === "/__mock/mcp-session") {
+    return send(res, 201, record(load(mcpSession(seededAt))));
+  }
+  if (method === "POST" && path === "/__mock/web-session") {
+    const session = load(webSession(seededAt));
+    notes.add("A fixture that yields cleans up after the test.", "model", session.id);
+    return send(res, 201, record(session));
+  }
+  if (method === "POST" && path === "/__mock/hold-tools") {
+    toolsHeld = true;
+    return send(res, 200, {});
+  }
+  if (method === "POST" && path === "/__mock/release-tools") {
+    releaseTools();
+    return send(res, 200, {});
+  }
   if (method === "POST" && path === "/__mock/reset") {
     const { now } = await readJson(req);
     releaseStreams();
+    releaseTools();
+    offers = OFFERS;
+    notes.reset(now);
     seed(now);
     admin.reset(now);
     signIn.reset();
@@ -1531,7 +1633,14 @@ async function route(req, res) {
     });
   }
   if (method === "GET" && path === "/v1/meta") {
-    return send(res, 200, { ...META, auth });
+    // What the mock keeps of why a server has no tools is not the server's to say.
+    const mcp = offers.mcp.map(({ name, tools }) => ({ name, tools }));
+    return send(res, 200, { ...META, ...offers, mcp, auth });
+  }
+  if (path === "/v1/memories" || path.startsWith("/v1/memories/")) {
+    const body = method === "POST" ? await readJson(req) : null;
+    const [status, answer] = notes.answer(method, path, query, body, offers.memory);
+    return send(res, status, answer);
   }
   if (method === "GET" && path === "/v1/sessions") return send(res, 200, listSessions(query));
   if (method === "POST" && path === "/v1/sessions") return send(res, 201, await createSession(req));
@@ -1602,6 +1711,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
+notes.reset();
 seed();
 admin.reset();
 server.listen(PORT, "127.0.0.1", () => {

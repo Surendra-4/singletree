@@ -110,9 +110,10 @@ describe("what the command bar offers for the open session", () => {
 
 describe("finding a command", () => {
   const find = (query: string) =>
-    matchingCommands([...commandsFor(opened(...run(1))), ...generalCommands(true)], query).map(
-      commandWords,
-    );
+    matchingCommands(
+      [...commandsFor(opened(...run(1))), ...generalCommands(true, true)],
+      query,
+    ).map(commandWords);
 
   it("goes by the beginnings of its words, in any order and case", () => {
     expect(find("th")).toEqual([
@@ -126,7 +127,7 @@ describe("finding a command", () => {
     ]);
     expect(find("AGAIN try")).toEqual(["Try the last message again"]);
     expect(find("heme")).toEqual([]);
-    expect(find("  ")).toHaveLength(10);
+    expect(find("  ")).toHaveLength(11);
   });
 
   it("says that deleting takes all that is related to the session", () => {
@@ -139,8 +140,13 @@ describe("finding a command", () => {
   });
 
   it("offers the theme that is not on", () => {
-    expect(generalCommands(false)).toContainEqual({ id: "dark" });
-    expect(generalCommands(true)).toContainEqual({ id: "light" });
+    expect(generalCommands(false, false)).toContainEqual({ id: "dark" });
+    expect(generalCommands(true, false)).toContainEqual({ id: "light" });
+  });
+
+  it("offers the notes only where there are some to see or to add", () => {
+    expect(generalCommands(false, true)).toContainEqual({ id: "memory" });
+    expect(generalCommands(false, false)).not.toContainEqual({ id: "memory" });
   });
 });
 

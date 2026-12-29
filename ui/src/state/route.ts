@@ -4,7 +4,7 @@
 export const isAdminPath = (path: string): boolean => /^\/admin\/?$/.test(path);
 
 /** Where the interface goes by itself. */
-export type Place = { view: "new" } | { view: "session"; id: string };
+export type Place = { view: "new" } | { view: "memory" } | { view: "session"; id: string };
 
 /** `missing` is an address that names no place. Only the user can bring one. */
 export type Route = Place | { view: "missing" };
@@ -13,6 +13,7 @@ const START = new Set(["", "#", "#/", "#/new"]);
 
 export function routeOf(hash: string): Route {
   if (START.has(hash)) return { view: "new" };
+  if (hash === "#/memory") return { view: "memory" };
   const id = /^#\/s\/([^/]+)$/.exec(hash)?.[1];
   if (id === undefined) return { view: "missing" };
   try {
@@ -24,5 +25,5 @@ export function routeOf(hash: string): Route {
 }
 
 export function hashOf(place: Place): string {
-  return place.view === "session" ? `#/s/${encodeURIComponent(place.id)}` : "#/new";
+  return place.view === "session" ? `#/s/${encodeURIComponent(place.id)}` : `#/${place.view}`;
 }

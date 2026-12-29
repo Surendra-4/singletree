@@ -12,7 +12,7 @@ export type Command =
   | { id: "rewind" | "fork" | "fork_here"; seq: number }
   | { id: "now" | "show_files" | "hide_files" | "stop" | "rename" }
   | { id: "delete"; sessions: number | null }
-  | { id: "new" | "dark" | "light" | "shortcuts" | "connection" };
+  | { id: "new" | "memory" | "dark" | "light" | "shortcuts" | "connection" };
 
 const WORDS: Record<Exclude<Command["id"], "delete">, string> = {
   retry: "Try the last message again",
@@ -25,6 +25,7 @@ const WORDS: Record<Exclude<Command["id"], "delete">, string> = {
   stop: "Stop the run",
   rename: "Rename this session",
   new: "New session",
+  memory: "Memory",
   dark: "Use the dark theme",
   light: "Use the light theme",
   shortcuts: "Keyboard shortcuts",
@@ -78,9 +79,10 @@ export function sessionCommands(
   return commands;
 }
 
-/** `dark`: the dark theme is the one that is on. */
-export const generalCommands = (dark: boolean): Command[] => [
+/** `dark`: the dark theme is the one that is on. `memory`: there are notes to see or to add. */
+export const generalCommands = (dark: boolean, memory: boolean): Command[] => [
   { id: "new" },
+  ...(memory ? [{ id: "memory" } as const] : []),
   { id: dark ? "light" : "dark" },
   { id: "shortcuts" },
   { id: "connection" },

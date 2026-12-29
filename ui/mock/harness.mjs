@@ -1,6 +1,7 @@
 // Pure pieces shared by the mock server and its fixtures: event constructors that always emit
 // every field of `events.py` with its default, the six tools on an in-memory workspace, and the
-// call validation a real step runner does (repair, then grounding against live paths).
+// call validation a real step runner does (repair, then grounding against live paths). What the
+// web and note tools answer is in web.mjs and notes.mjs.
 
 import { createHash } from "node:crypto";
 
@@ -20,6 +21,7 @@ const DEFAULT_CONFIG = Object.freeze({
     verify_completion: true,
     snapshots: true,
     web: false,
+    memory: false,
     subagents: false,
   }),
   budgets: Object.freeze({
@@ -68,6 +70,8 @@ export const E = {
     checks: checks.map(check),
   }),
   messageDelivered: (message_id) => ({ type: "message.delivered", message_id }),
+  memoryShown: (notes) => ({ type: "memory.shown", notes }),
+  toolsOffered: ({ tools, unavailable }) => ({ type: "tools.offered", tools, unavailable }),
   runStarted: (run_id) => ({ type: "run.started", run_id }),
   modelRequested: ({
     call_id,
@@ -236,8 +240,22 @@ const SPECS = {
   run: { required: ["command"], fields: { command: "string", timeout_s: "number" } },
 };
 
-const TOOL_NAMES = Object.keys(SPECS);
-export const MUTATING = new Set(["write_file", "edit_file", "run"]);
+/** The tools a session is offered only when its features ask for them. */
+const ASKED_FOR = {
+  web: {
+    web_fetch: { required: ["url"], fields: { url: "string" } },
+    web_search: { required: ["query"], fields: { query: "string", max_results: "number" } },
+  },
+  memory: {
+    remember: { required: ["text"], fields: { text: "string" } },
+    recall: { required: ["query"], fields: { query: "string" } },
+    forget: { required: ["id"], fields: { id: "string" } },
+  },
+};
+
+export const MUTATING = new Set(["write_file", "edit_file", "run", "remember", "forget"]);
+/** They change the notes and no file, so no record of the files follows them. */
+export const OUTSIDE_WORKSPACE = new Set(["remember", "forget"]);
 
 const fail = (kind, message) => ({
   ok: false,
@@ -471,17 +489,23 @@ function coerce(value, type) {
  * Turn what the model wrote into a `ProposedCall` body: `{name, args, repairs, invalid}`.
  * `rawArgs` is an object, or a string when the model's JSON could not be parsed.
  */
-export function validateCall(workspace, rawName, rawArgs) {
+export function validateCall(workspace, rawName, rawArgs, features = {}) {
   const repairs = [];
   let name = rawName;
-  if (!SPECS[name]) {
-    const sameCase = TOOL_NAMES.find((t) => t.toLowerCase() === rawName.toLowerCase());
-    const close = nearest(rawName.toLowerCase(), TOOL_NAMES).filter((n) => n.d <= 2);
+  const specs = {
+    ...SPECS,
+    ...(features.web && ASKED_FOR.web),
+    ...(features.memory && ASKED_FOR.memory),
+  };
+  const names = Object.keys(specs);
+  if (!specs[name]) {
+    const sameCase = names.find((t) => t.toLowerCase() === rawName.toLowerCase());
+    const close = nearest(rawName.toLowerCase(), names).filter((n) => n.d <= 2);
     const fixed = sameCase ?? (close.length === 1 ? close[0].c : null);
     if (!fixed) {
       const invalid = errorInfo(
         "unknown_tool",
-        `There is no tool named ${JSON.stringify(rawName)}. Tools: ${TOOL_NAMES.join(", ")}.`,
+        `There is no tool named ${JSON.stringify(rawName)}. Tools: ${names.join(", ")}.`,
       );
       return {
         name: rawName,
@@ -497,7 +521,7 @@ export function validateCall(workspace, rawName, rawArgs) {
     const invalid = errorInfo("invalid_arguments", "The arguments are not a JSON object.");
     return { name, args: {}, repairs, invalid };
   }
-  const spec = SPECS[name];
+  const spec = specs[name];
   const args = {};
   for (const [key, value] of Object.entries(rawArgs)) {
     const type = spec.fields[key];
