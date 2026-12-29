@@ -5,14 +5,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from singletree.bus.memory import MemoryBus
+from singletree.config import MemoryConfig
 from singletree.engine import Engine
 from singletree.events import Event
 from singletree.protocols import EngineDeps
 from singletree.replay.log import Diverged, Finished, ReplayLog, Restart
 from singletree.replay.report import Divergence, ReplayReport
-from singletree.replay.standins import NoSandbox, RecordedModel, RecordedSteps, RecordedTools
+from singletree.replay.standins import (
+    NoSandbox,
+    RecordedModel,
+    RecordedNotes,
+    RecordedSteps,
+    RecordedTools,
+)
 from singletree.testing import ImmediateScheduler
 from singletree.tools import builtin_registry
+from singletree.tools.memory import add_memory_tools
 
 _WORKER = "replay"
 
@@ -25,6 +33,8 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
     not a session log.
     """
     log = await ReplayLog.open(events)
+    tools = builtin_registry()
+    add_memory_tools(tools, log, MemoryConfig())  # for their specs: results come from the log
     engine = Engine(
         EngineDeps(
             store=log,
@@ -32,11 +42,12 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
             models=RecordedModel(log),
             scheduler=ImmediateScheduler(),
             sandboxes=NoSandbox(log),
-            tools=RecordedTools(log, builtin_registry()),
+            tools=RecordedTools(log, tools),
             steps=RecordedSteps(log),
             new_id=log.new_id,
             now=log.now,
             monotonic=lambda: 0.0,
+            notes=RecordedNotes(log),
         ),
         sleep=_no_sleep,
     )

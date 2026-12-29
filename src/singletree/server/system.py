@@ -36,6 +36,7 @@ async def meta(state: State) -> Meta:
         auth=runtime.config.auth,
         default_config=default_config(runtime.models, runtime.config.limits),
         limits=runtime.config.limits,
+        memory=runtime.config.memory.enabled,
     )
 
 

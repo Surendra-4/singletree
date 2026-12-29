@@ -120,6 +120,8 @@ Decision order, first match wins:
      `run.completed(status="completed", verified=false)`.
    - no checks: `run.completed(status="completed", verified=null)`.
 6. **Otherwise call the model**, after these pre-steps in order:
+   - before the first model call of a session with `features.memory`: record the notes of
+     earlier sessions as `memory.shown`, when there are any (see "Memory").
    - first step of a session's first run and `features.env_brief`: run `list_files` as a harness
      call (`tool.requested(origin="harness")` ... `tool.completed`) so the model starts with the
      workspace layout and the reference table starts with its files.
@@ -407,6 +409,38 @@ command nested deeper than a path can say (4,096 bytes) are recorded, forked and
 others. A snapshot leaves out what is more than 128 levels deep, the workspace being the first, and
 the log has a warning with their number. A deletion has no such limit.
 
+## Memory (`notes.py`, `tools/memory.py`)
+
+Notes that outlive a session, kept per tenant in the table `notes`: id, tenant, text, time, who
+wrote it (`model` or `user`) and the session it was saved in. The operator turns memory on with
+`[memory] enabled`; a session asks for it with `features.memory`, and is refused when it is made
+while the server has memory off. A note is one line: whatever is written is joined into one with
+single spaces. A tenant keeps at most `memory.max_notes_per_tenant` notes (200) of at most
+`memory.max_note_chars` characters (400), and no text twice.
+
+- **Tools.** `remember {text}`, `recall {query}` and `forget {id}`, offered besides the six to the
+  sessions that ask. `recall` returns at most 5 notes, those that share most words with the query
+  first and, among equals, the newest; letter case does not count, and no model is asked, so
+  every store ranks alike. `id` is a reference parameter of the kind `note`: with grounding on,
+  a session can forget only a note it has been shown, by its start, `remember` or `recall`.
+- **Changes, but not of the workspace.** `remember` and `forget` are mutating, so permission mode
+  `ask` holds them for approval and `readonly` denies them. They are named in
+  `OUTSIDE_WORKSPACE` (`protocols.py`): no snapshot follows them and a fork does not wait for
+  one. A field of `ToolSpec` would say the same and change the recorded `tools_digest` of every
+  session.
+- **What a new session is shown.** Before its first model call the engine records `memory.shown`
+  with the newest notes that fit, as lines, in `memory.max_shown_chars` characters (1200). The
+  model reads them among its messages, after a `[harness]` line that says they are data, and
+  their ids become references. They are not in the system text, whose prefix the sessions of a
+  model server share in its cache. Without a note nothing is recorded. Notes saved later by
+  other sessions are not pushed into a running one; `recall` finds them. A log holds all the
+  model was shown, so a replay needs no store of notes.
+- **A fork or a rewind does not undo a note.** A note saved or deleted after the fork point stays
+  saved or deleted, in the fork as everywhere. A fork carries what its parent was shown, and is
+  not shown the notes again.
+- **Deleting.** A note stays when its session is deleted; the session id on it stays as text. It
+  goes when the tenant deletes it, or with the tenant. A backup holds the notes.
+
 ## Scheduling (`scheduler/`)
 
 `SlotScheduler.lease(endpoint, session_id, tenant_id)`:
@@ -470,7 +504,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, whether it has memory |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -488,6 +522,9 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
+| `GET /v1/memories` | `limit=50` (1 to 200), `before` | `{memories: Note[], next_before}`, newest first |
+| `POST /v1/memories` | `{text}` | 201 `Note`, or 200 with the note that has this text; 409 `memory_off`, 413 `note_too_large`, 429 `too_many_notes` |
+| `DELETE /v1/memories/{id}`, `/v1/memories` | | 204; one note (404 when the tenant has none of this id) or all. These and the list work also with memory off |
 | `/v1/admin/...` | | the admin page's API, see "Admin page" |
 | `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key. The first two answer `HEAD` as well |
 | `GET /`, `/admin`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
@@ -678,9 +715,9 @@ the server, which may be running: `singletree tenants create|list|email|delete`,
   then revokes the old one. `keys list` shows the last day (UTC) each key was used on. The
   first request of a day writes it, and no other.
 - `tenants delete ID` revokes the tenant's keys first, so that nothing new comes in, then
-  deletes each session as below, then the tenant with its usage. It asks first unless `--yes` is
-  given. If it fails half way, the same command goes on from there. A request that had passed
-  its key check before that (an import that is still being uploaded, say) cannot leave a session
+  deletes each session as below, then the tenant with its usage and its notes. It asks first
+  unless `--yes` is given. If it fails half way, the same command goes on from there. A request
+  that had passed its key check before that (an import that is still being uploaded, say) cannot leave a session
   behind: the store creates none for a tenant that does not exist, and deletes no tenant that
   still has one.
 
@@ -959,7 +996,9 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
   `Features` field, reports the paired difference with a bootstrap confidence interval over
-  tasks, and writes `profiles/<model>.toml` with the fields that helped. When `profiles_dir`
+  tasks, and writes `profiles/<model>.toml` with the fields that helped. A sweep over all
+  fields leaves out `memory`, which changes nothing where the configuration has memory off:
+  `--field memory` measures it. When `profiles_dir`
   is set, the server applies the profile of a session's model at creation: fields the request
   sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running

@@ -96,6 +96,16 @@ class AdminConfig(Frozen):
         return addresses
 
 
+class MemoryConfig(Frozen):
+    """Notes that a tenant's sessions keep across sessions. Off unless turned on."""
+
+    enabled: bool = False
+    max_notes_per_tenant: int = Field(default=200, gt=0)
+    max_note_chars: int = Field(default=400, gt=0)
+    # characters of notes, newest first, that a new session is shown; 0 shows none
+    max_shown_chars: int = Field(default=1200, ge=0)
+
+
 class ServerConfig(Frozen):
     database_url: str = "sqlite:///data/singletree.db"
     host: str = "127.0.0.1"
@@ -105,6 +115,7 @@ class ServerConfig(Frozen):
     sandbox: SandboxConfig = SandboxConfig()
     limits: Limits = Limits()
     admin: AdminConfig = AdminConfig()
+    memory: MemoryConfig = MemoryConfig()
     auth: Literal["api_key", "none"] = "api_key"  # "none" serves one local tenant without keys
     # Host names a request may be addressed to. Unset, a server without keys answers to this
     # machine's own names and a server with keys to any; an empty list allows any name.

@@ -17,7 +17,7 @@ from singletree.ids import new_id
 from singletree.metrics import Metrics
 from singletree.runtime import Runtime
 from singletree.scheduler import Worker
-from singletree.server import admin, files, sessions, stream, system, transfer
+from singletree.server import admin, files, memories, sessions, stream, system, transfer
 from singletree.server.errors import install_error_handlers
 from singletree.server.hostcheck import HostCheck, allowed_hosts
 from singletree.server.middleware import (
@@ -108,7 +108,7 @@ def create_app(runtime: Runtime) -> FastAPI:
     install_error_handlers(app)
     app.include_router(system.ops_router)
     if serves_api:
-        for module in (transfer, sessions, stream, files, admin):
+        for module in (transfer, sessions, stream, files, memories, admin):
             app.include_router(module.router)
         app.include_router(system.api_router)
         add_root_routes(app, api_docs=config.api_docs)

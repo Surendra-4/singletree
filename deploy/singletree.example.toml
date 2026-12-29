@@ -206,3 +206,17 @@ max_checks_per_message = 8
 emails = []
 # Hours a sign-in lasts, 1 to 720.
 session_hours = 12
+
+[memory]
+# Notes that a tenant's sessions keep across sessions. A session asks for them with
+# `features.memory`; it then has the tools remember, recall and forget, and is shown the newest
+# notes before its first step. Turned off (the default), no session can ask for them. A tenant
+# lists and deletes its notes with GET and DELETE /v1/memories.
+enabled = false
+# Notes one tenant may keep. At the limit, one has to be forgotten before another is saved.
+max_notes_per_tenant = 200
+# Longest note, in characters.
+max_note_chars = 400
+# Characters of notes, newest first, that a new session is shown. They take room in every such
+# session's context. 0 shows none; recall still finds them.
+max_shown_chars = 1200

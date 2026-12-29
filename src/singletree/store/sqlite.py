@@ -39,6 +39,8 @@ from singletree.protocols import (
     LeaseLost,
     LiveSession,
     LiveSessions,
+    Note,
+    NoteAuthor,
     NotFound,
     RunOutcome,
     SeqConflict,
@@ -349,6 +351,17 @@ def _api_key(row: sqlite3.Row) -> ApiKey:
     )
 
 
+def _note(row: sqlite3.Row) -> Note:
+    return Note(
+        id=row["id"],
+        tenant_id=row["tenant_id"],
+        text=row["text"],
+        created_at=_moment(row["created_at"]),
+        written_by=row["written_by"],
+        session_id=row["session_id"],
+    )
+
+
 def _event(row: sqlite3.Row) -> Event:
     return Event(
         session_id=row["session_id"],
@@ -619,7 +632,7 @@ class SqliteStore:
             if sessions.fetchone() is not None:
                 return False
             db.execute("DELETE FROM tenant_usage WHERE tenant_id = ?", (tenant_id,))
-            # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
+            # Its keys and notes go with the tenant: they refer to it with ON DELETE CASCADE.
             db.execute("DELETE FROM tenants WHERE id = ?", (tenant_id,))
             return True
 
@@ -675,6 +688,67 @@ class SqliteStore:
             "SELECT * FROM api_keys WHERE tenant_id = ? ORDER BY created_at, id", tenant_id
         )
         return [_api_key(row) for row in rows]
+
+    # ---- notes
+
+    async def add_note(
+        self,
+        tenant_id: str,
+        text: str,
+        *,
+        written_by: NoteAuthor,
+        session_id: str | None = None,
+        limit: int,
+    ) -> tuple[Note, bool] | None:
+        note = Note(
+            id=new_id("note"),
+            tenant_id=tenant_id,
+            text=text,
+            created_at=self._now(),
+            written_by=written_by,
+            session_id=session_id,
+        )
+
+        def add(db: sqlite3.Connection) -> tuple[Note, bool] | None:
+            _require_tenant(db, tenant_id)
+            same = db.execute(
+                "SELECT * FROM notes WHERE tenant_id = ? AND text = ?", (tenant_id, text)
+            ).fetchone()
+            if same is not None:
+                return _note(same), False
+            ((kept,),) = db.execute("SELECT count(*) FROM notes WHERE tenant_id = ?", (tenant_id,))
+            if kept >= limit:
+                return None
+            db.execute(
+                "INSERT INTO notes (id, tenant_id, text, written_by, session_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (note.id, tenant_id, text, written_by, session_id, _micros(note.created_at)),
+            )
+            return note, True
+
+        return await self._transact(add)
+
+    async def list_notes(
+        self, tenant_id: str, *, limit: int | None = None, before: str | None = None
+    ) -> list[Note]:
+        rows = await self._read(
+            "SELECT * FROM notes WHERE tenant_id = :tenant AND (:before IS NULL OR id < :before)"
+            " ORDER BY id DESC LIMIT :limit",
+            tenant=tenant_id,
+            before=before,
+            limit=-1 if limit is None else max(limit, 0),
+        )
+        return [_note(row) for row in rows]
+
+    async def delete_note(self, tenant_id: str, note_id: str) -> bool:
+        return bool(
+            await self._write(
+                "DELETE FROM notes WHERE tenant_id = ? AND id = ? RETURNING id", tenant_id, note_id
+            )
+        )
+
+    async def delete_notes(self, tenant_id: str) -> None:
+        await self._write("DELETE FROM notes WHERE tenant_id = ?", tenant_id)
 
     # ---- sessions
 

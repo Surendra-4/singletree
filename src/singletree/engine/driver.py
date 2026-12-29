@@ -30,6 +30,7 @@ from singletree.engine.decide import (
     StartRun,
     Wait,
     decide,
+    notes_due,
 )
 from singletree.events import (
     Appended,
@@ -41,6 +42,7 @@ from singletree.events import (
     Delta,
     ErrorInfo,
     EventData,
+    MemoryShown,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
@@ -57,6 +59,7 @@ from singletree.events import (
 )
 from singletree.offloop import off_loop
 from singletree.protocols import (
+    OUTSIDE_WORKSPACE,
     Capabilities,
     DeltaKind,
     DeltaSink,
@@ -253,6 +256,8 @@ class _Drive:
             self._stale = False
             endpoint = self._endpoint()
             effect = decide(self._state, now=self._deps.now(), specs=self._specs, endpoint=endpoint)
+            if isinstance(effect, Brief | CallModel) and await self._show_notes():
+                continue  # they are in the log now: decide again
             match effect:
                 case Idle():
                     return "idle"
@@ -280,6 +285,18 @@ class _Drive:
                 case CallModel(backoff_s, fallback):
                     own = self._state.config.model if endpoint is None else endpoint.name
                     await self._call_model(fallback or own, backoff_s)
+
+    async def _show_notes(self) -> bool:
+        """Record the notes of earlier sessions when they are due and there are any. From then
+        on the model is shown what the log holds, and a replay needs no store of notes."""
+        source = self._deps.notes
+        if source is None or not notes_due(self._state):
+            return False
+        notes = await source(self._tenant_id)
+        if not notes:
+            return False
+        await self._try_append([MemoryShown(notes=tuple(notes))])
+        return True
 
     def _with_usage(self, events: Sequence[EventData]) -> Sequence[EventData]:
         """`decide` closes a call that was cut off, and cannot know what the call had used. The
@@ -409,7 +426,8 @@ class _Drive:
                 full_output_path=result.full_output_path,
             )
         )
-        if self._specs[call.name].mutating and self._state.config.features.snapshots:
+        changed = self._specs[call.name].mutating and call.name not in OUTSIDE_WORKSPACE
+        if changed and self._state.config.features.snapshots:
             await self._snapshot(call.call_id)
 
     async def _invoke(self, call: ToolCall) -> ToolOutput:

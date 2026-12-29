@@ -54,6 +54,11 @@ class Variant(Frozen):
         return f"{self.field}={str(self.value).lower()}"
 
 
+# Switches that ask for something a server offers. Where it does not, they change nothing, so a
+# sweep over all switches leaves them out: name them to measure them.
+_ASKED_FOR = frozenset({"memory"})
+
+
 def _choices(annotation: object) -> tuple[bool | str, ...]:
     if annotation is bool:
         return (True, False)
@@ -70,7 +75,7 @@ def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
     return [
         Variant(field=name, value=value)
         for name, info in Features.model_fields.items()
-        if not fields or name in fields
+        if (name in fields if fields else name not in _ASKED_FOR)
         for value in _choices(info.annotation)
         if value != getattr(baseline, name)
     ]
