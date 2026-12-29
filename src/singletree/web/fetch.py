@@ -289,7 +289,7 @@ class WebClient:
 
     async def _read(self, response: httpx.Response) -> _Body | str:
         status = response.status_code
-        location = response.headers.get("location")
+        location: str | None = response.headers.get("location")
         if status in _REDIRECTS and location:
             return location
         if not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES:

@@ -985,7 +985,8 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
   `Features` field, reports the paired difference with a bootstrap confidence interval over
-  tasks, and writes `profiles/<model>.toml` with the fields that helped. When `profiles_dir`
+  tasks, and writes `profiles/<model>.toml` with the fields that helped. A switch that lets a
+  session reach further (`web`) is left out unless it is named. When `profiles_dir`
   is set, the server applies the profile of a session's model at creation: fields the request
   sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running

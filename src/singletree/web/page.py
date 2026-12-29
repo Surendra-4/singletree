@@ -68,9 +68,9 @@ def read_page(url: str, media_type: str, charset: str | None, body: bytes) -> Do
 def _decoded(body: bytes, charset: str | None, *, html: bool) -> str:
     """By the byte order mark, else by the charset the server named, else by the one the page
     names, else UTF-8. Bytes that are no character become U+FFFD."""
-    for mark, codec in _BOMS:
+    for mark, marked in _BOMS:
         if body.startswith(mark):
-            return body.decode(codec, errors="replace")
+            return body.decode(marked, errors="replace")
     codec = _codec(charset)
     if codec is None and html and (named := _META_CHARSET.search(body, 0, 4096)):
         codec = _codec(named[1].decode("ascii"))
