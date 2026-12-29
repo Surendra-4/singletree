@@ -10,9 +10,9 @@ This page says what protects whom, and what does not.
 - **An admin** is whoever an address in `admin.emails` belongs to. They see every tenant's name,
   email, key labels and how much it uses the server, and nothing of what it wrote. They can change
   nothing.
-- **The model is not trusted.** Text it reads (a file, a command's output) can tell it to do
-  something else, and small local models follow such text more readily than large ones. Treat
-  every tool call as if a stranger wrote it.
+- **The model is not trusted.** Text it reads (a file, a command's output, a web page) can tell
+  it to do something else, and small local models follow such text more readily than large ones.
+  Treat every tool call as if a stranger wrote it.
 
 ## What protects what
 
@@ -105,13 +105,14 @@ Read this list before exposing a deployment to people you do not know.
   or when the session is deleted).
 - **Prompt injection.** The system prompt tells the model that tool results are data. That is
   a request, not a control. The controls are the sandbox, the network setting and the
-  permission mode. `tests/e2e/test_injection.py` tests them with a model that obeys whatever it
-  reads in a file, a command's output, a search hit or a file name: text that poses as the
-  harness or as the user is not obeyed, an injected call waits for approval in `ask` and is
-  denied in `readonly`, a `write_file` under `.singletree/` is denied in every mode, and an
-  injected command finds no network and no secret of the server. Two things the harness does not prevent: in `auto` an
-  injected command runs, inside the sandbox; and a mark spelled with letters of another
-  alphabet that look the same is not recognised.
+  permission mode, and for the web tools the rules under "Web tools".
+  `tests/e2e/test_injection.py` tests the first three with a model that obeys whatever it reads
+  in a file, a command's output, a search hit or a file name: text that poses as the harness or
+  as the user is not obeyed, an injected call waits for approval in `ask` and is denied in
+  `readonly`, a `write_file` under `.singletree/` is denied in every mode, and an injected
+  command finds no network and no secret of the server. Two things the harness does not
+  prevent: in `auto` an injected command runs, inside the sandbox; and a mark spelled with
+  letters of another alphabet that look the same is not recognised.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks
   of `auth = "none"` stop web pages, because a browser states both truthfully. Any other
   program that can connect sends what it likes and can do everything. With keys, the Host
@@ -167,6 +168,51 @@ Read this list before exposing a deployment to people you do not know.
   Anything that can run script on the UI's origin can read them.
 - **`unsafe-process`** runs commands as the server's user with no isolation. It exists for
   development and tests. Its name is the warning.
+
+## Web tools
+
+Off unless the operator sets `web.fetch` or `web.search_url` and a session asks with
+`features.web`. The sandbox keeps its network setting. The requests are made by the server
+process, so a session with these tools lets a model, and whatever steers it, make your server
+talk to the web. Take it that **whoever writes a page the model reads can steer it**.
+
+**Which machines are reached.** Only http and https, only the ports of `web.ports` (80 and
+443), and only public IP addresses: a name is refused unless every address it resolves to is
+public. Loopback, private, link-local (cloud metadata services among them), carrier-grade NAT,
+multicast and reserved addresses are refused, as is every IPv6 form that carries an IPv4
+address, and IPv4 addresses written as one number, in hex or octal or with parts left out. The
+connection goes to the IP address that was checked, so a name that answers differently a moment
+later changes nothing. Every redirect is checked in the same way. No proxy, cookie or
+credential is used, and a site learns the server's IP address and `Singletree/<version>`.
+
+**What can leave.** A page can tell the model to put the contents of a file into an address.
+`web_fetch` therefore takes only an address the session has seen: one written in a user's
+message, one of a search result, or a link of a fetched page. The check holds with grounding
+off, an address that differs in its query is another address, and the request is made for the
+seen spelling, not for the model's. So a model cannot write a secret into an address.
+
+**What is not defended.**
+
+- **A choice is a message.** The model can choose among the addresses it has seen, and a page
+  decides which links it shows, up to 40. A page that offers one link per letter, and leads on
+  to a page like itself, can have a model spell a file out to its server, a fetch per letter.
+  The run's step budget bounds how much; nothing else does. A session that reads secrets
+  should not have the web.
+- **A search query is free text.** It goes to the search instance and from there to the
+  engines that instance asks, and a page can tell the model what to search for. Up to 400
+  characters leave per search.
+- **An address the user pasted is seen**, also one inside a mail or a document the user pasted
+  whole.
+- **The text of a page** is shown to the model as a tool result. That it is data and not an
+  instruction is a request to the model, not a control: in `auto` mode a command it talks the
+  model into runs, in the sandbox. `permission_mode = "ask"` holds changes for approval; the web
+  tools only read and are not held.
+- **Public addresses that are yours.** The server's own public address, and services that trust
+  requests from it, look like any other public address. Put them in `web.block_hosts`.
+- **Load on others.** Sessions can fetch from one site as fast as their budgets allow, and one
+  tenant can hold all `web.max_concurrent` places for up to `web.timeout_s` each.
+- **The search address is yours.** `web.search_url` is not checked and may be on your own
+  network; only its `/search` is asked, with the query as a parameter.
 
 ## Recommended deployment
 
