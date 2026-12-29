@@ -60,6 +60,23 @@ export async function openApp(page: Page, mock: string, path = "/#/new") {
   await expect(rail(page).getByRole("button", { name: /^Connection: .*connected/ })).toBeVisible();
 }
 
+/** The mock signs people in through a provider from here on, until it is reset. */
+export const oidc = (page: Page, mock: string, person: { email?: string; name?: string } = {}) =>
+  page.request.post(`${mock}/__mock/oidc`, { data: person });
+
+export const signInButton = (page: Page) =>
+  page.getByRole("link", { name: "Sign in with Example ID" });
+
+/** A fresh mock that signs people in, and the sign-in screen at `path`. */
+export async function openSignedOut(page: Page, mock: string, path = "/#/new") {
+  await page.request.post(`${mock}/__mock/reset`);
+  await oidc(page, mock);
+  // From elsewhere, so that the app is loaded anew where it was open before.
+  await page.goto("about:blank");
+  await page.goto(path);
+  await expect(signInButton(page)).toBeVisible();
+}
+
 export async function openSession(page: Page, title: string) {
   await sessionRow(page, title).first().click();
   await expect(heading(page, title)).toBeVisible();
