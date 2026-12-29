@@ -25,7 +25,7 @@ from singletree.backup import files as files_backup
 from singletree.backup import postgres as postgres_backup
 from singletree.bus import open_bus
 from singletree.events import SessionConfig, SessionCreated, UserMessage, WorkspaceSnapshotted
-from singletree.protocols import EventStore
+from singletree.protocols import EventStore, PendingSignIn
 from singletree.sandbox.process import ProcessSandboxProvider
 from singletree.store import postgres as postgres_store
 from singletree.store import sqlite as sqlite_store
@@ -207,6 +207,39 @@ def test_a_restore_brings_back_no_sign_in_to_the_admin_page(
     nobody_is_signed_in(before, early)
 
 
+def test_a_restore_brings_back_no_sign_in_through_an_identity_provider(
+    deployment: Deployment, tmp_path: Path
+) -> None:
+    pending = PendingSignIn(nonce="a-nonce", verifier="a-verifier", return_to="/")
+
+    async def sign_in(store: EventStore) -> tuple[str, str]:
+        """A signed-in browser, and a sign-in that is at the provider."""
+        tenant = await store.tenant_for_email(ADMIN, name="Grace")
+        _, token = await store.create_browser_session(
+            tenant.id, email=ADMIN, name="Grace", verified=True, session_s=3600
+        )
+        return token, await store.create_pending_sign_in(pending, browser="b", ttl_s=600)
+
+    fill(deployment)
+    token, state = deployment.use(sign_in)
+
+    made = write_backup(deployment.config, tmp_path / "backup")
+
+    assert not {"signin_states", "browser_sessions"} & made.tables.keys()
+    held = [path for path in (tmp_path / "backup").rglob("*") if path.is_file()]
+    for secret in (hash_secret(token), hash_secret(state), "a-verifier"):
+        assert not any(secret.encode() in path.read_bytes() for path in held)
+
+    restore_backup(deployment.config, tmp_path / "backup", replace=True)
+
+    async def check(store: EventStore) -> None:
+        assert await store.get_browser_session(token) is None
+        assert await store.redeem_pending_sign_in(state, browser="b") is None
+        assert await store.list_browser_sessions() == []
+
+    deployment.use(check)
+
+
 def test_a_backup_says_what_it_is_and_is_for_its_owner_alone(
     deployment: Deployment, tmp_path: Path
 ) -> None:
@@ -219,6 +252,8 @@ def test_a_backup_says_what_it_is_and_is_for_its_owner_alone(
     # In PostgreSQL `bus_inflight` holds nothing a crash may not lose, so it is not kept.
     kept = {table: len(found) for table, found in rows(deployment).items()}
     for table in ("bus_inflight", "admin_codes", "admin_sessions"):
+        kept.pop(table, None)
+    for table in ("signin_states", "browser_sessions"):
         kept.pop(table, None)
     assert made.tables == kept
     assert (made.tables["tenants"], made.tables["sessions"], made.tables["events"]) == (1, 2, 6)
@@ -634,7 +669,13 @@ def test_postgres_every_table_and_function_of_the_schema_is_known_from_the_migra
 
     assert known | {"schema_migrations"} == postgres.rows().keys()
     unlogged = known - set(postgres_backup._kept_tables(newest(postgres)))
-    assert unlogged == {"bus_inflight", "admin_codes", "admin_sessions"}
+    assert unlogged == {
+        "bus_inflight",
+        "admin_codes",
+        "admin_sessions",
+        "signin_states",
+        "browser_sessions",
+    }
     assert not re.search(r"\b(SERIAL|BIGSERIAL|IDENTITY|SEQUENCE)\b", sql, re.IGNORECASE)
 
 

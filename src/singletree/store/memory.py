@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from operator import add
 
+from singletree.emails import compared
 from singletree.events import (
     Event,
     EventData,
@@ -25,6 +26,7 @@ from singletree.protocols import (
     ActiveTenants,
     AdminSession,
     ApiKey,
+    BrowserSession,
     DayUsage,
     FamilyMember,
     LeaseLost,
@@ -33,6 +35,7 @@ from singletree.protocols import (
     Note,
     NoteAuthor,
     NotFound,
+    PendingSignIn,
     RunOutcome,
     SeqConflict,
     SessionRecord,
@@ -45,6 +48,8 @@ from singletree.protocols import (
 from singletree.store.keys import (
     ADMIN_CODE_PREFIX,
     ADMIN_SESSION_PREFIX,
+    SIGNIN_SESSION_PREFIX,
+    SIGNIN_STATE_PREFIX,
     hash_secret,
     new_secret,
     secret_prefix,
@@ -116,6 +121,9 @@ class MemoryStore:
         self._notes: dict[str, Note] = {}  # id -> note
         self._admin_codes: dict[str, tuple[str, datetime]] = {}  # hash -> address, expiry
         self._admin_sessions: dict[str, AdminSession] = {}  # token hash -> session
+        # state hash -> the hash of the browser's secret, the sign-in, expiry
+        self._pending_sign_ins: dict[str, tuple[str, PendingSignIn, datetime]] = {}
+        self._browser_sessions: dict[str, BrowserSession] = {}  # token hash -> session
 
     async def migrate(self) -> None:
         return None
@@ -151,6 +159,9 @@ class MemoryStore:
             return False
         del self._tenants[tenant_id]
         self._keys = {h: k for h, k in self._keys.items() if k.tenant_id != tenant_id}
+        self._browser_sessions = {
+            h: s for h, s in self._browser_sessions.items() if s.tenant_id != tenant_id
+        }
         self._notes = {i: n for i, n in self._notes.items() if n.tenant_id != tenant_id}
         for used in [used for used in self._usage if used[0] == tenant_id]:
             del self._usage[used]
@@ -628,3 +639,80 @@ class MemoryStore:
     async def keep_admin_signins(self, emails: Sequence[str]) -> None:
         self._admin_sessions = {h: s for h, s in self._admin_sessions.items() if s.email in emails}
         self._admin_codes = {h: c for h, c in self._admin_codes.items() if c[0] in emails}
+
+    # ---- signing in through an identity provider
+
+    async def tenant_for_email(self, email: str, *, name: str) -> Tenant:
+        for tenant in await self.list_tenants():
+            if tenant.email is not None and compared(tenant.email) == email:
+                return tenant
+        return await self.create_tenant(name, email=email)
+
+    async def create_pending_sign_in(
+        self, pending: PendingSignIn, *, browser: str, ttl_s: float
+    ) -> str:
+        now = self._now()
+        self._pending_sign_ins = {h: p for h, p in self._pending_sign_ins.items() if p[2] > now}
+        state = new_secret(SIGNIN_STATE_PREFIX)
+        expires_at = now + timedelta(seconds=ttl_s)
+        self._pending_sign_ins[hash_secret(state)] = hash_secret(browser), pending, expires_at
+        return state
+
+    async def redeem_pending_sign_in(self, state: str, *, browser: str) -> PendingSignIn | None:
+        hashed = hash_secret(state)
+        found = self._pending_sign_ins.get(hashed)
+        if found is None:
+            return None
+        left_from, pending, expires_at = found
+        if expires_at <= self._now() or left_from != hash_secret(browser):
+            return None
+        del self._pending_sign_ins[hashed]
+        return pending
+
+    async def create_browser_session(
+        self, tenant_id: str, *, email: str, name: str, verified: bool, session_s: float
+    ) -> tuple[BrowserSession, str]:
+        if tenant_id not in self._tenants:
+            raise NotFound(f"tenant {tenant_id}")
+        now = self._now()
+        self._browser_sessions = {
+            h: s for h, s in self._browser_sessions.items() if s.expires_at > now
+        }
+        session = BrowserSession(
+            tenant_id=tenant_id,
+            email=email,
+            name=name,
+            verified=verified,
+            created_at=now,
+            expires_at=now + timedelta(seconds=session_s),
+        )
+        token = new_secret(SIGNIN_SESSION_PREFIX)
+        self._browser_sessions[hash_secret(token)] = session
+        return session, token
+
+    async def get_browser_session(self, token: str) -> BrowserSession | None:
+        session = self._browser_sessions.get(hash_secret(token))
+        return session if session is not None and session.expires_at > self._now() else None
+
+    async def delete_browser_session(self, token: str) -> None:
+        self._browser_sessions.pop(hash_secret(token), None)
+
+    async def list_browser_sessions(self) -> list[BrowserSession]:
+        now = self._now()
+        return sorted(
+            (s for s in self._browser_sessions.values() if s.expires_at > now),
+            key=lambda s: (s.created_at, s.email),
+        )
+
+    async def delete_browser_sessions(
+        self, *, email: str | None = None, tenant_id: str | None = None
+    ) -> int:
+        now = self._now()
+        ended = {
+            h: s
+            for h, s in self._browser_sessions.items()
+            if s.email == email or s.tenant_id == tenant_id
+        }
+        for token_hash in ended:
+            del self._browser_sessions[token_hash]
+        return sum(session.expires_at > now for session in ended.values())

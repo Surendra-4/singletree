@@ -218,6 +218,26 @@ class AdminSession(Frozen):
     expires_at: datetime
 
 
+class BrowserSession(Frozen):
+    """A person's sign-in through the identity provider that has neither run out nor been
+    ended."""
+
+    tenant_id: str
+    email: str  # in the form `emails.compared` gives
+    name: str
+    verified: bool  # the provider said the address is the person's
+    created_at: datetime
+    expires_at: datetime
+
+
+class PendingSignIn(Frozen):
+    """What a sign-in that has left for the identity provider needs when it comes back."""
+
+    nonce: str  # that the ID token must carry
+    verifier: str  # of PKCE
+    return_to: str  # a path of this deployment
+
+
 class SessionRecord(Frozen):
     id: str
     tenant_id: str
@@ -538,6 +558,51 @@ class EventStore(Protocol):
 
     async def keep_admin_signins(self, emails: Sequence[str]) -> None:
         """End the sessions and codes of every address but these."""
+        ...
+
+    # Signing in through an identity provider. The state a sign-in leaves with and the token of
+    # the session it starts are secrets like API keys: only their hashes are stored. A deleted
+    # tenant takes its sessions with it.
+
+    async def tenant_for_email(self, email: str, *, name: str) -> Tenant:
+        """The oldest tenant whose email is `email`, compared as `emails.compared` does; the
+        address is given in that form. Without one, a tenant with this name and email is made,
+        and of callers that ask for it at once all get the same."""
+        ...
+
+    async def create_pending_sign_in(
+        self, pending: PendingSignIn, *, browser: str, ttl_s: float
+    ) -> str:
+        """Keep a sign-in that leaves for the provider, for `ttl_s` seconds, and return its new
+        `state`. `browser` is a secret of the browser it leaves from."""
+        ...
+
+    async def redeem_pending_sign_in(self, state: str, *, browser: str) -> PendingSignIn | None:
+        """Take the sign-in with this state that left from this browser. None when there is
+        none: unknown, used, expired or of another browser. A state works once."""
+        ...
+
+    async def create_browser_session(
+        self, tenant_id: str, *, email: str, name: str, verified: bool, session_s: float
+    ) -> tuple[BrowserSession, str]:
+        """A session of the tenant that lasts `session_s` seconds, and its token. NotFound
+        without such a tenant."""
+        ...
+
+    async def get_browser_session(self, token: str) -> BrowserSession | None:
+        """The session with this token, while it has not expired."""
+        ...
+
+    async def delete_browser_session(self, token: str) -> None: ...
+    async def list_browser_sessions(self) -> list[BrowserSession]:
+        """The sessions that have not expired, oldest first."""
+        ...
+
+    async def delete_browser_sessions(
+        self, *, email: str | None = None, tenant_id: str | None = None
+    ) -> int:
+        """End the sessions of this address and those of this tenant. Returns how many had not
+        expired."""
         ...
 
 

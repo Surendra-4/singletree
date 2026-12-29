@@ -11,12 +11,15 @@ from typing import Annotated
 from fastapi import Depends, Request
 from starlette.applications import Starlette
 
+from singletree.config import OidcConfig
 from singletree.metrics import Metrics
-from singletree.protocols import EventStore, SessionRecord
+from singletree.protocols import BrowserSession, EventStore, SessionRecord
 from singletree.runtime import Runtime
 from singletree.sandbox.workspaces import is_session_id
 from singletree.server.adminschemas import RecentOverview
 from singletree.server.errors import ApiError, not_found, retry_after
+from singletree.server.hostcheck import from_own_pages
+from singletree.server.oidc import Provider
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.readiness import Readiness
 
@@ -28,6 +31,10 @@ LOCAL_TENANT_NAME = "local"
 # person who mistypes a key a few times, with a client that asks several routes at once, stays
 # well under it.
 FAILED_AUTH_PER_MINUTE = 30
+# Sign-ins through the identity provider that one client address may begin in a minute. Each one
+# is a row in the store, made for whoever asks.
+SIGNIN_STARTS_PER_MINUTE = 30
+_READING_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # A tenant at its session limit gets room when it deletes a session, which no clock predicts;
 # this is how long a client should wait before it asks again.
 _SESSION_CAP_RETRY_S = 60.0
@@ -40,6 +47,10 @@ class AppState:
     readiness: Readiness
     limiter: RateLimiter  # requests, per key
     failed_auth: RateLimiter  # requests without a valid key or sign-in code, per client address
+    signin_starts: RateLimiter = field(
+        default_factory=lambda: RateLimiter(SIGNIN_STARTS_PER_MINUTE)
+    )
+    provider: Provider | None = None  # the identity provider, with auth = "oidc"
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     recent_overview: RecentOverview = field(default_factory=RecentOverview)  # of the admin page
     # Set when the process starts to shut down: event streams end instead of holding it open.
@@ -87,12 +98,49 @@ async def caller(request: Request, state: State) -> Caller:
 
 
 async def resolve_caller(request: Request, state: AppState) -> Caller | None:
-    """Whose request this is as the store sees its key now, or None without a valid key."""
-    if state.runtime.config.auth == "none":
+    """Whose request this is as the store sees its key now, or None without a valid key. With
+    `auth = "oidc"` a request that brings no key may be signed in by its cookie instead."""
+    auth = state.runtime.config.auth
+    if auth == "none":
         return Caller(tenant_id=await local_tenant_id(state), key_id=LOCAL_TENANT_NAME)
     secret = bearer_secret(request)
-    key = None if secret is None else await state.runtime.store.resolve_api_key(secret)
-    return None if key is None else Caller(tenant_id=key.tenant_id, key_id=key.id)
+    if secret is not None:
+        key = await state.runtime.store.resolve_api_key(secret)
+        return None if key is None else Caller(tenant_id=key.tenant_id, key_id=key.id)
+    session = await browser_session(request, state) if auth == "oidc" else None
+    if session is None:
+        return None
+    # One request budget for a person, however many browsers they are signed in on.
+    return Caller(tenant_id=session.tenant_id, key_id=f"signin:{session.tenant_id}")
+
+
+def session_cookie(config: OidcConfig) -> str:
+    """The name of the cookie that signs a browser in. Over https the prefix makes a browser
+    take it only from this host, sent securely: no neighbouring site can plant one."""
+    return f"{'__Host-' if config.https else ''}singletree_session"
+
+
+async def browser_session(request: Request, state: AppState) -> BrowserSession | None:
+    """The sign-in whose cookie the request brings, while it has not expired or been ended and
+    its address is still let in. Raises 403 for a request that would change something and does
+    not come from a page of this deployment."""
+    config = state.runtime.config.oidc
+    token = request.cookies.get(session_cookie(config))
+    if token is None:
+        return None
+    session = await state.runtime.store.get_browser_session(token)
+    # Asked every time, as the admin page asks its list.
+    if session is None or config.refusal(session.email, verified=session.verified) is not None:
+        return None
+    changes = request.method not in _READING_METHODS
+    if changes and not from_own_pages(request.headers, config.public_url):
+        raise ApiError(
+            403,
+            "cross_origin",
+            "a request signed in by cookie may only change something from this deployment's own "
+            "pages; a program sends an API key",
+        )
+    return session
 
 
 def bearer_secret(request: Request) -> str | None:
@@ -121,11 +169,13 @@ async def local_tenant_id(state: AppState) -> str:
     return tenant.id
 
 
-def unauthorized() -> ApiError:
+def unauthorized(auth: str) -> ApiError:
+    """The answer to a request that shows nobody, on a server with this `auth`."""
+    ways = "send a valid API key as 'Authorization: Bearer <key>'"
     return ApiError(
         401,
         "unauthorized",
-        "send a valid API key as 'Authorization: Bearer <key>'",
+        f"sign in, or {ways}" if auth == "oidc" else ways,
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -147,7 +197,7 @@ def _not_authenticated(request: Request, state: AppState) -> ApiError:
             "no valid API key",
             headers=retry_after(wait_s),
         )
-    return unauthorized()
+    return unauthorized(state.runtime.config.auth)
 
 
 Auth = Annotated[Caller, Depends(caller)]

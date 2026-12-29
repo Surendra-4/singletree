@@ -487,8 +487,10 @@ tenant is at its cap.
 ## Server (`server/`)
 
 Base path `/v1`. Auth is `Authorization: Bearer <key>`; a key maps to one tenant and every query
-is scoped to it. `auth = "none"` serves a single built-in tenant for local use. The routes of the
-admin page take a session of their own kind instead, see "Admin page".
+is scoped to it. `auth = "none"` serves a single built-in tenant for local use. With
+`auth = "oidc"` keys work the same, and a browser is signed in by a cookie instead, see "Sign-in
+through an identity provider". The routes of the admin page take a session of their own kind, see
+"Admin page".
 
 **Hosts and origins.** A request addressed to a host that is not in `allowed_hosts` is answered
 421 `host_not_allowed`; the port in the Host header and its letter case are ignored. Left
@@ -526,6 +528,7 @@ rebinding or by a plain cross-site request.
 | `POST /v1/memories` | `{text}` | 201 `Note`, or 200 with the note that has this text; 409 `memory_off`, 413 `note_too_large`, 429 `too_many_notes` |
 | `DELETE /v1/memories/{id}`, `/v1/memories` | | 204; one note (404 when the tenant has none of this id) or all. These and the list work also with memory off |
 | `/v1/admin/...` | | the admin page's API, see "Admin page" |
+| `/v1/auth/...` | | how to sign in, and with `auth = "oidc"` doing so, see "Sign-in through an identity provider" |
 | `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key. The first two answer `HEAD` as well |
 | `GET /`, `/admin`, and the files of the UI's build | | the bundled UI, or at `/` a JSON pointer to the API when no UI is built; no key |
 | `GET /robots.txt` | | text that asks every search engine to stay away; no key |
@@ -567,7 +570,8 @@ The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry
 
 | status and kind | when |
 |---|---|
-| 403 `cross_origin` | `auth = "none"` and the request's `Origin` is another site's |
+| 403 `cross_origin` | `auth = "none"` and the request's `Origin` is another site's; or a request signed in by cookie would change something and does not come from the deployment's own pages |
+| 403 `not_admin` | a person signed in through the identity provider asks for an admin session and is not an admin |
 | 409 `session_full` | a message for a session whose log holds `limits.max_session_events` events |
 | 413 `file_too_large` | a file of the workspace or of a snapshot is over 1 MB |
 | 413 `too_many_events` | an import of more events than `limits.max_session_events` |
@@ -705,7 +709,7 @@ stop, a cancel must not be what starts one.
 
 An operator manages tenants from the command line, on the machine and with the configuration of
 the server, which may be running: `singletree tenants create|list|email|delete`,
-`singletree keys create|list|revoke|rotate` and `singletree usage`.
+`singletree keys create|list|revoke|rotate`, `singletree signins list|end` and `singletree usage`.
 
 - A tenant may have an email (`tenants create NAME --email EMAIL`, or `tenants email ID [EMAIL]`,
   which clears it when none is given). `tenants list` and the admin page show it; nothing is sent
@@ -714,10 +718,11 @@ the server, which may be running: `singletree tenants create|list|email|delete`,
 - `keys rotate ID` creates a key with the same tenant and label, prints its secret, and only
   then revokes the old one. `keys list` shows the last day (UTC) each key was used on. The
   first request of a day writes it, and no other.
-- `tenants delete ID` revokes the tenant's keys first, so that nothing new comes in, then
-  deletes each session as below, then the tenant with its usage and its notes. It asks first
-  unless `--yes` is given. If it fails half way, the same command goes on from there. A request
-  that had passed its key check before that (an import that is still being uploaded, say) cannot leave a session
+- `tenants delete ID` revokes the tenant's keys and ends its sign-ins first, so that nothing new
+  comes in, then deletes each session as below, then the tenant with its usage and its notes. It
+  asks first unless `--yes` is given. If it fails half way, the same command goes on from there.
+  A request that had passed its key check before that (an import that is still being uploaded,
+  say) cannot leave a session
   behind: the store creates none for a tenant that does not exist, and deletes no tenant that
   still has one.
 
@@ -765,6 +770,65 @@ is idle is asked again in the step that deletes it: a message that arrives durin
 keeps its session or is answered with 404. Sessions are deleted one at a time with a pause after
 each, and several processes can sweep at once.
 
+## Sign-in through an identity provider (`server/signin.py`, `server/oidc.py`)
+
+With `auth = "oidc"` people sign in to the UI through an OpenID Connect provider (Google,
+Microsoft, Okta, Keycloak and others); programs go on using API keys. The deployment is
+registered with the provider as a web client whose redirect address is
+`<public_url>/v1/auth/callback`, and asks for the scopes `openid email profile`.
+
+| `[oidc]` option | default | meaning |
+|---|---|---|
+| `issuer` | required | the provider, exactly as its discovery document names itself; https, or http on this machine |
+| `client_id` | required | |
+| `client_secret_env` | unset | the environment variable that holds the client secret; unset, a public client that PKCE alone proves |
+| `provider_name` | `single sign-on` | what the UI calls the provider |
+| `public_url` | required | where browsers reach the deployment: scheme, host and port. It gives the redirect address, says whether cookies are `Secure`, and is the origin that changing requests must come from |
+| `allowed_domains`, `allowed_emails` | `[]` | who may sign in: an address listed, or one whose part after the `@` is. Both empty, anyone the provider vouches for, and the server warns at start |
+| `require_verified_email` | `true` | the provider must say the address is verified |
+| `session_hours` | 12 | how long a sign-in lasts, 1 to 720 |
+
+**Flow.** Authorization code with PKCE (S256), `state` and `nonce`. `GET /v1/auth/login` keeps the
+nonce, the verifier and the path to return to under the hash of a new `state`, for 10 minutes,
+tied to the browser by a cookie of its own, and sends the browser to the provider.
+`GET /v1/auth/callback` takes that row (it works once), exchanges the code, and checks the ID
+token: its signature against the provider's published keys (RSA, ECDSA or EdDSA only), issuer,
+audience and `azp`, expiry with 60 seconds for clock difference, and nonce. When the token has no
+`email` or no `email_verified`, the userinfo endpoint is asked. Discovery and keys are kept for an
+hour; a key id that is not among them has them fetched once more.
+
+**One person is one tenant**: the oldest tenant with that email, compared without regard to case,
+or a new one with the person's name and email. So a tenant made on the command line with
+`--email` belongs to whoever the provider says has that address. There are no roles within a
+tenant.
+
+**The session** is a random token in a cookie, `HttpOnly`, `SameSite=Lax`, and over https `Secure`
+and named `__Host-singletree_session` (otherwise `singletree_session`). The store keeps its hash,
+the tenant, the address and the name. Every request reads it, so signing out, `singletree
+signins end`, deleting the tenant and a change of the lists all take effect at once; an open
+event stream ends at its next keepalive. A request that changes something and is signed in by
+cookie must have `Sec-Fetch-Site: same-origin` or, from a browser that does not say, the
+`Origin` of `public_url`. One that brings an `Authorization: Bearer` key is judged by the key
+alone. Cross-origin requests with credentials are never allowed, whatever `cors_origins` says.
+
+| method and path | answer |
+|---|---|
+| `GET /v1/auth/config` | open, in every mode: `{auth, provider}` |
+| `GET /v1/auth/login?return_to=` | 303 to the provider. `return_to` is a path of this deployment, anything else is read as `/` |
+| `GET /v1/auth/callback` | 303 to `return_to` with the session cookie, or to `/?signin_error=<reason>` |
+| `GET /v1/auth/me` | `{email, name, tenant_id, expires_at}`; 401 without a sign-in |
+| `POST /v1/auth/logout` | 204, the session ends and the cookie is taken back; 401 without a sign-in |
+
+The reasons: `cancelled` (the person said no at the provider), `invalid_state` (the sign-in is
+unknown, used, older than 10 minutes or begun in another browser), `invalid_token`, `no_email`,
+`email_not_verified`, `not_allowed`, `provider_error`, `provider_unavailable`, `server_busy` and
+`rate_limited`. Failures count with the requests without a valid key of the same client address,
+30 a minute, and one address begins at most 30 sign-ins a minute. They are counted in
+`singletree_signins_total`, and each writes a log line.
+
+`singletree signins list` shows who is signed in, `singletree signins end EMAIL` signs an address
+out of every browser.
+
 ## Admin page (`server/admin.py`, `server/adminoverview.py`)
 
 Numbers about a deployment's users, for the people who run it: the UI's page at `/admin`, which
@@ -778,15 +842,16 @@ The code works once, for N minutes (15 unless told, at most 1440). What follows 
 reaches the server: the page reads it and exchanges it at `POST /v1/admin/login` for a session
 token, which lasts `admin.session_hours`. Codes and tokens are secrets like API keys (256 random
 bits, of which only the SHA-256 is stored) with prefixes of their own, `stlink_` and `stadmin_`.
-A session holds nothing about how it came about, so that another way in, such as an identity
-provider, can start the same kind of session. `singletree admin sessions` lists who is signed in,
-and `singletree admin signout EMAIL` ends an address's sessions and unused codes. An address taken
-off the list is out at its next request, and a server that starts ends what addresses outside its
+With `auth = "oidc"` a person who is signed in to the browser with a verified address of
+`admin.emails` needs no link: `POST /v1/admin/login` with `{}` starts the same kind of session
+for them. `singletree admin sessions` lists who is signed in, and `singletree admin signout EMAIL`
+ends an address's sessions, unused codes and sign-ins through the provider. An address taken off
+the list is out at its next request, and a server that starts ends what addresses outside its
 list still hold.
 
 | method and path | body / query | result |
 |---|---|---|
-| `POST /v1/admin/login` | `{code}` | `{token, email, expires_at}`; 401 `invalid_code` for a code that is wrong, used or expired; 422 for one over 200 characters; 429 `auth_rate_limited` |
+| `POST /v1/admin/login` | `{code}`, or with `auth = "oidc"` `{}` and the sign-in cookie | `{token, email, expires_at}`; 401 `invalid_code` for a code that is wrong, used or expired; 401 `unauthorized` for `{}` without a sign-in; 403 `not_admin`; 422 for a code over 200 characters; 429 `auth_rate_limited` |
 | `GET /v1/admin/me` | | `{email, expires_at}` |
 | `POST /v1/admin/logout` | | 204; the token stops working |
 | `GET /v1/admin/overview` | | `{generated_at, users, sessions, today, live, models, sandboxes, server, since_start}`, possibly a copy up to 2 seconds old |
@@ -878,7 +943,8 @@ line where the thing happens. `/metrics` serves, each with the prefix `singletre
 | `unhandled_errors_total` | | requests that met a bug |
 | `stream_connections`, `sessions_created_total`, `messages_posted_total` | | |
 | `quota_refusals_total` | quota | messages sent after their tenant had used up its day: `tokens` or `runs` |
-| `admin_signins_total` | outcome | sign-in codes brought to the admin page: `ok`, `refused` or `limited` |
+| `admin_signins_total` | outcome | sign-ins to the admin page: `ok`, `refused` or `limited` |
+| `signins_total` | outcome | sign-ins through the identity provider: `ok`, or the reason it was refused |
 | `model_calls_total` | endpoint, outcome | `ok`, `cancelled`, `crashed` (a bug) or the kind of the `ModelError` |
 | `model_call_seconds`, `model_first_token_seconds` | endpoint | histograms of completed calls, without the wait for a slot |
 | `model_tokens_total` | endpoint, direction | `in` (cached ones included) and `out` |
@@ -954,9 +1020,9 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
   the deleted directory.
 - **What was going on goes on.** Leases, queued sessions and open runs are in the backup. When
   the server starts, a run that was open is resumed by the crash rule.
-- **Sign-ins to the admin page are not in it,** so after a restore nobody is signed in and no
-  unused link works. SQLite's copy is emptied of them; PostgreSQL's two tables are UNLOGGED, which
-  a backup leaves out.
+- **Sign-ins are not in it,** to the admin page or through an identity provider, so after a
+  restore nobody is signed in and no unused link works. SQLite's copy is emptied of them;
+  PostgreSQL's four tables of them are UNLOGGED, which a backup leaves out.
 - **A restored copy needs a Docker host of its own.** Containers are named after their session,
   so a copy that runs beside the original on one host would take its containers away.
 

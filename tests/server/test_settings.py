@@ -189,6 +189,68 @@ def test_a_bad_option_of_the_admin_page_is_named(tmp_path: Path, option: str, sa
         load_config(write(tmp_path, f"[admin]\n{option}\n"))
 
 
+OIDC = """
+auth = "oidc"
+
+[oidc]
+issuer = "https://accounts.example.com"
+client_id = "singletree"
+public_url = "HTTPS://Singletree.Example.com:443/"
+"""
+
+
+def test_sign_in_through_a_provider_is_set_in_a_file_or_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write(tmp_path, OIDC)
+    oidc = load_config(path).oidc
+    assert oidc.public_url == "https://singletree.example.com"
+    assert (oidc.require_verified_email, oidc.session_hours) == (True, 12)
+    assert (oidc.client_secret_env, oidc.allowed_domains, oidc.allowed_emails) == (None, (), ())
+
+    monkeypatch.setenv("SINGLETREE_OIDC__ALLOWED_DOMAINS", "Example.com, @other.org")
+    monkeypatch.setenv("SINGLETREE_OIDC__ALLOWED_EMAILS", "Ada@example.com")
+    monkeypatch.setenv("SINGLETREE_OIDC__REQUIRE_VERIFIED_EMAIL", "false")
+    monkeypatch.setenv("SINGLETREE_OIDC__PUBLIC_URL", "http://[::1]:8642")
+
+    oidc = load_config(path).oidc
+
+    assert oidc.allowed_domains == ("example.com", "other.org")
+    assert oidc.allowed_emails == ("ada@example.com",)
+    assert (oidc.require_verified_email, oidc.public_url) == (False, "http://[::1]:8642")
+
+
+def test_an_identity_provider_has_to_be_named(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as raised:
+        load_config(write(tmp_path, 'auth = "oidc"\n'))
+
+    message = str(raised.value)
+    for option in ("issuer", "client_id", "public_url"):
+        assert f'oidc.{option}: required with auth = "oidc"' in message
+
+
+@pytest.mark.parametrize(
+    ("option", "says"),
+    [
+        ('issuer = "http://accounts.example.com"', "oidc.issuer: .*an https address"),
+        ('issuer = "accounts.example.com"', "oidc.issuer: .*an https address"),
+        ('public_url = "https://example.com/singletree"', "oidc.public_url: .*without a path"),
+        ('public_url = "singletree.example.com"', "oidc.public_url: "),
+        ('public_url = "https://example.com:http"', "oidc.public_url: "),
+        ('allowed_emails = ["ada"]', "oidc.allowed_emails: .*not an email address: 'ada'"),
+        ('allowed_domains = ["a b.example"]', "oidc.allowed_domains: .*not a domain"),
+        ('provider_name = ""', "oidc.provider_name: "),
+        ("session_hours = 721", "oidc.session_hours: Input should be less"),
+        ('client_secret = "s"', "oidc.client_secret: there is no such option"),
+    ],
+)
+def test_a_bad_option_of_the_identity_provider_is_named(
+    tmp_path: Path, option: str, says: str
+) -> None:
+    with pytest.raises(ConfigError, match=says):
+        load_config(write(tmp_path, f"[oidc]\n{option}\n"))
+
+
 def test_a_missing_file_is_reported(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"cannot read .*nowhere\.toml: No such file"):
         load_config(tmp_path / "nowhere.toml")
@@ -239,7 +301,7 @@ def test_every_bad_option_in_a_file_is_named(tmp_path: Path) -> None:
         ("SINGLETREE_PORT", "eighty", "port: Input should be a valid integer"),
         ("SINGLETREE_ENDPOINTS", "[{]", "SINGLETREE_ENDPOINTS: not a valid JSON array"),
         ("SINGLETREE_ENDPOINTS", '[{"name": "x"}]', "endpoints.0.base_url: required"),
-        ("SINGLETREE_AUTH", "password", "auth: Input should be 'api_key' or 'none'"),
+        ("SINGLETREE_AUTH", "password", "auth: Input should be 'api_key', 'none' or 'oidc'"),
     ],
 )
 def test_a_bad_environment_override_is_reported(

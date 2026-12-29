@@ -48,12 +48,13 @@ class DeletedTenant(NamedTuple):
 async def delete_tenant(
     store: EventStore, sandboxes: SandboxProvider, tenant_id: str
 ) -> DeletedTenant:
-    """Delete everything of a tenant. The keys go first, so that nothing new comes in while its
-    sessions are deleted, and the tenant last: if a step fails, the same call goes on from
-    there."""
+    """Delete everything of a tenant. The keys and the sign-ins go first, so that nothing new
+    comes in while its sessions are deleted, and the tenant last: if a step fails, the same call
+    goes on from there."""
     keys = await store.list_api_keys(tenant_id)
     for key in keys:
         await store.revoke_api_key(key.id)
+    await store.delete_browser_sessions(tenant_id=tenant_id)
     sessions = 0
     deleted = False
     while not deleted:

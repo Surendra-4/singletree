@@ -23,10 +23,10 @@ from singletree.backup.format import BackupError, Dump, Manifest, StoreKind
 from singletree.store.sqlite import SqliteStore
 
 _FILE = "singletree.db"
-# Who is signed in to the admin page, and the links not used yet: no backup holds them, so a
-# restore brings no sign-in back. (In PostgreSQL the two tables are UNLOGGED, which leaves them
-# out there.)
-_SIGN_INS = ("admin_codes", "admin_sessions")
+# Who is signed in, to the admin page or through an identity provider, the links not used yet and
+# the sign-ins under way: no backup holds them, so a restore brings no sign-in back. (In
+# PostgreSQL these tables are UNLOGGED, which leaves them out there.)
+_SIGN_INS = ("admin_codes", "admin_sessions", "signin_states", "browser_sessions")
 
 
 class SqliteDatabase:
