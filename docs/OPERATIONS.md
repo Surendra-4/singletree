@@ -11,6 +11,11 @@ check were run with the llama.cpp service too (27 December 2026), with a 0.8B mo
 Not tried: a certificate from a real authority, Prometheus with an Alertmanager, a restored copy
 served on a second machine, and a deployment started from the released images.
 
+Sign-in through a provider, the web tools, memory, sub-agents and the MCP client came after 0.1.0.
+Also not tried: sign-in against a real provider, the web tools against a real web site or a real
+SearXNG, a third-party MCP server, their settings and commands under compose, and the upgrade from
+0.1.0 on a running deployment.
+
 Run the commands from the repository root. They expect this variable, so that they need not name the
 compose file each time:
 
@@ -74,7 +79,8 @@ the same `--config`, run in the same directory and as the same user as the serve
 ## Configuration
 
 - `deploy/.env.example` explains every variable of the compose file: the image tag, the port, the
-  names the server answers to, the workspace directory, the model and its threads.
+  names the server answers to, the workspace directory, the admin page, sign-in through a provider,
+  the model and its threads.
 - `deploy/singletree.example.toml` explains every option of the server, with its default. Each can
   also be set from the environment: `SINGLETREE_LOG_FORMAT`,
   `SINGLETREE_LIMITS__REQUESTS_PER_MINUTE`.
@@ -139,6 +145,9 @@ That covers the domain, the certificate and the proxy as well. Two things to kno
 200 while a `fallback` serves in place of an endpoint that is down, so read its body or have the
 alert `SingletreeNotReady` tell you; and that body names your endpoints to whoever asks.
 
+The body also has a check `mcp:<name>` for each MCP server you configured, and so names them too.
+Such a check never turns `/readyz` to 503. It is not a ping, see "MCP servers".
+
 The image has a Docker health check on `/healthz`. Docker marks the container `unhealthy` when it
 fails, but does not restart it. The alert `SingletreeWorkerStopped` is there to tell you.
 
@@ -163,12 +172,31 @@ Paths, query strings, keys, client addresses and the text of sessions are left o
 traceback can still quote some of them, so do not post a log unread. Client addresses are in the
 reverse proxy's log.
 
+Email addresses are in the log. A line `sign-in`, for a sign-in through a provider, has the address
+when it works and when the address is refused. A line `admin sign-in`, for the admin page, has it
+when it works. What an MCP server that runs as a command writes to its standard error is in this log
+too, as it wrote it.
+
 Docker keeps a container's log without a limit unless you set one, as in the example above.
 
 ## Metrics and alerts
 
 `/metrics` serves Prometheus metrics; `docs/ARCHITECTURE.md` lists them. It needs no key, so both
-example proxies answer 404 for it. Run Prometheus on the same machine or on a private network:
+example proxies answer 404 for it. These came after 0.1.0:
+
+| Metric (`singletree_...`) | Labels | What it counts or says |
+|---|---|---|
+| `signins_total` | `outcome` | sign-ins through the provider: `ok`, or why one was refused |
+| `delegations_total` | `outcome` | sub-agents that ended, by how |
+| `mcp_calls_total` | `server`, `outcome` | calls of MCP tools |
+| `mcp_connection_failures_total` | `server` | connections that could not be made or did not last |
+| `mcp_pin_mismatch` | `server` | 1 while a server's tools differ from its pin |
+| `ready` | `check` | now also has a `mcp:<name>` for each MCP server |
+
+The web and memory tools have no metrics of their own. They are in `tool_call_seconds` and
+`tool_failures_total`, by tool name.
+
+Run Prometheus on the same machine or on a private network:
 
 ```sh
 cp -r deploy/prometheus ~/prometheus && cd ~/prometheus
@@ -189,7 +217,8 @@ deployment, not taken from a real one: change them to what is normal for yours.
 | Alert (`Singletree...`) | Severity | What it means | First |
 |---|---|---|---|
 | `Down` | critical | no answer to the scrape for 2 minutes | look at `docker compose ps` and the log, restart |
-| `NotReady` | critical | a part has not answered for 2 minutes; the label `check` names it | restart or repair that part |
+| `NotReady` | critical | a part has not answered for 2 minutes; the label `check` names it. MCP servers are not counted here | restart or repair that part |
+| `McpServerAway` | warning | the tools of an MCP server have not been offered for 10 minutes: it does not answer, or they differ from the pin | `singletree mcp list` says which. Sessions go on without the tools |
 | `WorkerStopped` | critical | messages are taken and not worked on | restart; the log line `the worker loop crashed` has the reason |
 | `ServerErrors` | critical | over 5% of requests answered 5xx | 500: `unhandled error` in the log. 503: overload, or no sandbox |
 | `ModelErrors` | critical | over 10% of the calls to an endpoint fail | the model server's log; the metric's `outcome` label has the kind |
@@ -219,8 +248,8 @@ docker compose run --rm --no-deps -v /srv/backups:/backups singletree backup /ba
 
 ```
 backed up to /backups/2026-12-27
-database: postgres, schema version 9
-rows: tenants 2, api_keys 2, sessions 2, events 32, appends 2, tenant_usage 2, deleted_sessions 0
+database: postgres, schema version 14
+rows: tenants 2, api_keys 2, sessions 2, events 32, appends 2, tenant_usage 2, deleted_sessions 0, notes 0
 files: 6 (272 bytes)
 ```
 
@@ -234,8 +263,9 @@ files: 6 (272 bytes)
 - Copy it to another machine with a tool that keeps hard links (`rsync -aH`, `tar`), or it grows.
 - It does not hold `deploy/.env`, your configuration, a `profiles_dir` or the models. Keep those
   yourself.
-- It does not hold who is signed in to the admin page. After a restore nobody is, and a sign-in
-  link made before it does not work: make a new one.
+- It does not hold who is signed in, to the admin page or through a provider. After a restore
+  nobody is: people sign in again. An admin link made before it does not work: make a new one.
+- It does hold the notes of the memory tools.
 - Nothing deletes old backups, and nothing makes one by itself. Put the command into cron.
 - One limit: a fork made in the instant before the database is copied can lack some of its recorded
   points in that backup.
@@ -260,8 +290,8 @@ check.
   schema than this version knows. An older schema is brought up to date.
 - It needs room for a second copy of the files. A failure before the database changes over leaves
   everything as it was. If it fails while the files move in, run it again with `--replace`.
-- **A key that was revoked after the backup works again.** Revoke it again. Deleted sessions and
-  tenants are back too.
+- **A key that was revoked after the backup works again.** Revoke it again. Deleted sessions,
+  tenants and notes are back too.
 - Runs that were open when the backup was made go on when the server starts.
 
 On a new machine, do the first start up to the sandbox image. Then build the server's image, start
@@ -276,12 +306,14 @@ docker compose up -d --no-build
 
 ### Rehearse it
 
-Do this once before you need it, and again after a large change. Two warnings first:
+Do this once before you need it, and again after a large change. Three warnings first:
 
 - **Do not serve a restored copy on the Docker host of the original.** Session containers are named
   after their session, so the copy would take the original's containers away.
 - **Do not rehearse with `driver = "unsafe-process"`.** Runs that were open in the backup go on, and
   their commands would run on the host with no sandbox.
+- **Do not give a rehearsal the MCP servers of the original.** A run that goes on there could call
+  them for real.
 
 *The full rehearsal* needs another machine or VM. Restore there as on a new machine, with the
 scripted model if you like, start it, run the smoke check, and open an old session with a key of the
@@ -323,9 +355,9 @@ again, on SQLite and on PostgreSQL (`tests/e2e/test_backup.py`).
 
 The new version brings the database schema up to date when it starts. It only goes forward. Any
 other command of the new version that opens the database (`tenants`, `keys`, `usage`, `admin`,
-`export`) does the same, so do not try the new image against the live database before the backup is
-made. The version that brought the admin page raised the schema to 9 on PostgreSQL and to 7 on
-SQLite (a tenant's email, and the sign-ins to the page), so an older one refuses to start on the
+`signins`, `export`) does the same, so do not try the new image against the live database before the
+backup is made. The version that brought the admin page raised the schema to 9 on PostgreSQL and to
+7 on SQLite (a tenant's email, and the sign-ins to the page), so an older one refuses to start on the
 database afterwards, see "Rollback".
 
 Clients reconnect by themselves and lose nothing. A run in progress gets 20 seconds to come to an
@@ -340,6 +372,22 @@ With several processes on one database, stop all of them before you start the ne
 PostgreSQL and llama.cpp come from the tags `postgres:17` and `llama.cpp:server`.
 `docker compose pull postgres llama && docker compose up -d --no-build` fetches newer builds of
 them.
+
+### From 0.1.0 to what `main` has now
+
+The steps above, and these facts:
+
+- **Make the backup with 0.1.0.** The schema goes from 7 to 12 on SQLite and from 9 to 14 on
+  PostgreSQL. 0.1.0 refuses to start on the newer database, so going back means restoring that
+  backup, see "Rollback".
+- There is no release of it yet. Build the images, as in step 3. If you run the released images,
+  take `IMAGE_PREFIX` out of `deploy/.env` first.
+- The version number still reads 0.1.0, in `singletree --version` and on the admin page. Tell the
+  two apart by your `IMAGE_TAG`.
+- No configuration change is needed. Sign-in through a provider, the web tools, memory and MCP are
+  off until you turn them on. Sub-agents need no setting of yours: a user can turn them on for a
+  session of their own.
+- If your Prometheus has a copy of the alert rules, copy `deploy/prometheus/alerts.yml` again.
 
 ## Rollback
 
@@ -357,7 +405,7 @@ open the interface with a real key. Three things can be in the way:
 damage what it does not understand. Its container restarts in a loop, and the log says:
 
 ```
-singletree: the database has schema version 9, and this build of Singletree knows versions up to 8:
+singletree: the database has schema version 14, and this build of Singletree knows versions up to 9:
 a newer build has used this database, and an older one could damage it. [...]
 ```
 
@@ -377,7 +425,9 @@ Drop `singletree_newer` when you no longer need it. On SQLite, `restore --replac
 version is enough.
 
 **An option the older version does not know.** It refuses to start and names the option. Take it out
-of your configuration.
+of your configuration. For 0.1.0 that is `auth = "oidc"`, every `oidc`, `web`, `memory` and `mcp`
+option, and `limits.max_subagent_steps`. With compose, that includes `AUTH=oidc` and the `OIDC_`
+variables in `deploy/.env`.
 
 **A log or a session setting the older version does not know.** A change to either raises the schema
 version too, so the older version refuses to start, as above. One change was made before that rule,
@@ -406,6 +456,10 @@ it with its database; delete its workspace directory by hand.
 
 Do not restore a backup of the live instance into it and start it: see "Rehearse it".
 
+With sign-in through a provider, give staging a host name of its own, register its redirect address
+and set `OIDC_PUBLIC_URL` for it. A browser sends a cookie to a host name whatever the port, so a
+staging copy on the live name would receive the live sign-in.
+
 ## A domain and TLS
 
 The server speaks plain HTTP on the loopback address. A reverse proxy on the same machine ends TLS.
@@ -422,6 +476,8 @@ The server speaks plain HTTP on the loopback address. A reverse proxy on the sam
    ```
 4. Run the smoke check against `https://<your domain>` from another machine.
 
+With sign-in through a provider, `OIDC_PUBLIC_URL` is `https://<your domain>` too.
+
 `ALLOWED_HOSTS` lists the names the server answers to; any other gets 421. Keep `127.0.0.1` for
 checks and scrapes from this machine and `singletree` for other containers of the project.
 `FORWARDED_ALLOW_IPS=*` makes the server believe the proxy about client addresses. Without it, all
@@ -437,9 +493,9 @@ from a real authority was not tried.
 
 ## Tenants and keys
 
-A tenant owns sessions, and a key gives access to all of its tenant's sessions. People who should
-not see each other's sessions need a tenant each. Give each person a key of their own, with a label
-that says whose it is.
+A tenant owns sessions and notes, and a key gives access to all of them. People who should not see
+each other's sessions need a tenant each. Give each person a key of their own, with a label that
+says whose it is. With sign-in through a provider, each person who signs in has a tenant.
 
 ```sh
 docker compose exec singletree singletree tenants create ann --email ann@example.com
@@ -454,8 +510,10 @@ docker compose exec singletree singletree keys revoke <key id>
 `tenants list` prints id, name, creation time and email. `keys list` prints id, label, the first 10
 characters, creation time and the last day (UTC) the key was used on, or `never`.
 
-A tenant's email is optional and only for the admin page and this list: nothing is sent to it.
-`tenants email <tenant id>` without an address clears it.
+A tenant's email is optional, and nothing is sent to it. The admin page and this list show it. With
+sign-in through a provider it also decides **whose the tenant is**: whoever the provider says has
+that address gets its sessions and notes. So check what you type. `tenants email <tenant id>`
+without an address clears it.
 
 - **A lost key** cannot be shown again: only a hash is stored. `keys rotate` prints a new one for
   the same tenant with the same label and then revokes the old one.
@@ -463,7 +521,8 @@ A tenant's email is optional and only for the admin page and this list: nothing 
   working at once; an event stream that is open ends within 15 seconds. A run it started goes on, so
   look through the tenant's sessions and stop what should not be running. Whoever had the key could
   read every session of the tenant.
-- **Someone who leaves**: revoke their key, or delete their tenant.
+- **Someone who leaves**: revoke their key, or delete their tenant. If they sign in through a
+  provider, see "Removing a person" below: the order matters.
 - After a restore, keys made since the backup are gone, and those revoked or rotated since then work
   again. Revoke them again.
 
@@ -474,11 +533,11 @@ docker compose exec singletree singletree tenants delete <tenant id>
 ```
 
 It says how many sessions and keys there are and asks first; `--yes` skips the question. It revokes
-the keys, deletes every session with its container, workspace, snapshots and log, and then the
-tenant with its usage. The server may be running. If it fails half way, for example because Docker
-does not answer, run it again. A run that was in progress ends, and the log has the line
-`session deleted while it was at work`. Backups still hold the tenant, and a restore brings it back:
-delete it again.
+the keys and ends the sign-ins, deletes every session with its container, workspace, snapshots and
+log, and then the tenant with its usage and notes. The server may be running. If it fails half way,
+for example because Docker does not answer, run it again. A run that was in progress ends, and the
+log has the line `session deleted while it was at work`. Backups still hold the tenant, and a
+restore brings it back: delete it again.
 
 With `auth = "none"` there is one tenant, `local`. After you delete it, the next request makes a
 new, empty one.
@@ -499,6 +558,163 @@ docker compose up -d --no-build
 
 **The key of a model server** is in the environment variable that `api_key_env` names, never in the
 configuration file. Change it there and restart.
+
+## Sign-in through an identity provider
+
+With `auth = "oidc"` people sign in to the interface through an OpenID Connect provider, such as
+Google, Microsoft, Okta or Keycloak. Programs keep using API keys. It has been run against a
+stand-in provider only.
+
+**At the provider**, register the deployment as a web client with:
+
+- the redirect address `<public_url>/v1/auth/callback`, for example
+  `https://singletree.example.com/v1/auth/callback`
+- the scopes `openid`, `email` and `profile`
+
+**In Singletree**, set `auth = "oidc"` and the `[oidc]` section of the configuration. With compose,
+set `AUTH=oidc` and these variables in `deploy/.env`:
+
+| Option `oidc.` | Compose variable | Default | What it is |
+|---|---|---|---|
+| `issuer` | `OIDC_ISSUER` | required | the provider's address, exactly as the provider names itself in its discovery document; https |
+| `client_id` | `OIDC_CLIENT_ID` | required | from the registration |
+| `client_secret_env` | `OIDC_CLIENT_SECRET` | none | the client secret, see below |
+| `provider_name` | `OIDC_PROVIDER_NAME` | `single sign-on` | what the button says: "Sign in with ..." |
+| `public_url` | `OIDC_PUBLIC_URL` | required | where browsers reach the server: scheme, host and port, no path |
+| `allowed_domains` | `OIDC_ALLOWED_DOMAINS` | empty | who may sign in, see below |
+| `allowed_emails` | `OIDC_ALLOWED_EMAILS` | empty | who may sign in, see below |
+| `require_verified_email` | `OIDC_REQUIRE_VERIFIED_EMAIL` | `true` | the provider must say that the address is verified |
+| `session_hours` | `OIDC_SESSION_HOURS` | 12 | how long a sign-in lasts, 1 to 720 |
+
+**The secret is never written in the configuration file.** `client_secret_env` is the name of an
+environment variable that holds it. With compose you put the secret itself into
+`OIDC_CLIENT_SECRET`, and the compose file does the rest. When the option names a variable that is
+not set, the server does not start. Without a secret the server is a public client, which PKCE alone
+proves.
+
+The server must be able to reach the provider, and a reverse proxy must pass the `Host` header on.
+If `ALLOWED_HOSTS` is set, it must include the host name of `public_url`. Behind a proxy set
+`FORWARDED_ALLOW_IPS` (see "A domain and TLS"), or everybody counts as one address, and one address
+may begin only 30 sign-ins a minute.
+
+Keep `require_verified_email` on. Turning it off is for a provider that sends no such mark, such as
+Microsoft Entra ID, and only as `docs/SECURITY.md` describes under "Sign-in through an identity
+provider".
+
+### What a sign-in does
+
+A person is found by their email address, without regard to case. The oldest tenant with that
+address is theirs. If there is none, one is made with the person's name and address. So:
+
+- someone who signs in for the first time starts with no sessions
+- to hand an existing tenant to a person, set its email before they sign in:
+  `singletree tenants email <tenant id> ann@example.com`
+- a program of the same person uses a key of that tenant:
+  `singletree keys create --tenant <tenant id>`
+
+### Who gets in
+
+Someone gets in when their address is in `allowed_emails`, or the part after its `@` is in
+`allowed_domains`. A domain is compared whole: `example.com` does not let `ann@mail.example.com`
+in. **With both lists empty, anyone the provider vouches for gets in**, and the server warns at
+start. There is no list that keeps one person of an allowed domain out.
+
+The lists are read when the server starts. After a change restart it
+(`docker compose up -d --no-build`), every API process if there are several. Addresses that are no
+longer let in are signed out.
+
+```sh
+docker compose exec singletree singletree signins list
+docker compose exec singletree singletree signins end ann@example.com
+```
+
+`list` prints a line per signed-in browser: email, tenant id, since when and until when. `end` signs
+an address out of every browser at once. It does not keep the person from signing in again.
+
+### Removing a person
+
+The order matters:
+
+1. Take the address off `allowed_emails`, or the domain off `allowed_domains`, and off
+   `admin.emails` if it is there, and restart. If the person is let in by a domain that others need,
+   disable their account at the provider instead, and run `signins end` (for an admin,
+   `admin signout`).
+2. Then delete the tenant (`tenants delete <tenant id>`), or keep it and revoke its keys
+   (`keys revoke <key id>`). The two lists say nothing about keys.
+
+The other way round does not work: after the tenant is deleted, a person who is still let in gets a
+new, empty one at their next sign-in.
+
+Disabling a person at the provider stops their next sign-in, not one they already have. End that one
+with `signins end`.
+
+### Check that it works
+
+```sh
+curl https://singletree.example.com/v1/auth/config
+```
+
+It answers `{"auth":"oidc","provider":"..."}`. Then open the page, sign in, and find yourself in
+`signins list`. The smoke check signs in with a key, so it does not test this.
+
+A sign-in that fails shows a sentence on the sign-in screen. The log has a `sign-in` line with the
+reason in `outcome` and more in `detail`, and `singletree_signins_total` counts them by `outcome`.
+The common ones:
+
+| `outcome` | Look at |
+|---|---|
+| `provider_unavailable` | can the server reach the provider, and is `issuer` exactly what the provider calls itself |
+| `provider_error` | the provider refused: `detail` has its answer. A wrong client secret is one cause |
+| `not_allowed` | the two lists |
+| `email_not_verified` | the address at the provider, or `require_verified_email` |
+
+No readiness check asks the provider, and no alert watches it.
+
+### An example with Google
+
+**This has not been tried against Google.** The names in Google's console are those of its own help
+pages in December 2026.
+
+1. In the Google Cloud console open **Google Auth Platform**. Choose or make a project, and register
+   the application when it asks.
+2. Under **Audience** choose **Internal** (only people of your Google Cloud organization) or
+   **External** (any Google account).
+3. Under **Clients** click **Create client**, choose **Web application**, and under **Authorized
+   redirect URIs** add `https://singletree.example.com/v1/auth/callback`, with your own host name.
+   Google wants https there, except for `localhost`.
+4. Copy the client ID and the client secret. Google shows the secret only at this moment.
+5. In `deploy/.env`:
+
+   ```sh
+   AUTH=oidc
+   OIDC_ISSUER=https://accounts.google.com
+   OIDC_CLIENT_ID=<client id>
+   OIDC_CLIENT_SECRET=<client secret>
+   OIDC_PROVIDER_NAME=Google
+   OIDC_PUBLIC_URL=https://singletree.example.com
+   OIDC_ALLOWED_EMAILS=ann@example.com,bob@example.com
+   ```
+
+   Behind a proxy, also the two lines of "A domain and TLS".
+6. `docker compose up -d --no-build`, then check as above. The button says "Sign in with Google".
+
+Keep one of the two lists filled. With **External** and both empty, anybody with a Google account
+gets a tenant on your server.
+
+Without compose, the same in `singletree.toml`, with the secret in the environment variable
+`OIDC_CLIENT_SECRET`:
+
+```toml
+auth = "oidc"
+
+[oidc]
+issuer = "https://accounts.google.com"
+client_id = "<client id>"
+client_secret_env = "OIDC_CLIENT_SECRET"
+provider_name = "Google"
+public_url = "https://singletree.example.com"
+allowed_emails = ["ann@example.com", "bob@example.com"]
+```
 
 ## The admin page
 
@@ -534,6 +750,9 @@ compose is `http://127.0.0.1:8642`: right for a browser on the server itself, or
 tunnel (`ssh -L 8642:127.0.0.1:8642 <server>`). Anywhere else, reach the server over HTTPS, see
 "A domain and TLS".
 
+With `auth = "oidc"` there is a second way in: someone who is signed in through the provider, with a
+verified address of the list, gets the page without a link.
+
 **Who can make a link:** whoever can run commands on the server with its configuration and its
 database, for any address of the list. That is the operator, who can read the database anyway.
 Until it is used a link works for whoever has it, so give it to its owner only, over a channel you
@@ -547,10 +766,11 @@ docker compose exec singletree singletree admin signout colleague@example.com
 ```
 
 `sessions` prints a line per signed-in browser: the address, since when and until when. `signout`
-ends an address's sessions and its unused links at once. To take the right away, remove the address
-from the list and restart (every API process, if there are several): its sessions and links end,
-and stay ended if the address is listed again. The **Sign out** button of the page ends the session
-of that browser only.
+ends an address's sessions and its unused links at once, and its sign-ins through a provider. For an
+admin use this and not `signins end`, which leaves the admin sessions made from a sign-in. To take
+the right away, remove the address from the list and restart (every API process, if there are
+several): its sessions and links end, and stay ended if the address is listed again. The
+**Sign out** button of the page ends the session of that browser only.
 
 A sign-in is a line `admin sign-in` in the log, with the address and `outcome=ok`; a code that was
 refused is one with `outcome=refused`, or `limited` after too many from one address. The metric
@@ -568,9 +788,9 @@ docker compose exec singletree singletree usage --tenant <tenant id> --since 202
 ```
 
 It prints a line per tenant, tab-separated under a heading: sessions created, runs started, how the
-runs ended, prompt and completion tokens. The days are UTC, and both ends are included. Deleting a
-session takes nothing off. Counting began with the version that brought this command, so nothing
-earlier is in it.
+runs ended, prompt and completion tokens. The days are UTC, and both ends are included. A
+sub-agent's tokens are part of its run's. Deleting a session takes nothing off. Counting began with
+the version that brought this command, so nothing earlier is in it.
 
 A model server says how many tokens it used only at the end of an answer. For a call that was
 cancelled, interrupted or broken off before that, Singletree counts an estimate: the prompt, and the
@@ -596,9 +816,225 @@ session, with its files and snapshots, 90 days after its log last grew. It looks
 then every hour. Reading or renaming a session is not use. A session that is queued or running
 stays, and so does one that gets a message while the server is at it; one that waits for an approval
 does not count as running. The first start with this option can delete a lot: make a backup first.
+Notes of the memory tools are not sessions, and this leaves them.
 
 In compose, set these in your own compose file as `SINGLETREE_LIMITS__MAX_DAILY_TOKENS_PER_TENANT`,
 `SINGLETREE_LIMITS__MAX_DAILY_RUNS_PER_TENANT` and `SINGLETREE_RETENTION_DAYS`.
+
+## Web tools
+
+Two tools for the sessions that ask: `web_fetch` reads a page, `web_search` finds pages. The server
+process makes the requests, and the sandbox keeps its own network setting. Both are off until you
+turn them on. Read "Web tools" in `docs/SECURITY.md` first.
+
+**Turn on**, in the configuration file
+
+```toml
+[web]
+fetch = true                            # web_fetch
+search_url = "http://127.0.0.1:8888"    # web_search
+```
+
+or with compose, in your own compose file:
+
+```yaml
+services:
+  singletree:
+    environment:
+      SINGLETREE_WEB__FETCH: "true"
+      SINGLETREE_WEB__SEARCH_URL: https://search.example.com
+```
+
+Web search needs a SearXNG instance that you run, with `json` listed under `search.formats` in its
+`settings.yml`. No other search service is supported. Its address may be on your own network, and is
+not checked as a page's address is. Under compose, `127.0.0.1` is the server's own container.
+
+| Option `web.` | Default | What it does |
+|---|---|---|
+| `fetch` | `false` | sessions may have `web_fetch` |
+| `search_url` | none | the SearXNG instance; sessions may then have `web_search` |
+| `timeout_s` | 30 | seconds one call may take, redirects and reading included |
+| `max_bytes` | 2000000 | the most read of one answer, after unpacking |
+| `max_redirects` | 5 | redirects followed from one address |
+| `max_concurrent` | 8 | calls at work at once, in each server process |
+| `ports` | 80, 443 | the only ports a page is fetched from |
+| `allow_hosts` | empty | unless empty, pages come only from these names and their subdomains |
+| `block_hosts` | empty | names, their subdomains and IP addresses that are never fetched from |
+
+Pages are fetched only from public IP addresses, whatever the two lists say. The web tools use no
+HTTP proxy, so the server needs a direct way out.
+
+**Check it.** `GET /v1/meta`, with a key, says under `web` which of the two are on (`fetch`,
+`search`). Then make a session that asks for the web and send it an address:
+
+```sh
+curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"config": {"features": {"web": true}}}' http://127.0.0.1:8642/v1/sessions
+curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"text": "Read https://example.com/ and say what its title is."}' \
+  http://127.0.0.1:8642/v1/sessions/<session id>/messages
+```
+
+The session is in the interface for that key's tenant, with a `web_fetch` step if the model called
+it. To check without depending on a model, use the scripted one and send
+`!tool web_fetch {"url": "https://example.com/"}`. A call that fails says why in the session, and a
+failed search also writes a warning in the log. No readiness check asks the search service.
+
+**What it costs and risks.** Every tenant can turn these on for their sessions. Your server then
+talks to the web for a model that whoever writes a page can steer, and such a page can get some
+things out through the links the model follows and the searches it makes. Sites see the server's IP
+address. Put your own public addresses into `block_hosts`. One tenant can hold all `max_concurrent`
+places. And each tool takes room in the model's context.
+
+## Memory across sessions
+
+Notes that a tenant keeps from one session to the next. A session that asks has the tools
+`remember`, `recall` and `forget`, and is shown the newest notes before its first step. Off by
+default.
+
+**Turn on:**
+
+```toml
+[memory]
+enabled = true
+```
+
+With compose that is `SINGLETREE_MEMORY__ENABLED: "true"` in your own compose file.
+
+| Option `memory.` | Default | What it does |
+|---|---|---|
+| `enabled` | `false` | sessions may ask for memory |
+| `max_notes_per_tenant` | 200 | at the limit, one has to be deleted before another is saved |
+| `max_note_chars` | 400 | the longest note |
+| `max_shown_chars` | 1200 | characters of notes, newest first, that a new session is shown; 0 shows none, and `recall` still finds them |
+
+**Check it.** `GET /v1/meta` says `"memory":true`. Add a note, list the notes, delete one:
+
+```sh
+curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"text": "Reports go into the folder reports."}' http://127.0.0.1:8642/v1/memories
+curl -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/memories
+curl -X DELETE -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/memories/<note id>
+```
+
+A session made with `{"config": {"features": {"memory": true}}}` is shown the notes.
+
+**What it costs and risks.** The notes shown take context in every session that has memory. In
+permission mode `auto`, text that a model reads can have it save a note, which later sessions then
+read and may obey. `ask` holds `remember` and `forget` for approval. A secret that was saved is in
+the context of later sessions, in the database and in backups, and deleting the note leaves its
+copies in session logs. There is no command for you to list or delete a tenant's notes: the tenant
+does that through the API. Turning memory off keeps the notes, and they can still be listed and
+deleted. More in `docs/SECURITY.md`, "What is not protected".
+
+## MCP servers
+
+Tools from servers that speak the Model Context Protocol. You list the servers. A session names the
+ones it wants (`features.mcp`) and gets their tools as `<server>_<tool>`. Only tools are used. No
+server is configured by default.
+
+Read "Tools from MCP servers" in `docs/SECURITY.md` first, and configure only servers you trust.
+**Every tenant may use every server you configure, with your credentials for it.**
+
+**Turn on** with one `[[mcp]]` table per server:
+
+```toml
+[[mcp]]
+name = "tickets"
+url = "https://tickets.example.com/mcp"                # a server over streamable HTTP
+headers = { Authorization = "TICKETS_AUTHORIZATION" }  # the variable that holds the value
+tools = ["search", "read"]
+
+[[mcp]]
+name = "wiki"
+command = ["wiki-mcp", "--stdio"]                      # a program that Singletree starts
+env = ["WIKI_TOKEN"]
+```
+
+With compose, give the list as JSON in your own compose file, and the secret in `deploy/.env`:
+
+```yaml
+services:
+  singletree:
+    environment:
+      SINGLETREE_MCP: '[{"name": "tickets", "url": "https://tickets.example.com/mcp",
+        "headers": {"Authorization": "TICKETS_AUTHORIZATION"}}]'
+      TICKETS_AUTHORIZATION: ${TICKETS_AUTHORIZATION}
+```
+
+- **No secret is written in the configuration.** `headers` names the variable that holds the whole
+  value of each header, and `env` the variables a command is given. Besides those a command gets
+  only `HOME`, `PATH` and a few like them.
+- **A command is not sandboxed.** It runs with Singletree's own rights. Under compose that is inside
+  the server's container, which holds the Docker socket, so it amounts to root on the host. The
+  program must be in that image, which has Python and the Docker client, and no Node.
+
+| Option | Default | What it does |
+|---|---|---|
+| `name` | required | letters, digits, `_` and `-`, at most 32 |
+| `command` or `url` | one of the two | a program to start, or an http or https address |
+| `env` | none | variables a command is given |
+| `headers` | none | headers for a `url`: header name to variable name |
+| `tools` | all | the only tools offered, by the server's names for them |
+| `max_tools` | 8 | at most this many are offered |
+| `timeout_s` | 60 | to connect, and for one call; never more than the session's tool time limit |
+| `shared` | `false` | one connection for all sessions, for a server that keeps nothing per caller. Otherwise each session has its own: for a command, one process each |
+| `max_running` | 8 | connections of sessions open at once; beyond that a call waits a little, then fails as busy |
+| `idle_stop_s` | 300 | a connection without a call for this long is closed |
+| `pin` | none | the hash of the list you reviewed, see below |
+| `ignore_annotations` | `false` | take every tool to change things, whatever the server says |
+
+Without `ignore_annotations`, a tool that the server calls read-only runs without approval in `ask`
+and is allowed in `readonly`.
+
+**Check it:**
+
+```sh
+docker compose exec singletree singletree mcp list
+```
+
+For each server it prints the pin, each tool offered with the characters it adds to the prompt, and
+each tool left out with the reason. It exits with 1 when a server does not answer, differs from its
+pin, or has a tool whose name is taken. `GET /v1/meta` shows what a session would be offered now.
+
+**Pin what you have reviewed.** A tool's description goes into the system prompt, so a server can
+tell your users' models what to do, and it can change what it says later. `mcp list` prints names,
+not descriptions or schemas. To read what a model is told, send a message to a session that names
+the server, and look for the event `tools.offered` in its log (`singletree export <session id>`).
+Then copy the hash that `mcp list` printed into the server's table as `pin`, and restart. While the
+server's list hashes differently, none of its tools is offered or called, and the log,
+`singletree_mcp_pin_mismatch` and the alert say so. Review the new list, change the pin, restart.
+The pin covers the list, not what a tool does.
+
+**When a server is away**, Singletree starts all the same, and sessions go on without its tools. It
+asks again with pauses that grow to a minute. It does not poll a server that answers: it asks for
+the list at start, when the server says that the list changed, and after a connection fails. So a
+server that dies while nothing calls it is noticed at the next call. Until then `/readyz` and the
+alert say nothing.
+
+Two tools under one name, between two servers or a server and Singletree itself, stop the start.
+Use `tools` to leave one out.
+
+## Sub-agents
+
+With `features.subagents` a session has one more tool, `delegate`, which hands a part of the task to
+a helper with a fresh context in the same sandbox. There is nothing to turn on for the deployment,
+and no setting that turns it off. A session asks for it, by the **Sub-agents** switch in a new
+session's settings or through the API.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `budgets.max_subagent_steps` | 15 | a session's: model steps one sub-agent may take |
+| `limits.max_subagent_steps` | 150 | the deployment's: the most a session may ask for |
+
+**Check it.** In a session the work of a sub-agent is one step, "Delegated", and
+`singletree_delegations_total` counts the sub-agents that ended, by how.
+
+**What it costs and risks.** A sub-agent's steps and tokens count against the run's budgets, and so
+against the tenant's daily limits. With one model slot its calls take over the slot's prompt cache,
+and the agent's next call has to be read again. With `profiles_dir` set, a profile that
+`bench ablate` wrote can turn sub-agents on for new sessions of a model. A sub-agent reads the task
+that the agent wrote as it would read its user: see `docs/SECURITY.md`, "What is not protected".
 
 ## When the model server is down
 
@@ -660,7 +1096,8 @@ While an endpoint is down the alert `SingletreeNotReady` fires, with or without 
 
 The first release is 0.1.0, made by the workflow below on 28 December 2026. Its two images can be
 fetched without signing in. Starting a deployment from them, as at the end of this section, has not
-been tried yet.
+been tried yet. Sign-in through a provider, the web tools, memory, sub-agents and the MCP client are
+not in it.
 
 A release is a tag on a commit of `main` that CI has passed on `main`. A pass on a `w/` branch does
 not count, because the browser suites may not have run there:
