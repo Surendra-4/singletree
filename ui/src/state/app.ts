@@ -92,6 +92,11 @@ interface AppState {
   connection: Connection;
   meta: Meta | null;
   metaLoad: Load;
+  /**
+   * There are notes on a server whose memory is off. They stay their owner's to see and delete,
+   * so the way to them stays.
+   */
+  keptNotes: boolean;
   sessions: SessionRecord[];
   sessionsLoad: Load;
   /** The sessions that are being deleted. They are out of the list already. */
@@ -247,7 +252,7 @@ const isEvent = (item: SessionEvent | Delta): item is SessionEvent => "seq" in i
 
 // Declared before the store it reads from: the callbacks only run when a request is made.
 let waitingOnBusyServer = 0;
-const api: Api = createApi(() => useApp.getState().connection, {
+export const api: Api = createApi(() => useApp.getState().connection, {
   onBusy: (waiting) => {
     waitingOnBusyServer += waiting ? 1 : -1;
     useApp.setState({ busy: waitingOnBusyServer > 0 });
@@ -541,6 +546,7 @@ export const useApp = create<AppState>()((set, get) => {
     connection: loadConnection(),
     meta: null,
     metaLoad: { state: "loading" },
+    keptNotes: false,
     sessions: [],
     sessionsLoad: { state: "loading" },
     deleting: new Set(),
@@ -580,7 +586,15 @@ export const useApp = create<AppState>()((set, get) => {
       set({ metaLoad: { state: "loading" }, keyRefused: false });
       api
         .meta()
-        .then((meta) => set({ meta, metaLoad: { state: "ready" } }))
+        .then((meta) => {
+          set({ meta, metaLoad: { state: "ready" } });
+          if (meta.memory) return;
+          // Nothing is lost when this cannot be told: the address of the page still works.
+          api.memories(1).then(
+            (page) => set({ keptNotes: page.memories.length > 0 }),
+            () => undefined,
+          );
+        })
         .catch((error) => set({ metaLoad: { state: "error", message: describeError(error) } }));
       void get().refreshSessions();
     },
@@ -594,6 +608,7 @@ export const useApp = create<AppState>()((set, get) => {
       set({
         connection: next,
         meta: null,
+        keptNotes: false,
         sessions: [],
         sessionsLoad: { state: "loading" },
         olderCursor: null,

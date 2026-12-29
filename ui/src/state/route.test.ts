@@ -13,6 +13,11 @@ describe("the address", () => {
     for (const hash of ["", "#", "#/", "#/new"]) expect(routeOf(hash)).toEqual({ view: "new" });
   });
 
+  it("names the memory page", () => {
+    expect(hashOf({ view: "memory" })).toBe("#/memory");
+    expect(routeOf("#/memory")).toEqual({ view: "memory" });
+  });
+
   it("names a session, whatever characters its id has", () => {
     for (const id of ["ses_1", "a/b c%"]) {
       expect(routeOf(hashOf({ view: "session", id }))).toEqual({ view: "session", id });

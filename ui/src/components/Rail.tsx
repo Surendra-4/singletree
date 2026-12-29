@@ -1,6 +1,6 @@
-// The session rail: the brand, new session, the way to the command bar, the tenant's sessions by
-// day of last activity, a session and its forks in one row, and at the foot the connection and the
-// settings.
+// The session rail: the brand, new session, the way to the command bar and to the notes, the
+// tenant's sessions by day of last activity, a session and its forks in one row, and at the foot
+// the connection and the settings.
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SessionRecord, SessionStatus } from "../api/types";
@@ -193,7 +193,7 @@ export function Rail({
   onHide: () => void;
   /** Opens the command bar. */
   onSearch: () => void;
-  /** A session or the new-session screen was chosen. */
+  /** A session, the new-session screen or the notes were chosen. */
   onNavigate: () => void;
   onConnection: () => void;
   onDelete: (record: SessionRecord) => void;
@@ -203,6 +203,8 @@ export function Rail({
   const load = useApp((s) => s.sessionsLoad);
   const route = useApp((s) => s.route);
   const navigate = useApp((s) => s.navigate);
+  // There is something to see where the server keeps notes, or still has some.
+  const memory = useApp((s) => s.meta !== null && (s.meta.memory || s.keptNotes));
   const refresh = useApp((s) => s.refreshSessions);
   const olderCursor = useApp((s) => s.olderCursor);
   const loadOlder = useApp((s) => s.loadOlderSessions);
@@ -255,6 +257,20 @@ export function Rail({
           Search
           <KeyHint keys={KEYS.commands} />
         </button>
+        {memory && (
+          <button
+            type="button"
+            className="row"
+            aria-current={route.view === "memory" ? "page" : undefined}
+            onClick={() => {
+              navigate({ view: "memory" });
+              onNavigate();
+            }}
+          >
+            <Icon name="notes" size={18} />
+            Memory
+          </button>
+        )}
       </div>
 
       <div className="sessions">

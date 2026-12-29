@@ -71,6 +71,31 @@ describe("requests", () => {
     expect(requests[0]).toEqual({});
   });
 
+  it("says whether a note that was added is new or was kept already", async () => {
+    let status = 201;
+    const { api, requests } = client(() => json(status, { id: "note_1", text: "Tabs." }));
+    expect(await api.addMemory("Tabs.")).toMatchObject({ kept: false, note: { id: "note_1" } });
+    status = 200;
+    expect(await api.addMemory("Tabs.")).toMatchObject({ kept: true });
+    expect(requests[0]).toMatchObject({
+      url: "http://srv/v1/memories",
+      method: "POST",
+      body: '{"text":"Tabs."}',
+    });
+  });
+
+  it("reads notes a page at a time and deletes one or all of them", async () => {
+    const { api, requests } = client(() => json(200, { memories: [], next_before: null }));
+    await api.memories(50, "note_2");
+    await api.deleteMemory("note_1");
+    await api.deleteMemories();
+    expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      "GET http://srv/v1/memories?limit=50&before=note_2",
+      "DELETE http://srv/v1/memories/note_1",
+      "DELETE http://srv/v1/memories",
+    ]);
+  });
+
   it("returns a file's bytes as they are", async () => {
     const { api } = client(() => new Response(new Uint8Array([0, 255, 10])));
     expect([...(await api.fileContent("s", "a.bin", "snap"))]).toEqual([0, 255, 10]);
@@ -91,6 +116,44 @@ describe("failures, in words for the user", () => {
     expect(await failure(() => api.cancel("s"))).toBe(
       "9 checks are over this server's limit of 8.",
     );
+  });
+
+  it("words the server's refusals about notes and tools without naming fields", async () => {
+    const refusals: [status: number, kind: string, message: string, sentence: string][] = [
+      [
+        413,
+        "note_too_large",
+        "the note has 412 characters; the limit is 400",
+        "The note has 412 characters; the limit is 400.",
+      ],
+      [422, "invalid_request", "text: the note is empty", "The note is empty."],
+      [
+        409,
+        "memory_off",
+        "memory is off on this server, so it takes no notes",
+        "Memory is off on this server, so it takes no new notes.",
+      ],
+      [
+        429,
+        "too_many_notes",
+        "this tenant already keeps 200 notes; delete one to make room",
+        "The server keeps as many notes for you as it allows. Delete one, then add this one again.",
+      ],
+      [
+        422,
+        "invalid_request",
+        "config.features.memory: memory is off on this server",
+        "Memory is off on this server.",
+      ],
+    ];
+    for (const [status, kind, message, sentence] of refusals) {
+      const { api, requests } = client(() =>
+        json(status, { error: { kind, message } }, { "Retry-After": "60" }),
+      );
+      expect(await failure(() => api.addMemory("x"))).toBe(sentence);
+      // No wait makes room among the notes, so none of these is asked for again.
+      expect(requests).toHaveLength(1);
+    }
   });
 
   it("points at the connection settings when the key is refused, and says so once", async () => {

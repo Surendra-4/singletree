@@ -1,0 +1,80 @@
+/* The memory page: one column where the conversation's stands, with a hairline between notes. */
+
+.memory {
+  overflow: auto;
+  padding-bottom: 48px;
+}
+.memory-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: var(--column);
+  margin-left: var(--column-start);
+  padding-top: 8px;
+}
+.memory-lead {
+  color: var(--ink-2);
+}
+.memory-add {
+  display: flex;
+  gap: 8px;
+}
+.memory-add .btn {
+  height: 34px;
+}
+.memory-said,
+.memory-problem {
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.memory-problem {
+  color: var(--bad);
+}
+/* It waits to be spoken into and takes no room while it says nothing. */
+.memory-said:empty {
+  position: absolute;
+}
+.memory-quiet {
+  padding: 24px 0;
+  color: var(--ink-3);
+  text-align: center;
+}
+.memory-quiet.late {
+  animation: fade-in 0.2s 0.6s backwards;
+}
+.memory-head {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.notes li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.note-words {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.note-facts {
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.memory-more {
+  display: block;
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+@media (max-width: 760px) {
+  .notes .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+}

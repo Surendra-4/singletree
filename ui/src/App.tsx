@@ -5,6 +5,7 @@ import { ConnectionDialog } from "./components/ConnectionDialog";
 import { DeleteDialog } from "./components/DeleteDialog";
 import { FilesPanel } from "./components/files/FilesPanel";
 import { hasOverlay } from "./components/focus";
+import { MemoryPage } from "./components/MemoryPage";
 import { NewSession } from "./components/NewSession";
 import { NotFound } from "./components/NotFound";
 import { Rail, titleOf } from "./components/Rail";
@@ -48,6 +49,7 @@ export function App() {
   // The open session is read through what the layout needs of it, so the shell does not
   // render again for every event of a run.
   const missing = useApp((s) => s.route.view === "missing");
+  const memory = useApp((s) => s.route.view === "memory");
   const sessionId = useApp((s) => (s.route.view === "session" ? (s.open?.id ?? null) : null));
   const title = useApp((s) => (s.open?.record ? titleOf(s.open.record) : null));
   const status = useApp((s) =>
@@ -89,11 +91,17 @@ export function App() {
   // its title, and in the mark, which is ink at rest, blue while the session works and amber,
   // and filled like the ring, while it waits for the user.
   useEffect(() => {
-    const name = missing ? "Not found" : sessionId === null ? "New session" : (title ?? "Session");
+    const name = missing
+      ? "Not found"
+      : memory
+        ? "Memory"
+        : sessionId === null
+          ? "New session"
+          : (title ?? "Session");
     if (status === "idle") showTab(`${name} · Singletree`, "idle");
     else if (status === "waiting") showTab(`Needs you · ${name}`, "waiting");
     else showTab(`Working · ${name}`, "working");
-  }, [missing, sessionId, title, status]);
+  }, [missing, memory, sessionId, title, status]);
 
   // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
   const drawerWasOpen = useRef(false);
@@ -235,6 +243,9 @@ export function App() {
       case "new":
         startNew();
         break;
+      case "memory":
+        app.navigate({ view: "memory" });
+        break;
       case "dark":
       case "light":
         chooseTheme(command.id);
@@ -311,6 +322,8 @@ export function App() {
           />
         ) : missing ? (
           <NotFound onNew={startNew} />
+        ) : memory ? (
+          <MemoryPage />
         ) : (
           <NewSession inputRef={input} onConnection={() => setDialog({ kind: "connection" })} />
         )}

@@ -44,6 +44,7 @@ const ICONS: Record<Command["id"], IconName> = {
   rename: "pencil",
   delete: "trash",
   new: "plus",
+  memory: "notes",
   dark: "moon",
   light: "sun",
   shortcuts: "keyboard",
@@ -91,6 +92,7 @@ export function CommandBar({
   const visited = useApp((s) => s.visited);
   const family = useFamily();
   const more = useApp((s) => s.olderCursor !== null);
+  const memory = useApp((s) => s.meta !== null && (s.meta.memory || s.keptNotes));
   const filesOpen = useApp((s) => s.files.open);
   const at = useRewind((s) => s.at);
   const [query, setQuery] = useState("");
@@ -142,7 +144,10 @@ export function CommandBar({
     const matches = { label: "Sessions", options: found.map(session) };
     const commands = [
       { label: "This session", options: matchingCommands(own, query).map(command) },
-      { label: "General", options: matchingCommands(generalCommands(dark), query).map(command) },
+      {
+        label: "General",
+        options: matchingCommands(generalCommands(dark, memory), query).map(command),
+      },
     ];
     return (search ? [matches, ...commands] : [...commands, matches]).filter(
       (group) => group.options.length > 0,
@@ -157,6 +162,7 @@ export function CommandBar({
     at,
     query,
     dark,
+    memory,
     singleKeys,
     onCommand,
     onSession,

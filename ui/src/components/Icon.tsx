@@ -100,6 +100,13 @@ const PATHS = {
     </>
   ),
   moon: <path d="M13 9.4A5.4 5.4 0 0 1 6.6 3a5.4 5.4 0 1 0 6.4 6.4z" />,
+  // The notes kept across sessions.
+  notes: (
+    <>
+      <rect x="3.2" y="2.4" width="9.6" height="11.2" rx="1.8" />
+      <path d="M5.8 5.6h4.4M5.8 8h4.4M5.8 10.4h2.4" />
+    </>
+  ),
   // The connection to a server.
   plug: <path d="M6 2.6v2.6M10 2.6v2.6M4.4 5.2h7.2v2.2a3.6 3.6 0 0 1-7.2 0zM8 11v2.4" />,
   stop: (
