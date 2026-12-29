@@ -168,7 +168,7 @@ async def session_frames(
                 async for item in live:
                     if item is None or monotonic() - asked_at >= PING_INTERVAL_S:
                         if not await allowed():
-                            yield _error_frame(unauthorized())
+                            yield _error_frame(unauthorized(runtime.config.auth))
                             return
                         asked_at = monotonic()
                     if item is None:

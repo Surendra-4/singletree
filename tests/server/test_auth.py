@@ -7,7 +7,7 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import iter_route_contexts
 
-from singletree.config import AdminConfig
+from singletree.config import AdminConfig, OidcConfig
 from singletree.events import UserMessage, WorkspaceSnapshotted
 from singletree.server import static
 from singletree.server.state import Auth
@@ -51,6 +51,7 @@ OPEN_ROUTES = {
     "/",  # where the API is, when no UI is built
     "/{path:path}",  # the files of the UI
     "/v1/admin/login",  # the way into the admin page: it takes a one-time code, and checks it
+    "/v1/auth/config",  # how to sign in, asked before anyone has: the mode and a name
 }
 API_DOCS_ROUTES = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 # The admin page on, so that its routes answer as they do where it is used.
@@ -215,6 +216,17 @@ async def test_a_route_without_a_key_is_on_the_list_of_open_routes(
     # The walk found the routes that the tests above list by hand.
     listed = {(m, "/v1/sessions/{session_id}" + p.partition("?")[0]) for m, p, _ in SESSION_ROUTES}
     assert listed | set(OTHER_ROUTES) <= routes
+
+
+async def test_with_an_identity_provider_every_route_still_asks_who_it_is() -> None:
+    oidc = OidcConfig(
+        issuer="https://id.example.com", client_id="x", public_url="https://st.example.com"
+    )
+    async with launch(config=api_config(auth="oidc", oidc=oidc, admin=ADMIN_ON)) as harness:
+        is_open = OPEN_ROUTES | {"/v1/auth/login", "/v1/auth/callback"}  # a sign-in passes these
+
+        assert ("GET", "/v1/auth/me") in routes_of(harness.app)
+        assert await unguarded_routes(harness.app, is_open) == set()
 
 
 async def test_a_new_route_without_a_key_is_noticed() -> None:
