@@ -24,7 +24,7 @@ from singletree.events import (
     WorkspaceSnapshotted,
 )
 from singletree.offloop import off_loop
-from singletree.protocols import OUTSIDE_WORKSPACE, EventStore, ToolRegistry
+from singletree.protocols import EventStore, ToolRegistry
 from singletree.state import PendingCall, SessionState, advance, fold
 
 _PAGE = 500
@@ -122,23 +122,24 @@ def fork_point(log: Sequence[Event], at_seq: int, tools: ToolRegistry) -> ForkPo
     - Otherwise the files at that point were never recorded: the call was still running, the
       session takes no snapshots, or the engine stopped between the result and the record.
 
-    A call that was refused (invalid or denied) never started, and changes nothing. Neither
-    does a call of a tool that was added to the built-in ones.
+    A call that was refused (invalid or denied) never started, and changes nothing. Which
+    tools are mutating in this sense is for `ToolRegistry.writes_workspace` to say.
     """
     names: dict[str, str] = {}  # call id -> tool name
-    added: set[str] = set()  # names of the tools the log says were offered beside the registry's
+    offered: set[str] = set()  # names of the tools the log last recorded as offered
     recorded: WorkspaceSnapshotted | None = None
     changing: str | None = None  # the last mutating call started since `recorded`
     completed = False
     for event in log[:at_seq]:
         match event.data:
-            case ToolsOffered(tools=offered):
-                added = {spec.name for spec in offered}
+            case ToolsOffered(tools=specs):
+                offered = {spec.name for spec in specs}
             case ToolRequested(call=call):
                 names[call.call_id] = call.name
             case ToolStarted(call_id=call_id):
+                # An imported log can hold a start without its request: nothing says what it did.
                 name = names.get(call_id)
-                if name not in added and _may_change_files(tools, name):
+                if name is None or tools.writes_workspace(name, offered):
                     changing, completed = call_id, False
             case ToolCompleted(call_id=call_id) if call_id == changing:
                 completed = True
@@ -150,13 +151,3 @@ def fork_point(log: Sequence[Event], at_seq: int, tools: ToolRegistry) -> ForkPo
     if completed and isinstance(following, WorkspaceSnapshotted) and following.call_id == changing:
         return ForkPoint(at_seq + 1, following)
     return None
-
-
-def _may_change_files(tools: ToolRegistry, name: str | None) -> bool:
-    """Whether a started call of the tool with this name can have changed the workspace. A
-    call whose request is not in the log (None), or whose tool this server does not have, is
-    taken to have: an imported log can hold either, and nothing says what the call did. The
-    memory tools change notes and never files, also on a server that does not have them."""
-    if name in OUTSIDE_WORKSPACE:
-        return False
-    return name is None or tools.writes_workspace(name)

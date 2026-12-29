@@ -49,8 +49,7 @@ def using(*names: str, tools: tuple[str, ...] | None = None) -> SessionConfig:
 
 async def records(manager: McpManager, *names: str) -> dict[str, ToolSpec]:
     """What a session that uses these servers is offered, by name."""
-    offered = await manager.offer(using(*(names or manager.names())), None)
-    assert offered is not None
+    offered = await manager.offer(using(*(names or manager.names())))
     return {spec.name: spec for spec in offered.tools}
 
 

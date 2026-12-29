@@ -62,10 +62,9 @@ def test_a_session_that_asks_gets_what_the_server_has_on(
     config: WebConfig, added: list[str]
 ) -> None:
     registry = offering(WebClient(config))
-    builtins = [spec.name for spec in builtin_registry().specs(SessionConfig())]
 
-    assert [spec.name for spec in registry.specs(ASKING)] == [*builtins, *added]
-    assert [spec.name for spec in registry.specs(SessionConfig())] == builtins
+    assert [spec.name for spec in registry.added(ASKING)] == added
+    assert registry.added(SessionConfig()) == []
 
 
 @pytest.mark.parametrize("name", ["web_fetch", "web_search"])

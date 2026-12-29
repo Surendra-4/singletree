@@ -44,8 +44,9 @@ def test_an_added_tool_is_offered_only_to_the_sessions_that_ask_for_it() -> None
     registry.add([_extra("fetch")], lambda config: config.system_prompt == "online")
     asking = SessionConfig(system_prompt="online")
 
-    assert [spec.name for spec in registry.specs(SessionConfig())] == NAMES
-    assert [spec.name for spec in registry.specs(asking)] == [*NAMES, "fetch"]
+    assert [spec.name for spec in registry.specs(asking)] == NAMES
+    assert registry.added(SessionConfig()) == []
+    assert [spec.name for spec in registry.added(asking)] == ["fetch"]
     assert registry.get("fetch") is not None
 
 
@@ -53,11 +54,13 @@ def test_a_session_that_names_its_tools_gets_an_added_tool_only_by_naming_it() -
     registry = builtin_registry()
     registry.add([_extra("fetch")], lambda config: True)
 
-    assert [spec.name for spec in registry.specs(SessionConfig(tools=("run",)))] == ["run"]
-    assert [spec.name for spec in registry.specs(SessionConfig(tools=("fetch", "run")))] == [
-        "run",
-        "fetch",
-    ]
+    only_run = SessionConfig(tools=("run",))
+    both = SessionConfig(tools=("fetch", "run"))
+
+    assert [spec.name for spec in registry.specs(only_run)] == ["run"]
+    assert registry.added(only_run) == []
+    assert [spec.name for spec in registry.specs(both)] == ["run"]
+    assert [spec.name for spec in registry.added(both)] == ["fetch"]
 
 
 def test_a_second_tool_of_a_name_is_refused() -> None:
@@ -151,7 +154,11 @@ def test_only_a_mutating_built_in_tool_or_an_unknown_one_can_have_changed_the_wo
     registry = builtin_registry()
     registry.add([_extra("send", mutating=True)], lambda config: True)
 
-    assert registry.writes_workspace("write_file")
-    assert not registry.writes_workspace("read_file")
-    assert not registry.writes_workspace("send")  # it changes things, somewhere else
-    assert registry.writes_workspace("teleport")  # nothing says what such a call did
+    nothing: set[str] = set()
+    assert registry.writes_workspace("write_file", nothing)
+    assert not registry.writes_workspace("read_file", nothing)
+    assert not registry.writes_workspace("send", nothing)  # it changes things, somewhere else
+    assert registry.writes_workspace("teleport", nothing)  # nothing says what such a call did
+    # A tool this server does not have, which the log records as offered, is none of the six.
+    assert not registry.writes_workspace("teleport", {"teleport"})
+    assert registry.writes_workspace("run", {"run"})  # no log changes what a built-in tool is

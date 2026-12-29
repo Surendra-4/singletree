@@ -236,7 +236,10 @@ class WebClient:
             try:
                 async with self._answer(request) as response:
                     return await self._read(response)
-            except (httpx.ConnectError, httpx.ConnectTimeout):
+            except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+                # Another address of the name may answer. A certificate that does not verify
+                # ends up here too, which only the operator can do something about.
+                logger.info("could not connect to a web address", extra={"error": str(error)[:200]})
                 continue
             except httpx.HTTPError:
                 message = f"The connection to {host} broke off. Try again."

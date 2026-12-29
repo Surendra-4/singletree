@@ -1,15 +1,15 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
 An operation is one statement and so one round trip, except `migrate`, `delete_tenant`,
-`add_note`, an `append` that repeats a dedupe key, a `read` that finds nothing, the first use of
-a key in a day and `read_live_sessions`, which counts and then lists. `append` calls the SQL
-function `append_events` from the schema, which locks the session's row: appends to one session
-queue behind each other and seqs stay gapless, while appends to different sessions wait for each
-other only to count what their tenant used. `claim` calls `claim_sessions`: claims of different
-workers run one after the other, which keeps the cap on a tenant's leased sessions exact, and a
-claim skips a row an append has locked instead of waiting for it. Every time, lease expiry
-included, is read from the database clock, so processes whose clocks differ agree on who holds a
-lease.
+`add_note`, `tenant_for_email`, an `append` that repeats a dedupe key, a `read` that finds
+nothing, the first use of a key in a day and `read_live_sessions`, which counts and then lists.
+`append` calls the SQL function `append_events` from the schema, which locks the session's row:
+appends to one session queue behind each other and seqs stay gapless, while appends to different
+sessions wait for each other only to count what their tenant used. `claim` calls
+`claim_sessions`: claims of different workers run one after the other, which keeps the cap on a
+tenant's leased sessions exact, and a claim skips a row an append has locked instead of waiting
+for it. Every time, lease expiry included, is read from the database clock, so processes whose
+clocks differ agree on who holds a lease.
 
 PostgreSQL cannot store the character U+0000 in text or jsonb, and tool output can contain it.
 It is stored as U+FFFD. jsonb also keeps the keys of an object in an order of its own, and the

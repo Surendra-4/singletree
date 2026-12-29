@@ -76,7 +76,11 @@ class Connection:
             session = await self.session()
             async with asyncio.timeout(_PING_S):
                 await session.send_ping()
-        except Exception:  # whatever the SDK raises for a connection that is no good
+        except Exception as error:  # whatever the SDK raises for a connection that is no good
+            logger.info(
+                "a connection to an MCP server at rest no longer answers",
+                extra={"server": self._config.name, "reason": reason(error)},
+            )
             return False
         return True
 
@@ -103,12 +107,13 @@ class Connection:
                 await self._until_done()
         except Exception as error:  # an ExceptionGroup of the SDK's task groups included
             if not self._ready.done():
-                self._ready.set_exception(error)
-            elif not self._closing:
-                logger.warning(
-                    "a connection to an MCP server broke off",
-                    extra={"server": self._config.name, "reason": reason(error)},
-                )
+                self._ready.set_exception(error)  # whoever waits for the session is told
+                return
+            told = {"server": self._config.name, "reason": reason(error)}
+            if self._closing:  # it is gone either way, as was asked
+                logger.debug("closing a connection to an MCP server failed", extra=told)
+            else:
+                logger.warning("a connection to an MCP server broke off", extra=told)
 
     def _ended(self, task: asyncio.Task[None]) -> None:
         """A callback and no `finally`: a task cancelled before its first step runs none."""

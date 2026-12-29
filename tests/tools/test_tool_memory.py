@@ -46,10 +46,9 @@ def test_the_memory_tools_are_offered_only_to_the_sessions_that_ask() -> None:
     add_memory_tools(tools, MemoryStore(), MemoryConfig())
     asking = SessionConfig(features=Features(memory=True))
 
-    plain = [spec.name for spec in tools.specs(SessionConfig())]
-
-    assert not set(NAMES) & set(plain)
-    assert [spec.name for spec in tools.specs(asking)] == [*plain, *NAMES]
+    assert not set(NAMES) & {spec.name for spec in tools.specs(asking)}
+    assert tools.added(SessionConfig()) == []
+    assert [spec.name for spec in tools.added(asking)] == NAMES
 
 
 def test_saving_and_deleting_are_changes_and_searching_is_not(memory: Memory) -> None:
