@@ -100,6 +100,10 @@ const PATHS = {
     </>
   ),
   moon: <path d="M13 9.4A5.4 5.4 0 0 1 6.6 3a5.4 5.4 0 1 0 6.4 6.4z" />,
+  // Out through the door.
+  signOut: (
+    <path d="M6.6 3H4.4a1.2 1.2 0 0 0-1.2 1.2v7.6A1.2 1.2 0 0 0 4.4 13h2.2M10.2 5.2 13 8l-2.8 2.8M13 8H6.4" />
+  ),
   // The connection to a server.
   plug: <path d="M6 2.6v2.6M10 2.6v2.6M4.4 5.2h7.2v2.2a3.6 3.6 0 0 1-7.2 0zM8 11v2.4" />,
   stop: (

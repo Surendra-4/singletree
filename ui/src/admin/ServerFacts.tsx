@@ -25,7 +25,11 @@ function limitsSaid(limits: Overview["server"]["daily_limits"]): string {
   return said.length > 0 ? `${said.join(", ")} a user` : "None";
 }
 
-const AUTH: Record<string, string> = { api_key: "API keys", none: "None" };
+const AUTH: Record<string, string> = {
+  api_key: "API keys",
+  none: "None",
+  oidc: "Single sign-on and API keys",
+};
 
 export function ServerFacts({ overview }: { overview: Overview }) {
   const { server, since_start: since } = overview;

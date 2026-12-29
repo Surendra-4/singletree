@@ -11,6 +11,7 @@ import { Rail, titleOf } from "./components/Rail";
 import { Session } from "./components/Session";
 import { Settings } from "./components/Settings";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { SignInScreen } from "./components/SignInScreen";
 import { TopBar } from "./components/TopBar";
 import { showTab } from "./favicon";
 import { TIGHT } from "./layout";
@@ -55,6 +56,8 @@ export function App() {
   );
   const filesOpen = useApp((s) => s.files.open);
   const keyRefused = useApp((s) => s.keyRefused);
+  const signIn = useApp((s) => s.signIn);
+  const signedOut = signIn.at === "out";
   const announcement = useApp((s) => s.announcement);
 
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -85,15 +88,23 @@ export function App() {
     setDialog({ kind: "connection" });
   }, [keyRefused]);
 
+  // What was open over the page goes with the page.
+  useEffect(() => {
+    if (!signedOut) return;
+    setDrawerOpen(false);
+    setDialog(null);
+  }, [signedOut]);
+
   // The tab says how the session is doing, for whoever has gone to another one meanwhile: in
   // its title, and in the mark, which is ink at rest, blue while the session works and amber,
   // and filled like the ring, while it waits for the user.
   useEffect(() => {
     const name = missing ? "Not found" : sessionId === null ? "New session" : (title ?? "Session");
-    if (status === "idle") showTab(`${name} · Singletree`, "idle");
+    if (signedOut) showTab("Sign in · Singletree", "idle");
+    else if (status === "idle") showTab(`${name} · Singletree`, "idle");
     else if (status === "waiting") showTab(`Needs you · ${name}`, "waiting");
     else showTab(`Working · ${name}`, "working");
-  }, [missing, sessionId, title, status]);
+  }, [signedOut, missing, sessionId, title, status]);
 
   // Focus follows the drawer in, and back out unless it has gone somewhere else by then.
   const drawerWasOpen = useRef(false);
@@ -154,6 +165,8 @@ export function App() {
   // now, and only when the view is at now it is the approval card's key.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // The sign-in screen has no commands and no shortcuts.
+      if (signedOut) return;
       const mod = event.metaKey || event.ctrlKey;
       // The command bar opens from anywhere but from a dialog that asks for something.
       if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
@@ -198,7 +211,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [commandsOpen, drawer, drawerOpen, files, singleKeys, openCommands, startNew]);
+  }, [signedOut, commandsOpen, drawer, drawerOpen, files, singleKeys, openCommands, startNew]);
 
   const runCommand = (command: Command) => {
     const app = useApp.getState();
@@ -243,6 +256,21 @@ export function App() {
         openDialog({ kind: command.id });
     }
   };
+
+  // Nothing is drawn while it is not known which of the two screens it would be.
+  if (signIn.at === "checking") return null;
+  if (signIn.at === "out") {
+    return (
+      <>
+        <SignInScreen
+          provider={signIn.provider}
+          why={signIn.why}
+          onApiKey={() => setDialog({ kind: "connection" })}
+        />
+        {dialog?.kind === "connection" && <ConnectionDialog onClose={closeDialog} />}
+      </>
+    );
+  }
 
   return (
     <div

@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { createApi, describeError } from "../api/client";
+import { ApiError, createApi, describeError } from "../api/client";
 import { useApp } from "../state/app";
 import { Dialog } from "./Dialog";
 
@@ -13,6 +13,12 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
   const saved = useApp((s) => s.connection);
   const keyRefused = useApp((s) => s.keyRefused);
   const setConnection = useApp((s) => s.setConnection);
+  const signIn = useApp((s) => s.signIn);
+  const serverAuth = useApp((s) => s.meta?.auth);
+  // The server at this address signs people in, so a key is not the only way in.
+  const signsIn = signIn.at === "in" || signIn.at === "out" || serverAuth === "oidc";
+  // Opened from the sign-in screen, it is opened to enter a key.
+  const forKey = keyRefused || signIn.at === "out";
   const [baseUrl, setBaseUrl] = useState(saved.baseUrl);
   const [apiKey, setApiKey] = useState(saved.apiKey);
   const [reveal, setReveal] = useState(false);
@@ -35,12 +41,19 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
     try {
       const meta = await createApi(() => draft).meta();
       const models = `${meta.models.length} model${meta.models.length === 1 ? "" : "s"}`;
-      setProbe({
-        state: "ok",
-        text: `Connected to Singletree ${meta.version}: ${models}, ${meta.auth === "none" ? "no key needed" : "key accepted"}.`,
-      });
+      // Without a key, a server that asks for one was got into by the sign-in's cookie.
+      const signedIn = signIn.at === "in" ? `signed in as ${signIn.email}` : "signed in";
+      const way =
+        meta.auth === "none" ? "no key needed" : draft.apiKey === "" ? signedIn : "key accepted";
+      const text = `Connected to Singletree ${meta.version}: ${models}, ${way}.`;
+      setProbe({ state: "ok", text });
     } catch (error) {
-      setProbe({ state: "error", text: describeError(error) });
+      // No key was sent, so none was refused.
+      const asks = error instanceof ApiError && error.refused && draft.apiKey === "";
+      setProbe({
+        state: "error",
+        text: asks ? "The server asks for an API key." : describeError(error),
+      });
     }
   };
 
@@ -60,13 +73,14 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
             type="url"
             inputMode="url"
             placeholder={globalThis.location.origin}
-            data-autofocus={keyRefused ? undefined : ""}
+            data-autofocus={forKey ? undefined : ""}
             value={baseUrl}
             spellCheck={false}
             onChange={(e) => setBaseUrl(e.target.value)}
           />
           <span className="field-hint">
             Leave empty to use the address this page was served from.
+            {signsIn && " A sign-in works only there."}
           </span>
         </label>
         <div className="field">
@@ -80,7 +94,7 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
               type={reveal ? "text" : "password"}
               autoComplete="off"
               spellCheck={false}
-              data-autofocus={keyRefused ? "" : undefined}
+              data-autofocus={forKey ? "" : undefined}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
             />
@@ -94,7 +108,8 @@ export function ConnectionDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
           <span className="field-hint">
-            Sent as a bearer token. Leave empty when the server runs without keys. Both values are
+            Sent as a bearer token. Leave empty{" "}
+            {signsIn ? "to use your sign-in" : "when the server runs without keys"}. Both values are
             kept in this browser only.
           </span>
         </div>

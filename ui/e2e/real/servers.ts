@@ -1,11 +1,12 @@
-// The three real servers the flows in this directory run against, all with the scripted model,
-// the Docker sandbox and SQLite: one without keys, one with API keys, and one whose
-// `snapshot_max_mb` is 0, so that no workspace is ever recorded. `start` is the suite's global
-// setup: it builds the interface into the server package, writes the three configurations,
-// starts the servers and waits until they answer. What it returns stops them again and removes
-// their containers and files.
+// The four real servers the flows in this directory run against, all with the scripted model,
+// the Docker sandbox and SQLite: one without keys, one with API keys, one whose
+// `snapshot_max_mb` is 0, so that no workspace is ever recorded, and one where people sign in
+// through the stand-in provider of `idp.ts`. `start` is the suite's global setup: it builds the
+// interface into the server package, writes the four configurations, starts the provider and
+// the servers and waits until they answer. What it returns stops them again and removes their
+// containers and files.
 //
-//   E2E_REAL_PORT  first of three consecutive ports on 127.0.0.1 (default 18740)
+//   E2E_REAL_PORT  first of five consecutive ports on 127.0.0.1 (default 18740)
 //   E2E_REAL_DIR   where configurations, databases, workspaces and logs go
 //                  (default: singletree-e2e-<port> in the system's temporary directory)
 
@@ -13,6 +14,7 @@ import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CLIENT_ID, PEOPLE, startProvider } from "./idp";
 
 /** Who may open the admin page of the server with keys. */
 export const ADMIN = "admin@example.com";
@@ -28,15 +30,33 @@ export const SERVERS = {
   keyed: `http://127.0.0.1:${PORT + 1}`,
   /** `snapshot_max_mb = 0`. */
   unrecorded: `http://127.0.0.1:${PORT + 2}`,
+  /** `auth = "oidc"`, with `PEOPLE.ada` as its admin and `PEOPLE.eve` not let in. */
+  signIn: `http://127.0.0.1:${PORT + 3}`,
 } as const;
+
+const PROVIDER_PORT = PORT + 4;
 
 type Name = keyof typeof SERVERS;
 
 const configPath = (name: Name) => join(DIR, `${name}.toml`);
 const keyPath = join(DIR, "key.json");
 
+/** What only the server with an identity provider has. */
+const oidc = () => `
+[oidc]
+issuer = "http://localhost:${PROVIDER_PORT}"
+client_id = "${CLIENT_ID}"
+provider_name = "Test ID"
+public_url = "${SERVERS.signIn}"
+allowed_emails = ["${PEOPLE.ada.email}", "${PEOPLE.grace.email}"]
+
+[admin]
+emails = ["${PEOPLE.ada.email}"]
+`;
+
 function config(name: Name, port: number): string {
-  return `auth = "${name === "keyed" ? "api_key" : "none"}"
+  const auth = { open: "none", keyed: "api_key", unrecorded: "none", signIn: "oidc" }[name];
+  return `auth = "${auth}"
 host = "127.0.0.1"
 port = ${port}
 database_url = "sqlite:///${join(DIR, `${name}.db`)}"
@@ -67,10 +87,10 @@ ${name === "unrecorded" ? "snapshot_max_mb = 0\n" : ""}
 [limits]
 requests_per_minute = 100000
 max_active_sessions_per_tenant = 64
-${name === "keyed" ? `\n[admin]\nemails = ["${ADMIN}"]\n` : ""}`;
+${name === "keyed" ? `\n[admin]\nemails = ["${ADMIN}"]\n` : ""}${name === "signIn" ? oidc() : ""}`;
 }
 
-/** Run the server's command line against one of the three configurations. */
+/** Run the server's command line against one of the configurations. */
 export function singletree(name: Name, ...args: string[]): { stdout: string; stderr: string } {
   const stderrPath = join(DIR, "cli.stderr");
   const stderr = openSync(stderrPath, "w");
@@ -98,7 +118,7 @@ export function createKey(): { id: string; secret: string } {
 
 export const revokeKey = (id: string) => void singletree("keyed", "keys", "revoke", id);
 
-/** The names of the sandbox containers that belong to one of the three servers. */
+/** The names of the sandbox containers that belong to one of the servers. */
 export function containers(name: Name): string[] {
   const root = join(DIR, `${name}-workspaces`);
   const listed = execFileSync(
@@ -139,8 +159,10 @@ export default async function start(): Promise<() => Promise<void>> {
   const tenant = singletree("keyed", "tenants", "create", "e2e").stdout;
   writeFileSync(keyPath, JSON.stringify({ tenant }));
 
+  const provider = await startProvider(PROVIDER_PORT);
   const started: ChildProcess[] = [];
   const stop = async () => {
+    await provider.close();
     for (const server of started) {
       // Each server is the head of its own process group, so its children go with it.
       if (server.pid !== undefined && server.exitCode === null) {

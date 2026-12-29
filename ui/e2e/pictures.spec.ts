@@ -15,9 +15,11 @@ import {
   filesPanel,
   heading,
   messageBox,
+  oidc,
   openAttempt,
   rail,
   sessionRow,
+  signInButton,
   test,
   thread,
 } from "./util";
@@ -49,6 +51,25 @@ async function dashboard(page: Page) {
   await page.goto("/admin#code=mock-code");
   await expect(page.getByRole("region", { name: "Users" })).toBeVisible();
   await expect(page.locator(".plot > svg")).toHaveCount(4);
+}
+
+/** The sign-in screen of a server with an identity provider, with a refusal to say. */
+async function signInScreen(page: Page, mock: string) {
+  await oidc(page, mock);
+  await page.goto("/?signin_error=not_allowed");
+  await expect(page.getByRole("alert")).toBeVisible();
+}
+
+/** Signed in through the provider, with the account menu open. */
+async function account(page: Page, mock: string) {
+  await oidc(page, mock);
+  await page.reload();
+  await signInButton(page).click();
+  await expect(sessionRow(page, DATES)).toBeVisible();
+  await rail(page)
+    .getByRole("button", { name: /^Account: / })
+    .click();
+  await expect(page.getByRole("menu", { name: "Account" })).toBeVisible();
 }
 
 /** The name of each picture, and the way to what is on it from the new-session screen. */
@@ -86,11 +107,14 @@ const DESKTOP: Pictures = {
     await expect(thread(page).getByText(/reads ISO dates and slashed dates/)).toBeVisible();
   },
   admin: dashboard,
+  "sign-in": signInScreen,
+  account,
 };
 const ON_A_PHONE: Pictures = {
   "phone-conversation": finished,
   "phone-approval": waiting,
   "phone-admin": dashboard,
+  "phone-sign-in": signInScreen,
 };
 
 for (const [screens, viewport] of [

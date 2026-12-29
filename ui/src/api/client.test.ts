@@ -188,6 +188,15 @@ describe("failures, in words for the user", () => {
     }
   });
 
+  it("says to a sign-in's cookie what it was refused for, not what a keyless server would", async () => {
+    const said =
+      "a request signed in by cookie may only change something from this deployment's own pages";
+    const { api } = client(() => json(403, { error: { kind: "cross_origin", message: said } }));
+    expect(await failure(() => api.fork("s", 3))).toBe(
+      "You are signed in, and the server takes changes only from pages at the address it is set up for. Open the interface there.",
+    );
+  });
+
   it("does not ask again for a limit that only the user can lift", async () => {
     const { api, requests, busy } = client(() =>
       json(
