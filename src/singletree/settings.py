@@ -156,6 +156,7 @@ def _describe(error: ValidationError) -> str:
 
 def _shown_input(loc: Sequence[int | str], value: object) -> str:
     """The offending value, unless it could hold a credential or is too big to help."""
-    if "database_url" in loc or not isinstance(value, str | int | float | bool):
+    secret = "database_url" in loc or "search_url" in loc  # both can be written with a password
+    if secret or not isinstance(value, str | int | float | bool):
         return ""
     return f" (got {value!r})"

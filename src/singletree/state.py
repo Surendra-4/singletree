@@ -23,6 +23,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from singletree import urls
 from singletree.events import (
     ApprovalRequested,
     ApprovalResolved,
@@ -350,6 +351,9 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
         if run.forced_answer == "due":
             run.forced_answer = None
     state.entries.add(Entry(seq, UserTurn(message_id=message.message_id, text=message.text)))
+    if state.config.features.web:
+        # An address the user wrote out is one the model may fetch: see `actions/grounding.py`.
+        state.refs.add([Ref(kind=urls.KIND, value=url) for url in urls.found_in(message.text)])
 
 
 def _compact(state: _Fold, data: ContextCompacted) -> None:
@@ -885,14 +889,15 @@ class _Queue:
 
 
 class _Refs:
-    """The reference table: per kind, the values tool results have shown, oldest first."""
+    """The reference table: per kind, the values the session has been shown, oldest first: by
+    tool results, and for web addresses by the user as well."""
 
     __slots__ = ("_kinds", "_start")
 
     def __init__(self, table: RefTable) -> None:
         self._start = table
         # kind -> its values in order and as a set, or None for a kind that is still as in
-        # `_start`. The whole of it is None until a tool result brings references.
+        # `_start`. The whole of it is None until references come in.
         self._kinds: dict[str, tuple[list[str], set[str]] | None] | None = None
 
     def add(self, refs: Sequence[Ref]) -> None:

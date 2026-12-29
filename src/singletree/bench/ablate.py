@@ -62,15 +62,21 @@ def _choices(annotation: object) -> tuple[bool | str, ...]:
     raise TypeError(f"cannot enumerate the values of a switch of type {annotation!r}")
 
 
+# Switches that let a session reach further. They are a choice of its user and not a harness
+# behaviour to tune, so a sweep leaves them alone; they are measured only when named.
+_REACH = frozenset({"web"})
+
+
 def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
-    """Every one-switch change from the baseline, over all switches or just those named."""
+    """Every one-switch change from the baseline: over the switches named, or over all but
+    those in `_REACH`."""
     unknown = sorted(set(fields) - set(Features.model_fields))
     if unknown:
         raise ValueError(f"not a switch: {', '.join(unknown)}")
     return [
         Variant(field=name, value=value)
         for name, info in Features.model_fields.items()
-        if not fields or name in fields
+        if (name in fields if fields else name not in _REACH)
         for value in _choices(info.annotation)
         if value != getattr(baseline, name)
     ]

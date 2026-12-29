@@ -28,6 +28,8 @@ from singletree.sandbox import open_sandbox_provider
 from singletree.scheduler import SlotScheduler
 from singletree.store import open_store
 from singletree.tools import builtin_registry
+from singletree.tools.web import add_web_tools
+from singletree.web.fetch import WebClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +78,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         await sandboxes.selftest()
         opened.pop_all()  # all open: from here on closing them is the Runtime's job
     tools = builtin_registry()
+    add_web_tools(tools, WebClient(config.web))
     deps = EngineDeps(
         store=store,
         bus=bus,

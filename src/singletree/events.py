@@ -53,6 +53,7 @@ class Features(Frozen):
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
     snapshots: bool = True  # record the workspace after each mutating tool call
+    web: bool = False  # offer the web tools the server has on; a bench sweeps it only if named
 
 
 class SessionConfig(Frozen):

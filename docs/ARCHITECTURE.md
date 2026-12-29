@@ -322,6 +322,12 @@ already repaired and validated. The engine never sees raw model output.
     value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
     with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
     stays pure: only `execute` asks.
+  A parameter of kind `url`, a web address, is held as a security rule and not as a help to the
+  model. It is checked with grounding `off` too, the value must be in the table in the compared
+  spelling (`urls.normalize`), no near value replaces it, and the environment is not asked. The
+  table takes addresses from tool results and, in a session with `features.web`, from the
+  user's messages as they are delivered. Under `constrain` the schema has them as an `enum`
+  like any reference.
 - **Digests.** `system_digest`, `tools_digest` and `messages_digest` are SHA-256 over canonical
   JSON. Replay compares them to find where a changed harness first diverges.
 - **Model client.** `OpenAICompatClient` streams `/chat/completions` and probes each endpoint
@@ -357,6 +363,27 @@ Six tools, in this fixed order:
 
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes
 to `.singletree/outputs/<call_id>.txt` in the workspace and the result says so.
+
+**Web tools** (`tools/web.py`, `web/`, `urls.py`). Two more tools, for the sessions that ask
+with `features.web`, when the server's `[web]` section has them on. The server process carries
+them out; the sandbox has no network either way. Both only read and are safe to run again.
+
+| name | on with | arguments | notes |
+|---|---|---|---|
+| `web_fetch` | `web.fetch` | `url` | a `url` reference; returns the page as text, its final address and title, and `url` refs for that address and for up to 40 links |
+| `web_search` | `web.search_url` | `query`, `max_results=5` (at most 10) | asks a SearXNG instance for JSON; title, address and a line of text each; returns `url` refs |
+
+The compared spelling of an address has the scheme and host in lower case, an international
+host name in its `xn--` form, no dot after the host, no default port, `/` for an empty path and
+no fragment; path and query stay as written. A request is made for that spelling, never for the
+model's. `web/fetch.py` refuses a host unless every address its name resolves to is public,
+connects to the checked IP address with the name as `Host` and TLS server name, and checks each
+redirect the same way (NAT64 addresses are refused too, so a server without IPv4 cannot reach
+IPv4-only sites). It takes no proxy, cookie or credential, reads text types only, unpacks
+gzip and deflate itself so that `web.max_bytes` bounds the unpacked body, and holds a call to
+`web.timeout_s`. `web/page.py` turns HTML into lines of text without scripts and styles, with
+the links listed after it, those of menus, headers and footers last. A replay registers both
+tools and tells from the recorded `tools_digest` which of them the server had on.
 
 Sandbox drivers implement `SandboxProvider`:
 
@@ -472,7 +499,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `web: {fetch, search}` |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -1024,7 +1051,8 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
   `Features` field, reports the paired difference with a bootstrap confidence interval over
-  tasks, and writes `profiles/<model>.toml` with the fields that helped. When `profiles_dir`
+  tasks, and writes `profiles/<model>.toml` with the fields that helped. A switch that lets a
+  session reach further (`web`) is left out unless it is named. When `profiles_dir`
   is set, the server applies the profile of a session's model at creation: fields the request
   sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running
