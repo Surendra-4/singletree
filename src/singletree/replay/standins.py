@@ -15,6 +15,7 @@ from itertools import chain
 from pydantic import JsonValue
 
 from singletree.actions import DefaultStepRunner
+from singletree.actions.runner import tools_digest
 from singletree.config import EndpointConfig
 from singletree.engine import context
 from singletree.events import (
@@ -242,7 +243,22 @@ class RecordedTools:
         return None if tool is None else _RecordedTool(tool.spec, self._log)
 
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        return self._tools.specs(config)
+        """The session's tools as the recording had them. Which web tools a server has on is in
+        its configuration and not in the log, so the digest of a recorded request tells."""
+        offered = self._tools.specs(config)
+        choices = [
+            [spec for spec in offered if spec.name != left_out]
+            for left_out in (None, "web_search", "web_fetch")
+        ]
+        head, recorded = self._log.head, self._log.recorded
+        for position in chain(range(head, len(recorded)), range(head - 1, -1, -1)):
+            data = recorded[position].data
+            if isinstance(data, ModelRequested):
+                for choice in choices:
+                    # A request that was asked for the final answer offered no tool at all.
+                    if choice and tools_digest(choice) == data.tools_digest:
+                        return choice
+        return offered
 
 
 class _RecordedTool:
