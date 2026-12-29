@@ -113,6 +113,7 @@ describe("the list of notes", () => {
 describe("notes kept while memory is off", () => {
   it("leave the way to them open", async () => {
     server.answers.set("GET /v1/meta", () => json(200, { memory: false }));
+    useApp.setState({ keptNotes: false });
     useApp.getState().connect();
     await vi.waitFor(() => expect(useApp.getState().keptNotes).toBe(true));
     expect(server.requests).toContain("GET /v1/memories?limit=1");
