@@ -19,6 +19,7 @@ const DEFAULT_CONFIG = Object.freeze({
     compaction: "elide_then_summarize",
     verify_completion: true,
     snapshots: true,
+    web: false,
   }),
   budgets: Object.freeze({
     max_steps: 40,

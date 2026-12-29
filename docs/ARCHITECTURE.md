@@ -120,6 +120,8 @@ Decision order, first match wins:
      `run.completed(status="completed", verified=false)`.
    - no checks: `run.completed(status="completed", verified=null)`.
 6. **Otherwise call the model**, after these pre-steps in order:
+   - before the first model call of a session with `features.memory`: record the notes of
+     earlier sessions as `memory.shown`, when there are any (see "Memory").
    - first step of a session's first run and `features.env_brief`: run `list_files` as a harness
      call (`tool.requested(origin="harness")` ... `tool.completed`) so the model starts with the
      workspace layout and the reference table starts with its files.
@@ -322,6 +324,12 @@ already repaired and validated. The engine never sees raw model output.
     value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
     with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
     stays pure: only `execute` asks.
+  A parameter of kind `url`, a web address, is held as a security rule and not as a help to the
+  model. It is checked with grounding `off` too, the value must be in the table in the compared
+  spelling (`urls.normalize`), no near value replaces it, and the environment is not asked. The
+  table takes addresses from tool results and, in a session with `features.web`, from the
+  user's messages as they are delivered. Under `constrain` the schema has them as an `enum`
+  like any reference.
 - **Digests.** `system_digest`, `tools_digest` and `messages_digest` are SHA-256 over canonical
   JSON. Replay compares them to find where a changed harness first diverges.
 - **Model client.** `OpenAICompatClient` streams `/chat/completions` and probes each endpoint
@@ -357,6 +365,27 @@ Six tools, in this fixed order:
 
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes
 to `.singletree/outputs/<call_id>.txt` in the workspace and the result says so.
+
+**Web tools** (`tools/web.py`, `web/`, `urls.py`). Two more tools, for the sessions that ask
+with `features.web`, when the server's `[web]` section has them on. The server process carries
+them out; the sandbox has no network either way. Both only read and are safe to run again.
+
+| name | on with | arguments | notes |
+|---|---|---|---|
+| `web_fetch` | `web.fetch` | `url` | a `url` reference; returns the page as text, its final address and title, and `url` refs for that address and for up to 40 links |
+| `web_search` | `web.search_url` | `query`, `max_results=5` (at most 10) | asks a SearXNG instance for JSON; title, address and a line of text each; returns `url` refs |
+
+The compared spelling of an address has the scheme and host in lower case, an international
+host name in its `xn--` form, no dot after the host, no default port, `/` for an empty path and
+no fragment; path and query stay as written. A request is made for that spelling, never for the
+model's. `web/fetch.py` refuses a host unless every address its name resolves to is public,
+connects to the checked IP address with the name as `Host` and TLS server name, and checks each
+redirect the same way (NAT64 addresses are refused too, so a server without IPv4 cannot reach
+IPv4-only sites). It takes no proxy, cookie or credential, reads text types only, unpacks
+gzip and deflate itself so that `web.max_bytes` bounds the unpacked body, and holds a call to
+`web.timeout_s`. `web/page.py` turns HTML into lines of text without scripts and styles, with
+the links listed after it, those of menus, headers and footers last. A replay registers both
+tools and tells from the recorded `tools_digest` which of them the server had on.
 
 Sandbox drivers implement `SandboxProvider`:
 
@@ -406,6 +435,42 @@ copying one and deleting a workspace go from one open directory to the next. So 
 command nested deeper than a path can say (4,096 bytes) are recorded, forked and deleted like
 others. A snapshot leaves out what is more than 128 levels deep, the workspace being the first, and
 the log has a warning with their number. A deletion has no such limit.
+
+## Memory (`notes.py`, `tools/memory.py`)
+
+Notes that outlive a session, kept per tenant in the table `notes`: id, tenant, text, time, who
+wrote it (`model` or `user`) and the session it was saved in. The operator turns memory on with
+`[memory] enabled`; a session asks for it with `features.memory`, and is refused when it is made
+while the server has memory off. A note is one line: whatever is written is joined into one with
+single spaces. A tenant keeps at most `memory.max_notes_per_tenant` notes (200) of at most
+`memory.max_note_chars` characters (400), and no text twice.
+
+- **Tools.** `remember {text}`, `recall {query}` and `forget {id}`, offered besides the six to the
+  sessions that ask. `recall` returns at most 5 notes, those that share most words with the query
+  first and, among equals, the newest; letter case does not count, and no model is asked, so
+  every store ranks alike. `id` is a reference parameter of the kind `note`: with grounding on,
+  a session can forget only a note it has been shown, by its start, `remember` or `recall`.
+- **Changes, but not of the workspace.** `remember` and `forget` are mutating, so permission mode
+  `ask` holds them for approval and `readonly` denies them. They are named in
+  `OUTSIDE_WORKSPACE` (`protocols.py`): no snapshot follows them and a fork does not wait for
+  one. A field of `ToolSpec` would say the same and change the recorded `tools_digest` of every
+  session.
+- **What a new session is shown.** Before its first model call the engine records `memory.shown`
+  with the newest notes that fit, as lines, in `memory.max_shown_chars` characters (1200). The
+  model reads them among its messages, after a `[harness]` line that says they are data, and
+  their ids become references. They are not in the system text, whose prefix the sessions of a
+  model server share in its cache. Without a note nothing is recorded. Notes saved later by
+  other sessions are not pushed into a running one; `recall` finds them. A log holds all the
+  model was shown, so a replay needs no store of notes.
+- **A fork or a rewind does not undo a note.** A note saved or deleted after the fork point stays
+  saved or deleted, in the fork as everywhere. A fork carries what its parent was shown, and is
+  not shown the notes again.
+- **Deleting.** A note stays when its session is deleted; the session id on it stays as text. It
+  goes when the tenant deletes it, or with the tenant. A backup holds the notes.
+- **What deleting a note leaves.** Its text is also in session logs: `memory.shown` copies the
+  notes a session was shown, a `remember` call holds the text in its arguments, and a `recall`
+  result repeats it. Deleting the note, or all notes, leaves those copies until the sessions
+  themselves are deleted, by their owner or after `retention_days`.
 
 ## Scheduling (`scheduler/`)
 
@@ -472,7 +537,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `web: {fetch, search}`, whether it has memory |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -490,6 +555,9 @@ rebinding or by a plain cross-site request.
 | `GET /v1/sessions/{id}/diff` | `from?`, `to` | `{changes: FileChange[]}` |
 | `GET /v1/sessions/{id}/export` | | the log as JSON lines |
 | `POST /v1/sessions/import` | JSON lines | 201 `SessionRecord` |
+| `GET /v1/memories` | `limit=50` (1 to 200), `before` | `{memories: Note[], next_before}`, newest first |
+| `POST /v1/memories` | `{text}` | 201 `Note`, or 200 with the note that has this text; 409 `memory_off`, 413 `note_too_large`, 429 `too_many_notes` |
+| `DELETE /v1/memories/{id}`, `/v1/memories` | | 204; one note (404 when the tenant has none of this id) or all. These and the list work also with memory off |
 | `/v1/admin/...` | | the admin page's API, see "Admin page" |
 | `/v1/auth/...` | | how to sign in, and with `auth = "oidc"` doing so, see "Sign-in through an identity provider" |
 | `GET /healthz`, `/readyz`, `/metrics` | | liveness, readiness, Prometheus text; no key. The first two answer `HEAD` as well |
@@ -682,9 +750,10 @@ the server, which may be running: `singletree tenants create|list|email|delete`,
   then revokes the old one. `keys list` shows the last day (UTC) each key was used on. The
   first request of a day writes it, and no other.
 - `tenants delete ID` revokes the tenant's keys and ends its sign-ins first, so that nothing new
-  comes in, then deletes each session as below, then the tenant with its usage. It asks first unless `--yes` is
-  given. If it fails half way, the same command goes on from there. A request that had passed
-  its key check before that (an import that is still being uploaded, say) cannot leave a session
+  comes in, then deletes each session as below, then the tenant with its usage and its notes. It
+  asks first unless `--yes` is given. If it fails half way, the same command goes on from there.
+  A request that had passed its key check before that (an import that is still being uploaded,
+  say) cannot leave a session
   behind: the store creates none for a tenant that does not exist, and deletes no tenant that
   still has one.
 
@@ -1031,7 +1100,8 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
   `Features` field, reports the paired difference with a bootstrap confidence interval over
-  tasks, and writes `profiles/<model>.toml` with the fields that helped. When `profiles_dir`
+  tasks, and writes `profiles/<model>.toml` with the fields that helped. A switch that asks for
+  something a server offers (`web`, `memory`) is left out unless it is named. When `profiles_dir`
   is set, the server applies the profile of a session's model at creation: fields the request
   sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running

@@ -53,6 +53,8 @@ class Features(Frozen):
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
     snapshots: bool = True  # record the workspace after each mutating tool call
+    web: bool = False  # offer the web tools the server has on; a bench sweeps it only if named
+    memory: bool = False  # notes kept across sessions, where the server keeps them
 
 
 class SessionConfig(Frozen):
@@ -116,6 +118,13 @@ class Ref(Frozen):
     value: str
 
 
+class ShownNote(Frozen):
+    """A note of an earlier session, as a new session was shown it."""
+
+    id: str
+    text: str
+
+
 # ---------------------------------------------------------------------------- events
 
 
@@ -144,6 +153,13 @@ class MessageDelivered(Frozen):
 class RunStarted(Frozen):
     type: Literal["run.started"] = "run.started"
     run_id: str
+
+
+class MemoryShown(Frozen):
+    """The notes a session was shown before its first model call, newest first."""
+
+    type: Literal["memory.shown"] = "memory.shown"
+    notes: tuple[ShownNote, ...]
 
 
 class ModelRequested(Frozen):
@@ -291,6 +307,7 @@ EventData = Annotated[
     | UserMessage
     | MessageDelivered
     | RunStarted
+    | MemoryShown
     | ModelRequested
     | ModelCompleted
     | ModelFailed

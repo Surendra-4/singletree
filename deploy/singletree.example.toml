@@ -234,3 +234,44 @@ allowed_emails = []
 require_verified_email = true
 # Hours a sign-in lasts, 1 to 720.
 session_hours = 12
+
+[web]
+# The web tools, for the sessions that ask with `features.web`. The server process itself makes
+# the requests; the sandbox keeps its `network` setting. Read "Web tools" in docs/SECURITY.md
+# before turning them on: what a page says can steer the model.
+# Whether sessions get `web_fetch`, which reads a page at an address that the user wrote, or
+# that a search or a fetched page showed.
+fetch = false
+# Base address of a SearXNG instance that you run, with "json" listed under `search.formats` in
+# its settings.yml. Sessions then get `web_search`. It may be on this machine or its network:
+# this address is yours and is not checked as a page's address is. Left out, there is no search.
+# search_url = "http://127.0.0.1:8888"
+# Seconds one call may take, its redirects and reading included.
+timeout_s = 30.0
+# The most bytes read of one page or search answer, after unpacking.
+max_bytes = 2000000
+# Redirects followed from one address.
+max_redirects = 5
+# Calls at work at once, over all sessions, counted in each server process.
+max_concurrent = 8
+# The only ports a page is fetched from.
+ports = [80, 443]
+# Pages are fetched only from public IP addresses, always. These two lists narrow that further.
+# A name covers its subdomains. Unless allow_hosts is empty, only its hosts are fetched from.
+allow_hosts = []
+# Never fetched from: host names, or IP addresses, for instance this server's own public one.
+block_hosts = []
+
+[memory]
+# Notes that a tenant's sessions keep across sessions. A session asks for them with
+# `features.memory`; it then has the tools remember, recall and forget, and is shown the newest
+# notes before its first step. Turned off (the default), no session can ask for them. A tenant
+# lists and deletes its notes with GET and DELETE /v1/memories.
+enabled = false
+# Notes one tenant may keep. At the limit, one has to be forgotten before another is saved.
+max_notes_per_tenant = 200
+# Longest note, in characters.
+max_note_chars = 400
+# Characters of notes, newest first, that a new session is shown. They take room in every such
+# session's context. 0 shows none; recall still finds them.
+max_shown_chars = 1200

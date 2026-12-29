@@ -123,8 +123,13 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
         "snapshots=false",
     ]
     assert len(variants(Features())) == sum(
-        1 if field.annotation is bool else 2 for field in Features.model_fields.values()
+        1 if field.annotation is bool else 2
+        for name, field in Features.model_fields.items()
+        if name not in ("web", "memory")
     )
+    # What asks for something a server offers is measured only when it is named.
+    named = variants(Features(), ["web", "memory"])
+    assert [v.label for v in named] == ["web=true", "memory=true"]
     off = Features(repair=False, grounding="off")
     assert [v.label for v in variants(off, ["repair", "grounding"])] == [
         "grounding=validate",

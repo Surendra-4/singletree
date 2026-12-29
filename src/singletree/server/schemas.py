@@ -9,7 +9,14 @@ from pydantic import Field, JsonValue
 
 from singletree.config import Limits
 from singletree.events import Check, Delivery, Event, Frozen, SessionConfig
-from singletree.protocols import DirEntry, FileChange, RunOutcome, SessionRecord, SessionStatus
+from singletree.protocols import (
+    DirEntry,
+    FileChange,
+    Note,
+    RunOutcome,
+    SessionRecord,
+    SessionStatus,
+)
 
 _TITLE_CHARS = 200
 
@@ -95,6 +102,15 @@ class Diff(Frozen):
     changes: tuple[FileChange, ...]
 
 
+class MemoryList(Frozen):
+    memories: tuple[Note, ...]  # newest first
+    next_before: str | None  # pass as `before` for the next page; null on the last page
+
+
+class AddMemory(Frozen):
+    text: str = Field(min_length=1)
+
+
 class ModelInfo(Frozen):
     name: str  # what a session's `config.model` refers to
     model: str  # the model id sent to the server
@@ -103,12 +119,21 @@ class ModelInfo(Frozen):
     slots: int | None
 
 
+class WebTools(Frozen):
+    """Which web tools a session may ask for, with `config.features.web`."""
+
+    fetch: bool
+    search: bool
+
+
 class Meta(Frozen):
     version: str
     models: tuple[ModelInfo, ...]
     auth: Literal["api_key", "none", "oidc"]
     default_config: SessionConfig
     limits: Limits
+    web: WebTools
+    memory: bool  # whether a session may ask for notes kept across sessions
 
 
 class AuthConfig(Frozen):

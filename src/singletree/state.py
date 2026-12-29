@@ -23,6 +23,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from singletree import urls
 from singletree.events import (
     ApprovalRequested,
     ApprovalResolved,
@@ -34,6 +35,7 @@ from singletree.events import (
     ErrorInfo,
     Event,
     GuardIntervened,
+    MemoryShown,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
@@ -52,6 +54,7 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
+from singletree.notes import shown_text
 from singletree.protocols import (
     AssistantStep,
     HarnessNote,
@@ -165,6 +168,7 @@ class SessionState:
     last_ts: datetime | None = None  # when the last event was stored
     chars_per_token: float = INITIAL_CHARS_PER_TOKEN
     briefed: bool = False  # the harness has listed the workspace for the model
+    notes_shown: bool = False  # the model has been shown the notes of earlier sessions
     answered_by: str | None = None  # the endpoint of the last model call that completed
 
     @property
@@ -303,6 +307,10 @@ def _apply(state: _Fold, event: Event) -> None:
             state.last_snapshot_id = data.snapshot_id or state.last_snapshot_id
         case ContextCompacted():
             _compact(state, data)
+        case MemoryShown():
+            state.entries.add(Entry(event.seq, HarnessNote(text=shown_text(data.notes))))
+            state.refs.add(tuple(Ref(kind="note", value=note.id) for note in data.notes))
+            state.notes_shown = True
         case _:
             if state.run is not None:
                 _apply_in_run(state, state.run, event, data)
@@ -350,6 +358,9 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
         if run.forced_answer == "due":
             run.forced_answer = None
     state.entries.add(Entry(seq, UserTurn(message_id=message.message_id, text=message.text)))
+    if state.config.features.web:
+        # An address the user wrote out is one the model may fetch: see `actions/grounding.py`.
+        state.refs.add([Ref(kind=urls.KIND, value=url) for url in urls.found_in(message.text)])
 
 
 def _compact(state: _Fold, data: ContextCompacted) -> None:
@@ -527,6 +538,7 @@ class _Fold:
         "entries",
         "last_snapshot_id",
         "last_ts",
+        "notes_shown",
         "queued",
         "refs",
         "run",
@@ -549,6 +561,7 @@ class _Fold:
         self.last_ts = state.last_ts
         self.chars_per_token = state.chars_per_token
         self.briefed = state.briefed
+        self.notes_shown = state.notes_shown
         self.answered_by = state.answered_by
 
     def granted(self, tool: str) -> bool:
@@ -572,6 +585,7 @@ class _Fold:
             last_ts=self.last_ts,
             chars_per_token=self.chars_per_token,
             briefed=self.briefed,
+            notes_shown=self.notes_shown,
             answered_by=self.answered_by,
         )
 
@@ -885,14 +899,15 @@ class _Queue:
 
 
 class _Refs:
-    """The reference table: per kind, the values tool results have shown, oldest first."""
+    """The reference table: per kind, the values the session has been shown, oldest first: by
+    tool results, and for web addresses by the user as well."""
 
     __slots__ = ("_kinds", "_start")
 
     def __init__(self, table: RefTable) -> None:
         self._start = table
         # kind -> its values in order and as a set, or None for a kind that is still as in
-        # `_start`. The whole of it is None until a tool result brings references.
+        # `_start`. The whole of it is None until references come in.
         self._kinds: dict[str, tuple[list[str], set[str]] | None] | None = None
 
     def add(self, refs: Sequence[Ref]) -> None:

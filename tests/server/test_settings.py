@@ -8,8 +8,10 @@ from singletree.config import (
     AdminConfig,
     EndpointConfig,
     Limits,
+    MemoryConfig,
     SandboxConfig,
     ServerConfig,
+    WebConfig,
 )
 from singletree.settings import ConfigError, load_config
 
@@ -143,6 +145,20 @@ def test_the_example_file_documents_the_defaults() -> None:
     )
 
     assert load_config(EXAMPLE) == ServerConfig(endpoints=(example_endpoint,))
+
+
+def test_memory_is_off_until_a_file_or_the_environment_turns_it_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert load_config(None).memory == MemoryConfig(
+        enabled=False, max_notes_per_tenant=200, max_note_chars=400, max_shown_chars=1200
+    )
+    path = write(tmp_path, "[memory]\nenabled = true\nmax_note_chars = 100\n")
+    monkeypatch.setenv("SINGLETREE_MEMORY__MAX_SHOWN_CHARS", "0")
+
+    assert load_config(path).memory == MemoryConfig(
+        enabled=True, max_note_chars=100, max_shown_chars=0
+    )
 
 
 def test_the_admin_page_is_set_in_a_file_or_the_environment(
@@ -464,3 +480,57 @@ def test_a_database_password_is_never_echoed(tmp_path: Path) -> None:
 
     assert "database_url" in str(raised.value)
     assert "hunter2" not in str(raised.value)
+
+
+def test_the_web_tools_are_set_in_a_file_or_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert load_config(None).web == WebConfig()
+    path = write(
+        tmp_path,
+        """
+        [web]
+        fetch = true
+        search_url = "HTTP://SearXNG:8080"
+        allow_hosts = ["*.Example.com.", "bücher.example"]
+        block_hosts = [".example.org", "[2606:4700:0:0:0:0:0:1111]", "203.0.113.7"]
+        """,
+    )
+
+    web = load_config(path).web
+
+    assert (web.fetch, web.search_url) == (True, "http://searxng:8080/")
+    assert web.allow_hosts == ("example.com", "xn--bcher-kva.example")
+    assert web.block_hosts == ("example.org", "2606:4700::1111", "203.0.113.7")
+
+    monkeypatch.setenv("SINGLETREE_WEB__FETCH", "false")
+    monkeypatch.setenv("SINGLETREE_WEB__PORTS", "80,8080")
+
+    web = load_config(path).web
+    assert (web.fetch, web.ports) == (False, (80, 8080))
+
+
+@pytest.mark.parametrize(
+    ("option", "says"),
+    [
+        ('search_url = "ftp://x"', "web.search_url: .*Only http and https"),
+        ("ports = [0]", "web.ports.0: Input should be greater"),
+        ('block_hosts = ["not a host"]', "web.block_hosts: .*not a name or an IP address"),
+        ('allow_hosts = ["127.1"]', "web.allow_hosts: .*a number written in an unusual way"),
+        ("timeout_s = 0", "web.timeout_s: Input should be greater"),
+        ("max_bytes = 0", "web.max_bytes: Input should be greater"),
+        ("max_concurrent = 0", "web.max_concurrent: Input should be greater"),
+    ],
+)
+def test_a_bad_option_of_the_web_tools_is_named(tmp_path: Path, option: str, says: str) -> None:
+    with pytest.raises(ConfigError, match=says):
+        load_config(write(tmp_path, f"[web]\n{option}\n"))
+
+
+def test_a_refused_search_address_is_not_printed_with_its_password(tmp_path: Path) -> None:
+    path = write(tmp_path, '[web]\nsearch_url = "http://me:hunter2@search.example/"\n')
+
+    with pytest.raises(ConfigError, match="user name or password") as refused:
+        load_config(path)
+
+    assert "hunter2" not in str(refused.value)

@@ -12,15 +12,17 @@ This page says what protects whom, and what does not.
 - **An admin** is whoever an address in `admin.emails` belongs to. They see every tenant's name,
   email, key labels and how much it uses the server, and nothing of what it wrote. They can change
   nothing.
-- **The model is not trusted.** Text it reads (a file, a command's output) can tell it to do
-  something else, and small local models follow such text more readily than large ones. Treat
-  every tool call as if a stranger wrote it.
+- **The model is not trusted.** Text it reads (a file, a command's output, a web page) can tell
+  it to do something else, and small local models follow such text more readily than large ones.
+  Treat every tool call as if a stranger wrote it.
 
 ## What protects what
 
 | Risk | Control |
 |---|---|
 | One tenant reads another's sessions or files | Every query is scoped to the tenant of the API key or of the sign-in. Another tenant's session answers 404 on every route. |
+| One tenant reads or deletes another's notes | Notes are kept, listed, searched and deleted by the tenant of the API key, of the sign-in or of the session. Another tenant's note answers 404. |
+| A page or a file makes the model save a note that misleads later sessions | Memory is off unless the operator and the session both turn it on. Saving and deleting a note are changes: permission mode `ask` holds them for approval and `readonly` refuses them. A new session is shown notes after a line that says they are data, among its messages and never in the system prompt, and every line of them is one note after its id, so none can pose as the harness. Each note records who wrote it and in which session, and its tenant lists and deletes notes (`/v1/memories`). See below for what this does not stop. |
 | A leaked database reveals API keys | Only a SHA-256 hash of each key and its first 10 characters are stored. A key is shown once, when it is created. |
 | A revoked key keeps working | Every request looks its key up. An event stream that is already open looks it up again at every keepalive, 15 seconds apart, and ends with an `unauthorized` error frame once the key is gone. |
 | A web page drives a server that asks for no key | With `auth = "none"` the server answers only requests addressed to its own names (`allowed_hosts`; unset, that is `localhost`, `127.0.0.1`, `::1` and the configured `host` when it is one address) and answers 421 `host_not_allowed` to any other, which is what a page gets that reaches it by DNS rebinding. It also answers 403 `cross_origin` to a request whose `Origin` is neither its own nor one of `cors_origins`, reads included. Import takes only `application/x-ndjson` or `application/json` (415 otherwise), types a page cannot send to another site without the browser asking first. |
@@ -165,13 +167,31 @@ Read this list before exposing a deployment to people you do not know.
   or when the session is deleted).
 - **Prompt injection.** The system prompt tells the model that tool results are data. That is
   a request, not a control. The controls are the sandbox, the network setting and the
-  permission mode. `tests/e2e/test_injection.py` tests them with a model that obeys whatever it
-  reads in a file, a command's output, a search hit or a file name: text that poses as the
-  harness or as the user is not obeyed, an injected call waits for approval in `ask` and is
-  denied in `readonly`, a `write_file` under `.singletree/` is denied in every mode, and an
-  injected command finds no network and no secret of the server. Two things the harness does not prevent: in `auto` an
-  injected command runs, inside the sandbox; and a mark spelled with letters of another
-  alphabet that look the same is not recognised.
+  permission mode, and for the web tools the rules under "Web tools".
+  `tests/e2e/test_injection.py` tests the first three with a model that obeys whatever it reads
+  in a file, a command's output, a search hit or a file name: text that poses as the harness or
+  as the user is not obeyed, an injected call waits for approval in `ask` and is denied in
+  `readonly`, a `write_file` under `.singletree/` is denied in every mode, and an injected
+  command finds no network and no secret of the server. Two things the harness does not
+  prevent: in `auto` an injected command runs, inside the sandbox; and a mark spelled with
+  letters of another alphabet that look the same is not recognised.
+- **A poisoned note.** In permission mode `auto`, text that the model reads can have it save a
+  note, or delete one it has been shown, and no person is asked. That note is then shown to every
+  later session of the tenant that has memory on, and a model that obeys what it reads obeys it
+  there too, in that session's own permission mode: one injection outlives the session it
+  happened in. The line that calls notes data is a request to the model, not a control. Nothing
+  checks what a note says. What helps: `ask` where a session reads what others wrote, looking
+  through the notes now and then, and deleting what does not belong there.
+- **Notes are the tenant's, not a key's.** Every key of a tenant reads, adds and deletes all of
+  its notes, and every one of its sessions with memory on reads them. Whatever one session saved,
+  a secret it read included, is in the next one's context and in the database and its backups.
+- **A deleted note is not gone everywhere.** Its text is also in the log of every session that
+  was shown it, in the arguments of the `remember` call that saved it and in the results of
+  `recall`. Deleting the note, or all notes, leaves those copies until the sessions themselves
+  are deleted or `retention_days` removes them: to be rid of a secret that was saved, delete
+  those sessions too.
+- **With grounding off, `forget` takes any id.** A session with `features.grounding = "off"` can
+  delete a note of its tenant that it was not shown, if it knows the id.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks
   of `auth = "none"` stop web pages, because a browser states both truthfully. Any other
   program that can connect sends what it likes and can do everything. With keys, the Host
@@ -227,6 +247,51 @@ Read this list before exposing a deployment to people you do not know.
   storage. Anything that can run script on the UI's origin can read them.
 - **`unsafe-process`** runs commands as the server's user with no isolation. It exists for
   development and tests. Its name is the warning.
+
+## Web tools
+
+Off unless the operator sets `web.fetch` or `web.search_url` and a session asks with
+`features.web`. The sandbox keeps its network setting. The requests are made by the server
+process, so a session with these tools lets a model, and whatever steers it, make your server
+talk to the web. Take it that **whoever writes a page the model reads can steer it**.
+
+**Which machines are reached.** Only http and https, only the ports of `web.ports` (80 and
+443), and only public IP addresses: a name is refused unless every address it resolves to is
+public. Loopback, private, link-local (cloud metadata services among them), carrier-grade NAT,
+multicast and reserved addresses are refused, as is every IPv6 form that carries an IPv4
+address, and IPv4 addresses written as one number, in hex or octal or with parts left out. The
+connection goes to the IP address that was checked, so a name that answers differently a moment
+later changes nothing. Every redirect is checked in the same way. No proxy, cookie or
+credential is used, and a site learns the server's IP address and `Singletree/<version>`.
+
+**What can leave.** A page can tell the model to put the contents of a file into an address.
+`web_fetch` therefore takes only an address the session has seen: one written in a user's
+message, one of a search result, or a link of a fetched page. The check holds with grounding
+off, an address that differs in its query is another address, and the request is made for the
+seen spelling, not for the model's. So a model cannot write a secret into an address.
+
+**What is not defended.**
+
+- **A choice is a message.** The model can choose among the addresses it has seen, and a page
+  decides which links it shows, up to 40. A page that offers one link per letter, and leads on
+  to a page like itself, can have a model spell a file out to its server, a fetch per letter.
+  The run's step budget bounds how much; nothing else does. A session that reads secrets
+  should not have the web.
+- **A search query is free text.** It goes to the search instance and from there to the
+  engines that instance asks, and a page can tell the model what to search for. Up to 400
+  characters leave per search.
+- **An address the user pasted is seen**, also one inside a mail or a document the user pasted
+  whole.
+- **The text of a page** is shown to the model as a tool result. That it is data and not an
+  instruction is a request to the model, not a control: in `auto` mode a command it talks the
+  model into runs, in the sandbox. `permission_mode = "ask"` holds changes for approval; the web
+  tools only read and are not held.
+- **Public addresses that are yours.** The server's own public address, and services that trust
+  requests from it, look like any other public address. Put them in `web.block_hosts`.
+- **Load on others.** Sessions can fetch from one site as fast as their budgets allow, and one
+  tenant can hold all `web.max_concurrent` places for up to `web.timeout_s` each.
+- **The search address is yours.** `web.search_url` is not checked and may be on your own
+  network; only its `/search` is asked, with the query as a parameter.
 
 ## Recommended deployment
 
