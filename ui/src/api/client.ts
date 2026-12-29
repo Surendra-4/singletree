@@ -9,6 +9,7 @@ import type {
   DirEntry,
   FileChange,
   Meta,
+  Note,
   PartialSessionConfig,
   SessionFamily,
   SessionRecord,
@@ -62,6 +63,11 @@ const NOTICES: ReadonlyMap<string, string> = new Map([
     "The workspace was not recorded at that point, so a fork cannot start there. Fork from another step.",
   ],
   ["not_pending", "That call is no longer waiting for approval."],
+  ["memory_off", "Memory is off on this server, so it takes no new notes."],
+  [
+    "too_many_notes",
+    "The server keeps as many notes for you as it allows. Delete one, then add this one again.",
+  ],
   [
     "signin_cross_origin",
     "You are signed in, and the server takes changes only from pages at the address it is set up for. Open the interface there.",
@@ -69,7 +75,12 @@ const NOTICES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Limits that no short wait lifts: the user has to free something, or the day has to end. */
-const HELD = new Set(["too_many_sessions", "too_many_streams", "daily_quota_used"]);
+const HELD = new Set([
+  "too_many_sessions",
+  "too_many_streams",
+  "too_many_notes",
+  "daily_quota_used",
+]);
 
 export const KEY_REFUSED = "The server refused the API key. Check it in Connection.";
 
@@ -127,11 +138,12 @@ export async function errorOf(response: Response): Promise<ApiError> {
 }
 
 /**
- * The server writes its messages as clauses: "no session ses_1". The one about a message with too
- * many checks names the field before it says the same in words, and only the words are kept.
+ * The server writes its messages as clauses: "no session ses_1". Some name the field before they
+ * say in words what is wrong with it, and only the words are kept.
  */
 const ownWords = (message: string): string | null => {
-  const text = sentence(message.replace(/^body\.checks: /, ""));
+  const field = /^(body\.checks|text|config\.features\.(web|memory|mcp)): /;
+  const text = sentence(message.replace(field, ""));
   return text === "." ? null : text.charAt(0).toUpperCase() + text.slice(1);
 };
 
@@ -278,6 +290,24 @@ export function createApi(connection: () => Connection, options: ApiOptions = {}
     streamUrl: (id: string) => url(`${session(id)}/stream`),
 
     meta: () => json<Meta>("GET", url("/v1/meta")),
+
+    /** The tenant's notes, newest first. */
+    memories: (limit: number, before?: string) =>
+      json<{ memories: Note[]; next_before: string | null }>(
+        "GET",
+        url("/v1/memories", { limit, before }),
+      ),
+    // A note's text is kept once, so posting it again is safe. 200 says it was kept already.
+    addMemory: async (text: string) => {
+      const response = await send("POST", url("/v1/memories"), { text }, true);
+      return { note: (await response.json()) as Note, kept: response.status === 200 };
+    },
+    deleteMemory: async (id: string) => {
+      await send("DELETE", url(`/v1/memories/${encodeURIComponent(id)}`), undefined, true);
+    },
+    deleteMemories: async () => {
+      await send("DELETE", url("/v1/memories"), undefined, true);
+    },
 
     listSessions: (before?: string) =>
       json<{ sessions: SessionRecord[]; next_before: string | null }>(

@@ -1,7 +1,16 @@
 // Builders for the event log used by the reducer and stream tests. Every event carries all of
 // its fields, as the server sends them.
 
-import type { EventData, SessionConfig, SessionEvent, ToolCall, Usage } from "../api/types";
+import type {
+  EventData,
+  Ref,
+  SessionConfig,
+  SessionEvent,
+  ShownNote,
+  ToolCall,
+  Unavailable,
+  Usage,
+} from "../api/types";
 import { applyEvents, emptyTranscript, type Transcript } from "./transcript";
 
 const config: SessionConfig = {
@@ -20,6 +29,7 @@ const config: SessionConfig = {
     verify_completion: true,
     snapshots: true,
     web: false,
+    memory: false,
     subagents: false,
   },
   budgets: {
@@ -57,6 +67,26 @@ export const ev = {
     config,
     parent_id: parent,
     forked_at_seq: at,
+  }),
+  /** A session that asked for these MCP servers. */
+  asking: (...mcp: string[]): EventData => ({
+    type: "session.created",
+    config: { ...config, features: { ...config.features, mcp } },
+    parent_id: null,
+    forked_at_seq: null,
+  }),
+  /** `tools` by name; one whose name ends in `!` changes something. */
+  offered: (tools: string[], unavailable: Record<string, Unavailable> = {}): EventData => ({
+    type: "tools.offered",
+    tools: tools.map((name) => ({
+      name: name.replace("!", ""),
+      description: "",
+      parameters: { type: "object" },
+      mutating: name.endsWith("!"),
+      idempotent: true,
+      ref_params: {},
+    })),
+    unavailable,
   }),
   user: (
     id: string,
@@ -141,13 +171,14 @@ export const ev = {
     call_id: call,
     attempt,
   }),
-  toolCompleted: (call: string, ok: boolean, output = ""): EventData => ({
+  memoryShown: (...notes: ShownNote[]): EventData => ({ type: "memory.shown", notes }),
+  toolCompleted: (call: string, ok: boolean, output = "", refs: Ref[] = []): EventData => ({
     type: "tool.completed",
     call_id: call,
     ok,
     output,
     error: ok ? null : { kind: "denied", message: "denied", retryable: false },
-    refs: [],
+    refs,
     duration_ms: 12,
     truncated: false,
     full_output_path: null,

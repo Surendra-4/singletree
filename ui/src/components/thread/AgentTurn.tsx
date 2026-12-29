@@ -16,7 +16,7 @@ import { useThread } from "./context";
 import { Entries } from "./Entries";
 import { Here, isClosedCall, type Next, Ticks } from "./Line";
 import { Worded } from "./Worded";
-import { factsLine, statusParts, statusRing } from "./words";
+import { factsLine, statusParts, statusRing, unavailableWords } from "./words";
 
 /** What the run is doing now, its step, and how long it has been at it. */
 function StatusWords({ status }: { status: Status }) {
@@ -198,6 +198,11 @@ export const AgentTurn = memo(function AgentTurn({
       data-seq-end={block.seqEnd ?? undefined}
     >
       <Ticks calls={ticks.before} of={ticks.of} here={hereSeq} />
+      {unavailableWords(block.unavailable).map((words) => (
+        <p key={words} className="note unavailable">
+          {words}
+        </p>
+      ))}
       {hasLine && (
         <div
           ref={work}

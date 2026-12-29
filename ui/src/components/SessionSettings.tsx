@@ -1,10 +1,11 @@
-// What a new session is created with besides its model and permissions: a title, the harness
-// features and the budgets of a run. Only what is changed here is sent; the server fills in
-// the rest from its own defaults.
+// What a new session is created with besides its model and permissions: a title, the tools it
+// can have besides the files and the shell, the harness features and the budgets of a run. Only
+// what is changed here is sent; the server fills in the rest from its own defaults.
 
-import type { Budgets, Features, Limits, SessionConfig } from "../api/types";
+import type { Budgets, Features, Limits, McpServer, SessionConfig } from "../api/types";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
+import { SERVERS_ARE, type SessionTool, serverWords } from "./tools";
 
 export interface SettingsDraft {
   title: string;
@@ -15,13 +16,7 @@ export interface SettingsDraft {
 export const NO_SETTINGS: SettingsDraft = { title: "", features: {}, budgets: {} };
 
 type Toggle =
-  | "repair"
-  | "stall_guard"
-  | "final_on_stall"
-  | "env_brief"
-  | "verify_completion"
-  | "snapshots"
-  | "subagents";
+  "repair" | "stall_guard" | "final_on_stall" | "env_brief" | "verify_completion" | "snapshots";
 
 const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
   {
@@ -57,12 +52,6 @@ const SWITCHES: { key: Toggle; label: string; explain: string }[] = [
     label: "Snapshots",
     explain:
       "Record the workspace after every call that changes it. The files at a step and forks rely on this.",
-  },
-  {
-    key: "subagents",
-    label: "Sub-agents",
-    explain:
-      "Let the agent hand a part of the task to a helper that starts with a fresh context and returns only its answer.",
   },
 ];
 
@@ -157,14 +146,49 @@ function Select<Key extends Choice>({
   );
 }
 
+function Switch({
+  label,
+  explain,
+  checked,
+  onChange,
+}: {
+  label: string;
+  explain: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="switch-row">
+      <span className="text">
+        {label}
+        <span className="explain">{explain}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="switch"
+        checked={checked}
+        aria-checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </label>
+  );
+}
+
 export function SessionSettings({
   defaults,
   limits,
+  tools,
+  servers,
   draft,
   onChange,
 }: {
   defaults: SessionConfig;
   limits: Limits;
+  /** What the server offers besides the files and the shell. Sub-agents always are. */
+  tools: SessionTool[];
+  /** The MCP servers the operator configured. */
+  servers: McpServer[];
   draft: SettingsDraft;
   onChange: (draft: SettingsDraft) => void;
 }) {
@@ -179,6 +203,12 @@ export function SessionSettings({
     const { [key]: _, ...others } = draft.features;
     const next = value === defaults.features[key] ? others : { ...others, [key]: value };
     onChange({ ...draft, features: next });
+  };
+  const chosen = features.mcp ?? [];
+  const setServer = (name: string, on: boolean) => {
+    const names = on ? [...chosen, name] : chosen.filter((other) => other !== name);
+    const { mcp: _, ...others } = draft.features;
+    onChange({ ...draft, features: names.length > 0 ? { ...others, mcp: names } : others });
   };
   const setBudget = (key: Budget, text: string) => {
     const { [key]: _, ...others } = draft.budgets;
@@ -219,22 +249,46 @@ export function SessionSettings({
             />
           </label>
           <hr className="panel-rule" />
+          <p className="panel-title">Tools</p>
+          {tools.map((tool) => (
+            <Switch
+              key={tool.key}
+              label={tool.label}
+              explain={tool.explain}
+              checked={features[tool.key]}
+              onChange={(on) => setFeature(tool.key, on)}
+            />
+          ))}
+          {servers.length > 0 && (
+            <>
+              <p className="panel-text">{SERVERS_ARE}</p>
+              {servers.map((server) => (
+                <label key={server.name} className="switch-row">
+                  <span className="text">
+                    {server.name}
+                    <span className="explain">{serverWords(server.tools.length)}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="server-box"
+                    checked={chosen.includes(server.name)}
+                    disabled={server.tools.length === 0}
+                    onChange={(event) => setServer(server.name, event.target.checked)}
+                  />
+                </label>
+              ))}
+            </>
+          )}
+          <hr className="panel-rule" />
           <p className="panel-title">Harness</p>
           {SWITCHES.map((item) => (
-            <label key={item.key} className="switch-row">
-              <span className="text">
-                {item.label}
-                <span className="explain">{item.explain}</span>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                className="switch"
-                checked={features[item.key]}
-                aria-checked={features[item.key]}
-                onChange={(event) => setFeature(item.key, event.target.checked)}
-              />
-            </label>
+            <Switch
+              key={item.key}
+              label={item.label}
+              explain={item.explain}
+              checked={features[item.key]}
+              onChange={(on) => setFeature(item.key, on)}
+            />
           ))}
           <Select
             name="protocol"

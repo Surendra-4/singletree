@@ -1504,6 +1504,73 @@ describe("as more events arrive", () => {
   });
 });
 
+describe("the web and note tools", () => {
+  const search = call("t1", "web_search", { query: "pytest fixtures" });
+  const fetched = call("t2", "web_fetch", { url: "https://example.com/fixtures" });
+  const remember = call("t3", "remember", { text: "Tests run with make test." });
+  const recall = call("t4", "recall", { query: "how to run tests" });
+
+  const turn = (...calls: ToolCall[]) =>
+    lastAgent(
+      thread(log(...opening(), ...calls.flatMap((one, index) => toolStep(index + 1, one)))),
+    );
+
+  it("are worded by what was searched for, read or saved", () => {
+    expect(listed(turn(search, fetched, remember, recall).entries)).toEqual([
+      "Searched the web for “pytest fixtures”",
+      "Read `https://example.com/fixtures`",
+      "Saved the note “Tests run with make test.”",
+      "Searched the notes for “how to run tests”",
+    ]);
+  });
+
+  it("are counted by their kind when there are several", () => {
+    const other = call("t5", "web_fetch", { url: "https://example.com/marks" });
+    expect(turn(fetched, other).summary?.text).toBe("Read 2 web pages");
+    const second = call("t6", "remember", { text: "Tabs, not spaces." });
+    expect(turn(remember, second).summary?.text).toBe("Saved 2 notes");
+  });
+
+  it("name a forgotten note by its words when the session has seen them, never by its id", () => {
+    const forget = call("t7", "forget", { id: "note_1" });
+    const unseen = turn(forget);
+    expect(listed(unseen.entries)).toEqual(["Forgot a note"]);
+    const events = log(
+      ...opening(),
+      ev.memoryShown({ id: "note_1", text: "Tabs." }),
+      ...toolStep(1, forget),
+    );
+    expect(listed(lastAgent(thread(events)).entries)).toEqual(["Forgot the note “Tabs.”"]);
+  });
+
+  it("say that one did not go through in the words of any other failed step", () => {
+    const events = log(...opening(), ...toolStep(1, fetched, false));
+    expect(listed(lastAgent(thread(events)).entries)).toEqual([
+      "Tried to read `https://example.com/fixtures`",
+    ]);
+  });
+
+  it("offer no files and no fork after a step that only changed the notes", () => {
+    const block = turn(fetched, remember);
+    expect(toolEntry(block, "t2").afterSeq).not.toBeNull();
+    expect(toolEntry(block, "t3").afterSeq).toBeNull();
+  });
+
+  it("start the thread of a session that was shown notes with them", () => {
+    const events = log(
+      ...opening(),
+      ev.memoryShown({ id: "note_1", text: "Tabs." }),
+      ...answer(1, "Hi."),
+    );
+    const blocks = thread(events);
+    expect(shape(blocks)).toEqual(["notes", "user:delivered", "agent"]);
+    expect(blocks[0]).toMatchObject({ seq: 5, notes: [{ id: "note_1", text: "Tabs." }] });
+    // The same block as long as the notes are the same, so that it is not drawn again.
+    const state = foldEvents(events);
+    expect(buildThread(state, [])[0]).toBe(buildThread(state, [])[0]);
+  });
+});
+
 // ---------------------------------------------------------------------------- sub-agents
 
 const inside = (...events: EventData[]): EventData[] =>
@@ -1546,6 +1613,23 @@ describe("a delegation", () => {
     expect(listed(toolEntry(block, "d1").sub ?? [])).toEqual(["Wrote `a.py`"]);
     expect(block.summary && marked(block.summary.parts)).toBe("Delegated a task");
     expect(block.answer?.text).toBe("Done.");
+  });
+
+  it("words the web and note calls of its sub-agent like the agent's own", () => {
+    const events = log(
+      ...delegating().slice(0, -1),
+      ...inside(
+        proposed(call("s1", "web_search", { query: "fixtures" })),
+        ev.toolStarted("s1"),
+        ev.toolCompleted("s1", true),
+        proposed(call("s2", "remember", { text: "Tabs." })),
+        ev.toolStarted("s2"),
+        ev.toolCompleted("s2", true),
+      ),
+    );
+    const sub = toolEntry(lastAgent(thread(events)), "d1").sub ?? [];
+    expect(listed(sub)).toEqual(["Searched the web for “fixtures”", "Saved the note “Tabs.”"]);
+    expect(sub[1]).toMatchObject({ afterSeq: null });
   });
 
   it("counts what the sub-agent changed as the block's, and is a point once it is over", () => {
@@ -1601,5 +1685,58 @@ describe("a delegation", () => {
     const block = lastAgent(thread(log(...failed)));
     expect(toolEntry(block, "d1")).toMatchObject({ outcome: "failed" });
     expect(marked(toolEntry(block, "d1").label)).toBe("Delegated “write the notes”");
+  });
+});
+
+describe("the steps of MCP tools", () => {
+  const search = call("t1", "docs_search", { query: "setup" });
+  const create = call("t2", "tickets_create_ticket", { title: "Broken" });
+  const start = (unavailable: Record<string, "unreachable"> = {}): EventData[] => [
+    ev.asking("docs", "tickets"),
+    ...opening().slice(1),
+    ev.offered(["docs_search", "tickets_create_ticket!", "recall"], unavailable),
+  ];
+
+  it("name the tool and its server", () => {
+    const events = log(...start(), ...toolStep(1, search), ...toolStep(2, create));
+    const block = lastAgent(thread(events));
+    expect(listed(block.entries)).toEqual([
+      "Called `search` on docs",
+      "Called `create_ticket` on tickets",
+    ]);
+    expect(block.summary?.text).toBe("Called search on docs, called create_ticket on tickets");
+  });
+
+  it("say how often one was called, and that one did not go through", () => {
+    const again = call("t3", "docs_search", { query: "more" });
+    const twice = log(...start(), ...toolStep(1, search), ...toolStep(2, again));
+    expect(lastAgent(thread(twice)).summary?.text).toBe("Called search on docs 2 times");
+    const failed = log(...start(), ...toolStep(1, search, false));
+    expect(listed(lastAgent(thread(failed)).entries)).toEqual(["Tried to call `search` on docs"]);
+  });
+
+  it("offer no files and no fork after a call that changed something of the server's", () => {
+    const events = log(...start(), ...toolStep(1, search), ...toolStep(2, create));
+    const block = lastAgent(thread(events));
+    expect(toolEntry(block, "t1").afterSeq).not.toBeNull();
+    expect(toolEntry(block, "t2").afterSeq).toBeNull();
+  });
+
+  it("are worded the same inside a delegation", () => {
+    const events = log(
+      ev.asking("docs"),
+      ...delegating().slice(1, -1),
+      ...inside(proposed(search), ev.toolStarted("t1"), ev.toolCompleted("t1", true)),
+    );
+    const sub = toolEntry(lastAgent(thread(events)), "d1").sub ?? [];
+    expect(listed(sub)).toEqual(["Called `search` on docs"]);
+  });
+
+  it("are not looked for where a run had no tools of a server, which its block says", () => {
+    const events = log(...start({ docs: "unreachable" }), ...answer(1, "Done."), ended());
+    const block = lastAgent(thread(events));
+    expect(block.unavailable).toEqual({ docs: "unreachable" });
+    expect(block.entries).toEqual([]);
+    expect(block.summary).toBeNull();
   });
 });

@@ -63,7 +63,7 @@
 }
 /* The parts. Declared with no weight, so that one with a colour or a transition of its own keeps
    it. Such a transition names the number too. */
-:where(.user > *, .agent > *, .steps > *, .facts, .fork-mark) {
+:where(.user > *, .agent > *, .steps > *, .facts, .fork-mark, .shown) {
   --later: 0;
   --grey: calc(var(--later) * 100%);
   --pale: calc(var(--later) * 40%);
@@ -93,6 +93,7 @@
   :is(.user > :not(.node), .agent > *, .steps > *, .facts),
 .agent[data-split] > :not(.work, .here, .ticks:not([data-future]), :focus-within),
 .fork-mark[data-future]:not(:focus-within),
+.shown[data-future]:not(:focus-within),
 .steps > [data-future]:not(:focus-within),
 .facts[data-future] {
   --later: 1;
@@ -103,6 +104,7 @@
     :is(.user > *, .agent > *, .steps > *, .facts),
   .agent[data-split] > :not(.work):hover,
   .fork-mark[data-future]:hover,
+  .shown[data-future]:hover,
   .steps > [data-future]:hover,
   .facts[data-future]:hover {
     --later: 0;
@@ -159,7 +161,8 @@
     background: var(--full-line-2);
   }
   /* The line begins at the first message's node. */
-  .thread > .user:first-child::before {
+  .thread > .user:first-child::before,
+  .thread > .shown + .user::before {
     top: 26px;
   }
   /* So that the parts meet, a block also reaches down over the gap to the block after it. The
@@ -386,7 +389,8 @@
   .thread > .user[data-next="work"]::before {
     background: linear-gradient(to bottom, var(--line-2) 26px, var(--running) 26px);
   }
-  .thread > .user[data-next="work"]:first-child::before {
+  .thread > .user[data-next="work"]:first-child::before,
+  .thread > .shown + .user[data-next="work"]::before {
     background: var(--running);
   }
   /* What comes after it has not reached the agent yet: the line ends at the ring. */
@@ -483,6 +487,23 @@
   }
   .thread > [data-future]::before {
     background: repeating-linear-gradient(to bottom, var(--full-line-2) 0 3px, transparent 3px 7px);
+  }
+  /* The notes a session was shown stand before its first message, where the line begins. In a
+     view that is rewound to the start, the line runs on from the ring past them to that message. */
+  .thread > .here + .shown {
+    position: relative;
+  }
+  .thread > .here + .shown::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: -20px;
+    left: -28px;
+    width: 1px;
+    background: repeating-linear-gradient(to bottom, var(--line-2) 0 3px, transparent 3px 7px);
+  }
+  .thread > .here + .shown + .user::before {
+    top: 0;
   }
   [data-future] > .node::before {
     border-style: dashed;

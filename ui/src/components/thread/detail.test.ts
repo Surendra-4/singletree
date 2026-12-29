@@ -100,6 +100,55 @@ describe("an opened tool call", () => {
     expect(detail.cut).toBe(60);
   });
 
+  it("shows the address of a page that was read, as a link, and its text", () => {
+    const page = "Web page https://example.com/a, title: A\n\nThe text.";
+    const detail = callDetail(ran(call("t1", "web_fetch", { url: "https://example.com/a" }), page));
+    expect(detail).toMatchObject({
+      head: "https://example.com/a",
+      href: "https://example.com/a",
+      output: page,
+      wrap: true,
+    });
+  });
+
+  it("makes no link of an address that is not a web address", () => {
+    for (const url of ["javascript:alert(1)", "mailto:a@example.com", "file:///etc/passwd", "x"]) {
+      expect(callDetail(ran(call("t1", "web_fetch", { url }))).href).toBeUndefined();
+    }
+  });
+
+  it("shows what was searched for and the results, without the line that repeats it", () => {
+    const output = "Web search results for: fixtures\n1. Title\n   https://example.com/a";
+    const detail = callDetail(ran(call("t1", "web_search", { query: "fixtures" }), output));
+    expect(detail).toMatchObject({
+      head: "fixtures",
+      output: "1. Title\n   https://example.com/a",
+    });
+  });
+
+  it("shows the note that was saved, the query for notes and what was answered", () => {
+    const saved = ran(call("t1", "remember", { text: "Tabs." }), "Saved as note note_1.");
+    expect(callDetail(saved)).toMatchObject({ head: "Tabs.", output: "Saved as note note_1." });
+    const found = ran(call("t1", "recall", { query: "tabs" }), "- note_1: Tabs.");
+    expect(callDetail(found)).toMatchObject({ head: "tabs", output: "- note_1: Tabs." });
+  });
+
+  it("names a forgotten note by its id only when its words were never seen", () => {
+    const item = ran(call("t1", "forget", { id: "note_1" }), "Forgot note note_1.");
+    expect(callDetail(item).head).toBe("note_1");
+    expect(callDetail({ ...item, noteText: "Tabs." }).head).toBe("Tabs.");
+  });
+
+  it("shows the arguments and the answer of an MCP server's tool, named with its server", () => {
+    const item = ran(call("t1", "docs_search", { query: "setup", limit: 3 }), "1. Setup guide");
+    const source = { server: "docs", tool: "search", mutating: false };
+    expect(callDetail({ ...item, source })).toMatchObject({
+      head: "search on docs",
+      output: "query: setup\nlimit: 3\n\n1. Setup guide",
+      wrap: true,
+    });
+  });
+
   it("lists the arguments of a tool it does not know, one to a line", () => {
     const item = ran(call("t1", "fetch_url", { url: "http://x", depth: 2 }), "ok");
     expect(callDetail(item)).toMatchObject({
