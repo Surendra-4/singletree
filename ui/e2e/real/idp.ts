@@ -1,7 +1,8 @@
 // A stand-in identity provider for the sign-in flows: what OpenID Connect asks of one, and no
 // more. Discovery, its key, an authorize page on which a browser picks one of the test people,
 // and the token endpoint, which signs an ID token with a key made when it starts. It checks the
-// PKCE verifier, and a code works once.
+// PKCE verifier, and a code works once. The page is headed by what the request asked for:
+// "Choose an account" for `prompt=select_account`, else "Sign in".
 //
 // It listens on 127.0.0.1 and calls itself localhost, so that to a browser it is another site
 // than the Singletree server, as a real provider is.
@@ -72,10 +73,10 @@ export async function startProvider(port: number) {
       codes.set(code, { redirectUri, nonce, challenge, person });
       return link(`Sign in as ${person.name}`, { code });
     });
+    const heading = query.get("prompt") === "select_account" ? "Choose an account" : "Sign in";
+    const cancel = link("Cancel", { error: "access_denied" });
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(
-      `<!doctype html><title>Test ID</title><h1>Test ID</h1>${people.join("")}${link("Cancel", { error: "access_denied" })}`,
-    );
+    res.end(`<!doctype html><title>Test ID</title><h1>${heading}</h1>${people.join("")}${cancel}`);
   };
 
   const token = async (req: IncomingMessage, res: ServerResponse) => {

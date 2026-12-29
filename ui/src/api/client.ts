@@ -62,10 +62,11 @@ const NOTICES: ReadonlyMap<string, string> = new Map([
     "The workspace was not recorded at that point, so a fork cannot start there. Fork from another step.",
   ],
   ["not_pending", "That call is no longer waiting for approval."],
+  [
+    "signin_cross_origin",
+    "You are signed in, and the server takes changes only from pages at the address it is set up for. Open the interface there.",
+  ],
 ]);
-
-const SIGNED_IN_ELSEWHERE =
-  "You are signed in, and the server takes changes only from pages at the address it is set up for. Open the interface there.";
 
 /** Limits that no short wait lifts: the user has to free something, or the day has to end. */
 const HELD = new Set(["too_many_sessions", "too_many_streams", "daily_quota_used"]);
@@ -104,10 +105,6 @@ export class ApiError extends Error {
 
   /** The interface's own sentence for this kind of failure, when it has one. */
   get notice(): string | null {
-    // The server says the same kind to a sign-in's cookie, where the notice would be untrue.
-    if (this.kind === "cross_origin" && this.message.includes("signed in by cookie")) {
-      return SIGNED_IN_ELSEWHERE;
-    }
     return NOTICES.get(this.kind) ?? null;
   }
 }

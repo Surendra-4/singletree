@@ -1,7 +1,7 @@
 // What the interface says and keeps around a sign-in through an identity provider. Signing in
 // leaves the page for the provider's, so what has to outlast that waits in the browser's storage.
 
-import { hashOf, routeOf } from "./route";
+import { hashOf, isAdminPath, routeOf } from "./route";
 
 /** Why a sign-in did not work, by the reason the server puts in the address. */
 const REASONS: ReadonlyMap<string, string> = new Map([
@@ -30,6 +30,13 @@ const REASONS: ReadonlyMap<string, string> = new Map([
   ],
   ["rate_limited", "There have been too many sign-in attempts. Wait a minute, then try again."],
   ["server_busy", "The server is too busy to sign you in right now. Try again in a moment."],
+]);
+
+/** The refusals that signing in with another account can cure. */
+const ANOTHER_ACCOUNT: ReadonlySet<string> = new Set([
+  "not_allowed",
+  "email_not_verified",
+  "no_email",
 ]);
 
 export const reasonSaid = (reason: string): string =>
@@ -109,39 +116,56 @@ export function dropKept(everything = false): void {
 
 /**
  * Takes `?signin_error=` out of the address and says what it meant, or null without one. The
- * server sends a failed sign-in to the start page, so the place that was kept is put back.
+ * server sends a failed sign-in back to the page it was begun at. One it cannot tell that of
+ * goes to the start page, and there the place that was kept is put back.
  */
 export function takeSignInError(): string | null {
-  const url = new URL(globalThis.location.href);
-  const reason = url.searchParams.get("signin_error");
+  const { pathname, search, hash } = globalThis.location;
+  const query = new URLSearchParams(search);
+  const reason = query.get("signin_error");
   if (reason === null) return null;
-  url.searchParams.delete("signin_error");
-  url.hash = kept()?.hash ?? url.hash;
-  history.replaceState(history.state, "", url);
+  query.delete("signin_error");
+  const rest = query.size > 0 ? `?${query}` : "";
+  const place = hash || (isAdminPath(pathname) ? "" : (kept()?.hash ?? ""));
+  history.replaceState(history.state, "", `${pathname}${rest}${place}`);
+  if (ANOTHER_ACCOUNT.has(reason)) offerAccounts(true);
+  // A provider that turns the question down, rather than ignore it, is not asked again.
+  else if (reason === "provider_error") offerAccounts(false);
   return reasonSaid(reason);
 }
 
-// ---------------------------------------------------------------------------- the admin page
+// ---------------------------------------------------------------------------- what is remembered
 
 const HELD = "singletree.admin.held";
+const CHOOSE = "singletree.choose";
 
-/**
- * After a sign-out of the admin page its gate does not sign the person in again by itself,
- * until they ask to or sign in anew.
- */
-export function holdAdmin(held: boolean): void {
+function mark(key: string, on: boolean): void {
   try {
-    if (held) localStorage.setItem(HELD, "1");
-    else localStorage.removeItem(HELD);
+    if (on) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
   } catch {
     // Storage is blocked: nothing is remembered, and nothing of the sign-in either.
   }
 }
 
-export function adminHeld(): boolean {
+function marked(key: string): boolean {
   try {
-    return localStorage.getItem(HELD) !== null;
+    return localStorage.getItem(key) !== null;
   } catch {
     return false;
   }
 }
+
+/**
+ * After a sign-out of the admin page its gate does not sign the person in again by itself,
+ * until they ask to or sign in anew.
+ */
+export const holdAdmin = (held: boolean) => mark(HELD, held);
+export const adminHeld = () => marked(HELD);
+
+/**
+ * Whether the next sign-in asks the provider to offer its accounts, which would otherwise take
+ * the same one again: after a sign-out and after such a refusal, until a sign-in works.
+ */
+export const offerAccounts = (offer: boolean) => mark(CHOOSE, offer);
+export const offersAccounts = () => marked(CHOOSE);

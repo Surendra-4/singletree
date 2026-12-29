@@ -59,6 +59,9 @@ export async function endSignIn(): Promise<void> {
   await call("/v1/auth/logout", { method: "POST" });
 }
 
-/** A page to go to, not a request to make: it leads to the provider and back to `returnTo`. */
-export const loginUrl = (returnTo: string) =>
-  `/v1/auth/login?return_to=${encodeURIComponent(returnTo)}`;
+/**
+ * A page to go to, not a request to make: it leads to the provider and back to `returnTo`. With
+ * `choose`, the provider is asked to offer its accounts.
+ */
+export const loginUrl = (returnTo: string, choose: boolean) =>
+  `/v1/auth/login?return_to=${encodeURIComponent(returnTo)}${choose ? "&choose=1" : ""}`;

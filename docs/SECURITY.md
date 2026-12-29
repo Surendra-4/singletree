@@ -74,7 +74,9 @@ issuer, be made for this client, not have expired (60 seconds of clock differenc
 and carry the nonce of this sign-in. The address must be marked verified, unless
 `require_verified_email = false`, and be in `allowed_domains` or `allowed_emails` when either
 lists anything. The issuer and every endpoint it names must be https (http only on the server's
-own machine). After a sign-in the browser is sent to a path of the deployment and nowhere else.
+own machine). After a sign-in, and after one that failed, the browser is sent to a path of the
+deployment and nowhere else; one that begins a sign-in under another host name is sent to
+`public_url` first.
 
 **Keep `require_verified_email` on** unless only your own administrators can give out addresses at
 the provider. A person's tenant is found by address: with it off, whoever can set any address on
@@ -97,7 +99,7 @@ by itself.
 **Other sites' pages.** A browser sends the cookie along with requests that other pages make it
 send. A request that changes something is therefore taken only when the browser says it comes
 from the deployment's own pages (`Sec-Fetch-Site`, or else `Origin`), and is answered 403
-`cross_origin` otherwise. No other origin is ever allowed to send credentials, whatever
+`signin_cross_origin` otherwise. No other origin is ever allowed to send credentials, whatever
 `cors_origins` says.
 
 **What is not defended.**

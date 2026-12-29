@@ -1,7 +1,8 @@
 // Signing in through an identity provider against a real server with `auth = "oidc"` and the
 // stand-in provider of `idp.ts`: the whole way there and back in a browser, the session cookie,
-// signing out, an address that is not let in, a sign-in ended from the command line, and the
-// admin page through a sign-in.
+// signing out, an address that is not let in, when the provider is asked to offer its accounts,
+// another host name, a sign-in ended from the command line, and the admin page through a
+// sign-in.
 
 import { expect, type Page, test } from "@playwright/test";
 import { messageBox, rail, runEnded, send, startSession, thread } from "../util";
@@ -17,11 +18,20 @@ const account = (page: Page) => rail(page).getByRole("button", { name: /^Account
 const answer = (page: Page, text: string) => thread(page).getByText(text, { exact: true });
 const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 
-/** From a "Sign in with" link, over the provider's page, back to the server. */
-async function signIn(page: Page, person: { name: string } = ada) {
+/** At the provider, which was asked to offer its accounts, or was not. */
+async function atProvider(page: Page, { choosing = false } = {}) {
   await toProvider(page).click();
+  const heading = choosing ? "Choose an account" : "Sign in";
+  await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+}
+
+/** From a "Sign in with" link, over the provider's page, back to the server. */
+async function signIn(page: Page, person: { name: string } = ada, asked = { choosing: false }) {
+  await atProvider(page, asked);
   await page.getByRole("link", { name: `Sign in as ${person.name}` }).click();
 }
+
+const CHOOSING = { choosing: true };
 
 test("a person signs in, works, stays signed in over a reload, and signs out", async ({
   page,
@@ -69,8 +79,8 @@ test("a person signs in, works, stays signed in over a reload, and signs out", a
   await page.reload();
   await expect(toProvider(page)).toBeVisible();
 
-  // The same person finds their work again.
-  await signIn(page);
+  // The same person finds their work again, and could have picked another account.
+  await signIn(page, ada, CHOOSING);
   await expect(
     rail(page).getByRole("button", { name: /^!say hello from a browser/ }),
   ).toBeVisible();
@@ -82,15 +92,15 @@ test("a person signs in, works, stays signed in over a reload, and signs out", a
 test("an address that is not let in, and a sign-in given up, are said on the sign-in screen", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/#/s/ses_elsewhere");
   await signIn(page, eve);
   await expect(page.getByRole("alert")).toHaveText(
     "This account may not use this server. Ask whoever runs it to let your address in.",
   );
-  await expect(page).toHaveURL(`${SERVERS.signIn}/`);
-  await expect(toProvider(page)).toBeVisible();
+  // The server sends a failure back to where the sign-in was begun.
+  await expect(page).toHaveURL(`${SERVERS.signIn}/#/s/ses_elsewhere`);
 
-  await toProvider(page).click();
+  await atProvider(page, CHOOSING);
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "You cancelled the sign-in. Sign in when you are ready.",
@@ -121,19 +131,15 @@ test("a sign-in ended on the server is said on the page, which comes back to the
   await expect(messageBox(page)).toHaveValue("Not sent yet");
 });
 
-test("reached by another name than public_url, the first sign-in is lost and the next one works", async ({
+test("reached by another name than public_url, the first sign-in works, and ends on that one", async ({
   page,
 }) => {
-  // The cookie that ties a sign-in to its browser belongs to the host name it was begun at, and
-  // the provider sends the browser back to the one of public_url.
-  await page.goto(`${SERVERS.signIn.replace("127.0.0.1", "localhost")}/`);
-  await signIn(page);
-  await expect(page.getByRole("alert")).toHaveText(
-    "That sign-in had expired or was begun somewhere else. Sign in again.",
-  );
-  await expect(page).toHaveURL(`${SERVERS.signIn}/`);
+  // The cookie that ties a sign-in to its browser belongs to the host name it is set at, so the
+  // server has the sign-in begin at the one the provider sends the browser back to.
+  await page.goto(`${SERVERS.signIn.replace("127.0.0.1", "localhost")}/#/new`);
   await signIn(page);
   await expect(account(page)).toBeVisible();
+  await expect(page).toHaveURL(`${SERVERS.signIn}/#/new`);
 });
 
 test("the admin page opens through a sign-in, and after its sign-out only when asked", async ({
@@ -164,7 +170,20 @@ test("the admin page opens through a sign-in, and after its sign-out only when a
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(toProvider(page)).toBeVisible();
   await page.goto("/admin");
-  await expect(toProvider(page)).toBeVisible();
+  await signIn(page, ada, CHOOSING);
+  await expect(users).toBeVisible();
+});
+
+test("a sign-in begun on the admin page that is refused is said there", async ({ page }) => {
+  await page.goto("/admin");
+  await signIn(page, eve);
+  await expect(title(page, "Admin")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText(
+    "This account may not use this server. Ask whoever runs it to let your address in.",
+  );
+  await expect(page).toHaveURL(`${SERVERS.signIn}/admin`);
+  await signIn(page, ada, CHOOSING);
+  await expect(page.getByRole("region", { name: "Users" })).toBeVisible();
 });
 
 test("an account that is not an admin is told so, and can sign out", async ({ page }) => {
@@ -174,6 +193,7 @@ test("an account that is not an admin is told so, and can sign out", async ({ pa
   await expect(page.getByRole("alert")).toContainText(grace.email);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(title(page, "You are signed out")).toBeVisible();
-  await expect(toProvider(page)).toBeVisible();
   expect((await page.request.get("/v1/auth/me")).status()).toBe(401);
+  await signIn(page, ada, CHOOSING);
+  await expect(page.getByRole("region", { name: "Users" })).toBeVisible();
 });

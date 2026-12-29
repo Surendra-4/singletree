@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
+import { offersAccounts, reasonSaid } from "../state/signin";
 import { createGate } from "./gate";
 
 const SESSION = { token: "adm_1", email: "owner@example.com", expiresAt: "2026-12-29T18:00:00Z" };
@@ -290,6 +291,24 @@ describe("with an identity provider", () => {
     await gate.actions().leaveProvider();
     expect(gate.now()).toMatchObject({ reason: "signed_out", sso: { email: null } });
     expect(logins(at)).toHaveLength(1);
+    expect(offersAccounts()).toBe(true);
+  });
+
+  it("says why a sign-in that was begun here did not work, and takes that out of the address", async () => {
+    const at = browser();
+    at.location.search = "?signin_error=not_allowed";
+    provider(at, null);
+    const gate = gateOf();
+    gate.actions().boot();
+    await vi.waitFor(() =>
+      expect(gate.now()).toMatchObject({
+        reason: "none",
+        message: reasonSaid("not_allowed"),
+        sso: { email: null },
+      }),
+    );
+    expect(at.replaced).toEqual(["/admin"]);
+    expect(offersAccounts()).toBe(true);
   });
 
   it("does not sign a person back in by itself after they signed out, until they ask", async () => {
