@@ -32,6 +32,8 @@ from singletree.scheduler import SlotScheduler
 from singletree.store import open_store
 from singletree.tools import builtin_registry
 from singletree.tools.memory import add_memory_tools
+from singletree.tools.web import add_web_tools
+from singletree.web.fetch import WebClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +82,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         await sandboxes.selftest()
         opened.pop_all()  # all open: from here on closing them is the Runtime's job
     tools = builtin_registry()
+    add_web_tools(tools, WebClient(config.web))
     notes: NoteSource | None = None
     if config.memory.enabled:
         add_memory_tools(tools, store, config.memory)

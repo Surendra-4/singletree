@@ -452,7 +452,7 @@ async def test_the_overview_counts_users_sessions_and_today(harness: Harness) ->
     assert server == {
         "version": server["version"],
         "store": "sqlite",
-        "schema_version": 9,
+        "schema_version": 10,
         "role": "api",
         "auth": "api_key",
         "retention_days": None,

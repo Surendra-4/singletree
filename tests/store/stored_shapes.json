@@ -1,7 +1,7 @@
 {
   "migrations": {
-    "sqlite": 9,
-    "postgres": 11
+    "sqlite": 10,
+    "postgres": 12
   },
   "models": {
     "ApprovalRequested": "329c4c4a51571eb6",
@@ -12,7 +12,7 @@
     "CheckCompleted": "19950b2f24f4f464",
     "ContextCompacted": "a48d064e45bffcf8",
     "ErrorInfo": "875f2073578ba015",
-    "Features": "731f8e8fa25b2288",
+    "Features": "77dd2d68e40978e2",
     "GuardIntervened": "0b346d0e7fafcc7c",
     "JsonValue": "44136fa355b3678a",
     "MemoryShown": "c01afbcdf62454b1",

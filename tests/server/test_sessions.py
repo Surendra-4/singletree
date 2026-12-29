@@ -80,6 +80,7 @@ async def test_meta_describes_the_deployment(harness: Harness) -> None:
         "auth": "api_key",
         "default_config": SessionConfig().model_dump(mode="json"),
         "limits": harness.runtime.config.limits.model_dump(),
+        "web": {"fetch": False, "search": False},
         "memory": False,
     }
 

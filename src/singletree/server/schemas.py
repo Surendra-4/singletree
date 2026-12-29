@@ -119,12 +119,20 @@ class ModelInfo(Frozen):
     slots: int | None
 
 
+class WebTools(Frozen):
+    """Which web tools a session may ask for, with `config.features.web`."""
+
+    fetch: bool
+    search: bool
+
+
 class Meta(Frozen):
     version: str
     models: tuple[ModelInfo, ...]
     auth: Literal["api_key", "none", "oidc"]
     default_config: SessionConfig
     limits: Limits
+    web: WebTools
     memory: bool  # whether a session may ask for notes kept across sessions
 
 

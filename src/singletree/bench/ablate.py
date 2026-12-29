@@ -54,11 +54,6 @@ class Variant(Frozen):
         return f"{self.field}={str(self.value).lower()}"
 
 
-# Switches that ask for something a server offers. Where it does not, they change nothing, so a
-# sweep over all switches leaves them out: name them to measure them.
-_ASKED_FOR = frozenset({"memory"})
-
-
 def _choices(annotation: object) -> tuple[bool | str, ...]:
     if annotation is bool:
         return (True, False)
@@ -67,8 +62,15 @@ def _choices(annotation: object) -> tuple[bool | str, ...]:
     raise TypeError(f"cannot enumerate the values of a switch of type {annotation!r}")
 
 
+# Switches that ask for something a server offers, which is a choice of a session's user and not a
+# harness behaviour to tune. Where the server does not offer it they change nothing, so a sweep
+# over all switches leaves them out; they are measured only when named.
+_ASKED_FOR = frozenset({"web", "memory"})
+
+
 def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
-    """Every one-switch change from the baseline, over all switches or just those named."""
+    """Every one-switch change from the baseline: over the switches named, or over all but
+    those in `_ASKED_FOR`."""
     unknown = sorted(set(fields) - set(Features.model_fields))
     if unknown:
         raise ValueError(f"not a switch: {', '.join(unknown)}")
