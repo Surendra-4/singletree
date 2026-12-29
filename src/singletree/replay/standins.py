@@ -246,6 +246,8 @@ class RecordedTools:
         """The session's tools as the recording had them. Which web tools a server has on is in
         its configuration and not in the log, so the digest of a recorded request tells."""
         offered = self._tools.specs(config)
+        if not config.features.web:
+            return offered
         choices = [
             [spec for spec in offered if spec.name != left_out]
             for left_out in (None, "web_search", "web_fetch")

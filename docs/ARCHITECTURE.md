@@ -378,7 +378,8 @@ host name in its `xn--` form, no dot after the host, no default port, `/` for an
 no fragment; path and query stay as written. A request is made for that spelling, never for the
 model's. `web/fetch.py` refuses a host unless every address its name resolves to is public,
 connects to the checked IP address with the name as `Host` and TLS server name, and checks each
-redirect the same way. It takes no proxy, cookie or credential, reads text types only, unpacks
+redirect the same way (NAT64 addresses are refused too, so a server without IPv4 cannot reach
+IPv4-only sites). It takes no proxy, cookie or credential, reads text types only, unpacks
 gzip and deflate itself so that `web.max_bytes` bounds the unpacked body, and holds a call to
 `web.timeout_s`. `web/page.py` turns HTML into lines of text without scripts and styles, with
 the links listed after it, those of menus, headers and footers last. A replay registers both
