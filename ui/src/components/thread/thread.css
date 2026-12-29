@@ -533,6 +533,10 @@ button.step[aria-expanded="true"] {
   font-size: 13px;
   line-height: 18px;
 }
+/* A sub-agent's answer is text, and text needs more room above links than a block does. */
+.said + .detail-links {
+  margin-top: 8px;
+}
 .facts {
   margin: 8px 0 0 4px;
   padding-left: 16px;
