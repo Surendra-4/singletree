@@ -15,7 +15,7 @@ import pytest
 from singletree import cli
 from singletree.actions import prompt
 from singletree.actions.schema import MAX_FORCED_ANSWER_CHARS
-from singletree.config import EndpointConfig, SandboxConfig, ServerConfig
+from singletree.config import EndpointConfig, MemoryConfig, SandboxConfig, ServerConfig
 from singletree.events import (
     Appended,
     ApprovalResolved,
@@ -26,6 +26,7 @@ from singletree.events import (
     Event,
     Features,
     GuardIntervened,
+    MemoryShown,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
@@ -57,6 +58,8 @@ UNMARKED = Path(__file__).with_name("recorded") / "forced-answer.jsonl"
 DELEGATED = Path(__file__).with_name("recorded") / "delegation.jsonl"
 # A session that used both web tools, recorded with a scripted model and a faked web.
 WEB = Path(__file__).with_name("recorded") / "web.jsonl"
+# A session with memory: shown a note at its start, then one `remember` and one `recall`.
+NOTED = Path(__file__).with_name("recorded") / "memory.jsonl"
 WRITE = '!tool write_file {"path": "notes.txt", "content": "one\\n"}'
 READ = '!tool read_file {"path": "notes.txt"}'
 
@@ -115,12 +118,14 @@ async def recording(
     *,
     endpoints: Sequence[EndpointConfig] = (),
     context_window: int | None = None,
+    memory: bool = False,
 ) -> AsyncIterator[Recorder]:
     runtime = await build_runtime(
         ServerConfig(
             database_url="memory://",
             endpoints=tuple(endpoints) or (scripted(context_window=context_window),),
             sandbox=SandboxConfig(driver="unsafe-process", root=directory / "workspaces"),
+            memory=MemoryConfig(enabled=memory),
         )
     )
     try:
@@ -378,6 +383,49 @@ async def test_a_message_that_gives_the_tools_back_replays_identically(
     )
     assert before == after != without_tools
     assert (events[-1].data.status, events[-1].data.final_text) == ("completed", "As you wish.")
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def record_with_memory(directory: Path) -> list[Event]:
+    """A session of a tenant that has a note: it saves one and searches them."""
+    asking = SessionConfig(features=Features(memory=True), seed=1)
+    async with recording(directory, asking, memory=True) as recorder:
+        store = recorder.runtime.store
+        session = await store.get_session(recorder.session_id)
+        assert session is not None
+        note = "The tests are run with make check."
+        await store.add_note(session.tenant_id, note, written_by="user", limit=9)
+        await recorder.run('!tool remember {"text": "The user likes tabs."}')
+        await recorder.run('!tool recall {"query": "make check"}')
+        return await recorder.log()
+
+
+def used_memory(events: list[Event]) -> None:
+    (shown,) = (e.data for e in events if isinstance(e.data, MemoryShown))
+    assert [note.text for note in shown.notes] == ["The tests are run with make check."]
+    results = [e.data for e in events if isinstance(e.data, ToolCompleted)]
+    assert all(result.ok for result in results)
+    assert [ref.kind for result in results for ref in result.refs] == ["note", "note"]
+    assert not [e for e in events if isinstance(e.data, WorkspaceSnapshotted)]
+
+
+async def test_a_session_with_memory_replays_identically_with_no_notes_kept(
+    tmp_path: Path,
+) -> None:
+    events = await record_with_memory(tmp_path)
+    used_memory(events)
+
+    for length in range(1, len(events) + 1):
+        report = await replay(events[:length])
+        assert report.identical, f"{length} events: {report.describe()}"
+
+
+async def test_a_session_recorded_with_memory_replays_identically() -> None:
+    events = [Event.model_validate_json(line) for line in NOTED.read_text().splitlines()]
+    used_memory(events)
 
     report = await replay(events)
 

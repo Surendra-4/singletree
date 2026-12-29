@@ -21,6 +21,8 @@ This page says what protects whom, and what does not.
 | Risk | Control |
 |---|---|
 | One tenant reads another's sessions or files | Every query is scoped to the tenant of the API key or of the sign-in. Another tenant's session answers 404 on every route. |
+| One tenant reads or deletes another's notes | Notes are kept, listed, searched and deleted by the tenant of the API key, of the sign-in or of the session. Another tenant's note answers 404. |
+| A page or a file makes the model save a note that misleads later sessions | Memory is off unless the operator and the session both turn it on. Saving and deleting a note are changes: permission mode `ask` holds them for approval and `readonly` refuses them. A new session is shown notes after a line that says they are data, among its messages and never in the system prompt, and every line of them is one note after its id, so none can pose as the harness. Each note records who wrote it and in which session, and its tenant lists and deletes notes (`/v1/memories`). See below for what this does not stop. |
 | A leaked database reveals API keys | Only a SHA-256 hash of each key and its first 10 characters are stored. A key is shown once, when it is created. |
 | A revoked key keeps working | Every request looks its key up. An event stream that is already open looks it up again at every keepalive, 15 seconds apart, and ends with an `unauthorized` error frame once the key is gone. |
 | A web page drives a server that asks for no key | With `auth = "none"` the server answers only requests addressed to its own names (`allowed_hosts`; unset, that is `localhost`, `127.0.0.1`, `::1` and the configured `host` when it is one address) and answers 421 `host_not_allowed` to any other, which is what a page gets that reaches it by DNS rebinding. It also answers 403 `cross_origin` to a request whose `Origin` is neither its own nor one of `cors_origins`, reads included. Import takes only `application/x-ndjson` or `application/json` (415 otherwise), types a page cannot send to another site without the browser asking first. |
@@ -175,6 +177,23 @@ Read this list before exposing a deployment to people you do not know.
   command finds no network and no secret of the server. Two things the harness does not
   prevent: in `auto` an injected command runs, inside the sandbox; and a mark spelled with
   letters of another alphabet that look the same is not recognised.
+- **A poisoned note.** In permission mode `auto`, text that the model reads can have it save a
+  note, or delete one it has been shown, and no person is asked. That note is then shown to every
+  later session of the tenant that has memory on, and a model that obeys what it reads obeys it
+  there too, in that session's own permission mode: one injection outlives the session it
+  happened in. The line that calls notes data is a request to the model, not a control. Nothing
+  checks what a note says. What helps: `ask` where a session reads what others wrote, looking
+  through the notes now and then, and deleting what does not belong there.
+- **Notes are the tenant's, not a key's.** Every key of a tenant reads, adds and deletes all of
+  its notes, and every one of its sessions with memory on reads them. Whatever one session saved,
+  a secret it read included, is in the next one's context and in the database and its backups.
+- **A deleted note is not gone everywhere.** Its text is also in the log of every session that
+  was shown it, in the arguments of the `remember` call that saved it and in the results of
+  `recall`. Deleting the note, or all notes, leaves those copies until the sessions themselves
+  are deleted or `retention_days` removes them: to be rid of a secret that was saved, delete
+  those sessions too.
+- **With grounding off, `forget` takes any id.** A session with `features.grounding = "off"` can
+  delete a note of its tenant that it was not shown, if it knows the id.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks
   of `auth = "none"` stop web pages, because a browser states both truthfully. Any other
   program that can connect sends what it likes and can do everything. With keys, the Host

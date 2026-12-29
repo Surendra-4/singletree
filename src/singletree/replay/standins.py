@@ -22,11 +22,13 @@ from singletree.events import (
     CheckCompleted,
     ContextCompacted,
     EventData,
+    MemoryShown,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
     RunCompleted,
     SessionConfig,
+    ShownNote,
     ToolCompleted,
     ToolStarted,
     WorkspaceSnapshotted,
@@ -283,6 +285,17 @@ class _RecordedTool:
                     full_output_path=data.full_output_path,
                 )
         raise await self._log.cut_short()
+
+
+class RecordedNotes:
+    """The notes the recording shows at this point, or none: a replay has no store of notes."""
+
+    def __init__(self, log: ReplayLog) -> None:
+        self._log = log
+
+    async def __call__(self, tenant_id: str) -> Sequence[ShownNote]:
+        due = self._log.due()
+        return due.notes if isinstance(due, MemoryShown) else ()
 
 
 class NoSandbox:

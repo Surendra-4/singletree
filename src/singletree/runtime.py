@@ -6,6 +6,7 @@ import contextlib
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 
 from singletree.actions import DefaultStepRunner
 from singletree.bus import open_bus
@@ -14,12 +15,14 @@ from singletree.engine import Engine
 from singletree.ids import new_id
 from singletree.metrics import Metrics
 from singletree.model import open_models
+from singletree.notes import newest_notes
 from singletree.protocols import (
     Bus,
     EngineDeps,
     EventStore,
     InferenceScheduler,
     ModelRegistry,
+    NoteSource,
     SandboxProvider,
     SessionDriver,
     ToolRegistry,
@@ -28,6 +31,7 @@ from singletree.sandbox import open_sandbox_provider
 from singletree.scheduler import SlotScheduler
 from singletree.store import open_store
 from singletree.tools import builtin_registry
+from singletree.tools.memory import add_memory_tools
 from singletree.tools.web import add_web_tools
 from singletree.web.fetch import WebClient
 
@@ -79,6 +83,10 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         opened.pop_all()  # all open: from here on closing them is the Runtime's job
     tools = builtin_registry()
     add_web_tools(tools, WebClient(config.web))
+    notes: NoteSource | None = None
+    if config.memory.enabled:
+        add_memory_tools(tools, store, config.memory)
+        notes = partial(newest_notes, store, config.memory.max_shown_chars)
     deps = EngineDeps(
         store=store,
         bus=bus,
@@ -91,6 +99,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         now=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         metrics=metrics,
+        notes=notes,
     )
     return Runtime(
         config=config,

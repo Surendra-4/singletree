@@ -30,7 +30,7 @@ from singletree.events import (
     ToolCompleted,
     ToolStarted,
 )
-from singletree.protocols import DELEGATE_TOOL, ToolSpec
+from singletree.protocols import DELEGATE_TOOL, OUTSIDE_WORKSPACE, ToolSpec
 from singletree.state import (
     Answer,
     Delegation,
@@ -246,7 +246,8 @@ def _give_up(
     """Close what the sub-agent left open, then the delegation as a failed call. The sentence
     says so when the sub-agent may have changed files: the agent cannot know that otherwise."""
     closing = _tagged(_still_open(sub.run, error), sub.call_id)
-    if any(name in specs and specs[name].mutating for name in sub.tools_started):
+    changing = {name for name, spec in specs.items() if spec.mutating} - OUTSIDE_WORKSPACE
+    if changing & sub.tools_started:
         error = error.model_copy(update={"message": error.message + _FILES_CHANGED})
     failed = ToolCompleted(
         call_id=sub.call_id,
@@ -264,6 +265,17 @@ def _tagged(events: Sequence[EventData], delegation: str) -> tuple[EventData, ..
         else event
         for event in events
     )
+
+
+def notes_due(state: SessionState) -> bool:
+    """Whether a session with memory on is still to be shown the notes of earlier sessions: it
+    has not been, and no model has answered it yet. The driver records them before it goes
+    toward the model, so before the workspace listing where one is made. Where there is no note
+    then, nothing is recorded. A sub-agent is never shown them: its conversation starts with
+    what `_opening` names, and these open the session alone."""
+    if state.run is not None and state.run.sub is not None:
+        return False
+    return state.config.features.memory and not state.notes_shown and state.answered_by is None
 
 
 def _next_call(state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec]) -> Effect:

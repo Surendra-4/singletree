@@ -34,12 +34,14 @@ from singletree.events import (
     Event,
     Features,
     GuardIntervened,
+    MemoryShown,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
     RunCompleted,
     SessionConfig,
+    ShownNote,
     ToolCompleted,
     ToolRequested,
     ToolStarted,
@@ -50,6 +52,7 @@ from singletree.protocols import (
     AssistantStep,
     Capabilities,
     ExecResult,
+    HarnessNote,
     ModelError,
     PreparedStep,
     RefTable,
@@ -218,6 +221,21 @@ async def test_a_sub_agent_is_given_the_workspace_listing_and_none_of_the_sessio
     assert [brief.delegation for brief in briefs] == [None, "d1"]
     # The agent's conversation has its own listing and not the sub-agent's.
     assert outcome_of(steps.transcripts[2], "list_files").call_id == briefs[0].call.call_id
+
+
+async def test_a_sub_agent_is_not_shown_the_notes_of_earlier_sessions() -> None:
+    async def notes(tenant_id: str) -> Sequence[ShownNote]:
+        return (ShownNote(id="note_1", text="Indent with tabs."),)
+
+    steps = Steps([delegate(), step(text="Read it."), step(text="Done.")])
+    remembering = quiet(Features(env_brief=False, subagents=True, memory=True))
+    kit = await Kit(steps, tools=tools(), notes=notes).open(remembering)
+    await kit.say("fix it")
+    await kit.drive()
+
+    assert any(isinstance(item, HarnessNote) for item in steps.transcripts[0])
+    assert steps.transcripts[1] == (UserTurn(message_id="d1", text=TASK),)
+    assert len(await kit.of(MemoryShown)) == 1
 
 
 async def test_two_delegations_of_one_step_run_one_after_the_other() -> None:

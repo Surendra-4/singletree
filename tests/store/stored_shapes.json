@@ -1,7 +1,7 @@
 {
   "migrations": {
-    "sqlite": 10,
-    "postgres": 12
+    "sqlite": 11,
+    "postgres": 13
   },
   "models": {
     "ApprovalRequested": "236f66ec189c96cf",
@@ -12,9 +12,10 @@
     "CheckCompleted": "19950b2f24f4f464",
     "ContextCompacted": "8e5e810c26e5118c",
     "ErrorInfo": "875f2073578ba015",
-    "Features": "e7455cda97291e69",
+    "Features": "3c066e0eca9d00ee",
     "GuardIntervened": "814cd4125446055d",
     "JsonValue": "44136fa355b3678a",
+    "MemoryShown": "c01afbcdf62454b1",
     "MessageDelivered": "c7bc57e37ba7f343",
     "ModelCompleted": "26086327eebcdce4",
     "ModelFailed": "a1513db4a895d679",
@@ -25,6 +26,7 @@
     "RunStarted": "1265745aa4c28adc",
     "SessionConfig": "3698f444e0b97e65",
     "SessionCreated": "a6481808ff118ac0",
+    "ShownNote": "1e9a75c98599e32f",
     "Timing": "c205bc0ec7c2180f",
     "ToolCall": "7160bceba111440b",
     "ToolCompleted": "9ce85d8222173cb1",

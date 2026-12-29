@@ -29,6 +29,7 @@ from singletree.events import (
     Ref,
     RunStatus,
     SessionConfig,
+    ShownNote,
     ToolCall,
     Usage,
 )
@@ -281,6 +282,20 @@ class FamilyMember(Frozen):
     left_run: RunOutcome | None
 
 
+NoteAuthor = Literal["model", "user"]
+
+
+class Note(Frozen):
+    """A note that a tenant's sessions keep across sessions."""
+
+    id: str
+    tenant_id: str
+    text: str
+    created_at: datetime
+    written_by: NoteAuthor
+    session_id: str | None  # the session it was saved in; None for one the user added
+
+
 class EventStore(Protocol):
     """Durable sessions, their logs, and the work queue. One implementation per database."""
 
@@ -303,7 +318,8 @@ class EventStore(Protocol):
         ...
 
     async def delete_tenant(self, tenant_id: str) -> bool:
-        """Delete the tenant with its keys and its usage. Raise NotFound when there is none.
+        """Delete the tenant with its keys, its notes and its usage. Raise NotFound when there
+        is none.
 
         False, and nothing is deleted, while it has sessions: they have files that no store
         knows of, so `deletion.delete_tenant` deletes those first. After True no session can
@@ -327,6 +343,34 @@ class EventStore(Protocol):
     async def list_api_keys(self, tenant_id: str) -> list[ApiKey]:
         """The tenant's keys that have not been revoked, oldest first."""
         ...
+
+    # Notes outlive the session they were saved in. A note's text is one line (`notes.py`).
+
+    async def add_note(
+        self,
+        tenant_id: str,
+        text: str,
+        *,
+        written_by: NoteAuthor,
+        session_id: str | None = None,
+        limit: int,
+    ) -> tuple[Note, bool] | None:
+        """Keep a note: the note and True, or the tenant's note with this very text and False
+        when there is one. None, and nothing is kept, when the tenant has `limit` notes. Raise
+        NotFound when there is no such tenant."""
+        ...
+
+    async def list_notes(
+        self, tenant_id: str, *, limit: int | None = None, before: str | None = None
+    ) -> list[Note]:
+        """Newest first. `before` is a note id used as the paging cursor."""
+        ...
+
+    async def delete_note(self, tenant_id: str, note_id: str) -> bool:
+        """False when the tenant has no note with this id."""
+        ...
+
+    async def delete_notes(self, tenant_id: str) -> None: ...
 
     async def create_session(
         self,
@@ -804,6 +848,10 @@ class StepRunner(Protocol):
 # The harness's own directory in a workspace, where it saves long tool outputs. The model may
 # read what is in it and may never write to it.
 HARNESS_DIR = ".singletree"
+# Tools whose calls are changes, which the permission modes ask about, but not changes of the
+# workspace: no snapshot follows them. Named here, because a new field of `ToolSpec` would change
+# the recorded `tools_digest` of every session.
+OUTSIDE_WORKSPACE = frozenset({"remember", "forget"})
 
 # The tool that hands a part of the task to a sub-agent. The engine carries it out itself: the
 # sub-agent's conversation is part of the session's log, and its answer is the tool's result.
@@ -964,6 +1012,10 @@ class SessionDriver(Protocol):
         ...
 
 
+# The notes a new session of a tenant is shown.
+NoteSource = Callable[[str], Awaitable[Sequence[ShownNote]]]
+
+
 @dataclass(frozen=True, slots=True)
 class EngineDeps:
     store: EventStore
@@ -977,3 +1029,4 @@ class EngineDeps:
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
     metrics: Metrics = field(default_factory=Metrics)
+    notes: NoteSource | None = None  # None where the server keeps no notes

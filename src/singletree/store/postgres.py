@@ -1,14 +1,15 @@
 """EventStore on PostgreSQL, for any number of api and worker processes on one database.
 
-An operation is one statement and so one round trip, except `migrate`, `delete_tenant`, an
-`append` that repeats a dedupe key, a `read` that finds nothing, the first use of a key in a day
-and `read_live_sessions`, which counts and then lists. `append` calls the SQL function
-`append_events` from the schema, which locks the session's row: appends to one session queue
-behind each other and seqs stay gapless, while appends to different sessions wait for each other
-only to count what their tenant used. `claim` calls `claim_sessions`: claims of different workers
-run one after the other, which keeps the cap on a tenant's leased sessions exact, and a claim
-skips a row an append has locked instead of waiting for it. Every time, lease expiry included, is
-read from the database clock, so processes whose clocks differ agree on who holds a lease.
+An operation is one statement and so one round trip, except `migrate`, `delete_tenant`,
+`add_note`, an `append` that repeats a dedupe key, a `read` that finds nothing, the first use of
+a key in a day and `read_live_sessions`, which counts and then lists. `append` calls the SQL
+function `append_events` from the schema, which locks the session's row: appends to one session
+queue behind each other and seqs stay gapless, while appends to different sessions wait for each
+other only to count what their tenant used. `claim` calls `claim_sessions`: claims of different
+workers run one after the other, which keeps the cap on a tenant's leased sessions exact, and a
+claim skips a row an append has locked instead of waiting for it. Every time, lease expiry
+included, is read from the database clock, so processes whose clocks differ agree on who holds a
+lease.
 
 PostgreSQL cannot store the character U+0000 in text or jsonb, and tool output can contain it.
 It is stored as U+FFFD. jsonb also keeps the keys of an object in an order of its own, and the
@@ -46,6 +47,8 @@ from singletree.protocols import (
     LeaseLost,
     LiveSession,
     LiveSessions,
+    Note,
+    NoteAuthor,
     NotFound,
     Overloaded,
     PendingSignIn,
@@ -401,6 +404,17 @@ def _member(row: asyncpg.Record) -> FamilyMember:
     )
 
 
+def _note(row: asyncpg.Record) -> Note:
+    return Note(
+        id=row["id"],
+        tenant_id=row["tenant_id"],
+        text=row["text"],
+        created_at=row["created_at"],
+        written_by=row["written_by"],
+        session_id=row["session_id"],
+    )
+
+
 def _event(session_id: str, row: asyncpg.Record) -> Event:
     return Event(
         session_id=session_id,
@@ -543,7 +557,7 @@ class PostgresStore:
             ):
                 return False
             await conn.execute("DELETE FROM tenant_usage WHERE tenant_id = $1", tenant_id)
-            # The keys go with the tenant: api_keys refers to it with ON DELETE CASCADE.
+            # Its keys and notes go with the tenant: they refer to it with ON DELETE CASCADE.
             await conn.execute("DELETE FROM tenants WHERE id = $1", tenant_id)
             return True
 
@@ -591,6 +605,67 @@ class PostgresStore:
             "SELECT * FROM api_keys WHERE tenant_id = $1 ORDER BY created_at, id", tenant_id
         )
         return [_api_key(row) for row in rows]
+
+    # ---- notes
+
+    async def add_note(
+        self,
+        tenant_id: str,
+        text: str,
+        *,
+        written_by: NoteAuthor,
+        session_id: str | None = None,
+        limit: int,
+    ) -> tuple[Note, bool] | None:
+        async with self._connection() as conn, conn.transaction():
+            # One writer of a tenant's notes at a time, so that the limit and "the same text"
+            # hold. NO KEY: its sessions are still made meanwhile.
+            tenant = "SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE"
+            if not await conn.fetch(tenant, tenant_id):
+                raise NotFound(f"tenant {tenant_id}")
+            same = await conn.fetchrow(
+                "SELECT * FROM notes WHERE tenant_id = $1 AND text = $2", tenant_id, text
+            )
+            if same is not None:
+                return _note(same), False
+            count = "SELECT count(*) FROM notes WHERE tenant_id = $1"
+            if await conn.fetchval(count, tenant_id) >= limit:
+                return None
+            row = await conn.fetchrow(
+                "INSERT INTO notes (id, tenant_id, text, written_by, session_id)"
+                " VALUES ($1, $2, $3, $4, $5) RETURNING *",
+                new_id("note"),
+                tenant_id,
+                text,
+                written_by,
+                session_id,
+            )
+        assert row is not None
+        return _note(row), True
+
+    async def list_notes(
+        self, tenant_id: str, *, limit: int | None = None, before: str | None = None
+    ) -> list[Note]:
+        rows = await self._fetch(
+            "SELECT * FROM notes WHERE tenant_id = $1 AND ($2::text IS NULL OR id < $2)"
+            " ORDER BY id DESC LIMIT $3",
+            tenant_id,
+            before,
+            limit,
+        )
+        return [_note(row) for row in rows]
+
+    async def delete_note(self, tenant_id: str, note_id: str) -> bool:
+        return bool(
+            await self._fetch(
+                "DELETE FROM notes WHERE tenant_id = $1 AND id = $2 RETURNING id",
+                tenant_id,
+                note_id,
+            )
+        )
+
+    async def delete_notes(self, tenant_id: str) -> None:
+        await self._fetch("DELETE FROM notes WHERE tenant_id = $1", tenant_id)
 
     # ---- sessions
 

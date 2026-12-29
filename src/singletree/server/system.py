@@ -39,6 +39,7 @@ async def meta(state: State) -> Meta:
         web=WebTools(
             fetch=runtime.config.web.fetch, search=runtime.config.web.search_url is not None
         ),
+        memory=runtime.config.memory.enabled,
     )
 
 
