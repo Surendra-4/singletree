@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Delta, SessionEvent } from "../api/types";
+import type { Delta, EventData, SessionEvent } from "../api/types";
 import { call, ev, foldEvents, log } from "./fixtures.test-util";
 import {
   applyDeltas,
