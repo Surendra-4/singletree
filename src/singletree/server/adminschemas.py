@@ -20,8 +20,9 @@ from singletree.protocols import TenantUsage
 
 
 class SignIn(Frozen):
-    # Of the sign-in link: 50 characters. Bounded so that nothing much longer is hashed.
-    code: str = Field(max_length=200)
+    # Of the sign-in link: 50 characters. Bounded so that nothing much longer is hashed. Left
+    # out with `auth = "oidc"`, where the person signed in to the browser may come in.
+    code: str | None = Field(default=None, max_length=200)
 
 
 class SignedInAs(Frozen):
@@ -85,7 +86,7 @@ class ServerFacts(Frozen):
     store: Literal["memory", "sqlite", "postgres"]
     schema_version: int | None  # None for the memory store, which has no schema
     role: Literal["all", "api", "worker"]
-    auth: Literal["api_key", "none"]
+    auth: Literal["api_key", "none", "oidc"]
     retention_days: int | None
     daily_limits: DailyLimits
 

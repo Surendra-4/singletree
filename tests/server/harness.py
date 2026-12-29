@@ -150,6 +150,7 @@ async def launch(
     store: MemoryStore | None = None,
     registry: StaticModels | None = None,
     mcp: McpManager | None = None,
+    idp_transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[Harness]:
     """Start an app with one tenant and its key, and shut it down afterwards."""
     runtime = make_runtime(config, store, registry, mcp)
@@ -158,7 +159,7 @@ async def launch(
     assert isinstance(runtime.sandboxes, FakeSandboxes)
     tenant = await runtime.store.create_tenant("first")
     _, secret = await runtime.store.create_api_key(tenant.id)
-    app = create_app(runtime)
+    app = create_app(runtime, idp_transport=idp_transport)
     async with app.router.lifespan_context(app):
         yield Harness(
             app=app,

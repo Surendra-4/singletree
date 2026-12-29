@@ -58,6 +58,12 @@ def _between_options(config: ServerConfig) -> list[str]:
     twice = sorted({name for name in servers if servers.count(name) > 1})
     if twice:
         problems.append(f"mcp: more than one server is named {', '.join(twice)}")
+    if config.auth == "oidc":
+        problems += [
+            f'oidc.{name}: required with auth = "oidc"'
+            for name in ("issuer", "client_id", "public_url")
+            if not getattr(config.oidc, name)
+        ]
     # Half a server needs its other half in another process, on a store both can open.
     if config.role != "all" and config.database_url.startswith(_SINGLE_PROCESS_STORES):
         problems.append(
