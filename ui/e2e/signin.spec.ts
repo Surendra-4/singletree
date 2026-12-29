@@ -110,7 +110,7 @@ const REASONS: [reason: string, said: string][] = [
     "email_not_verified",
     "Your email address has not been verified. Verify it with the sign-in service, then sign in again.",
   ],
-  ["invalid_state", "That sign-in had expired or was already used. Sign in again."],
+  ["invalid_state", "That sign-in had expired or was begun somewhere else. Sign in again."],
   [
     "invalid_token",
     "The answer from the sign-in service could not be checked, so you were not signed in. Try again, and tell whoever runs this server if it happens again.",

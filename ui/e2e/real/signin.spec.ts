@@ -121,6 +121,21 @@ test("a sign-in ended on the server is said on the page, which comes back to the
   await expect(messageBox(page)).toHaveValue("Not sent yet");
 });
 
+test("reached by another name than public_url, the first sign-in is lost and the next one works", async ({
+  page,
+}) => {
+  // The cookie that ties a sign-in to its browser belongs to the host name it was begun at, and
+  // the provider sends the browser back to the one of public_url.
+  await page.goto(`${SERVERS.signIn.replace("127.0.0.1", "localhost")}/`);
+  await signIn(page);
+  await expect(page.getByRole("alert")).toHaveText(
+    "That sign-in had expired or was begun somewhere else. Sign in again.",
+  );
+  await expect(page).toHaveURL(`${SERVERS.signIn}/`);
+  await signIn(page);
+  await expect(account(page)).toBeVisible();
+});
+
 test("the admin page opens through a sign-in, and after its sign-out only when asked", async ({
   page,
 }) => {
