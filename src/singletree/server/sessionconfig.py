@@ -33,8 +33,8 @@ def default_config(models: ModelRegistry, limits: Limits) -> SessionConfig:
 
 async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) -> SessionConfig:
     """The session's config: what the client set, then the feature profile the bench measured
-    for the model, then the defaults. Refuses a model or tool this server does not have, and
-    a budget over the deployment's bound for it."""
+    for the model, then the defaults. Refuses a model or tool this server does not have, a
+    feature it does not offer, and a budget over the deployment's bound for it."""
     limits = runtime.config.limits
     try:
         config = SessionConfig.model_validate(partial)
@@ -63,7 +63,11 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
             f"config.features.mcp: no MCP server is named {', '.join(map(repr, missing))}; "
             f"configured servers: {', '.join(servers) or 'none'}"
         )
-    # A tool of a session's MCP server is named after the server, which may be away just now.
+    if config.features.memory and not runtime.config.memory.enabled:
+        raise invalid("config.features.memory: memory is off on this server")
+    # The switches come first: a tool that is missing because its feature is off is not an
+    # unknown name. A tool of a session's MCP server is named after the server, which may be away
+    # just now.
     prefixes = tuple(f"{name}_" for name in config.features.mcp)
     unknown = [
         name
@@ -72,8 +76,6 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
     ]
     if unknown:
         raise invalid(f"config.tools: no tool is named {', '.join(unknown)}")
-    if config.features.memory and not runtime.config.memory.enabled:
-        raise invalid("config.features.memory: memory is off on this server")
     profile = await _profile(runtime.config.profiles_dir, endpoint.model)
     return config if profile is None else apply_profile(config, profile)
 

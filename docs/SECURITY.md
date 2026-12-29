@@ -328,9 +328,10 @@ credential is used, and a site learns the server's IP address and `Singletree/<v
 
 **What can leave.** A page can tell the model to put the contents of a file into an address.
 `web_fetch` therefore takes only an address the session has seen: one written in a user's
-message, one of a search result, or a link of a fetched page. The check holds with grounding
-off, an address that differs in its query is another address, and the request is made for the
-seen spelling, not for the model's. So a model cannot write a secret into an address.
+message, one of a search result, or a link of a fetched page. An address in a saved note, in the
+task a sub-agent is given or in the answer of an MCP tool is not one of them. The check holds with
+grounding off, an address that differs in its query is another address, and the request is made
+for the seen spelling, not for the model's. So a model cannot write a secret into an address.
 
 **What is not defended.**
 

@@ -201,7 +201,8 @@ def test_a_sub_agents_step_sends_the_prompt_and_tools_of_the_agents(
     """The model server has the agent's prompt cached, and a sub-agent's begins the same. Only
     an enforced schema can keep it from delegating, so only the schema differs."""
     config = SessionConfig(features=Features(subagents=True))
-    offered = tuple(builtin_registry().specs(config))
+    registry = builtin_registry()
+    offered = (*registry.specs(config), *registry.added(config))
     agent = prepare(offered, capabilities, config)
     sub_agent = prepare(offered, capabilities, config, delegated=True)
 

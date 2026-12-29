@@ -19,6 +19,8 @@ from singletree.events import (
     ToolCall,
     ToolCompleted,
     ToolRequested,
+    ToolsOffered,
+    ToolSpec,
     ToolStarted,
     UserMessage,
     WorkspaceSnapshotted,
@@ -299,13 +301,16 @@ async def test_fork_uses_the_last_record_when_nothing_since_can_have_changed_the
     assert harness.sandboxes.clones == [(parent_id, "snap1", child["id"], harness.tenant_id)]
 
 
-async def test_a_call_that_changes_notes_and_no_files_does_not_hold_up_a_fork(
+async def test_a_call_of_a_tool_the_log_records_as_offered_does_not_hold_up_a_fork(
     harness: Harness,
 ) -> None:
+    """Such a tool changes notes, or something on its own server, and never a file. This server
+    does not have it, and goes by the log."""
+    note = ToolSpec(name="remember", description="", parameters={}, mutating=True)
     remember = ToolCall(call_id="c4", name="remember", args={"text": "tabs"})
-    parent_id = await parent_session(harness, *ran(remember))
+    parent_id = await parent_session(harness, ToolsOffered(tools=(note,)), *ran(remember))
 
-    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 11})
+    response = await harness.client.post(f"/v1/sessions/{parent_id}/fork", json={"at_seq": 12})
 
     assert response.status_code == 201, response.text
     assert harness.sandboxes.workspaces[response.json()["id"]] == {"a.txt": b"one"}

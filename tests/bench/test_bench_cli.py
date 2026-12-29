@@ -264,6 +264,17 @@ def test_bench_ablate_refuses_a_variant_that_changes_nothing(
     assert not (out / "attempts.jsonl").exists()
 
 
+def test_bench_ablate_refuses_to_sweep_the_mcp_servers_with_a_sentence(
+    bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    args = parse("bench", "ablate", *bench, "--out", str(out), "--field", "mcp")
+
+    assert args.func(args) == 2
+    assert "mcp takes server names and cannot be swept" in capsys.readouterr().err
+    assert not (out / "attempts.jsonl").exists()
+
+
 def test_resume_keeps_the_attempts_already_recorded_and_runs_only_the_rest(
     bench: list[str], tmp_path: Path
 ) -> None:

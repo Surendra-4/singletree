@@ -74,6 +74,8 @@ def variants(baseline: Features, fields: Sequence[str] = ()) -> list[Variant]:
     unknown = sorted(set(fields) - set(Features.model_fields))
     if unknown:
         raise ValueError(f"not a switch: {', '.join(unknown)}")
+    if "mcp" in fields:
+        raise ValueError("mcp takes server names and cannot be swept")
     return [
         Variant(field=name, value=value)
         for name, info in Features.model_fields.items()

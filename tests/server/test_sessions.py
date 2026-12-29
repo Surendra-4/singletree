@@ -243,6 +243,26 @@ async def test_create_session_refuses_bad_input(
     assert (await harness.client.get("/v1/sessions")).json()["sessions"] == []
 
 
+@pytest.mark.parametrize(
+    ("features", "tool", "reason"),
+    [
+        ({"web": True}, "web_fetch", "config.features.web: this server has no web tools"),
+        ({"memory": True}, "remember", "config.features.memory: memory is off on this server"),
+        ({"mcp": ["demo"]}, "demo_echo", "config.features.mcp: no MCP server is named 'demo'"),
+    ],
+)
+async def test_a_tool_of_a_feature_the_server_lacks_is_refused_for_the_feature(
+    harness: Harness, features: dict[str, object], tool: str, reason: str
+) -> None:
+    """The session asks for the feature and names the tool: what is missing is the feature."""
+    config = {"features": features, "tools": [tool]}
+
+    response = await harness.client.post("/v1/sessions", json={"config": config})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["message"].startswith(reason)
+
+
 async def test_list_sessions_pages_newest_first(harness: Harness) -> None:
     ids = sorted([await harness.session() for _ in range(3)], reverse=True)
 

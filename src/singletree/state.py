@@ -1061,7 +1061,7 @@ class _Queue:
 
 class _Refs:
     """The reference table: per kind, the values the session has been shown, oldest first: by
-    tool results, and for web addresses by the user as well."""
+    tool results, web addresses by the user as well, and notes by its start."""
 
     __slots__ = ("_kinds", "_start")
 

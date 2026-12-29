@@ -16,6 +16,8 @@ dependencies = [
   "jsonschema>=4.23",
   "prometheus-client>=0.21",
   "mcp>=2.4,<3",
+  "httpx2>=2.18",  # the HTTP client the MCP SDK takes, and so the one it is given
+  "referencing>=0.28",  # what keeps jsonschema from fetching what an outside schema refers to
   "pyjwt[crypto]>=2.10",
 ]
 

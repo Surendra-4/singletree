@@ -8,7 +8,7 @@ budget like any other.
 from __future__ import annotations
 
 from singletree.protocols import DELEGATE_TOOL, ToolContext, ToolOutput, ToolSpec
-from singletree.tools.base import Args, BuiltinTool
+from singletree.tools.base import Args, BuiltinTool, one_string
 
 
 class DelegateArgs(Args):
@@ -26,12 +26,7 @@ DELEGATE = BuiltinTool(
             "Hand one part of the task to a helper with a fresh context. It sees only `task`: "
             "name the files and the goal. You get back its answer."
         ),
-        parameters={
-            "type": "object",
-            "properties": {"task": {"type": "string", "description": "What to do, in full."}},
-            "required": ["task"],
-            "additionalProperties": False,
-        },
+        parameters=one_string("task", "What to do, in full."),
     ),
     DelegateArgs,
     _answer,

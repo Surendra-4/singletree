@@ -139,6 +139,8 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
     ]
     with pytest.raises(ValueError, match="not a switch: turbo"):
         variants(Features(), ["turbo"])
+    with pytest.raises(ValueError, match="mcp takes server names and cannot be swept"):
+        variants(Features(), ["repair", "mcp"])
 
 
 def test_a_named_variant_is_checked_against_the_switch_and_the_baseline() -> None:

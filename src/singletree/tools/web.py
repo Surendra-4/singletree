@@ -14,7 +14,7 @@ from pydantic import Field
 from singletree import urls
 from singletree.events import Ref
 from singletree.protocols import Tool, ToolContext, ToolOutput, ToolSpec
-from singletree.tools.base import Args, BuiltinRegistry, BuiltinTool
+from singletree.tools.base import Args, BuiltinRegistry, BuiltinTool, one_string
 from singletree.web.fetch import WebClient
 
 _MAX_QUERY_CHARS = 400
@@ -37,12 +37,7 @@ FETCH_SPEC = ToolSpec(
         "Read a web page or text file from the web. Only an address that the user gave or a "
         "tool showed can be fetched."
     ),
-    parameters={
-        "type": "object",
-        "properties": {"url": {"type": "string", "description": "The address, copied exactly."}},
-        "required": ["url"],
-        "additionalProperties": False,
-    },
+    parameters=one_string("url", "The address, copied exactly."),
     ref_params={"url": urls.KIND},
 )
 

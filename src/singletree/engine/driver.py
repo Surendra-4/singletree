@@ -54,13 +54,13 @@ from singletree.events import (
     ToolCall,
     ToolCompleted,
     ToolRequested,
+    ToolsOffered,
     ToolStarted,
     Usage,
     WorkspaceSnapshotted,
 )
 from singletree.offloop import off_loop
 from singletree.protocols import (
-    OUTSIDE_WORKSPACE,
     Capabilities,
     DeltaKind,
     DeltaSink,
@@ -203,8 +203,7 @@ class Engine:
         try:
             if await self._deps.store.get_session(session_id) is not None:
                 return False
-            if self._deps.source is not None:
-                await self._deps.source.end_session(session_id)
+            await self._deps.source.end_session(session_id)
             await self._deps.sandboxes.destroy(session_id)
         except Exception:
             # The caller has an error of its own to report, and a store that is down is mostly
@@ -240,8 +239,7 @@ class _Drive:
         self._state = SessionState()
         self._tools: list[ToolSpec] = []
         self._specs: dict[str, ToolSpec] = {}
-        self._base: list[ToolSpec] = []  # the registry's tools for this session
-        self._recorded: dict[str, ToolSpec] = {}  # the source's, as the log last offered them
+        self._builtin: list[ToolSpec] = []  # the built-in tools this session is given
         self._writers: frozenset[str] = frozenset()  # tools that can change the workspace
         self._input = asyncio.Event()  # the bus announced events beyond our head
         self._stale = False  # external events were folded in since the last decision
@@ -255,7 +253,7 @@ class _Drive:
             listener = asyncio.create_task(self._listen(items))
             try:
                 await self._reload()
-                self._base = self._deps.tools.specs(self._state.config)
+                self._builtin = self._deps.tools.specs(self._state.config)
                 self._take_tools()
                 outcome = await self._loop()
             except LeaseLost:
@@ -397,20 +395,13 @@ class _Drive:
             self._take_tools()
 
     def _take_tools(self) -> None:
-        """The session's tools: the registry's, then those from outside it as its log has them."""
-        source = self._deps.source
-        recorded = [] if source is None else offered_specs(self._state.offered)
-        self._recorded = {spec.name: spec for spec in recorded}
-        self._tools = [*self._base, *recorded]
+        """The session's tools: the built-in ones, then those its log records as offered."""
+        recorded = offered_specs(self._state.offered)
+        self._tools = [*self._builtin, *recorded]
         self._specs = {spec.name: spec for spec in self._tools}
-        # Only built-in tools touch the workspace: none that was added, and none that was
-        # recorded, whatever it says it changes.
+        offered = {spec.name for spec in recorded}
         self._writers = frozenset(
-            name
-            for name in self._specs
-            if name not in self._recorded
-            and name not in OUTSIDE_WORKSPACE
-            and self._deps.tools.writes_workspace(name)
+            name for name in self._specs if self._deps.tools.writes_workspace(name, offered)
         )
 
     async def _record(self, *events: EventData) -> None:
@@ -517,13 +508,9 @@ class _Drive:
         before the call fails for it (see `busy`). The log holds nothing of the wait: the
         model is not told, a replay has no wait to repeat, and a worker that takes over from
         one that died while waiting applies the crash rule to the `tool.started` it finds."""
-        spec = self._recorded.get(call.name)
-        if spec is None:
-            tool = self._deps.tools.get(call.name)
-        else:
-            assert self._deps.source is not None  # without it nothing recorded is taken
-            tool = self._deps.source.tool(spec)
-        assert tool is not None  # `decide` runs only tools whose spec `_take_tools` listed
+        tool = self._deps.tools.get(call.name)
+        if tool is None:  # not one of the registry's: made from the spec the log records
+            tool = self._deps.source.tool(self._specs[call.name])
         budgets = self._state.config.budgets
         limit = budgets.tool_timeout_s
         try:
@@ -706,15 +693,19 @@ class _Drive:
             pass
 
     async def _offer_tools(self) -> bool:
-        """Before the first model call of a run, record what the source offers the session if
-        that is not what the log last said. The run uses what is recorded. False when input came
-        first, and the call has to be decided again."""
+        """Before the first model call of a run, record what the session is offered beyond the
+        built-in tools, if that is not what the log last said: the run uses what is recorded.
+        A session that was never offered any has no record. False when input came first, and
+        the call has to be decided again."""
         run = self._state.run
         # What is offered is the session's: a sub-agent has the tools its parent's run has.
-        if self._deps.source is None or run is None or run.sub is not None or run.steps:
+        if run is None or run.sub is not None or run.steps:
             return True
-        offered = await self._deps.source.offer(self._state.config, self._state.offered)
-        if offered is None or offered == self._state.offered:
+        config = self._state.config
+        outside = await self._deps.source.offer(config)
+        added = self._deps.tools.added(config)
+        offered = outside.model_copy(update={"tools": (*added, *outside.tools)})
+        if offered == (self._state.offered or ToolsOffered()):
             return True
         return await self._try_append([offered])
 

@@ -7,7 +7,6 @@ from pathlib import PurePosixPath
 
 from pydantic import JsonValue
 
-from singletree.events import SessionConfig
 from singletree.protocols import (
     DirEntry,
     DriveResult,
@@ -15,12 +14,12 @@ from singletree.protocols import (
     FileChange,
     NotFound,
     SandboxError,
-    Tool,
     ToolContext,
     ToolOutput,
     ToolSpec,
 )
 from singletree.testing import ImmediateScheduler
+from singletree.tools.base import BuiltinRegistry
 
 
 class FakeSandbox:
@@ -136,27 +135,18 @@ class _NamedTool:
         raise AssertionError("the server never runs tools")
 
 
-class FakeTools:
-    """A ToolRegistry that knows three tools by name: `read_file` and `delegate`, and `run`,
-    which like the real one can change the workspace."""
+class FakeTools(BuiltinRegistry):
+    """A registry of three tools by name: `read_file` and `delegate`, and `run`, which like the
+    real one can change the workspace."""
 
     def __init__(self) -> None:
-        self._tools = {
-            "read_file": _NamedTool("read_file", mutating=False),
-            "run": _NamedTool("run", mutating=True),
-            "delegate": _NamedTool("delegate", mutating=False),
-        }
-
-    def get(self, name: str) -> Tool | None:
-        return self._tools.get(name)
-
-    def writes_workspace(self, name: str) -> bool:
-        tool = self._tools.get(name)
-        return tool is None or tool.spec.mutating
-
-    def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        named = config.tools
-        return [tool.spec for name, tool in self._tools.items() if not named or name in named]
+        super().__init__(
+            [
+                _NamedTool("read_file", mutating=False),
+                _NamedTool("run", mutating=True),
+                _NamedTool("delegate", mutating=False),
+            ]
+        )
 
 
 class CountingScheduler(ImmediateScheduler):

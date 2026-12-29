@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from singletree.bus.memory import MemoryBus
-from singletree.config import MemoryConfig, WebConfig
 from singletree.engine import Engine
 from singletree.events import Event
 from singletree.protocols import EngineDeps
@@ -15,17 +14,11 @@ from singletree.replay.standins import (
     NoSandbox,
     RecordedModel,
     RecordedNotes,
-    RecordedSource,
     RecordedSteps,
     RecordedTools,
 )
-from singletree.store.memory import MemoryStore
 from singletree.testing import ImmediateScheduler
 from singletree.tools import builtin_registry
-from singletree.tools.base import BuiltinRegistry
-from singletree.tools.memory import add_memory_tools
-from singletree.tools.web import add_web_tools
-from singletree.web.fetch import WebClient
 
 _WORKER = "replay"
 
@@ -38,6 +31,7 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
     not a session log.
     """
     log = await ReplayLog.open(events)
+    tools = RecordedTools(log, builtin_registry())
     engine = Engine(
         EngineDeps(
             store=log,
@@ -45,13 +39,13 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
             models=RecordedModel(log),
             scheduler=ImmediateScheduler(),
             sandboxes=NoSandbox(log),
-            tools=RecordedTools(log, _every_tool()),
+            tools=tools,
             steps=RecordedSteps(log),
             new_id=log.new_id,
             now=log.now,
             monotonic=lambda: 0.0,
             notes=RecordedNotes(log),
-            source=RecordedSource(log),
+            source=tools,
         ),
         sleep=_no_sleep,
     )
@@ -62,14 +56,6 @@ async def replay(events: Sequence[Event]) -> ReplayReport:
     except Diverged as found:
         return ReplayReport(len(log.recorded), found.divergence)
     return ReplayReport(len(log.recorded))
-
-
-def _every_tool() -> BuiltinRegistry:
-    """Every tool a server can have, for their specs: a replay runs none of them."""
-    tools = builtin_registry()
-    add_web_tools(tools, WebClient(WebConfig(fetch=True, search_url="http://search.invalid")))
-    add_memory_tools(tools, MemoryStore(), MemoryConfig())
-    return tools
 
 
 async def _drive_to_the_end(engine: Engine, log: ReplayLog) -> None:

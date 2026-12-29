@@ -7,7 +7,7 @@ what was wrong, then what to do next.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
@@ -49,6 +49,16 @@ def failure(kind: str, message: str, *, detail: str = "") -> ToolOutput:
     """
     output = f"{message}\n{detail}" if detail else message
     return ToolOutput(ok=False, output=output, error=ErrorInfo(kind=kind, message=message))
+
+
+def one_string(name: str, description: str) -> dict[str, JsonValue]:
+    """The parameters of a tool that takes one string."""
+    return {
+        "type": "object",
+        "properties": {name: {"type": "string", "description": description}},
+        "required": [name],
+        "additionalProperties": False,
+    }
 
 
 def workspace_path(path: str) -> str:
@@ -100,9 +110,10 @@ class BuiltinTool[A: Args]:
 
 
 class BuiltinRegistry:
-    """Every tool the server has. The tools it starts with are offered to every session, the
-    ones added later to the sessions whose configuration asks for them: each tool a model is
-    shown takes room in a small context window."""
+    """Every tool the server has of its own. The tools it starts with are the built-in ones,
+    which every session is given. The ones added later are offered to the sessions whose
+    configuration asks for them: each tool a model is shown takes room in a small context
+    window."""
 
     def __init__(self, tools: Sequence[Tool]) -> None:
         self._tools = {tool.spec.name: tool for tool in tools}
@@ -119,17 +130,28 @@ class BuiltinRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
-    def writes_workspace(self, name: str) -> bool:
+    def writes_workspace(self, name: str, offered: Set[str]) -> bool:
         tool = self._tools.get(name)
-        return tool is None or (name not in self._asked_for and tool.spec.mutating)
+        if tool is None:
+            return name not in offered
+        return name not in self._asked_for and tool.spec.mutating
 
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        """Always in registration order, whatever the order of `config.tools`."""
+        return [spec for spec in self._listed(config) if spec.name not in self._asked_for]
+
+    def added(self, config: SessionConfig) -> list[ToolSpec]:
+        return [
+            spec
+            for spec in self._listed(config)
+            if spec.name in self._asked_for and self._asked_for[spec.name](config)
+        ]
+
+    def _listed(self, config: SessionConfig) -> list[ToolSpec]:
+        """The specs `config.tools` leaves, always in registration order, whatever its own."""
         return [
             tool.spec
             for name, tool in self._tools.items()
-            if (config.tools is None or name in config.tools)
-            and (name not in self._asked_for or self._asked_for[name](config))
+            if config.tools is None or name in config.tools
         ]
 
 

@@ -136,9 +136,9 @@ async def test_a_server_that_keeps_no_notes_shows_none() -> None:
 
 
 def note_tools() -> FakeTools:
-    """A tool with the flags of `remember`, beside the usual ones."""
+    """A tool added with the flags of `remember`, beside one of the usual ones."""
     usual = standard_tools()
-    return FakeTools(usual.get("write_file"), FakeTool("remember", mutating=True))
+    return FakeTools(usual.get("write_file"), added=[FakeTool("remember", mutating=True)])
 
 
 async def test_a_call_that_changes_notes_is_followed_by_no_snapshot() -> None:
