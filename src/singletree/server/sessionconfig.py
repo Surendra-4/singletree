@@ -50,6 +50,12 @@ async def complete_config(runtime: Runtime, partial: Mapping[str, JsonValue]) ->
         raise invalid(
             f"config.model: no model is named {config.model!r}; configured models: {known}"
         ) from None
+    web = runtime.config.web
+    if config.features.web and not web.fetch and web.search_url is None:
+        raise invalid(
+            "config.features.web: this server has no web tools; its operator turns them on with "
+            "web.fetch or web.search_url"
+        )
     servers = runtime.mcp.names()
     missing = [name for name in config.features.mcp if name not in servers]
     if missing:

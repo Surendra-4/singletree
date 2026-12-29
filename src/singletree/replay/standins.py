@@ -15,20 +15,21 @@ from itertools import chain
 from pydantic import JsonValue
 
 from singletree.actions import DefaultStepRunner
+from singletree.actions.runner import tools_digest
 from singletree.config import EndpointConfig
 from singletree.engine import context
 from singletree.events import (
     CheckCompleted,
     ContextCompacted,
+    Event,
     EventData,
-    McpOffered,
-    McpTool,
     ModelCompleted,
     ModelFailed,
     ModelRequested,
     RunCompleted,
     SessionConfig,
     ToolCompleted,
+    ToolsOffered,
     ToolStarted,
     WorkspaceSnapshotted,
 )
@@ -57,7 +58,7 @@ from singletree.protocols import (
 )
 from singletree.replay.log import Diverged, ReplayLog, Restart
 from singletree.replay.report import Divergence
-from singletree.state import mcp_spec
+from singletree.state import offered_specs
 
 _OVERFLOW = "context_overflow"
 _ROOM_IN_MESSAGE = re.compile(r"room for (-?\d+)")  # how the engine words an overflow
@@ -244,8 +245,29 @@ class RecordedTools:
         tool = self._tools.get(name)
         return None if tool is None else _RecordedTool(tool.spec, self._log)
 
+    def writes_workspace(self, name: str) -> bool:
+        return self._tools.writes_workspace(name)
+
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
-        return self._tools.specs(config)
+        """The session's tools as the recording had them. Which web tools a server has on is in
+        its configuration and not in the log, so the digest of a recorded request tells."""
+        offered = self._tools.specs(config)
+        if not config.features.web:
+            return offered
+        choices = [
+            [spec for spec in offered if spec.name != left_out]
+            for left_out in (None, "web_search", "web_fetch")
+        ]
+        head, recorded = self._log.head, self._log.recorded
+        for position in chain(range(head, len(recorded)), range(head - 1, -1, -1)):
+            data = recorded[position].data
+            if isinstance(data, ModelRequested):
+                beside = _offered_before(recorded, position)
+                for choice in choices:
+                    # A request that was asked for the final answer offered no tool at all.
+                    if choice and tools_digest([*choice, *beside]) == data.tools_digest:
+                        return choice
+        return offered
 
 
 class _RecordedTool:
@@ -270,21 +292,31 @@ class _RecordedTool:
         raise await self._log.cut_short()
 
 
-class RecordedMcp:
-    """What the recording says the MCP servers offered, and what their tools answered."""
+class RecordedSource:
+    """What the recording says was offered from outside the registry, and what those tools
+    answered."""
 
     def __init__(self, log: ReplayLog) -> None:
         self._log = log
 
-    async def offer(self, config: SessionConfig, last: McpOffered | None) -> McpOffered | None:
+    async def offer(self, config: SessionConfig, last: ToolsOffered | None) -> ToolsOffered | None:
         due = self._log.due()
-        return due if isinstance(due, McpOffered) else last
+        return due if isinstance(due, ToolsOffered) else last
 
-    def tool(self, record: McpTool) -> Tool:
-        return _RecordedTool(mcp_spec(record), self._log)
+    def tool(self, spec: ToolSpec) -> Tool:
+        return _RecordedTool(spec, self._log)
 
     async def end_session(self, session_id: str) -> None:
         return None
+
+
+def _offered_before(recorded: Sequence[Event], position: int) -> list[ToolSpec]:
+    """The specs that a request at this position offered beside the registry's."""
+    for earlier in range(position - 1, -1, -1):
+        data = recorded[earlier].data
+        if isinstance(data, ToolsOffered):
+            return offered_specs(data)
+    return []
 
 
 class NoSandbox:

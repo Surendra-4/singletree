@@ -22,13 +22,12 @@ from mcp import ConnectionClosedError, MCPError, SessionNotFoundError
 from pydantic import JsonValue, ValidationError
 
 from singletree.config import McpServerConfig
-from singletree.events import McpOffered, McpProblem, McpTool, SessionConfig
+from singletree.events import SessionConfig, ToolsOffered
 from singletree.mcpclient.connection import Connection, list_tools, reason
-from singletree.mcpclient.listing import Listing, pin, shortlist
+from singletree.mcpclient.listing import Listing, Offered, pin, shortlist
 from singletree.mcpclient.results import argument_problem, read_result
 from singletree.metrics import Metrics
-from singletree.protocols import SingletreeError, Tool, ToolContext, ToolOutput
-from singletree.state import mcp_spec
+from singletree.protocols import SingletreeError, Tool, ToolContext, ToolOutput, ToolSpec
 from singletree.tools.base import failure, within_budget
 
 logger = logging.getLogger(__name__)
@@ -47,7 +46,8 @@ class _Busy(Exception):
 @dataclass(eq=False)
 class _Server:
     config: McpServerConfig
-    problem: McpProblem | None = "unreachable"  # why its tools are not offered, if they are not
+    # why its tools are not offered, if they are not: "unreachable" or "pin_mismatch"
+    problem: str | None = "unreachable"
     listing: Listing = field(default_factory=Listing)  # of the last list that was fetched
     asked: bool = False  # for its list, at least once
     connections: dict[str | None, Connection] = field(default_factory=dict)  # None: shared
@@ -58,7 +58,7 @@ class _Server:
 
 
 class McpManager:
-    """The engine's `McpSource`. It holds nothing about a session but open connections."""
+    """The engine's `ToolSource`. It holds nothing about a session but open connections."""
 
     def __init__(
         self,
@@ -110,7 +110,11 @@ class McpManager:
 
     def offered(self, name: str) -> tuple[str, ...]:
         """The names a session of this server's would be offered now."""
-        return tuple(tool.name for tool in self._offerable().values() if tool.server == name)
+        return tuple(
+            tool.spec.name
+            for server, tool in self._offerable().values()
+            if server.config.name == name
+        )
 
     async def check(self, name: str) -> None:
         """For the readiness answer. Raises while the server's tools are not offered."""
@@ -122,28 +126,31 @@ class McpManager:
 
     # ---- the engine's side
 
-    async def offer(self, config: SessionConfig, last: McpOffered | None) -> McpOffered:
+    async def offer(self, config: SessionConfig, last: ToolsOffered | None) -> ToolsOffered | None:
+        wanted = config.features.mcp
+        if not wanted and last is None:
+            return None  # nothing is asked for, and the log offers nothing that has to go
         offerable = self._offerable()
-        tools: list[McpTool] = []
-        unavailable: dict[str, McpProblem] = {}
+        specs: list[ToolSpec] = []
+        unavailable: dict[str, str] = {}
         for name, server in self._servers.items():  # in the order of the configuration
-            if name not in config.features.mcp:
+            if name not in wanted:
                 continue
             if server.problem is not None:
                 unavailable[name] = server.problem
                 continue
-            tools.extend(
-                tool
-                for tool in offerable.values()
-                if tool.server == name and (config.tools is None or tool.name in config.tools)
+            specs.extend(
+                tool.spec
+                for owner, tool in offerable.values()
+                if owner is server and (config.tools is None or tool.spec.name in config.tools)
             )
-        for name in config.features.mcp:
+        for name in wanted:
             if name not in self._servers:
                 unavailable[name] = "not_configured"
-        return McpOffered(tools=tuple(tools), unavailable=unavailable)
+        return ToolsOffered(tools=tuple(specs), unavailable=unavailable)
 
-    def tool(self, record: McpTool) -> Tool:
-        return _RecordedTool(self, record)
+    def tool(self, spec: ToolSpec) -> Tool:
+        return _SourceTool(self, spec)
 
     async def end_session(self, session_id: str) -> None:
         held = [
@@ -153,40 +160,55 @@ class McpManager:
         ]
         await asyncio.gather(*(connection.close() for connection in held))
 
-    async def call(
-        self, record: McpTool, args: Mapping[str, JsonValue], ctx: ToolContext
-    ) -> ToolOutput:
-        """Run one call. The record comes from the log, so what it names is checked against what
-        the server offers now."""
-        server = self._servers.get(record.server)
-        if server is None:
-            return _gone(record)
+    async def call(self, name: str, args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        """Run one call. The name comes from the log, so it is looked up in what the servers
+        offer now."""
+        found = self._found(name)
+        if found is None:
+            return failure(
+                "unavailable",
+                f"{name} is not offered any more, so it was not run. Go on without it.",
+            )
+        server, tool = found
         try:
-            result = await self._checked_call(server, record, args, ctx)
+            result = await self._checked_call(server, tool, args, ctx)
         except asyncio.CancelledError:
             self._count(server, "cancelled")
             raise
         self._count(server, "ok" if result.error is None else result.error.kind)
         return await within_budget(result, ctx)
 
+    def _found(self, name: str) -> tuple[_Server, Offered] | None:
+        """The server and tool that a name stands for, whether or not the server answers just
+        now."""
+        if (found := self._offerable().get(name)) is not None:
+            return found
+        return next(
+            (
+                (server, tool)
+                for server in self._servers.values()
+                for tool in server.listing.offered
+                if tool.spec.name == name
+            ),
+            None,
+        )
+
     async def _checked_call(
         self,
         server: _Server,
-        record: McpTool,
+        tool: Offered,
         args: Mapping[str, JsonValue],
         ctx: ToolContext,
     ) -> ToolOutput:
-        name, of = record.name, record.server
+        name, of = tool.spec.name, server.config.name
         if server.problem == "pin_mismatch":
             return failure(
                 "unavailable",
                 f"The tools of {of} changed after they were approved, so {name} was not run. "
                 "Go on without it.",
             )
-        if not any(t.name == name and t.tool == record.tool for t in server.listing.offered):
-            return _not_run(record) if server.problem else _gone(record)
         try:
-            problem = argument_problem(args, server.listing.schemas[record.tool])
+            problem = argument_problem(args, tool.schema)
         except Exception:  # whatever a schema from outside makes the library raise
             logger.warning("arguments could not be checked", extra={"tool": name}, exc_info=True)
             return failure(
@@ -196,16 +218,16 @@ class McpManager:
             )
         if problem is not None:
             return failure("invalid_arguments", problem)
-        return await self._send(server, record, args, ctx)
+        return await self._send(server, tool, args, ctx)
 
     async def _send(
         self,
         server: _Server,
-        record: McpTool,
+        tool: Offered,
         args: Mapping[str, JsonValue],
         ctx: ToolContext,
     ) -> ToolOutput:
-        name, of = record.name, record.server
+        name, of = tool.spec.name, server.config.name
         key = None if server.config.shared else ctx.session_id
         limit = min(server.config.timeout_s, ctx.budgets.tool_timeout_s)
         connection: Connection | None = None
@@ -215,7 +237,7 @@ class McpManager:
                 connection = await self._connection(server, key)
                 session = await connection.session()
                 sent = True
-                answer = await session.call_tool(record.tool, dict(args))
+                answer = await session.call_tool(tool.tool, dict(args))
             return read_result(name, answer)
         except _Busy:
             return failure(
@@ -225,7 +247,7 @@ class McpManager:
             )
         except TimeoutError:
             if not sent:
-                return _not_run(record)
+                return _not_run(name, of)
             return failure(
                 "timeout",
                 f"{name} did not answer within {limit:g} s and was cancelled. "
@@ -233,11 +255,11 @@ class McpManager:
             )
         except (ConnectionClosedError, SessionNotFoundError) as error:
             self._broken(server, key, connection, error)
-            return _broke(record) if sent else _not_run(record)
+            return _broke(name, of) if sent else _not_run(name, of)
         except MCPError as error:  # the server answered, with an error
             if not sent:
                 self._broken(server, key, connection, error)
-                return _not_run(record)
+                return _not_run(name, of)
             message = " ".join(error.message.split())[:_REFUSAL_CHARS].rstrip(".")
             return failure(
                 "tool_error",
@@ -251,7 +273,7 @@ class McpManager:
             )
         except Exception as error:  # the transports raise many kinds
             self._broken(server, key, connection, error)
-            return _broke(record) if sent else _not_run(record)
+            return _broke(name, of) if sent else _not_run(name, of)
         finally:
             if connection is not None:
                 connection.in_use -= 1
@@ -390,15 +412,15 @@ class McpManager:
             for clash in self._clashes():
                 logger.warning("two tools would have one name", extra={"clash": clash})
 
-    def _offerable(self) -> dict[str, McpTool]:
+    def _offerable(self) -> dict[str, tuple[_Server, Offered]]:
         """By name, the tools the servers offer now. Of two that would have one name, that of the
         server configured first."""
-        tools: dict[str, McpTool] = {}
+        tools: dict[str, tuple[_Server, Offered]] = {}
         for server in self._servers.values():
             if server.problem is None:
                 for tool in server.listing.offered:
-                    if not self._taken(tool.name):
-                        tools.setdefault(tool.name, tool)
+                    if not self._taken(tool.spec.name):
+                        tools.setdefault(tool.spec.name, (server, tool))
         return tools
 
     def _clashes(self) -> list[str]:
@@ -408,48 +430,41 @@ class McpManager:
             if server.problem is not None:
                 continue
             for tool in server.listing.offered:
+                name = tool.spec.name
                 holder = f"the tool {tool.tool!r} of the MCP server {server.config.name}"
-                if self._taken(tool.name):
-                    clashes.append(f"{tool.name}: a tool of Singletree itself and {holder}")
-                elif tool.name in holders:
-                    clashes.append(f"{tool.name}: {holders[tool.name]} and {holder}")
+                if self._taken(name):
+                    clashes.append(f"{name}: a tool of Singletree itself and {holder}")
+                elif name in holders:
+                    clashes.append(f"{name}: {holders[name]} and {holder}")
                 else:
-                    holders[tool.name] = holder
+                    holders[name] = holder
         return clashes
 
     def _count(self, server: _Server, outcome: str) -> None:
         self._metrics.mcp_calls.labels(server.config.name, outcome).inc()
 
 
-class _RecordedTool:
-    """A tool as the log records it, run through the manager."""
+class _SourceTool:
+    """A tool made from a spec in the log, run through the manager."""
 
-    def __init__(self, manager: McpManager, record: McpTool) -> None:
-        self.spec = mcp_spec(record)
+    def __init__(self, manager: McpManager, spec: ToolSpec) -> None:
+        self.spec = spec
         self._manager = manager
-        self._record = record
 
     async def run(self, args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
-        return await self._manager.call(self._record, args, ctx)
+        return await self._manager.call(self.spec.name, args, ctx)
 
 
-def _gone(record: McpTool) -> ToolOutput:
+def _not_run(name: str, server: str) -> ToolOutput:
     return failure(
-        "unavailable", f"{record.server} no longer offers {record.name}. Go on without it."
+        "unavailable",
+        f"{server} is not available, so {name} was not run. Go on without it or try again later.",
     )
 
 
-def _not_run(record: McpTool) -> ToolOutput:
+def _broke(name: str, server: str) -> ToolOutput:
     return failure(
         "unavailable",
-        f"{record.server} is not available, so {record.name} was not run. "
-        "Go on without it or try again later.",
-    )
-
-
-def _broke(record: McpTool) -> ToolOutput:
-    return failure(
-        "unavailable",
-        f"The connection to {record.server} broke while {record.name} ran, so it may or may not "
-        "have taken effect. Check before you call it again.",
+        f"The connection to {server} broke while {name} ran, so it may or may not have taken "
+        "effect. Check before you call it again.",
     )

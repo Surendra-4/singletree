@@ -103,6 +103,13 @@ class ModelInfo(Frozen):
     slots: int | None
 
 
+class WebTools(Frozen):
+    """Which web tools a session may ask for, with `config.features.web`."""
+
+    fetch: bool
+    search: bool
+
+
 class McpServerInfo(Frozen):
     name: str  # what a session's `config.features.mcp` lists
     tools: tuple[str, ...]  # what a session would be offered now; empty while the server is away
@@ -114,6 +121,7 @@ class Meta(Frozen):
     auth: Literal["api_key", "none", "oidc"]
     default_config: SessionConfig
     limits: Limits
+    web: WebTools
     mcp: tuple[McpServerInfo, ...]
 
 

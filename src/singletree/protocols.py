@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal, Protocol
 
-from pydantic import Field, JsonValue
+from pydantic import JsonValue
 
 from singletree.config import EndpointConfig
 from singletree.events import (
@@ -25,15 +25,15 @@ from singletree.events import (
     EventData,
     FinishReason,
     Frozen,
-    McpOffered,
-    McpTool,
     ProposedCall,
     Ref,
     RunStatus,
     SessionConfig,
     ToolCall,
+    ToolsOffered,
     Usage,
 )
+from singletree.events import ToolSpec as ToolSpec  # recorded in logs, so it is defined there
 from singletree.metrics import Metrics
 
 # ---------------------------------------------------------------------------- errors
@@ -594,16 +594,6 @@ class Capabilities(Frozen):
     slot_pinning: bool = False  # honours a slot id per request
 
 
-class ToolSpec(Frozen):
-    name: str
-    description: str
-    parameters: dict[str, JsonValue]  # JSON Schema of type object
-    mutating: bool = False  # changes the workspace or anything outside it
-    idempotent: bool = True  # safe to run again if the harness crashed mid-call
-    # parameter name -> reference kind it must name, e.g. {"path": "file"}
-    ref_params: dict[str, str] = Field(default_factory=dict)
-
-
 class ChatMessage(Frozen):
     role: Literal["system", "user", "assistant", "tool"]
     content: str = ""
@@ -909,17 +899,23 @@ class ToolRegistry(Protocol):
         part of the prompt, and so of the prefix cache)."""
         ...
 
-
-class McpSource(Protocol):
-    """Tools of MCP servers. A server's list can change, so what a run is offered is recorded in
-    its log, and a tool is made from that record."""
-
-    async def offer(self, config: SessionConfig, last: McpOffered | None) -> McpOffered | None:
-        """What a session with this configuration is offered now. `last` is what its log says it
-        was offered before."""
+    def writes_workspace(self, name: str) -> bool:
+        """Whether a call of this tool can have changed the workspace. Only the mutating ones
+        of the built-in tools do, and no tool that was added. A name the registry does not know
+        is taken to: nothing says what such a call did."""
         ...
 
-    def tool(self, record: McpTool) -> Tool: ...
+
+class ToolSource(Protocol):
+    """Tools from outside the registry. What they are can change, so what a run is offered of
+    them is recorded in its log, and a tool is made from the recorded spec."""
+
+    async def offer(self, config: SessionConfig, last: ToolsOffered | None) -> ToolsOffered | None:
+        """What a session with this configuration is offered now; None when it has nothing to
+        record. `last` is what its log says it was offered before."""
+        ...
+
+    def tool(self, spec: ToolSpec) -> Tool: ...
 
     async def end_session(self, session_id: str) -> None:
         """Close what is held for this session only."""
@@ -987,4 +983,4 @@ class EngineDeps:
     now: Callable[[], datetime]
     monotonic: Callable[[], float]
     metrics: Metrics = field(default_factory=Metrics)
-    mcp: McpSource | None = None  # None: no session is offered a tool of an MCP server
+    source: ToolSource | None = None  # None: a session is offered only the registry's tools

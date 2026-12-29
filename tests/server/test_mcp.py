@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from singletree.config import McpServerConfig
-from singletree.events import Budgets, McpOffered, SessionConfig
+from singletree.events import Budgets, SessionConfig
 from singletree.mcpclient import McpManager
 from singletree.protocols import ToolContext
 
@@ -81,7 +81,8 @@ async def test_deleting_a_session_closes_its_connection(tmp_path: Path) -> None:
     async with with_servers() as (harness, manager):
         session_id = await harness.session()
         config = SessionConfig.model_validate({"features": {"mcp": ["demo"]}})
-        offered: McpOffered = await manager.offer(config, None)
+        offered = await manager.offer(config, None)
+        assert offered is not None
         context = ToolContext(
             call_id="call_1",
             sandbox=await harness.sandboxes.get(session_id, harness.tenant_id),

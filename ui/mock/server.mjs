@@ -100,6 +100,7 @@ const META = {
     max_check_timeout_s: 1200,
     max_checks_per_message: MAX_CHECKS,
   },
+  web: { fetch: false, search: false },
 };
 
 /** @type {Map<string, any>} */

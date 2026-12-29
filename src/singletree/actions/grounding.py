@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import JsonValue
 
+from singletree import urls
 from singletree.actions.distance import edit_distance
 from singletree.events import ErrorInfo
 from singletree.protocols import ExistenceCheck, RefTable, ToolSpec
@@ -11,6 +12,7 @@ from singletree.protocols import ExistenceCheck, RefTable, ToolSpec
 _REPLACE_DISTANCE = 2
 _SUGGEST_DISTANCE = 4
 _MAX_SUGGESTIONS = 5
+_SHOWN_ADDRESS_CHARS = 200
 
 
 async def ground_arguments(
@@ -20,6 +22,7 @@ async def ground_arguments(
     *,
     repair: bool,
     exists: ExistenceCheck | None = None,
+    only_addresses: bool = False,
 ) -> tuple[dict[str, JsonValue], tuple[str, ...], ErrorInfo | None]:
     """Hold every reference parameter of `spec` to a value of its kind that exists.
 
@@ -29,12 +32,21 @@ async def ground_arguments(
     a mistake: it is replaced by the one known value within edit distance 2 when `repair` is
     on, and otherwise the call is refused with the nearest known values, so the model's next
     attempt can name something real.
+
+    A web address (`urls.KIND`) is held differently, because which addresses are fetched is a
+    security rule and not a help for the model. The table must hold it, in the compared
+    spelling; it is never replaced by a near one; and `only_addresses`, for a session with
+    grounding off, holds it all the same.
     """
     notes: list[str] = []
     for param, kind in spec.ref_params.items():
         value = args.get(param)
         known = refs.get(kind, ())
-        if not isinstance(value, str) or value in known:
+        if kind == urls.KIND:
+            if isinstance(value, str) and not _seen(value, known):
+                return args, tuple(notes), _unseen(value)
+            continue
+        if only_addresses or not isinstance(value, str) or value in known:
             continue
         if exists is not None and await exists(kind, value):
             continue
@@ -59,6 +71,23 @@ async def ground_arguments(
         error = ErrorInfo(kind="unknown_reference", message=f"{problem} {hint}")
         return args, tuple(notes), error
     return args, tuple(notes), None
+
+
+def _seen(address: str, known: tuple[str, ...]) -> bool:
+    try:
+        return urls.normalize(address.strip()) in known
+    except urls.BadAddress:
+        return False
+
+
+def _unseen(address: str) -> ErrorInfo:
+    if len(address) > _SHOWN_ADDRESS_CHARS:
+        address = f"{address[:_SHOWN_ADDRESS_CHARS]}..."
+    message = (
+        f'"{address}" is not an address this session has seen. '
+        "Fetch only an address the user gave or a tool showed you."
+    )
+    return ErrorInfo(kind="unknown_reference", message=message)
 
 
 def _nearest(value: str, known: tuple[str, ...]) -> list[tuple[str, int]]:

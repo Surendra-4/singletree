@@ -185,9 +185,14 @@ class ReplyReader:
         if invalid is None:
             args, fixes, invalid = fit_arguments(args, spec.parameters, repair=repair)
             notes = (*notes, *fixes)
-        if invalid is None and self.features.grounding != "off":
+        if invalid is None:
             args, fixes, invalid = await ground_arguments(
-                args, spec, self.refs, repair=repair, exists=self.exists
+                args,
+                spec,
+                self.refs,
+                repair=repair,
+                exists=self.exists,
+                only_addresses=self.features.grounding == "off",
             )
             notes = (*notes, *fixes)
         return ProposedCall(

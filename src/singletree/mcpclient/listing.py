@@ -12,8 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from jsonschema import Draft202012Validator
 from jsonschema.validators import validator_for
@@ -22,7 +22,7 @@ from pydantic import JsonValue
 
 from singletree.actions.render import quoted
 from singletree.config import McpServerConfig
-from singletree.events import McpTool
+from singletree.protocols import ToolSpec
 
 _UNSAFE_IN_NAME = re.compile(r"[^A-Za-z0-9_-]")
 _MAX_NAME_CHARS = 64  # of the name the model calls a tool by
@@ -46,12 +46,20 @@ _FREE_FORM: dict[str, JsonValue] = {"type": "object"}
 
 
 @dataclass(frozen=True, slots=True)
-class Listing:
-    """What of one server's list is offered. Tools are named here as the server names them."""
+class Offered:
+    """A tool of a server that is offered: what a model is shown of it, and what a call needs."""
 
-    offered: tuple[McpTool, ...] = ()
-    schemas: Mapping[str, dict[str, JsonValue]] = field(default_factory=dict)  # the server's own
-    left_out: tuple[tuple[str, str], ...] = ()  # a tool and why
+    spec: ToolSpec
+    tool: str  # the server's name for it
+    schema: dict[str, JsonValue]  # the server's own, which arguments are checked against
+
+
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """What of one server's list is offered."""
+
+    offered: tuple[Offered, ...] = ()
+    left_out: tuple[tuple[str, str], ...] = ()  # the server's name for a tool, and why
 
 
 def shortlist(server: McpServerConfig, tools: Sequence[ListedTool]) -> Listing:
@@ -62,8 +70,7 @@ def shortlist(server: McpServerConfig, tools: Sequence[ListedTool]) -> Listing:
         listed.setdefault(tool.name, tool)
     wanted = list(listed) if server.tools is None else list(dict.fromkeys(server.tools))
     left_out = [(name, "not in the configured tools list") for name in listed if name not in wanted]
-    offered: list[McpTool] = []
-    schemas: dict[str, dict[str, JsonValue]] = {}
+    offered: list[Offered] = []
     for name in wanted:
         found = listed.get(name)
         if found is None:
@@ -73,9 +80,8 @@ def shortlist(server: McpServerConfig, tools: Sequence[ListedTool]) -> Listing:
         elif len(offered) >= server.max_tools:
             left_out.append((name, f"over the limit of {server.max_tools} tools (max_tools)"))
         else:
-            offered.append(_shown(server, found))
-            schemas[name] = found.input_schema
-    return Listing(tuple(offered), schemas, tuple(left_out))
+            offered.append(Offered(_shown(server, found), name, found.input_schema))
+    return Listing(tuple(offered), tuple(left_out))
 
 
 def pin(tools: Sequence[ListedTool]) -> str:
@@ -156,12 +162,10 @@ def _hints(tool: ListedTool) -> tuple[bool, bool]:
     return bool(annotations.read_only_hint), bool(annotations.idempotent_hint)
 
 
-def _shown(server: McpServerConfig, tool: ListedTool) -> McpTool:
+def _shown(server: McpServerConfig, tool: ListedTool) -> ToolSpec:
     read_only, idempotent = (False, False) if server.ignore_annotations else _hints(tool)
-    return McpTool(
+    return ToolSpec(
         name=model_name(server.name, tool.name),
-        server=server.name,
-        tool=tool.name,
         description=short(tool.description or ""),
         parameters=model_schema(tool.input_schema),
         mutating=not read_only,

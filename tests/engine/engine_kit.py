@@ -160,6 +160,10 @@ class FakeTools:
     def get(self, name: str) -> FakeTool | None:
         return self._tools.get(name)
 
+    def writes_workspace(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is None or tool.spec.mutating
+
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
         return [
             tool.spec

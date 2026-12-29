@@ -12,7 +12,6 @@ from singletree.actions.prompt import catalogue_line
 from singletree.config import McpServerConfig
 from singletree.mcpclient.connection import list_tools, reason
 from singletree.mcpclient.listing import pin, shortlist
-from singletree.state import mcp_spec
 
 
 async def report_servers(
@@ -57,14 +56,15 @@ def _report_tools(
     well = not wrong
     total = 0
     for tool in listing.offered:
-        chars = len(catalogue_line(mcp_spec(tool))) + 1  # and the line break
+        name = tool.spec.name
+        chars = len(catalogue_line(tool.spec)) + 1  # and the line break
         total += chars
-        line = f"  offered   {tool.name} ({tool.tool!r}), {chars} characters"
-        if not wrong and (taken(tool.name) or tool.name in names):
+        line = f"  offered   {name} ({tool.tool!r}), {chars} characters"
+        if not wrong and (taken(name) or name in names):
             well = False
-            holder = names.get(tool.name, "a tool of Singletree itself")
+            holder = names.get(name, "a tool of Singletree itself")
             line += f"; its name is taken by {holder}"
-        names.setdefault(tool.name, f"the server {server.name}")
+        names.setdefault(name, f"the server {server.name}")
         lines.append(line)
     lines.extend(f"  left out  {name!r}: {why}" for name, why in listing.left_out)
     lines.append(f"  {len(listing.offered)} offered, {total} characters of the prompt")

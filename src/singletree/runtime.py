@@ -29,6 +29,8 @@ from singletree.sandbox import open_sandbox_provider
 from singletree.scheduler import SlotScheduler
 from singletree.store import open_store
 from singletree.tools import builtin_registry
+from singletree.tools.web import add_web_tools
+from singletree.web.fetch import WebClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +80,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         opened.push_async_callback(sandboxes.close)
         await sandboxes.selftest()
         tools = builtin_registry()
+        add_web_tools(tools, WebClient(config.web))
         mcp = McpManager(
             config.mcp, taken=lambda name: tools.get(name) is not None, metrics=metrics
         )
@@ -96,7 +99,7 @@ async def build_runtime(config: ServerConfig) -> Runtime:
         now=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         metrics=metrics,
-        mcp=mcp,
+        source=mcp,
     )
     return Runtime(
         config=config,

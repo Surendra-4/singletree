@@ -149,6 +149,10 @@ class FakeTools:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
+    def writes_workspace(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is None or tool.spec.mutating
+
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
         named = config.tools
         return [tool.spec for name, tool in self._tools.items() if not named or name in named]

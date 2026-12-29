@@ -119,6 +119,10 @@ class BuiltinRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
+    def writes_workspace(self, name: str) -> bool:
+        tool = self._tools.get(name)
+        return tool is None or (name not in self._asked_for and tool.spec.mutating)
+
     def specs(self, config: SessionConfig) -> list[ToolSpec]:
         """Always in registration order, whatever the order of `config.tools`."""
         return [

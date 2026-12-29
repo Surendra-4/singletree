@@ -53,6 +53,7 @@ class Features(Frozen):
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
     snapshots: bool = True  # record the workspace after each mutating tool call
+    web: bool = False  # offer the web tools the server has on; a bench sweeps it only if named
     # Names of configured MCP servers whose tools the session uses. Not written while empty: a
     # session without them stays readable field for field.
     mcp: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
@@ -117,6 +118,18 @@ class Ref(Frozen):
 
     kind: str
     value: str
+
+
+class ToolSpec(Frozen):
+    """A tool as a model is shown it, and what the harness has to know to run it."""
+
+    name: str
+    description: str
+    parameters: dict[str, JsonValue]  # JSON Schema of type object
+    mutating: bool = False  # changes the workspace or anything outside it
+    idempotent: bool = True  # safe to run again if the harness crashed mid-call
+    # parameter name -> reference kind it must name, e.g. {"path": "file"}
+    ref_params: dict[str, str] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------- events
@@ -206,30 +219,16 @@ class ToolRequested(Frozen):
     rule: str = ""  # which permission rule decided
 
 
-class McpTool(Frozen):
-    """A tool of an MCP server as the model is shown it."""
+class ToolsOffered(Frozen):
+    """The tools a session is offered beyond the built-in ones, from here on, as the model is
+    shown them. What they are can depend on things that are not in the log and can change, so
+    they are part of it: a run is offered what is recorded here, and a replay needs nothing
+    else. Recorded when it differs from the one before."""
 
-    name: str  # what the model calls it
-    server: str  # the configured server
-    tool: str  # what the server calls it
-    description: str = ""
-    parameters: dict[str, JsonValue]  # only what a grammar can be made from
-    mutating: bool = True
-    idempotent: bool = False
-
-
-McpProblem = Literal["unreachable", "pin_mismatch", "not_configured"]
-
-
-class McpOffered(Frozen):
-    """The tools from MCP servers that the model is offered from here on. A server's list
-    comes from outside and can change, so it is part of the log: a run is offered what is
-    recorded here, and a replay needs no server."""
-
-    type: Literal["mcp.offered"] = "mcp.offered"
-    tools: tuple[McpTool, ...] = ()
-    # configured for the session and without tools here: server name -> why
-    unavailable: dict[str, McpProblem] = Field(default_factory=dict)
+    type: Literal["tools.offered"] = "tools.offered"
+    tools: tuple[ToolSpec, ...] = ()
+    # asked for by the session and without tools here: the name of a source of tools -> why
+    unavailable: dict[str, str] = Field(default_factory=dict)
 
 
 class ApprovalRequested(Frozen):
@@ -323,7 +322,7 @@ EventData = Annotated[
     | ModelRequested
     | ModelCompleted
     | ModelFailed
-    | McpOffered
+    | ToolsOffered
     | ToolRequested
     | ApprovalRequested
     | ApprovalResolved

@@ -23,6 +23,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
+from singletree import urls
 from singletree.events import (
     ApprovalRequested,
     ApprovalResolved,
@@ -34,8 +35,6 @@ from singletree.events import (
     ErrorInfo,
     Event,
     GuardIntervened,
-    McpOffered,
-    McpTool,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
@@ -49,6 +48,7 @@ from singletree.events import (
     ToolCall,
     ToolCompleted,
     ToolRequested,
+    ToolsOffered,
     ToolStarted,
     Usage,
     UserMessage,
@@ -169,7 +169,7 @@ class SessionState:
     chars_per_token: float = INITIAL_CHARS_PER_TOKEN
     briefed: bool = False  # the harness has listed the workspace for the model
     answered_by: str | None = None  # the endpoint of the last model call that completed
-    offered: McpOffered | None = None  # the tools of MCP servers the model was last offered
+    offered: ToolsOffered | None = None  # tools beyond the built-in ones, as last recorded
 
     @property
     def transcript(self) -> tuple[TranscriptItem, ...]:
@@ -219,30 +219,15 @@ def describe(call: ToolCall) -> str:
     return text if len(text) <= _DESCRIPTION_CHARS else f"{text[:_DESCRIPTION_CHARS]}...)"
 
 
-def offered_tools(state: SessionState) -> dict[str, McpTool]:
-    """The tools of MCP servers the session may call, by name: what its log last offered it, of
-    the servers and tools its configuration asks for."""
-    config = state.config
-    if state.offered is None:
-        return {}
-    return {
-        tool.name: tool
-        for tool in state.offered.tools
-        if tool.server in config.features.mcp
-        and (config.tools is None or tool.name in config.tools)
-    }
-
-
-def mcp_spec(tool: McpTool) -> ToolSpec:
-    """The spec of a recorded tool. The keys of its schema are sorted: a store may give them back
-    in another order, and the prompt has to come out the same."""
-    return ToolSpec(
-        name=tool.name,
-        description=tool.description,
-        parameters=json.loads(canonical(tool.parameters)),
-        mutating=tool.mutating,
-        idempotent=tool.idempotent,
-    )
+def offered_specs(offered: ToolsOffered | None) -> list[ToolSpec]:
+    """The recorded specs as the model is shown them. The keys of their schemas are sorted: a
+    store may give them back in another order, and the prompt has to come out the same."""
+    if offered is None:
+        return []
+    return [
+        spec.model_copy(update={"parameters": json.loads(canonical(spec.parameters))})
+        for spec in offered.tools
+    ]
 
 
 def elision_stub(output: str) -> str:
@@ -317,7 +302,7 @@ def _apply(state: _Fold, event: Event) -> None:
             state.queued.add(data)
         case MessageDelivered():
             _deliver(state, event.seq, data.message_id)
-        case McpOffered():
+        case ToolsOffered():
             state.offered = data
         case RunStarted():
             state.run = _Run(
@@ -382,6 +367,9 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
         if run.forced_answer == "due":
             run.forced_answer = None
     state.entries.add(Entry(seq, UserTurn(message_id=message.message_id, text=message.text)))
+    if state.config.features.web:
+        # An address the user wrote out is one the model may fetch: see `actions/grounding.py`.
+        state.refs.add([Ref(kind=urls.KIND, value=url) for url in urls.found_in(message.text)])
 
 
 def _compact(state: _Fold, data: ContextCompacted) -> None:
@@ -920,14 +908,15 @@ class _Queue:
 
 
 class _Refs:
-    """The reference table: per kind, the values tool results have shown, oldest first."""
+    """The reference table: per kind, the values the session has been shown, oldest first: by
+    tool results, and for web addresses by the user as well."""
 
     __slots__ = ("_kinds", "_start")
 
     def __init__(self, table: RefTable) -> None:
         self._start = table
         # kind -> its values in order and as a set, or None for a kind that is still as in
-        # `_start`. The whole of it is None until a tool result brings references.
+        # `_start`. The whole of it is None until references come in.
         self._kinds: dict[str, tuple[list[str], set[str]] | None] | None = None
 
     def add(self, refs: Sequence[Ref]) -> None:

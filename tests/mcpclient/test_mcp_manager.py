@@ -19,7 +19,7 @@ from mcp_kit import (
     using,
 )
 
-from singletree.events import Budgets
+from singletree.events import Budgets, ToolsOffered
 from singletree.mcpclient import McpManager
 from singletree.mcpclient.connection import list_tools
 from singletree.mcpclient.listing import pin
@@ -55,6 +55,17 @@ async def test_a_session_that_names_its_tools_gets_only_those() -> None:
         offered = await manager.offer(using("demo", tools=("demo_echo", "read_file")), None)
 
     assert [tool.name for tool in offered.tools] == ["demo_echo"]
+
+
+async def test_an_offering_that_a_log_holds_is_withdrawn_from_a_session_that_asks_for_none() -> (
+    None
+):
+    """An imported log can hold one, whatever the switch of its session says."""
+    async with managing(stdio()) as manager:
+        imported = await manager.offer(using("demo"), None)
+
+        assert await manager.offer(using(), None) is None
+        assert await manager.offer(using(), imported) == ToolsOffered()
 
 
 async def test_calls_answer_with_text_structured_content_errors_and_notes(

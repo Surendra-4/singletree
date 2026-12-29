@@ -82,7 +82,8 @@ milliseconds, apart from a full garbage collection, which can take about 100 ms 
 State holds: the session config, the model-visible transcript (`TranscriptItem`s), undelivered
 user messages, the open run (id, step count, usage, start time, checks, pending tool calls with
 their decision and progress, guard counters), the reference table, session-scoped approval
-grants, `cancel_requested`, and the last snapshot id.
+grants, `cancel_requested`, the last snapshot id, and the tools last offered beyond the built-in
+ones (`tools.offered`).
 
 Decision order, first match wins:
 
@@ -100,8 +101,8 @@ Decision order, first match wins:
    - decision `ask`, not yet resolved: append `approval.requested` for every unresolved `ask`
      call, then return `waiting`. `approval.resolved(deny)` closes the call as denied;
      `allow` makes it runnable; scope `session` also grants later calls of that tool.
-   - runnable: `tool.started`, run the tool, `tool.completed`. If the tool is mutating and
-     `features.snapshots` is on, take a snapshot and append `workspace.snapshotted`. When the
+   - runnable: `tool.started`, run the tool, `tool.completed`. If the tool is a mutating
+     built-in one and `features.snapshots` is on, take a snapshot and append `workspace.snapshotted`. When the
      snapshot cannot be taken (the workspace is over `snapshot_max_mb`, or the sandbox fails)
      the event is still appended, with `snapshot_id` null and `reason` `too_large` or `failed`:
      the files at that point were not recorded, so nothing can restore them later.
@@ -322,6 +323,12 @@ already repaired and validated. The engine never sees raw model output.
     value within edit distance 2 replaces it (recorded as a repair). Else the call is `invalid`
     with `kind="unknown_reference"` and up to 5 nearest known values in the message. `prepare`
     stays pure: only `execute` asks.
+  A parameter of kind `url`, a web address, is held as a security rule and not as a help to the
+  model. It is checked with grounding `off` too, the value must be in the table in the compared
+  spelling (`urls.normalize`), no near value replaces it, and the environment is not asked. The
+  table takes addresses from tool results and, in a session with `features.web`, from the
+  user's messages as they are delivered. Under `constrain` the schema has them as an `enum`
+  like any reference.
 - **Digests.** `system_digest`, `tools_digest` and `messages_digest` are SHA-256 over canonical
   JSON. Replay compares them to find where a changed harness first diverges.
 - **Model client.** `OpenAICompatClient` streams `/chat/completions` and probes each endpoint
@@ -357,6 +364,27 @@ Six tools, in this fixed order:
 
 Outputs longer than `budgets.max_tool_output_chars` keep their head and tail; the full text goes
 to `.singletree/outputs/<call_id>.txt` in the workspace and the result says so.
+
+**Web tools** (`tools/web.py`, `web/`, `urls.py`). Two more tools, for the sessions that ask
+with `features.web`, when the server's `[web]` section has them on. The server process carries
+them out; the sandbox has no network either way. Both only read and are safe to run again.
+
+| name | on with | arguments | notes |
+|---|---|---|---|
+| `web_fetch` | `web.fetch` | `url` | a `url` reference; returns the page as text, its final address and title, and `url` refs for that address and for up to 40 links |
+| `web_search` | `web.search_url` | `query`, `max_results=5` (at most 10) | asks a SearXNG instance for JSON; title, address and a line of text each; returns `url` refs |
+
+The compared spelling of an address has the scheme and host in lower case, an international
+host name in its `xn--` form, no dot after the host, no default port, `/` for an empty path and
+no fragment; path and query stay as written. A request is made for that spelling, never for the
+model's. `web/fetch.py` refuses a host unless every address its name resolves to is public,
+connects to the checked IP address with the name as `Host` and TLS server name, and checks each
+redirect the same way (NAT64 addresses are refused too, so a server without IPv4 cannot reach
+IPv4-only sites). It takes no proxy, cookie or credential, reads text types only, unpacks
+gzip and deflate itself so that `web.max_bytes` bounds the unpacked body, and holds a call to
+`web.timeout_s`. `web/page.py` turns HTML into lines of text without scripts and styles, with
+the links listed after it, those of menus, headers and footers last. A replay registers both
+tools and tells from the recorded `tools_digest` which of them the server had on.
 
 Sandbox drivers implement `SandboxProvider`:
 
@@ -418,10 +446,13 @@ declares no capability.
   turns into a grammar (local references resolved, depth, size and number of nodes bounded,
   free-form arguments where that fails). A call is checked against the server's own schema.
 - **Recorded, so a run and a replay need no server.** Before the first model call of a run the
-  offered specs are appended as `mcp.offered` when they differ from the last such event, with the
-  servers that have none and why (`unreachable`, `pin_mismatch`, `not_configured`). The run uses
-  the recorded specs. No `ToolSpec` field marks them: the engine and `fork_point` know them by
-  that event, and take no snapshot after one, since it cannot touch the workspace.
+  offered specs are appended as `tools.offered` when they differ from the last such event, with
+  the servers that have none and why (`unreachable`, `pin_mismatch`, `not_configured`). The run
+  uses the recorded specs. The event is not particular to MCP: it is for any tool beyond the six
+  built-in ones whose spec depends on something outside the log.
+- **Only the six built-in tools touch the workspace** (`ToolRegistry.writes_workspace`). No
+  added tool does, and no MCP tool: no snapshot follows one, and `fork_point` does not wait for
+  one.
 - **Connections** (`manager.py`): the list is fetched at start through a short connection and
   again after `list_changed` or a failed call, with growing pauses while the server is away; a
   server that is down never stops a start. A session gets its own connection (a stdio process)
@@ -495,7 +526,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `mcp` (each server's name and the tools a session would be offered now) |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `web: {fetch, search}`, `mcp` (each server's name and the tools a session would be offered now) |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -624,7 +655,7 @@ answer again, not 409 or 429.
 
 Fork copies the parent's events up to `at_seq` into a new session, appends `cancel.requested` if
 that leaves a run open, and clones the workspace from the newest `workspace.snapshotted` in
-those events, provided no mutating tool call has `tool.started` after it. If one has, the fork
+those events, provided no call of a mutating built-in tool has `tool.started` after it. If one has, the fork
 goes on only when the last such call has completed and the event right after `at_seq` is its
 `workspace.snapshotted`: it then copies that event too, clones from it, and reports its seq as
 `forked_at_seq`. Otherwise (the call was still running, `features.snapshots` is off, or the
@@ -1051,7 +1082,8 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   and a grader command) against a model with several repeats.
   `singletree bench ablate --config FILE` runs paired configurations that differ in one
   `Features` field, reports the paired difference with a bootstrap confidence interval over
-  tasks, and writes `profiles/<model>.toml` with the fields that helped. When `profiles_dir`
+  tasks, and writes `profiles/<model>.toml` with the fields that helped. A switch that lets a
+  session reach further (`web`) is left out unless it is named. When `profiles_dir`
   is set, the server applies the profile of a session's model at creation: fields the request
   sets win, then the profile, then the defaults.
   `singletree bench load --url URL --users N ...` holds that many virtual users on a running

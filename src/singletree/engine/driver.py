@@ -41,7 +41,6 @@ from singletree.events import (
     Delta,
     ErrorInfo,
     EventData,
-    McpTool,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
@@ -89,8 +88,7 @@ from singletree.state import (
     SessionState,
     advance,
     elided,
-    mcp_spec,
-    offered_tools,
+    offered_specs,
     summarized,
 )
 
@@ -200,8 +198,8 @@ class Engine:
         try:
             if await self._deps.store.get_session(session_id) is not None:
                 return False
-            if self._deps.mcp is not None:
-                await self._deps.mcp.end_session(session_id)
+            if self._deps.source is not None:
+                await self._deps.source.end_session(session_id)
             await self._deps.sandboxes.destroy(session_id)
         except Exception:
             # The caller has an error of its own to report, and a store that is down is mostly
@@ -238,7 +236,7 @@ class _Drive:
         self._tools: list[ToolSpec] = []
         self._specs: dict[str, ToolSpec] = {}
         self._base: list[ToolSpec] = []  # the registry's tools for this session
-        self._mcp: dict[str, McpTool] = {}  # those of MCP servers, as the log last offered them
+        self._recorded: dict[str, ToolSpec] = {}  # the source's, as the log last offered them
         self._input = asyncio.Event()  # the bus announced events beyond our head
         self._stale = False  # external events were folded in since the last decision
         # The last model call that was cut off, by id, and what it had used by then.
@@ -355,9 +353,11 @@ class _Drive:
             self._take_tools()
 
     def _take_tools(self) -> None:
-        """The session's tools: the registry's, then those of MCP servers as its log has them."""
-        self._mcp = {} if self._deps.mcp is None else offered_tools(self._state)
-        self._tools = [*self._base, *map(mcp_spec, self._mcp.values())]
+        """The session's tools: the registry's, then those from outside it as its log has them."""
+        source = self._deps.source
+        recorded = [] if source is None else offered_specs(self._state.offered)
+        self._recorded = {spec.name: spec for spec in recorded}
+        self._tools = [*self._base, *recorded]
         self._specs = {spec.name: spec for spec in self._tools}
 
     async def _record(self, *events: EventData) -> None:
@@ -434,8 +434,10 @@ class _Drive:
                 full_output_path=result.full_output_path,
             )
         )
-        # A tool of an MCP server changes things, never the workspace.
-        changes_files = self._specs[call.name].mutating and call.name not in self._mcp
+        # A tool that was added may change things, but never the workspace.
+        changes_files = call.name not in self._recorded and self._deps.tools.writes_workspace(
+            call.name
+        )
         if changes_files and self._state.config.features.snapshots:
             await self._snapshot(call.call_id)
 
@@ -447,12 +449,12 @@ class _Drive:
         before the call fails for it (see `busy`). The log holds nothing of the wait: the
         model is not told, a replay has no wait to repeat, and a worker that takes over from
         one that died while waiting applies the crash rule to the `tool.started` it finds."""
-        record = self._mcp.get(call.name)
-        if record is None:
+        spec = self._recorded.get(call.name)
+        if spec is None:
             tool = self._deps.tools.get(call.name)
         else:
-            assert self._deps.mcp is not None  # without it no record is taken
-            tool = self._deps.mcp.tool(record)
+            assert self._deps.source is not None  # without it nothing recorded is taken
+            tool = self._deps.source.tool(spec)
         assert tool is not None  # `decide` runs only tools whose spec `_take_tools` listed
         budgets = self._state.config.budgets
         limit = budgets.tool_timeout_s
@@ -571,7 +573,7 @@ class _Drive:
         call_id = self._deps.new_id("model")
         if backoff_s > 0 and not await self._hold_back(call_id, backoff_s):
             return
-        if not await self._offer_mcp_tools():
+        if not await self._offer_tools():
             return
         try:
             endpoint, client = self._deps.models.get(name)
@@ -630,16 +632,14 @@ class _Drive:
         while not await self._try_append([completed, *self._requests(step, call_id)]):
             pass
 
-    async def _offer_mcp_tools(self) -> bool:
-        """Before the first model call of a run, record what the MCP servers offer the session
-        if that is not what the log last said. The run uses what is recorded. False when input
-        came first, and the call has to be decided again."""
+    async def _offer_tools(self) -> bool:
+        """Before the first model call of a run, record what the source offers the session if
+        that is not what the log last said. The run uses what is recorded. False when input came
+        first, and the call has to be decided again."""
         run = self._state.run
-        if self._deps.mcp is None or not self._state.config.features.mcp:
+        if self._deps.source is None or run is None or run.steps:
             return True
-        if run is None or run.steps:
-            return True
-        offered = await self._deps.mcp.offer(self._state.config, self._state.offered)
+        offered = await self._deps.source.offer(self._state.config, self._state.offered)
         if offered is None or offered == self._state.offered:
             return True
         return await self._try_append([offered])

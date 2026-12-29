@@ -17,9 +17,9 @@ from demo_server import Demo
 from pydantic import JsonValue
 
 from singletree.config import McpServerConfig
-from singletree.events import Budgets, Features, McpTool, SessionConfig
+from singletree.events import Budgets, Features, SessionConfig
 from singletree.mcpclient import McpManager
-from singletree.protocols import Sandbox, ToolContext, ToolOutput
+from singletree.protocols import Sandbox, ToolContext, ToolOutput, ToolSpec
 
 SERVER = Path(__file__).with_name("demo_server.py")
 
@@ -47,10 +47,11 @@ def using(*names: str, tools: tuple[str, ...] | None = None) -> SessionConfig:
     return SessionConfig(features=Features(mcp=names), tools=tools)
 
 
-async def records(manager: McpManager, *names: str) -> dict[str, McpTool]:
+async def records(manager: McpManager, *names: str) -> dict[str, ToolSpec]:
     """What a session that uses these servers is offered, by name."""
     offered = await manager.offer(using(*(names or manager.names())), None)
-    return {tool.name: tool for tool in offered.tools}
+    assert offered is not None
+    return {spec.name: spec for spec in offered.tools}
 
 
 class Caller:
@@ -70,12 +71,12 @@ class Caller:
         budgets: Budgets | None = None,
         **args: JsonValue,
     ) -> ToolOutput:
-        record = (await records(self.manager))[name]
-        return await self.run(record, args, session=session, budgets=budgets)
+        spec = (await records(self.manager))[name]
+        return await self.run(spec, args, session=session, budgets=budgets)
 
     async def run(
         self,
-        record: McpTool,
+        spec: ToolSpec,
         args: dict[str, JsonValue],
         *,
         session: str = "ses_a",
@@ -89,7 +90,7 @@ class Caller:
             session_id=session,
             tenant_id="tenant_1",
         )
-        return await self.manager.tool(record).run(args, context)
+        return await self.manager.tool(spec).run(args, context)
 
 
 async def eventually(holds: Callable[[], Awaitable[bool]]) -> None:
