@@ -440,6 +440,10 @@ single spaces. A tenant keeps at most `memory.max_notes_per_tenant` notes (200) 
   not shown the notes again.
 - **Deleting.** A note stays when its session is deleted; the session id on it stays as text. It
   goes when the tenant deletes it, or with the tenant. A backup holds the notes.
+- **What deleting a note leaves.** Its text is also in session logs: `memory.shown` copies the
+  notes a session was shown, a `remember` call holds the text in its arguments, and a `recall`
+  result repeats it. Deleting the note, or all notes, leaves those copies until the sessions
+  themselves are deleted, by their owner or after `retention_days`.
 
 ## Scheduling (`scheduler/`)
 

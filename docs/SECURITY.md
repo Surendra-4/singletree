@@ -179,6 +179,11 @@ Read this list before exposing a deployment to people you do not know.
 - **Notes are the tenant's, not a key's.** Every key of a tenant reads, adds and deletes all of
   its notes, and every one of its sessions with memory on reads them. Whatever one session saved,
   a secret it read included, is in the next one's context and in the database and its backups.
+- **A deleted note is not gone everywhere.** Its text is also in the log of every session that
+  was shown it, in the arguments of the `remember` call that saved it and in the results of
+  `recall`. Deleting the note, or all notes, leaves those copies until the sessions themselves
+  are deleted or `retention_days` removes them: to be rid of a secret that was saved, delete
+  those sessions too.
 - **With grounding off, `forget` takes any id.** A session with `features.grounding = "off"` can
   delete a note of its tenant that it was not shown, if it knows the id.
 - **A server without keys is open to whoever reaches its port.** The Host and Origin checks

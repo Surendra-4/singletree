@@ -63,6 +63,27 @@ async def test_a_note_saved_in_one_session_is_shown_to_the_next_and_forgotten_th
     await client.replays(second)
 
 
+async def test_a_deleted_note_stays_in_the_log_of_a_session_that_was_shown_it(
+    client: Client,
+) -> None:
+    other = "Deploys run on Friday."
+    added = {}
+    for text in (other, FACT):
+        added[text] = (await client.http.post("/v1/memories", json={"text": text})).json()["id"]
+    first = await client.create_session(features=ASKING)
+    await client.ask(first, "!say hello")
+
+    deleted = await client.http.delete(f"/v1/memories/{added[FACT]}")
+    second = await client.create_session(features=ASKING)
+    events = await client.ask(second, "!say hello")
+
+    assert deleted.status_code == 204
+    (before,) = of(await client.log(first), MemoryShown)
+    assert {note.text for note in before.notes} == {FACT, other}
+    (after,) = of(events, MemoryShown)
+    assert [note.text for note in after.notes] == [other]
+
+
 async def test_a_session_forgets_only_a_note_it_has_been_shown(client: Client) -> None:
     session_id = await client.create_session(features=ASKING)
 
