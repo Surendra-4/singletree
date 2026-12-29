@@ -33,7 +33,8 @@ path is checked against the workspace before it is refused or corrected.
 that lives outside the worker and the sandbox. A worker that dies is replaced by any other
 worker reading the same log. A browser that reconnects gets exactly what it missed. A recorded
 session can be replayed with no model and no sandbox, which makes it a regression test that
-costs nothing.
+costs nothing. Six tools are built in (list, read, search, write, edit and run). What a session is
+offered beyond them is in its log too, so a replay needs no web, no saved notes and no MCP server.
 
 **Fork from any step, files included.** The workspace is snapshotted after every tool call
 that can change it. Start a new session from a step of the agent's work or from the end of an
@@ -48,10 +49,42 @@ gets back the slot that still holds its prompt in cache.
 capabilities, read-only root, a non-root user, memory, CPU and process limits. If the sandbox
 cannot be set up the server refuses to start.
 
+**A part of a task can go to a sub-agent.** With sub-agents on, the model has one more tool,
+`delegate`, which hands a part of the task to a helper that starts with a fresh context and gives
+back only its answer. The helper is a nested conversation in the same session log, one level
+deep, in the same sandbox and under the same permission mode. A fork cannot start in the middle
+of its work.
+
+**Notes outlive a session.** With memory on, the model has `remember`, `recall` and `forget`, and
+a new session is shown its tenant's newest notes, marked as data, before its first step. The
+tenant reads, adds and deletes its notes in the UI or through the API.
+
+**The model cannot make up a web address to fetch.** With the web tools on, `web_fetch` reads a
+page and `web_search` asks a SearXNG instance that you run. The server makes the requests, and
+the sandbox stays without a network. A page is fetched only from an address that the user wrote,
+or that a search or a fetched page showed. So a page cannot have the model write a file's
+contents into an address and send it out. A hostile page can still get some things out, by which
+of its links the model follows and by what it searches for; `docs/SECURITY.md` says how.
+
+**Tools from MCP servers.** The operator lists the servers, and a session names the ones it
+wants. A server's list is cut down for a small model: a few tools, short descriptions, simpler
+argument schemas. The list can be pinned by a hash, so that a server whose list changes has no
+tools until you have looked. A server started as a command runs on the host with Singletree's
+rights, outside the sandbox.
+
+**People can sign in through an identity provider.** With `auth = "oidc"` they sign in to the UI
+with OpenID Connect, each person into a tenant of their own, and programs go on using API keys.
+
+All five are off until turned on. Web tools, memory and MCP need the operator's configuration,
+and then the session has to ask. Sub-agents need only the session to ask. Sign-in is the
+operator's choice. The tools are off because each one shown to a small model costs context. The
+five came with 0.2.0: the 0.1.0 images do not have them.
+
 **Every behaviour is a switch, and the bench measures it.** `singletree bench ablate` runs a
 30-task suite with strict hidden graders under paired configurations and writes a profile of
 the switches that help a given model. With `profiles_dir` set, the server applies that
-profile to new sessions.
+profile to new sessions. The switches for web tools and memory are measured only when you name
+them, and the choice of MCP servers cannot be swept.
 
 **A chat UI that shows what the agent did.** The work behind an answer is one line above it.
 The line unfolds into the steps, and each step opens to its command, output or change. The call
@@ -109,8 +142,10 @@ backend = "llamacpp"
 
 `auth = "none"` is for a server only you can reach. It answers requests addressed to
 `localhost`, `127.0.0.1` or `::1` and refuses the pages of other sites; `allowed_hosts` in the
-configuration adds names. For anything else use the default, `auth = "api_key"`, and create
-keys:
+configuration adds names. For anything else use the default, `auth = "api_key"`, or
+`auth = "oidc"` to have people
+[sign in through an identity provider](docs/OPERATIONS.md#sign-in-through-an-identity-provider).
+With either, programs use keys:
 
 ```sh
 uv run singletree tenants create me
@@ -122,9 +157,10 @@ uv run singletree keys create --tenant <tenant id>
 
 [`docs/OPERATIONS.md`](docs/OPERATIONS.md) is the page for whoever runs a deployment: the first
 start, the smoke check after a deploy, uptime, logs and alerts, backup and a rehearsed restore,
-upgrade and rollback, a staging copy, a domain with TLS, tenants and keys, usage and daily limits.
+upgrade and rollback, a staging copy, a domain with TLS, tenants and keys, sign-in through a
+provider, usage and daily limits, the web tools, memory, MCP servers and sub-agents.
 [`docs/DATA.md`](docs/DATA.md) lists what is stored about the people who use it, where, for how
-long, and how it is deleted.
+long, what leaves the machine, and how it is deleted.
 
 ## The interface
 
@@ -153,6 +189,14 @@ sent: a switcher under it steps between the attempts, and a tree in the bar show
 was forked. In the list on the left, a session and its forks are one row. Ctrl-K or Cmd-K opens a
 command bar that finds a session or an action.
 
+A server with `auth = "oidc"` shows a sign-in screen first, and then the account at the foot of the
+list, with **Connection** and **Sign out**. A new session's settings have a **Tools** group: **Web**,
+**Memory** and **Sub-agents**, as far as the server has them, and a checkbox for each MCP server.
+The new tools are steps of the work like the others, and a sub-agent's task is one step,
+"Delegated", that opens to what the sub-agent did. A session that was shown notes says so at its
+start, and a run says so when it went without the tools of an MCP server the session asked for.
+Notes are read, added and deleted on the **Memory** page, in the list on the left.
+
 | | |
 |---|---|
 | ![The files panel beside the conversation, with the two new files and the diff of test_wordcount.py, which holds its own copy of count_words and four tests](docs/img/files.png) | ![A view rewound to a failed test run: the later steps are dimmed, and test_wordcount.py is as it was then, still with count_words([])](docs/img/rewind.png) |
@@ -171,8 +215,8 @@ each have a message that says what happened and what to do next.
 `/admin` shows how a deployment is used: the users by name and email, how many are active now, today
 and in the last 7 and 30 days, new users, runs and tokens per day, what runs at this moment and the
 server's own counts, kept up to date while the page is open. It is off until `admin.emails` names who
-may open it, and they sign in with a link made on the server: see
-[The admin page](docs/OPERATIONS.md#the-admin-page).
+may open it. They sign in with a link made on the server or, with `auth = "oidc"`, with their own
+sign-in: see [The admin page](docs/OPERATIONS.md#the-admin-page).
 
 ![The admin page: eight headline numbers for users, activity, runs and tokens, over charts of active users, new users, runs by how they ended and tokens for each day](docs/img/admin.png)
 
@@ -189,16 +233,18 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
 The engine is two pure functions over the log, `fold` (events to state) and `decide` (state to
 the next effect), and a driver that performs one effect and records it. `docs/ARCHITECTURE.md`
 is the full specification. `docs/SECURITY.md` says what the sandbox protects and what it does
-not.
+not. The diagram leaves out what the optional features reach: the worker makes the requests to
+web sites, the search instance and MCP servers, and the api talks to the identity provider.
 
 | Path | What is there |
 |---|---|
 | `src/singletree/engine`, `state.py` | the loop: decisions, guards, context budget |
 | `src/singletree/actions`, `model` | prompts, the JSON action, repair, grounding, model clients |
-| `src/singletree/tools`, `sandbox` | six tools, the Docker driver, snapshots |
+| `src/singletree/tools`, `sandbox` | the built-in and optional tools, the Docker driver, snapshots |
+| `src/singletree/web`, `mcpclient`, `notes.py` | fetching pages, the MCP client, memory notes |
 | `src/singletree/store`, `bus` | SQLite and PostgreSQL logs, live fan-out |
 | `src/singletree/scheduler` | slot scheduling and the worker loop |
-| `src/singletree/server` | HTTP API and event stream |
+| `src/singletree/server` | HTTP API, event stream and sign-in |
 | `src/singletree/replay`, `bench` | replay, the task suite runner, statistics, load generator |
 | `src/singletree/backup`, `smoke.py` | backup and restore, the check of a running deployment |
 | `ui/` | the web UI (React, TypeScript) |
@@ -234,14 +280,32 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - With a tenant flooding four slots with 40 calls, other tenants waited 1 to 3 seconds where
   first-come-first-served made them wait 19 to 21 (simulation).
 
+Not measured, of what 0.2.0 added:
+
+- None of the five (sign-in, web tools, memory, sub-agents, MCP) has been run on the graded tasks,
+  and no run with a real model is on record for any of them. Whether a small model uses
+  `delegate`, memory or the web tools sensibly is not known.
+- Sign-in has been run in a real browser against a stand-in identity provider, never against a
+  real one.
+- The web tools have been run against a faked web only: no real site and no real SearXNG.
+- No third-party MCP server has been tried.
+
 ## What it does not do yet
 
-- No MCP client, no sub-agents, no web tools, no memory across sessions.
 - Only llama.cpp has been run against. Other OpenAI-compatible servers (Ollama, vLLM) use the
   same client but are untested.
 - The sandbox is a container on a shared kernel. There is no microVM or gVisor driver, no disk
   quota, and no egress proxy: the choice is no network or bridge network.
-- Authentication is API keys. No single sign-on, no roles inside a tenant.
+- No roles inside a tenant. With sign-in, one person is one tenant.
+- There are no per-tenant lists. When the web tools or memory are on, every tenant's sessions can
+  ask for them, and every tenant can use every configured MCP server with the operator's
+  credentials. The operator has no switch for sub-agents.
+- From MCP servers only tools are used, not resources or prompts. A remote server gets fixed
+  headers, with no OAuth. An image or audio in an answer is left out.
+- Web search needs a SearXNG instance that you run. `web_fetch` reads text, not PDFs, and runs no
+  JavaScript.
+- Sub-agents go one level deep.
+- Memory finds notes by the words they share with the query. There are no embeddings.
 - A very small model still goes in circles, and advice rarely stops it: of 35 notes telling the
   0.8B model it was repeating itself, 10 were followed by a different call. The second note now
   takes the tools away and asks for the final answer. In a test of 24 runs with that and 24
@@ -263,9 +327,10 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 Tests marked `postgres` need `TEST_SINGLETREE_POSTGRES_URL`; tests marked `docker` and the last line
 need the sandbox image. The third line runs the interface against a mock server: every flow, pages
 that fail, a slow network, and the main screens against the accessibility rules that axe can check.
-The last one runs it against real servers with the scripted model. `ui/README.md` has the other
-browsers (Firefox, WebKit, a tablet, a phone) and the compared screenshots with how to record them
-again. Not tested: real phones, Safari itself, and screen readers.
+The last one runs it against real servers with the scripted model, and signs in there through a
+stand-in identity provider. `ui/README.md` has the other browsers (Firefox, WebKit, a tablet, a
+phone) and the compared screenshots with how to record them again. Not tested: real phones, Safari
+itself, and screen readers.
 
 On GitHub:
 
@@ -274,7 +339,7 @@ On GitHub:
   file with a smoke check; the UI's checks; the browser suites and the compared screenshots.
 - `audit.yml` looks for known vulnerabilities in the dependencies and for secrets in the history.
 - `browsers.yml` runs the interface in every browser, once a week and by hand.
-- `release.yml` publishes the images for a version tag. It has run once, for version 0.1.0.
+- `release.yml` publishes the images for a version tag. It has run for versions 0.1.0 and 0.2.0.
 
 ## License
 
