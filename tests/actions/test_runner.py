@@ -34,6 +34,7 @@ from singletree.protocols import (
     TranscriptItem,
     UserTurn,
 )
+from singletree.tools import builtin_registry
 
 ENDPOINT = EndpointConfig(
     name="local", base_url="http://unused/v1", model="tiny", max_output_tokens=512
@@ -60,6 +61,7 @@ def prepare(
     refs: RefTable = REFS,
     chars_per_token: float = 3.5,
     final_only: bool = False,
+    delegated: bool = False,
 ) -> PreparedStep:
     return DefaultStepRunner().prepare(
         endpoint=ENDPOINT,
@@ -70,6 +72,7 @@ def prepare(
         refs=refs,
         chars_per_token=chars_per_token,
         final_only=final_only,
+        delegated=delegated,
     )
 
 
@@ -189,6 +192,37 @@ def test_an_enforced_step_that_may_only_answer_keeps_the_prompt_of_the_step_befo
     assert [branch["required"] for branch in schema["oneOf"]] == [["thought", "final"]]
     assert (answer.request.tools, answer.grounded_params) == ((), 0)
     assert answer.tools_digest == prepare(()).tools_digest != before.tools_digest
+
+
+@pytest.mark.parametrize("capabilities", [ENFORCING, GENERIC])
+def test_a_sub_agents_step_sends_the_prompt_and_tools_of_the_agents(
+    capabilities: Capabilities,
+) -> None:
+    """The model server has the agent's prompt cached, and a sub-agent's begins the same. Only
+    an enforced schema can keep it from delegating, so only the schema differs."""
+    config = SessionConfig(features=Features(subagents=True))
+    offered = tuple(builtin_registry().specs(config))
+    agent = prepare(offered, capabilities, config)
+    sub_agent = prepare(offered, capabilities, config, delegated=True)
+
+    assert sub_agent.request.messages == agent.request.messages
+    assert sub_agent.request.tools == agent.request.tools
+    assert (sub_agent.system_digest, sub_agent.tools_digest) == (
+        agent.system_digest,
+        agent.tools_digest,
+    )
+
+    def callable_tools(step: PreparedStep) -> list[str]:
+        schema = json.loads(json.dumps(step.request.response_schema))
+        return [branch["properties"]["tool"]["const"] for branch in schema["oneOf"][:-1]]
+
+    if capabilities.json_schema:
+        assert callable_tools(agent) == [spec.name for spec in offered]
+        assert callable_tools(sub_agent) == [spec.name for spec in offered[:-1]]
+        assert offered[-1].name == "delegate"
+    else:
+        assert sub_agent.request.response_schema is None
+        assert "delegate" in {spec.name for spec in sub_agent.request.tools}
 
 
 def test_only_an_enforced_step_that_may_only_answer_has_a_bounded_answer(

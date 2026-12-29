@@ -75,6 +75,7 @@ class Limits(Frozen):
     max_tool_timeout_s: float = Field(default=1200, gt=0)
     max_tool_output_chars: int = Field(default=120_000, gt=0)
     max_check_timeout_s: float = Field(default=1200, gt=0)
+    max_subagent_steps: int = Field(default=150, gt=0)
     # completion checks one message may bring: each is a command the server runs, once per
     # round, whatever the model does
     max_checks_per_message: int = Field(default=8, gt=0)

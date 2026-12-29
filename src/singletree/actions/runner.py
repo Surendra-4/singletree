@@ -17,6 +17,7 @@ from singletree.actions.stream import ActionStream
 from singletree.config import EndpointConfig
 from singletree.events import ActionProtocol, Protocol_, SessionConfig
 from singletree.protocols import (
+    DELEGATE_TOOL,
     Capabilities,
     ChatMessage,
     DeltaKind,
@@ -44,6 +45,7 @@ class DefaultStepRunner:
         refs: RefTable,
         chars_per_token: float,
         final_only: bool = False,
+        delegated: bool = False,
     ) -> PreparedStep:
         protocol = choose_protocol(config.features.protocol, capabilities)
         enforced = protocol == "json" and capabilities.json_schema
@@ -59,8 +61,9 @@ class DefaultStepRunner:
         grounded = 0
         if enforced:
             constrain = config.features.grounding == "constrain"
+            allowed = [s for s in usable if not (delegated and s.name == DELEGATE_TOOL)]
             schema, grounded = action_schema(
-                usable, refs if constrain else {}, final_only=final_only
+                allowed, refs if constrain else {}, final_only=final_only
             )
         request = ModelRequest(
             model=endpoint.model,

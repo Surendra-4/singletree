@@ -76,7 +76,8 @@ async def state_at(store: EventStore, session_id: str, head_seq: int) -> Session
 async def pending_calls(
     store: EventStore, session_id: str, head_seq: int
 ) -> tuple[PendingCall, ...] | None:
-    """The calls pending in the run that is open at `head_seq`, or None when no run is open.
+    """The calls pending in the run that is open at `head_seq`, those of its sub-agent after
+    its own, or None when no run is open.
 
     The log is read from `head_seq` back to the run's `run.started` and no further: which
     calls a run has pending, and where each stands, follows from the run's own events. So the
@@ -90,7 +91,7 @@ async def pending_calls(
         if isinstance(event.data, RunStarted):
             run = (await off_loop(len(newest_first), lambda: fold(reversed(newest_first)))).run
             assert run is not None  # it starts with `run.started` and holds no `run.completed`
-            return run.calls
+            return run.calls if run.sub is None else (*run.calls, *run.sub.run.calls)
     return None
 
 

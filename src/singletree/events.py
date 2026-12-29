@@ -39,6 +39,7 @@ class Budgets(Frozen):
     tool_timeout_s: float = 120
     max_tool_output_chars: int = 12_000  # longer outputs are cut and saved to a workspace file
     max_check_rounds: int = 2  # how many times failed completion checks send the model back to work
+    max_subagent_steps: int = 15  # model steps one sub-agent may take; they count against max_steps
 
 
 class Features(Frozen):
@@ -53,6 +54,7 @@ class Features(Frozen):
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
     snapshots: bool = True  # record the workspace after each mutating tool call
+    subagents: bool = False  # offer `delegate`: a part of the task goes to a fresh context
 
 
 class SessionConfig(Frozen):
@@ -119,6 +121,14 @@ class Ref(Frozen):
 # ---------------------------------------------------------------------------- events
 
 
+class Delegable(Frozen):
+    """An event that a sub-agent's work leaves in the log as the agent's own work does."""
+
+    # The id of the `delegate` call whose sub-agent the event belongs to; None for the agent's
+    # own. Not written while it is unset, so a log without sub-agents reads as it always did.
+    delegation: str | None = Field(default=None, exclude_if=lambda delegation: delegation is None)
+
+
 class SessionCreated(Frozen):
     type: Literal["session.created"] = "session.created"
     config: SessionConfig
@@ -146,7 +156,7 @@ class RunStarted(Frozen):
     run_id: str
 
 
-class ModelRequested(Frozen):
+class ModelRequested(Delegable):
     type: Literal["model.requested"] = "model.requested"
     call_id: str
     run_id: str
@@ -162,7 +172,7 @@ class ModelRequested(Frozen):
     grounded_params: int = 0  # arguments restricted to live references in this request
 
 
-class ModelCompleted(Frozen):
+class ModelCompleted(Delegable):
     type: Literal["model.completed"] = "model.completed"
     call_id: str
     text: str = ""
@@ -177,7 +187,7 @@ class ModelCompleted(Frozen):
     parse_error: ErrorInfo | None = None  # the output could not be read as an action
 
 
-class ModelFailed(Frozen):
+class ModelFailed(Delegable):
     type: Literal["model.failed"] = "model.failed"
     call_id: str
     error: ErrorInfo
@@ -192,7 +202,7 @@ class ModelFailed(Frozen):
     usage: Usage | None = Field(default=None, exclude_if=lambda usage: usage is None)
 
 
-class ToolRequested(Frozen):
+class ToolRequested(Delegable):
     type: Literal["tool.requested"] = "tool.requested"
     call: ToolCall
     origin: Origin = "model"
@@ -203,7 +213,7 @@ class ToolRequested(Frozen):
     rule: str = ""  # which permission rule decided
 
 
-class ApprovalRequested(Frozen):
+class ApprovalRequested(Delegable):
     type: Literal["approval.requested"] = "approval.requested"
     call_id: str
     summary: str
@@ -217,13 +227,13 @@ class ApprovalResolved(Frozen):
     note: str = ""
 
 
-class ToolStarted(Frozen):
+class ToolStarted(Delegable):
     type: Literal["tool.started"] = "tool.started"
     call_id: str
     attempt: int = 1
 
 
-class ToolCompleted(Frozen):
+class ToolCompleted(Delegable):
     type: Literal["tool.completed"] = "tool.completed"
     call_id: str
     ok: bool
@@ -235,7 +245,7 @@ class ToolCompleted(Frozen):
     full_output_path: str | None = None  # workspace file holding the uncut output
 
 
-class WorkspaceSnapshotted(Frozen):
+class WorkspaceSnapshotted(Delegable):
     type: Literal["workspace.snapshotted"] = "workspace.snapshotted"
     snapshot_id: str | None  # None: the workspace could not be recorded at this point
     call_id: str | None = None
@@ -243,7 +253,7 @@ class WorkspaceSnapshotted(Frozen):
     reason: str = ""  # why it was not recorded: "too_large" or "failed"
 
 
-class ContextCompacted(Frozen):
+class ContextCompacted(Delegable):
     type: Literal["context.compacted"] = "context.compacted"
     strategy: Literal["elide", "summarize"]
     elided_call_ids: tuple[str, ...] = ()
@@ -253,7 +263,7 @@ class ContextCompacted(Frozen):
     tokens_after: int
 
 
-class GuardIntervened(Frozen):
+class GuardIntervened(Delegable):
     type: Literal["guard.intervened"] = "guard.intervened"
     kind: Literal["stall", "repair_limit", "check_failed", "empty_output"]
     note: str  # shown to the model as a harness note

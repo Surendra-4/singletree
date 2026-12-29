@@ -38,6 +38,17 @@ _TOOL_S = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30, 60, 120, 300, 600)
 # sessions could not be claimed; `heartbeat`: a lease could not be extended; `settle`: a lease
 # could not be given back; `crash`: the worker loop ended and this process drives nothing more.
 WORKER_FAILURES = ("drive", "loop", "heartbeat", "settle", "crash")
+# How a sub-agent's work ended: with an answer, at its cap on steps, repeating itself, on a fault,
+# for a message of the user, or with the run (stopped, or out of its budget).
+DELEGATION_OUTCOMES = (
+    "completed",
+    "step_cap",
+    "stalled",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "budget_exhausted",
+)
 
 
 class Metrics:
@@ -107,6 +118,13 @@ class Metrics:
             "endpoint",
             "direction",
         )
+        self.delegations = self._counter(
+            "delegations",
+            f"Sub-agent delegations ended, by how: {', '.join(DELEGATION_OUTCOMES)}.",
+            "outcome",
+        )
+        for outcome in DELEGATION_OUTCOMES:
+            self.delegations.labels(outcome)
         self.tool_call_seconds = self._histogram(
             "tool_call_seconds", "Seconds a tool call took.", _TOOL_S, "tool"
         )

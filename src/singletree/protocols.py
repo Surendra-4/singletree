@@ -698,12 +698,15 @@ class StepRunner(Protocol):
         refs: RefTable,
         chars_per_token: float,
         final_only: bool = False,
+        delegated: bool = False,
     ) -> PreparedStep:
         """Pure and deterministic: the same inputs give the same request and digests.
 
         `tools` are the session's tools. With `final_only` the step may use none of them and
         has to answer: the request is built so that a tool call cannot be made, and
-        `tools_digest` is that of no tools."""
+        `tools_digest` is that of no tools. With `delegated` the step is a sub-agent's, which
+        cannot delegate: where the schema is enforced it leaves `delegate` out, and nothing
+        else differs, so the sub-agent shares the cached prefix."""
         ...
 
     async def execute(
@@ -736,6 +739,10 @@ class StepRunner(Protocol):
 # The harness's own directory in a workspace, where it saves long tool outputs. The model may
 # read what is in it and may never write to it.
 HARNESS_DIR = ".singletree"
+
+# The tool that hands a part of the task to a sub-agent. The engine carries it out itself: the
+# sub-agent's conversation is part of the session's log, and its answer is the tool's result.
+DELEGATE_TOOL = "delegate"
 
 
 class ExecResult(Frozen):
@@ -816,6 +823,7 @@ class ToolContext:
     budgets: Budgets
     session_id: str
     tenant_id: str
+    answer: str = ""  # for `delegate` alone: what its sub-agent answered
 
 
 class ToolOutput(Frozen):
