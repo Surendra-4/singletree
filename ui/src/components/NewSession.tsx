@@ -31,6 +31,8 @@ export function NewSession({
   const [settings, setSettings] = useState(NO_SETTINGS);
   const [checks, setChecks] = useState<Check[]>([]);
   const tools = meta ? sessionTools(meta) : [];
+  // A server of an earlier version has none to name.
+  const servers = meta?.mcp ?? [];
 
   return (
     <div className="stage">
@@ -66,16 +68,17 @@ export function NewSession({
           onChecks={setChecks}
           run={null}
           onSend={(text) => {
-            // A switch that was turned on for another server and is not drawn here is not sent.
-            const features = { ...settings.features };
+            // What was chosen for another connection and is not drawn here is not sent.
+            const { mcp: chosen = [], ...features } = settings.features;
             for (const tool of tools) if (!tool.offered) delete features[tool.key];
+            const mcp = chosen.filter((name) => servers.some((server) => server.name === name));
             return startSession({
               title: settings.title.trim(),
               // Only what was changed here: the server fills in the rest from its own defaults.
               config: {
                 ...(model !== null && { model }),
                 ...(permission !== null && { permission_mode: permission }),
-                features,
+                features: mcp.length > 0 ? { ...features, mcp } : features,
                 budgets: settings.budgets,
               },
               checks,
@@ -100,6 +103,7 @@ export function NewSession({
                 defaults={meta.default_config}
                 limits={meta.limits}
                 tools={tools.filter((tool) => tool.offered)}
+                servers={servers}
                 draft={settings}
                 onChange={setSettings}
               />

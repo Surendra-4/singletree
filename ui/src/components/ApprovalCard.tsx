@@ -10,6 +10,7 @@ import { useRewind } from "../state/rewind";
 import type { ToolItem } from "../state/transcript";
 import { hasOverlay } from "./focus";
 import { KeyHint } from "./KeyHint";
+import { argumentLines } from "./thread/detail";
 import "./approval.css";
 
 /** A card that has just appeared does not take a key that was already on its way. */
@@ -24,8 +25,16 @@ interface Wording {
   always: string;
 }
 
-function wordingOf(tool: string): Wording {
-  switch (tool) {
+function wordingOf({ name, source }: ToolItem): Wording {
+  if (source) {
+    const { server, tool } = source;
+    return {
+      title: `Allow ${tool} on ${server}?`,
+      why: "Permissions are set to ask, so every change waits for you. This one is made by a service the operator connected, outside the sandbox.",
+      always: `Always allow ${tool} on ${server} in this session`,
+    };
+  }
+  switch (name) {
     case "run":
       return {
         title: "Allow this command?",
@@ -58,9 +67,9 @@ function wordingOf(tool: string): Wording {
       };
     default:
       return {
-        title: `Allow this call to ${tool}?`,
+        title: `Allow this call to ${name}?`,
         why: "Permissions are set to ask, so this call waits for you.",
-        always: `Always allow ${tool} in this session`,
+        always: `Always allow ${name} in this session`,
       };
   }
 }
@@ -123,7 +132,7 @@ export function ApprovalCard({
   const [sent, setSent] = useState(false);
   const [armedAt] = useState(() => performance.now() + ARM_MS);
   const card = useRef<HTMLElement>(null);
-  const { title, why, always } = wordingOf(item.name);
+  const { title, why, always } = wordingOf(item);
   const { callId } = item;
 
   const answer = useCallback(
@@ -175,6 +184,11 @@ export function ApprovalCard({
           before={text(item, "old_text")}
           after={text(item, "new_text")}
         />
+      ) : item.source ? (
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
+        <pre className="approval-note" tabIndex={0}>
+          {argumentLines(item.args).join("\n") || "No arguments."}
+        </pre>
       ) : item.name === "remember" || item.name === "forget" ? (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: as in `Change`
         <pre className="approval-note" tabIndex={0}>

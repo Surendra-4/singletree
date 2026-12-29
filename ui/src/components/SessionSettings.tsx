@@ -2,10 +2,10 @@
 // can have besides the files and the shell, the harness features and the budgets of a run. Only
 // what is changed here is sent; the server fills in the rest from its own defaults.
 
-import type { Budgets, Features, Limits, SessionConfig } from "../api/types";
+import type { Budgets, Features, Limits, McpServer, SessionConfig } from "../api/types";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
-import type { SessionTool } from "./tools";
+import { SERVERS_ARE, type SessionTool, serverWords } from "./tools";
 
 export interface SettingsDraft {
   title: string;
@@ -179,6 +179,7 @@ export function SessionSettings({
   defaults,
   limits,
   tools,
+  servers,
   draft,
   onChange,
 }: {
@@ -186,6 +187,8 @@ export function SessionSettings({
   limits: Limits;
   /** What the server offers besides the files and the shell. Sub-agents always are. */
   tools: SessionTool[];
+  /** The MCP servers the operator configured. */
+  servers: McpServer[];
   draft: SettingsDraft;
   onChange: (draft: SettingsDraft) => void;
 }) {
@@ -200,6 +203,12 @@ export function SessionSettings({
     const { [key]: _, ...others } = draft.features;
     const next = value === defaults.features[key] ? others : { ...others, [key]: value };
     onChange({ ...draft, features: next });
+  };
+  const chosen = features.mcp ?? [];
+  const setServer = (name: string, on: boolean) => {
+    const names = on ? [...chosen, name] : chosen.filter((other) => other !== name);
+    const { mcp: _, ...others } = draft.features;
+    onChange({ ...draft, features: names.length > 0 ? { ...others, mcp: names } : others });
   };
   const setBudget = (key: Budget, text: string) => {
     const { [key]: _, ...others } = draft.budgets;
@@ -250,6 +259,26 @@ export function SessionSettings({
               onChange={(on) => setFeature(tool.key, on)}
             />
           ))}
+          {servers.length > 0 && (
+            <>
+              <p className="panel-text">{SERVERS_ARE}</p>
+              {servers.map((server) => (
+                <label key={server.name} className="switch-row">
+                  <span className="text">
+                    {server.name}
+                    <span className="explain">{serverWords(server.tools.length)}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="check"
+                    checked={chosen.includes(server.name)}
+                    disabled={server.tools.length === 0}
+                    onChange={(event) => setServer(server.name, event.target.checked)}
+                  />
+                </label>
+              ))}
+            </>
+          )}
           <hr className="panel-rule" />
           <p className="panel-title">Harness</p>
           {SWITCHES.map((item) => (

@@ -145,7 +145,7 @@ export async function errorOf(response: Response): Promise<ApiError> {
  * say in words what is wrong with it, and only the words are kept.
  */
 const ownWords = (message: string): string | null => {
-  const field = /^(body\.checks|text|config\.features\.(web|memory)): /;
+  const field = /^(body\.checks|text|config\.features\.(web|memory|mcp)): /;
   const text = sentence(message.replace(field, ""));
   return text === "." ? null : text.charAt(0).toUpperCase() + text.slice(1);
 };

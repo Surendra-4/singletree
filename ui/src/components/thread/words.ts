@@ -1,7 +1,7 @@
 // How the thread words what the log says: the live status, a queued message, how a run ended,
 // harness notes, calls and model calls that went wrong, and the facts of a run.
 
-import type { Delivery } from "../../api/types";
+import type { Delivery, Unavailable } from "../../api/types";
 import { formatDuration, formatTokens, sentence } from "../../format";
 import type {
   Answer,
@@ -128,6 +128,31 @@ export function answerWords({ streaming, cut, forced }: Answer): string | null {
   return cut
     ? "The answer was cut off. The agent was repeating itself and had been asked for its final answer."
     : "The agent was repeating itself and was asked for its final answer, so some of the work may not be done.";
+}
+
+/** "docs", "docs and tickets", "docs, tickets and billing". */
+const named = (names: readonly string[]): string =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+const UNAVAILABLE: Record<Unavailable, (names: readonly string[]) => string> = {
+  unreachable: (names) =>
+    `${named(names)} could not be reached, so the agent did not have ${
+      names.length === 1 ? "its" : "their"
+    } tools.`,
+  pin_mismatch: (names) =>
+    `The tools of ${named(names)} changed after the operator approved them, so the agent did not have them.`,
+  not_configured: (names) =>
+    names.length === 1
+      ? `${named(names)} is no longer set up on this server, so the agent did not have its tools.`
+      : `${named(names)} are no longer set up on this server, so the agent did not have their tools.`,
+};
+
+/** Why the agent had no tools of the servers a session asked for, a line for each reason. */
+export function unavailableWords(servers: Readonly<Record<string, Unavailable>>): string[] {
+  return Object.entries(UNAVAILABLE).flatMap(([reason, words]) => {
+    const names = Object.keys(servers).filter((name) => servers[name] === reason);
+    return names.length === 0 ? [] : [words(names)];
+  });
 }
 
 /** A harness note in one line, and what it told the model or kept, to read on request. */

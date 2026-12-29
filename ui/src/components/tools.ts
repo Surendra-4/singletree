@@ -1,5 +1,5 @@
-// What a session can be given besides its files and its shell: the switches of a new session, and
-// the chip of a session that has some of it.
+// What a session can be given besides its files and its shell: the switches and server boxes of a
+// new session, and the chip of a session that has some of it.
 
 import type { Meta } from "../api/types";
 
@@ -14,6 +14,16 @@ export interface SessionTool {
 }
 
 const OFF = "This server has it turned off now.";
+
+/** What stands above the MCP servers, wherever they are listed. */
+export const SERVERS_ARE = "Tools from services the operator connected. They run outside the sandbox.";
+
+/** How a server stands: `tools` is what it adds, or null when this server no longer has it. */
+export function serverWords(tools: number | null): string {
+  if (tools === null) return "No longer set up on this server";
+  if (tools === 0) return "Unavailable now";
+  return tools === 1 ? "1 tool" : `${tools} tools`;
+}
 
 function webWords(fetch: boolean, search: boolean): string {
   if (fetch && search) {

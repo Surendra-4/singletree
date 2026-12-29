@@ -1687,3 +1687,56 @@ describe("a delegation", () => {
     expect(marked(toolEntry(block, "d1").label)).toBe("Delegated “write the notes”");
   });
 });
+
+describe("the steps of MCP tools", () => {
+  const search = call("t1", "docs_search", { query: "setup" });
+  const create = call("t2", "tickets_create_ticket", { title: "Broken" });
+  const start = (unavailable: Record<string, "unreachable"> = {}): EventData[] => [
+    ev.asking("docs", "tickets"),
+    ...opening().slice(1),
+    ev.offered(["docs_search", "tickets_create_ticket!", "recall"], unavailable),
+  ];
+
+  it("name the tool and its server", () => {
+    const events = log(...start(), ...toolStep(1, search), ...toolStep(2, create));
+    const block = lastAgent(thread(events));
+    expect(listed(block.entries)).toEqual([
+      "Called `search` on docs",
+      "Called `create_ticket` on tickets",
+    ]);
+    expect(block.summary?.text).toBe("Called search on docs, called create_ticket on tickets");
+  });
+
+  it("say how often one was called, and that one did not go through", () => {
+    const again = call("t3", "docs_search", { query: "more" });
+    const twice = log(...start(), ...toolStep(1, search), ...toolStep(2, again));
+    expect(lastAgent(thread(twice)).summary?.text).toBe("Called search on docs 2 times");
+    const failed = log(...start(), ...toolStep(1, search, false));
+    expect(listed(lastAgent(thread(failed)).entries)).toEqual(["Tried to call `search` on docs"]);
+  });
+
+  it("offer no files and no fork after a call that changed something of the server's", () => {
+    const events = log(...start(), ...toolStep(1, search), ...toolStep(2, create));
+    const block = lastAgent(thread(events));
+    expect(toolEntry(block, "t1").afterSeq).not.toBeNull();
+    expect(toolEntry(block, "t2").afterSeq).toBeNull();
+  });
+
+  it("are worded the same inside a delegation", () => {
+    const events = log(
+      ev.asking("docs"),
+      ...delegating().slice(1, -1),
+      ...inside(proposed(search), ev.toolStarted("t1"), ev.toolCompleted("t1", true)),
+    );
+    const sub = toolEntry(lastAgent(thread(events)), "d1").sub ?? [];
+    expect(listed(sub)).toEqual(["Called `search` on docs"]);
+  });
+
+  it("are not looked for where a run had no tools of a server, which its block says", () => {
+    const events = log(...start({ docs: "unreachable" }), ...answer(1, "Done."), ended());
+    const block = lastAgent(thread(events));
+    expect(block.unavailable).toEqual({ docs: "unreachable" });
+    expect(block.entries).toEqual([]);
+    expect(block.summary).toBeNull();
+  });
+});

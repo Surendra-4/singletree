@@ -430,6 +430,10 @@ button.step[aria-expanded="true"] {
   font-size: 13.5px;
   line-height: 22px;
 }
+/* Why the agent lacks a server's tools, above what it did without them. */
+.agent > .unavailable {
+  margin-bottom: 4px;
+}
 .step.note {
   padding: 2px 8px;
 }

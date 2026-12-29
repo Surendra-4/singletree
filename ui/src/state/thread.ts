@@ -8,7 +8,14 @@
 // same object. The reducer keeps the identity of an item it did not touch, so only the block that
 // is still growing is built again and a memoised component skips all the others.
 
-import type { Check, Delivery, ErrorInfo, RunStatus, ShownNote } from "../api/types";
+import type {
+  Check,
+  Delivery,
+  ErrorInfo,
+  RunStatus,
+  ShownNote,
+  Unavailable,
+} from "../api/types";
 import { cachedShare, firstWords, summarizeTool } from "../format";
 import type { OutboxMessage } from "./app";
 import {
@@ -137,7 +144,7 @@ export interface NoteEntry {
   kind: "note";
   key: string;
   seq: number;
-  note: Exclude<NoteItem["note"], { type: "check" }>;
+  note: Exclude<NoteItem["note"], { type: "check" | "unavailable" }>;
 }
 
 export interface CheckResult {
@@ -239,6 +246,8 @@ export interface RunResult {
 export interface AgentBlock {
   kind: "agent";
   key: string;
+  /** The servers the session asked for and had no tools from, as this run began: why, by name. */
+  unavailable: Record<string, Unavailable>;
   /** The block's first and last event in the log. Null while an open run has logged nothing. */
   seqStart: number | null;
   seqEnd: number | null;
@@ -334,6 +343,10 @@ const WORDING = new Map<string, Wording>([
 /** Tools that change what the server keeps and no file, so no record of the files follows them. */
 const OUTSIDE_WORKSPACE = new Set(["remember", "forget"]);
 
+/** The call changes something that is not in the workspace: a note, or an MCP server's own. */
+const changesElsewhere = ({ name, source }: ToolItem): boolean =>
+  source ? source.mutating : OUTSIDE_WORKSPACE.has(name);
+
 const OTHER_TOOL: Wording = {
   did: "called",
   doing: "calling",
@@ -372,14 +385,25 @@ function subjectOf({ name, args, noteText }: ToolItem): Part | null {
   return target === "" ? null : code(target);
 }
 
-/** One clause for calls of one tool: the subject if they share one, else how many there are. */
-function clause(name: string, tense: Tense, subjects: readonly (Part | null)[]): Part[] {
+/**
+ * One clause for calls of one tool: the subject if they share one, else how many there are. A
+ * tool of an MCP server is named by its own name and the server's.
+ */
+function clause(
+  { name, source }: Pick<ToolItem, "name" | "source">,
+  tense: Tense,
+  subjects: readonly (Part | null)[],
+): Part[] {
+  const times = subjects.length > 1 ? ` ${subjects.length} times` : "";
+  if (source) {
+    const { server, tool } = source;
+    return [plain(`${verb("", tense)} `), code(tool), plain(` on ${server}${times}`)];
+  }
   const distinct = new Set(subjects.map((subject) => subject?.text)).size;
   const wording = WORDING.get(name) ?? OTHER_TOOL;
   // Delegations are counted, also when their tasks read alike.
   const several = name === "delegate" ? subjects.length : distinct;
   if (several > 1) return [plain(`${verb(name, tense)} ${several} ${wording.many}`)];
-  const times = subjects.length > 1 ? ` ${subjects.length} times` : "";
   return [plain(`${verb(name, tense)} `), subjects[0] ?? plain(wording.one), plain(times)];
 }
 
@@ -436,7 +460,7 @@ const changesWorkspace = (item: ToolItem): boolean =>
 
 /** A call in words, in the tense of where it stands: "Read `a.py`", "Wants to run `pytest -q`". */
 export const callLabel = (item: ToolItem): Part[] =>
-  sentence(clause(item.name, tenseOf(item), [subjectOf(item)]));
+  sentence(clause(item, tenseOf(item), [subjectOf(item)]));
 
 function toolEntry(
   item: ToolItem,
@@ -455,7 +479,7 @@ function toolEntry(
     stepNo: step?.stepNo ?? null,
     thought,
     recorded: item.snapshotId !== null ? true : item.notRecorded !== null ? false : null,
-    afterSeq: item.notRecorded === null && !OUTSIDE_WORKSPACE.has(item.name) ? item.endSeq : null,
+    afterSeq: item.notRecorded === null && !changesElsewhere(item) ? item.endSeq : null,
     sub,
   };
 }
@@ -465,6 +489,7 @@ function toolEntry(
 /** Consecutive calls of one tool that ended the same way: one clause of the summary. */
 interface Stretch {
   name: string;
+  source: ToolItem["source"];
   tense: Tense;
   subjects: (Part | null)[];
   steps: number[];
@@ -489,7 +514,8 @@ export function summarize(entries: readonly Entry[]): Summary | null {
     if (tense !== "did" && tense !== "tried") continue;
     let stretch = stretches.at(-1);
     if (stretch?.name !== item.name || stretch.tense !== tense) {
-      stretch = { name: item.name, tense, subjects: [], steps: [] };
+      const { name, source } = item;
+      stretch = { name, source, tense, subjects: [], steps: [] };
       stretches.push(stretch);
     }
     // The line counts delegations: a task is too long to stand in it, and its row has it.
@@ -500,7 +526,7 @@ export function summarize(entries: readonly Entry[]): Summary | null {
   const parts: Part[] = stretches.length > 0 ? [] : [plain("Thought")];
   for (const stretch of stretches.slice(0, MAX_CLAUSES)) {
     if (parts.length > 0) parts.push(plain(", "));
-    parts.push(...clause(stretch.name, stretch.tense, stretch.subjects));
+    parts.push(...clause(stretch, stretch.tense, stretch.subjects));
   }
   const more = new Set(stretches.slice(MAX_CLAUSES).flatMap((stretch) => stretch.steps)).size;
   if (more > 0) parts.push(plain(` and ${more} more ${more === 1 ? "step" : "steps"}`));
@@ -700,7 +726,7 @@ function linesOf(
       unplaced = null;
       const thought = firstOfStep ? thoughtOf(proposer) : null;
       entries.push(toolEntry(item, proposer, thought, subLines(item, subs.get(item.callId))));
-    } else if (item.kind === "note") {
+    } else if (item.kind === "note" && item.note.type !== "unavailable") {
       placeStep();
       const { key, seq, note } = item;
       if (note.type === "check") {
@@ -771,10 +797,16 @@ function agentBlock(
     else worked.push(entry);
   }
 
+  // It is not work: it stands above the block, and not among its lines.
+  const unavailable = own.flatMap((item) =>
+    item.kind === "note" && item.note.type === "unavailable" ? [item.note.servers] : [],
+  );
+
   const steps = live?.run?.steps ?? 0;
   return {
     kind: "agent",
     key: segment.key,
+    unavailable: Object.assign({}, ...unavailable),
     seqStart: items[0]?.seq ?? null,
     seqEnd,
     entries: worked,

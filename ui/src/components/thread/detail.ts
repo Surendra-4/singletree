@@ -30,6 +30,12 @@ const MAX_LINES = 200;
 
 const text = (value: JsonValue | undefined): string => (typeof value === "string" ? value : "");
 
+/** The arguments of a call whose tool the interface does not know, one to a line. */
+export const argumentLines = (args: Record<string, JsonValue>): string[] =>
+  Object.entries(args).map(
+    ([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+  );
+
 function change(before: string, after: string): Pick<CallDetail, "lines" | "cut"> {
   const lines = diffLines(before, after);
   return { lines: lines.slice(0, MAX_LINES), cut: Math.max(0, lines.length - MAX_LINES) };
@@ -41,6 +47,12 @@ export function callDetail(item: ToolItem): CallDetail {
   // A failed call's output often is its error message, which the entry says in words already.
   const output = item.output === item.error?.message ? "" : item.output;
   const written = item.state === "ok" ? "" : output;
+  const given = [...argumentLines(args), ...(output ? ["", output] : [])].join("\n");
+  if (item.source) {
+    const { server, tool } = item.source;
+    const head = `${tool} on ${server}`;
+    return { head, aside: "", lines: null, cut: 0, output: given, wrap: true };
+  }
   switch (name) {
     case "run": {
       const head = `$ ${text(args.command)}`;
@@ -78,18 +90,8 @@ export function callDetail(item: ToolItem): CallDetail {
       const edit = change(text(args.old_text), text(args.new_text));
       return { head: target, aside: detail, ...edit, output: written };
     }
-    default: {
-      const given = Object.entries(args).map(
-        ([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
-      );
-      return {
-        head: name,
-        aside: "",
-        lines: null,
-        cut: 0,
-        output: [...given, ...(output ? ["", output] : [])].join("\n"),
-      };
-    }
+    default:
+      return { head: name, aside: "", lines: null, cut: 0, output: given };
   }
 }
 

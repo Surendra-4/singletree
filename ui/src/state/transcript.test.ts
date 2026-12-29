@@ -608,3 +608,50 @@ describe("notes", () => {
     expect(named).toEqual(["Shown.", "Saved.", "Found too.", null]);
   });
 });
+
+describe("the tools of MCP servers", () => {
+  const sources = (...events: EventData[]) =>
+    foldEvents(log(...events)).items.flatMap((item) =>
+      item.kind === "tool" ? [item.source] : [],
+    );
+  const asked = (name: string) => ev.toolRequested(call(name, name, {}));
+
+  it("are told by the name of a server the session asked for, the longest that fits", () => {
+    const offered = ev.offered(["docs_search", "my_docs_search!", "web_search", "forget!"]);
+    expect(
+      sources(
+        ev.asking("docs", "my_docs", "my"),
+        offered,
+        asked("docs_search"),
+        asked("my_docs_search"),
+        // The record holds Singletree's own tools too. They are no server's.
+        asked("web_search"),
+        asked("forget"),
+      ),
+    ).toEqual([
+      { server: "docs", tool: "search", mutating: false },
+      { server: "my_docs", tool: "search", mutating: true },
+      null,
+      null,
+    ]);
+  });
+
+  it("are none where the session asked for no server", () => {
+    expect(sources(ev.created(), ev.offered(["docs_search"]), asked("docs_search"))).toEqual([
+      null,
+    ]);
+  });
+
+  it("leave a note when a server that was asked for had none, and not otherwise", () => {
+    const state = foldEvents(
+      log(
+        ev.asking("docs"),
+        ev.offered(["remember!"]),
+        ev.offered([], { docs: "unreachable" }),
+      ),
+    );
+    expect(state.items.map((item) => item.kind === "note" && item.note)).toEqual([
+      { type: "unavailable", servers: { docs: "unreachable" } },
+    ]);
+  });
+});

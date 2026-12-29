@@ -38,6 +38,8 @@ export interface Features {
   memory: boolean;
   /** Offer `delegate`: a part of the task goes to a sub-agent with a fresh context. */
   subagents: boolean;
+  /** The MCP servers asked for, by name. Left out when there are none. */
+  mcp?: string[];
 }
 
 export interface SessionConfig {
@@ -121,6 +123,29 @@ export interface MessageDelivered {
 export interface RunStarted {
   type: "run.started";
   run_id: string;
+}
+
+/** A tool as a model is shown it, and what the harness has to know to run it. */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, JsonValue>;
+  mutating: boolean;
+  idempotent: boolean;
+  ref_params: Record<string, string>;
+}
+
+/** Why a session that asked for a source of tools has none from it. */
+export type Unavailable = "unreachable" | "pin_mismatch" | "not_configured";
+
+/**
+ * What a session is offered beyond the built-in tools from here on, recorded before a run's
+ * first model call when it differs from the record before.
+ */
+export interface ToolsOffered {
+  type: "tools.offered";
+  tools: ToolSpec[];
+  unavailable: Record<string, Unavailable>;
 }
 
 /** A note of an earlier session, as a new session was shown it. */
@@ -294,7 +319,8 @@ export type EventData =
   | CheckCompleted
   | CancelRequested
   | RunCompleted
-  | MemoryShown;
+  | MemoryShown
+  | ToolsOffered;
 
 export interface SessionEvent {
   session_id: string;
@@ -419,6 +445,17 @@ export interface Meta {
   web: { fetch: boolean; search: boolean };
   /** Whether a session may ask for notes kept across sessions. */
   memory: boolean;
+  /** The MCP servers the operator configured. */
+  mcp: McpServer[];
+}
+
+export interface McpServer {
+  name: string;
+  /**
+   * The tools a session would be offered now, by the names the model calls them, which are
+   * `<server>_<tool>`. None while the server is away or its tools are not the approved ones.
+   */
+  tools: string[];
 }
 
 /** A note that a tenant's sessions keep across sessions, from `/v1/memories`. */

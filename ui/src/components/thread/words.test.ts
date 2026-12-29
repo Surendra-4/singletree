@@ -24,6 +24,7 @@ import {
   tickName,
   tickNote,
   tickParts,
+  unavailableWords,
 } from "./words";
 
 const opening = [ev.created(), ev.user("m1", "go"), ev.runStarted("r1"), ev.delivered("m1")];
@@ -466,5 +467,26 @@ describe("a call's tick on the line", () => {
     ).entries[0];
     if (byHarness?.kind !== "tool") throw new Error("the block has no tool call");
     expect(labelOf(byHarness)).toBe("A call by the harness: listed the workspace");
+  });
+});
+
+describe("servers a run had no tools from", () => {
+  it("are named with why, a line for each reason", () => {
+    expect(
+      unavailableWords({
+        docs: "unreachable",
+        billing: "pin_mismatch",
+        tickets: "unreachable",
+        old: "not_configured",
+      }),
+    ).toEqual([
+      "docs and tickets could not be reached, so the agent did not have their tools.",
+      "The tools of billing changed after the operator approved them, so the agent did not have them.",
+      "old is no longer set up on this server, so the agent did not have its tools.",
+    ]);
+    expect(unavailableWords({ a: "unreachable", b: "unreachable", c: "unreachable" })).toEqual([
+      "a, b and c could not be reached, so the agent did not have their tools.",
+    ]);
+    expect(unavailableWords({})).toEqual([]);
   });
 });

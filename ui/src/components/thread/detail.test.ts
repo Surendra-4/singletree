@@ -139,6 +139,16 @@ describe("an opened tool call", () => {
     expect(callDetail({ ...item, noteText: "Tabs." }).head).toBe("Tabs.");
   });
 
+  it("shows the arguments and the answer of an MCP server's tool, named with its server", () => {
+    const item = ran(call("t1", "docs_search", { query: "setup", limit: 3 }), "1. Setup guide");
+    const source = { server: "docs", tool: "search", mutating: false };
+    expect(callDetail({ ...item, source })).toMatchObject({
+      head: "search on docs",
+      output: "query: setup\nlimit: 3\n\n1. Setup guide",
+      wrap: true,
+    });
+  });
+
   it("lists the arguments of a tool it does not know, one to a line", () => {
     const item = ran(call("t1", "fetch_url", { url: "http://x", depth: 2 }), "ok");
     expect(callDetail(item)).toMatchObject({

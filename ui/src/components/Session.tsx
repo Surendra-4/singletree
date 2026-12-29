@@ -156,6 +156,7 @@ export function Session({
                 <ToolsChip
                   features={config.features}
                   tools={sessionTools(meta)}
+                  servers={meta.mcp ?? []}
                   place="above-start"
                 />
               )}

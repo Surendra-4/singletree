@@ -2,10 +2,10 @@
 // its tools. On a new session the first two are a choice. A session keeps all of it for its whole
 // life, so afterwards a chip says what it has.
 
-import type { Features, ModelInfo, PermissionMode } from "../api/types";
+import type { Features, McpServer, ModelInfo, PermissionMode } from "../api/types";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
-import type { SessionTool } from "./tools";
+import { SERVERS_ARE, type SessionTool, serverWords } from "./tools";
 
 type Place = "above-start" | "below-start";
 
@@ -147,21 +147,25 @@ export function PermissionChip({
   );
 }
 
-/** What a session has besides its files and shell. Nothing is drawn when it has neither. */
+/** What a session has besides its files and shell. Nothing is drawn when it has nothing more. */
 export function ToolsChip({
   features,
   tools,
+  servers,
   place,
 }: {
   features: Features;
   tools: SessionTool[];
+  /** The MCP servers this server has now. */
+  servers: McpServer[];
   place: Place;
 }) {
   const has = tools.filter((tool) => features[tool.key]);
-  if (has.length === 0) return null;
-  const label = has
-    .map((tool, at) => (at === 0 ? tool.label : tool.label.toLowerCase()))
-    .join(", ");
+  const asked = features.mcp ?? [];
+  if (has.length === 0 && asked.length === 0) return null;
+  const words = has.map((tool, at) => (at === 0 ? tool.label : tool.label.toLowerCase()));
+  // A server's name is kept as the operator wrote it.
+  const label = [...words, ...asked].join(", ");
   return (
     <Popup
       kind="dialog"
@@ -182,6 +186,16 @@ export function ToolsChip({
               <span className="explain">{tool.explain}</span>
             </p>
           ))}
+          {asked.length > 0 && <p className="panel-text">{SERVERS_ARE}</p>}
+          {asked.map((name) => {
+            const server = servers.find((one) => one.name === name);
+            return (
+              <p key={name} className="panel-text">
+                <strong>{name}</strong>
+                <span className="explain">{serverWords(server?.tools.length ?? null)}</span>
+              </p>
+            );
+          })}
           <p className="panel-text">A session keeps the tools it started with.</p>
         </div>
       )}

@@ -19,6 +19,7 @@ import type {
   ShownNote,
   Timing,
   ToolCompleted,
+  Unavailable,
   Usage,
 } from "../api/types";
 
@@ -113,11 +114,26 @@ export interface ToolItem {
   notRecorded: string | null;
   /** The text of the note a `forget` call names, when the log showed it to the session. */
   noteText: string | null;
+  /** The MCP server's tool this is a call of. Null for a tool of Singletree's own. */
+  source: SourceTool | null;
   /** The last event the log holds about the call: its result, or the workspace record after it. */
   endSeq: number | null;
 }
 
+export interface SourceTool {
+  server: string;
+  /** The tool's own name, without the server's in front. */
+  tool: string;
+  /** It changes something, which is outside the workspace: no record of the files follows. */
+  mutating: boolean;
+}
+
 type Note =
+  | {
+      /** Servers the session asked for and had no tools from, from here on. */
+      type: "unavailable";
+      servers: Record<string, Unavailable>;
+    }
   | {
       type: "guard";
       guard: "stall" | "repair_limit" | "check_failed" | "empty_output";
@@ -222,6 +238,8 @@ export interface Transcript {
   shown: { seq: number; notes: readonly ShownNote[] } | null;
   /** The text of every note the log has shown the session, by id. */
   noteTexts: ReadonlyMap<string, string>;
+  /** The offered tools that change something, by name, as the newest record has them. */
+  changing: ReadonlySet<string>;
   /** Live buffers whose next delta replaces them instead of extending them (after a reconnect). */
   stale: ReadonlySet<string>;
 }
@@ -243,6 +261,7 @@ export const emptyTranscript: Transcript = {
   index: new Map(),
   shown: null,
   noteTexts: new Map(),
+  changing: new Set(),
   stale: new Set(),
 };
 
@@ -263,6 +282,7 @@ interface Draft {
   index: Map<string, number>;
   shown: Transcript["shown"];
   noteTexts: Map<string, string>;
+  changing: Set<string>;
   stale: Set<string>;
 }
 
@@ -276,6 +296,7 @@ function draftOf(state: Transcript): Draft {
     messageIds: new Set(state.messageIds),
     index: new Map(state.index),
     noteTexts: new Map(state.noteTexts),
+    changing: new Set(state.changing),
     stale: new Set(state.stale),
   };
 }
@@ -302,6 +323,19 @@ function patchTool(draft: Draft, callId: string, patch: (item: ToolItem) => Tool
   const item = at === undefined ? undefined : draft.items[at];
   if (at !== undefined && item?.kind === "tool") draft.items[at] = patch(item);
   else orphan(draft, `tool call ${callId}`);
+}
+
+/**
+ * The MCP server's tool a name stands for: the model calls it `<server>_<tool>`, where the
+ * server is one the session asked for. A server's name can have `_` in it too, so the longest
+ * that fits is taken.
+ */
+function sourceOf(draft: Draft, name: string): SourceTool | null {
+  const [server] = (draft.config?.features.mcp ?? [])
+    .filter((asked) => name.startsWith(`${asked}_`))
+    .sort((a, b) => b.length - a.length);
+  if (server === undefined) return null;
+  return { server, tool: name.slice(server.length + 1), mutating: draft.changing.has(name) };
 }
 
 /** Keeps the texts of the notes that a memory tool's result names: `remember` and `recall`. */
@@ -501,6 +535,7 @@ function ingest(draft: Draft, event: SessionEvent): void {
             data.call.name === "forget" && typeof data.call.args.id === "string"
               ? (draft.noteTexts.get(data.call.args.id) ?? null)
               : null,
+          source: sourceOf(draft, data.call.name),
           endSeq: null,
         },
         `tool:${data.call.call_id}`,
@@ -575,6 +610,15 @@ function ingest(draft: Draft, event: SessionEvent): void {
     case "memory.shown":
       draft.shown = { seq, notes: data.notes };
       for (const note of data.notes) draft.noteTexts.set(note.id, note.text);
+      break;
+
+    case "tools.offered":
+      // It holds Singletree's own tools too, those the session asked for.
+      draft.changing = new Set(data.tools.filter((spec) => spec.mutating).map((spec) => spec.name));
+      if (Object.keys(data.unavailable).length > 0) {
+        const note = { type: "unavailable", servers: data.unavailable } as const;
+        push(draft, { kind: "note", key, delegation: null, seq, ts, note });
+      }
       break;
 
     case "context.compacted":
