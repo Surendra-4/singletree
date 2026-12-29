@@ -53,7 +53,7 @@ async def test_a_note_saved_in_one_session_is_shown_to_the_next_and_forgotten_th
     assert of(events, ToolCompleted)[-1].output == f"- {note['id']}: {FACT}"
     # The notes are part of the session's own messages: the system prompt, whose tokens the
     # sessions of a model server share, is the same with them as without.
-    one, other = (of(await client.log(each), ModelRequested)[0] for each in (first, second))
+    one, other = [of(await client.log(each), ModelRequested)[0] for each in (first, second)]
     assert one.system_digest == other.system_digest
 
     events = await client.ask(second, tool("forget", id=note["id"]))

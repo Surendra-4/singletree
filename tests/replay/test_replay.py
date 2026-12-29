@@ -361,11 +361,6 @@ async def test_a_session_recorded_with_memory_replays_identically() -> None:
     assert report.identical, report.describe()
 
 
-async def test_print_the_memory_recording(tmp_path: Path) -> None:
-    events = await record_with_memory(tmp_path)
-    pytest.fail("RECORDING\n" + "\n".join(event.model_dump_json() for event in events))
-
-
 async def test_every_prefix_of_a_log_replays_identically(tmp_path: Path) -> None:
     """An export taken while a run is in progress, or a log cut by a fork, stops anywhere."""
     events = await recorded(tmp_path, WRITE, "!say thanks")

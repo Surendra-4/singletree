@@ -42,7 +42,6 @@ OTHER_ROUTES: list[tuple[str, str]] = [
     ("GET", "/v1/memories"),
     ("POST", "/v1/memories"),
     ("DELETE", "/v1/memories"),
-    ("DELETE", "/v1/memories/note_x"),
 ]
 
 

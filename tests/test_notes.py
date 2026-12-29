@@ -33,7 +33,7 @@ def test_a_search_ranks_notes_by_the_words_they_share_with_it() -> None:
         note("n3", "Deploys run on Friday."),
         note("n2", "Run the TESTS with make check."),
         note("n1", "The tests live in tests/."),
-        note("n0", "Nothing to do with it."),
+        note("n0", "Lunch is at noon."),
     ]
 
     found = ranked(notes, "how do I run the tests?")
