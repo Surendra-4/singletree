@@ -215,11 +215,26 @@ def add_admin_commands(subparsers: Subparsers) -> None:
     signout.set_defaults(func=_admin_signout)
 
 
+def add_signins_commands(subparsers: Subparsers) -> None:
+    group = subparsers.add_parser("signins", help="who is signed in through the identity provider")
+    commands = group.add_subparsers(metavar="ACTION", required=True)
+    listing = commands.add_parser(
+        "list", help="print every signed-in browser: email, tenant id, since when, until when"
+    )
+    _add_config_option(listing)
+    listing.set_defaults(func=_list_signins)
+    end = commands.add_parser("end", help="sign an address out of every browser")
+    end.add_argument("email", metavar="EMAIL")
+    _add_config_option(end)
+    end.set_defaults(func=_end_signins)
+
+
 _COMMAND_GROUPS: tuple[Callable[[Subparsers], None], ...] = (
     add_serve_commands,
     add_tenants_commands,
     add_keys_commands,
     add_admin_commands,
+    add_signins_commands,
     add_usage_commands,
     add_export_commands,
     add_backup_commands,
@@ -410,11 +425,34 @@ async def _admin_sessions(args: argparse.Namespace) -> None:
 
 
 async def _admin_signout(args: argparse.Namespace) -> None:
-    """Also for an address that is no longer listed."""
+    """Also for an address that is no longer listed. A browser signed in through the identity
+    provider could start a new session at once, so those sign-ins end as well."""
     email = compared(args.email)
     async with _open_store(args) as store:
         sessions, codes = await store.delete_admin_signins(email)
-    sys.stderr.write(f"ended {sessions} session(s) and {codes} unused link(s) of {email}\n")
+        signins = await store.delete_browser_sessions(email=email)
+    also = f", and signed it out of {signins} browser(s)" if signins else ""
+    sys.stderr.write(f"ended {sessions} session(s) and {codes} unused link(s) of {email}{also}\n")
+
+
+async def _list_signins(args: argparse.Namespace) -> None:
+    """One signed-in browser per line, tab-separated. A session of an address that is no longer
+    let in has ended."""
+    oidc = load_config(args.config).oidc
+    async with _open_store(args) as store:
+        sessions = await store.list_browser_sessions()
+    for session in sessions:
+        if oidc.refusal(session.email, verified=session.verified) is None:
+            since = session.created_at.isoformat(timespec="seconds")
+            until = session.expires_at.isoformat(timespec="seconds")
+            sys.stdout.write(f"{session.email}\t{session.tenant_id}\t{since}\t{until}\n")
+
+
+async def _end_signins(args: argparse.Namespace) -> None:
+    email = compared(args.email)
+    async with _open_store(args) as store:
+        ended = await store.delete_browser_sessions(email=email)
+    sys.stderr.write(f"signed {email} out of {ended} browser(s)\n")
 
 
 async def _usage(args: argparse.Namespace) -> None:

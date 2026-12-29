@@ -398,6 +398,71 @@ def test_admin_sessions_and_signout(
     assert listed()[1] == []
 
 
+def signed_in_browser(store: KeptOpenStore, email: str) -> str:
+    """The token of a browser that a person with this address is signed in on."""
+
+    async def sign_in() -> str:
+        tenant = await store.tenant_for_email(email, name=email)
+        _, token = await store.create_browser_session(
+            tenant.id, email=email, name=email, verified=True, session_s=3600
+        )
+        return token
+
+    return asyncio.run(sign_in())
+
+
+def test_signins_are_listed_and_ended(
+    store: KeptOpenStore,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    emails = ("ada@example.com", "bob@example.com", "ada@example.com")
+    tokens = [signed_in_browser(store, email) for email in emails]
+    sessions = asyncio.run(store.list_browser_sessions())
+
+    def listed() -> tuple[str, list[list[str]]]:
+        assert cli.main(["signins", "list"]) == 0
+        out = capsys.readouterr().out
+        return out, [line.split("\t") for line in out.splitlines()]
+
+    out, rows = listed()
+    assert rows == [
+        [
+            session.email,
+            session.tenant_id,
+            session.created_at.isoformat(timespec="seconds"),
+            session.expires_at.isoformat(timespec="seconds"),
+        ]
+        for session in sessions
+    ]
+    assert not any(secret in out for secret in tokens)
+    # A session of an address that is no longer let in has ended, and is not listed.
+    monkeypatch.setenv("SINGLETREE_OIDC__ALLOWED_EMAILS", "bob@example.com")
+    assert [row[0] for row in listed()[1]] == ["bob@example.com"]
+    monkeypatch.delenv("SINGLETREE_OIDC__ALLOWED_EMAILS")
+
+    assert cli.main(["signins", "end", " Ada@Example.com"]) == 0
+
+    assert capsys.readouterr().err == "signed ada@example.com out of 2 browser(s)\n"
+    assert [row[0] for row in listed()[1]] == ["bob@example.com"]
+    assert asyncio.run(store.get_browser_session(tokens[0])) is None
+
+
+def test_admin_signout_signs_the_address_out_of_its_browsers_too(
+    store: KeptOpenStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Such a browser could start a new admin session at once."""
+    token = signed_in_browser(store, "ada@example.com")
+
+    assert cli.main(["admin", "signout", "ada@example.com"]) == 0
+
+    assert capsys.readouterr().err == (
+        "ended 0 session(s) and 0 unused link(s) of ada@example.com, "
+        "and signed it out of 1 browser(s)\n"
+    )
+    assert asyncio.run(store.get_browser_session(token)) is None
+
+
 @pytest.mark.parametrize(("answer", "code"), [("n\n", 1), ("", 1), ("\n", 1), ("y\n", 0)])
 def test_deleting_a_tenant_asks_first(
     store: KeptOpenStore,
