@@ -142,7 +142,7 @@ class BrokenSandbox:
 @pytest.fixture
 def broken_ctx() -> ToolContext:
     budgets = Budgets(max_tool_output_chars=400)
-    return ToolContext("call_1", BrokenSandbox(), budgets)
+    return ToolContext("call_1", BrokenSandbox(), budgets, "ses_1", "tenant_1")
 
 
 async def test_when_the_whole_output_cannot_be_saved_the_result_says_so(

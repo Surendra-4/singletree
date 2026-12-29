@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from singletree.events import SessionConfig
 from singletree.protocols import ToolSpec
 from singletree.tools import builtin_registry
 
 
 @pytest.fixture
 def tools() -> tuple[ToolSpec, ...]:
-    return tuple(builtin_registry().specs())
+    return tuple(builtin_registry().specs(SessionConfig()))
 
 
 @pytest.fixture

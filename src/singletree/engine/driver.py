@@ -238,7 +238,7 @@ class _Drive:
             listener = asyncio.create_task(self._listen(items))
             try:
                 await self._reload()
-                self._tools = self._deps.tools.specs(self._state.config.tools)
+                self._tools = self._deps.tools.specs(self._state.config)
                 self._specs = {spec.name: spec for spec in self._tools}
                 outcome = await self._loop()
             except LeaseLost:
@@ -430,7 +430,13 @@ class _Drive:
                 patient = WaitsOutBusy(
                     sandbox, self._sleep, on_wait=lambda wait_s: _put_off(deadline, wait_s)
                 )
-                tool_context = ToolContext(call_id=call.call_id, sandbox=patient, budgets=budgets)
+                tool_context = ToolContext(
+                    call_id=call.call_id,
+                    sandbox=patient,
+                    budgets=budgets,
+                    session_id=self._session_id,
+                    tenant_id=self._tenant_id,
+                )
                 return await tool.run(call.args, tool_context)
         except TimeoutError:
             return _tool_failure("timeout", f"{call.name} did not finish within {limit:g} s.")

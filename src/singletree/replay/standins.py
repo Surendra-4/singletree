@@ -241,8 +241,8 @@ class RecordedTools:
         tool = self._tools.get(name)
         return None if tool is None else _RecordedTool(tool.spec, self._log)
 
-    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
-        return self._tools.specs(allowed)
+    def specs(self, config: SessionConfig) -> list[ToolSpec]:
+        return self._tools.specs(config)
 
 
 class _RecordedTool:

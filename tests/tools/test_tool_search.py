@@ -64,7 +64,7 @@ async def ctx(
             await sandbox.write_file(path, text.encode())
         has_ripgrep = await sandbox.exec("command -v rg", timeout_s=30)
         assert (has_ripgrep.exit_code == 0) == (engine == "ripgrep")
-        yield ToolContext("call_1", sandbox, Budgets())
+        yield ToolContext("call_1", sandbox, Budgets(), session_id, "tenant_1")
     finally:
         await provider.destroy(session_id)
         await provider.close()

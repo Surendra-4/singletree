@@ -175,7 +175,7 @@ class NoTools:
     def get(self, name: str) -> Tool | None:
         return None
 
-    def specs(self, allowed: Sequence[str] | None = None) -> list[ToolSpec]:
+    def specs(self, config: SessionConfig) -> list[ToolSpec]:
         return []
 
 
