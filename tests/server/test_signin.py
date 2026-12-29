@@ -285,6 +285,110 @@ async def test_a_sign_in_leads_back_to_where_it_began(
     assert back.headers["location"] == f"{PUBLIC}{return_to}"
 
 
+# ---- the host it begins at
+
+
+async def test_a_sign_in_begun_under_another_name_is_moved_to_the_public_one(
+    idp: IdentityProvider,
+) -> None:
+    async with serving(idp) as harness:
+        person = browser(harness, "https://other.example.com")
+        asked = {"return_to": "/#/s/ses_1", "choose": "1"}
+
+        moved = await person.get("/v1/auth/login", params=asked)
+
+        to = urlsplit(moved.headers["location"])
+        assert (moved.status_code, f"{to.scheme}://{to.netloc}") == (303, PUBLIC)
+        assert to.path == "/v1/auth/login"
+        sent = {name: [value] for name, value in asked.items()}
+        assert parse_qs(to.query) == sent | {"moved": ["1"]}
+        # Nothing has begun yet, at the provider or here.
+        assert "set-cookie" not in moved.headers
+        assert idp.asked == {}
+        assert not harness.store._pending_sign_ins
+
+        start = await person.get(moved.headers["location"])
+        back = await person.get(idp.authorize(start.headers["location"]))
+
+    assert back.headers["location"] == f"{PUBLIC}/#/s/ses_1"
+    assert is_signed_in(person)
+
+
+async def test_a_sign_in_is_moved_once_at_most(idp: IdentityProvider) -> None:
+    """A proxy that passes on a name of its own: every request seems to be for another host."""
+    async with serving(idp) as harness:
+        person = browser(harness)
+        inner = {"Host": "127.0.0.1:8642"}
+
+        first = await person.get("/v1/auth/login", headers=inner)
+        second = await person.get(first.headers["location"], headers=inner)
+
+    assert first.headers["location"] == f"{PUBLIC}/v1/auth/login?moved=1"
+    assert second.headers["location"].startswith(f"{ISSUER}/authorize?")
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["singletree.example.com:8443", "SINGLETREE.Example.COM", "singletree.example.com."],
+    ids=["another port", "in capitals", "with a dot at its end"],
+)
+async def test_the_public_host_however_it_is_written_is_not_moved(
+    idp: IdentityProvider, host: str
+) -> None:
+    async with serving(idp) as harness:
+        response = await browser(harness).get("/v1/auth/login", headers={"Host": host})
+
+    assert response.headers["location"].startswith(f"{ISSUER}/authorize?")
+
+
+# ---- which account
+
+
+@pytest.mark.parametrize(
+    ("choose", "prompt"), [(None, None), ("1", ["select_account"]), ("0", None)]
+)
+async def test_the_provider_offers_its_accounts_when_the_sign_in_asks_for_that(
+    idp: IdentityProvider, choose: str | None, prompt: list[str] | None
+) -> None:
+    params = {} if choose is None else {"choose": choose}
+    async with serving(idp) as harness:
+        response = await browser(harness).get("/v1/auth/login", params=params)
+
+    assert parse_qs(urlsplit(response.headers["location"]).query).get("prompt") == prompt
+
+
+# ---- where a failure is told
+
+
+@pytest.mark.parametrize(
+    ("return_to", "back"),
+    [
+        ("/admin", "/admin?signin_error=not_allowed"),
+        ("/#/s/ses_1", "/?signin_error=not_allowed#/s/ses_1"),
+        ("/?a=1#/new", "/?a=1&signin_error=not_allowed#/new"),
+        ("/admin?signin_error=cancelled&a=1", "/admin?a=1&signin_error=not_allowed"),
+        ("https://evil.example.com/", "/?signin_error=not_allowed"),
+    ],
+)
+async def test_a_sign_in_that_fails_leads_back_to_where_it_began(
+    idp: IdentityProvider, return_to: str, back: str
+) -> None:
+    async with serving(idp, allowed_domains=("other.org",)) as harness:
+        response = await sign_in(browser(harness), idp, return_to)
+
+    assert (response.status_code, response.headers["location"]) == (303, f"{PUBLIC}{back}")
+
+
+async def test_a_sign_in_that_fails_before_the_provider_leads_back_too(
+    idp: IdentityProvider,
+) -> None:
+    idp.down = True
+    async with serving(idp) as harness:
+        response = await browser(harness).get("/v1/auth/login", params={"return_to": "/admin"})
+
+    assert response.headers["location"] == f"{PUBLIC}/admin?signin_error=provider_unavailable"
+
+
 # ---- the state
 
 
@@ -705,7 +809,7 @@ async def test_no_route_that_changes_something_takes_a_cookie_from_another_page(
             answer = await person.request(method, url, headers=headers)
             answers[method, path] = (answer.status_code, answer.json()["error"]["kind"])
 
-        assert answers == dict.fromkeys(changing, (403, "cross_origin"))
+        assert answers == dict.fromkeys(changing, (403, "signin_cross_origin"))
         # Reading is as before: another site's page cannot see what is answered.
         read = await person.get("/v1/sessions", headers=headers)
         assert [session["id"] for session in read.json()["sessions"]] == [session_id]
@@ -925,7 +1029,8 @@ async def test_the_admin_sign_in_by_cookie_takes_it_from_the_own_pages_only(
 
         answer = await admin_login(person, Origin=ELSEWHERE)
 
-        assert (answer.status_code, answer.json()["error"]["kind"]) == (403, "cross_origin")
+        kind = answer.json()["error"]["kind"]
+        assert (answer.status_code, kind) == (403, "signin_cross_origin")
         assert await harness.store.list_admin_sessions() == []
 
 

@@ -5,6 +5,8 @@ import {
   holdAdmin,
   keepPlace,
   keptText,
+  offerAccounts,
+  offersAccounts,
   reasonSaid,
   takeSignInError,
   typing,
@@ -70,6 +72,41 @@ describe("why a sign-in did not work", () => {
     history.replaceState(null, "", "/?signin_error=cancelled&x=1");
     expect(takeSignInError()).toBe(reasonSaid("cancelled"));
     expect(`${location.pathname}${location.search}${location.hash}`).toBe("/?x=1#/s/ses_1");
+  });
+
+  it("leaves the place the server sends back, whatever was kept", () => {
+    keepPlace([]);
+    history.replaceState(null, "", "/?signin_error=cancelled#/s/ses_2");
+    takeSignInError();
+    expect(`${location.pathname}${location.search}${location.hash}`).toBe("/#/s/ses_2");
+  });
+
+  it("puts no place of the chat on the admin page", () => {
+    keepPlace([]);
+    history.replaceState(null, "", "/admin?signin_error=cancelled");
+    takeSignInError();
+    expect(`${location.pathname}${location.search}${location.hash}`).toBe("/admin");
+  });
+
+  it("has the next sign-in offer the accounts where another one can help, and only there", () => {
+    const offered = REASONS.filter((reason) => {
+      offerAccounts(false);
+      history.replaceState(null, "", `/?signin_error=${reason}`);
+      takeSignInError();
+      return offersAccounts();
+    });
+    expect(offered).toEqual(["email_not_verified", "no_email", "not_allowed"]);
+  });
+
+  it("stops asking for the accounts when the provider fails, and only then", () => {
+    const after = (reason: string) => {
+      offerAccounts(true);
+      history.replaceState(null, "", `/?signin_error=${reason}`);
+      takeSignInError();
+      return offersAccounts();
+    };
+    expect(after("cancelled")).toBe(true);
+    expect(after("provider_error")).toBe(false);
   });
 
   it("is nothing without the parameter, and the address is left alone", () => {

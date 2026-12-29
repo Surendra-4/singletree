@@ -29,7 +29,7 @@ import {
   saveConnection,
   takeSettingsNotice,
 } from "./settings";
-import { dropKept, ENDED, keepPlace, takeSignInError } from "./signin";
+import { dropKept, ENDED, keepPlace, offerAccounts, takeSignInError } from "./signin";
 import { callLabel } from "./thread";
 import {
   applyDeltas,
@@ -293,9 +293,9 @@ async function askSignIn(withinMs: number, why: string | null = null): Promise<S
   const visitor = await askVisitor(withinMs);
   if (!visitor) return NO_SIGN_IN;
   const { provider, user } = visitor;
-  return user
-    ? { at: "in", provider, email: user.email, name: user.name }
-    : { at: "out", provider, why };
+  if (!user) return { at: "out", provider, why };
+  offerAccounts(false);
+  return { at: "in", provider, email: user.email, name: user.name };
 }
 
 /** The messages sent from this tab that the log does not have. */
@@ -748,7 +748,8 @@ export const useApp = create<AppState>()((set, get) => {
         signingOut = false;
       }
       dropKept(true);
-      // Whoever signs in next starts from the beginning.
+      // Whoever signs in next picks their account, and starts from the beginning.
+      offerAccounts(true);
       history.replaceState(history.state, "", globalThis.location.pathname);
       set({ route: { view: "new" } });
       take({ at: "out", provider: signIn.provider, why: null });

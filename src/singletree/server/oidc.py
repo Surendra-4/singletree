@@ -115,23 +115,26 @@ class Provider:
     async def close(self) -> None:
         await self._http.aclose()
 
-    async def authorization_url(self, *, state: str, nonce: str, verifier: str) -> str:
-        """Where the browser goes to sign in."""
+    async def authorization_url(
+        self, *, state: str, nonce: str, verifier: str, choose: bool
+    ) -> str:
+        """Where the browser goes to sign in. With `choose`, the provider is asked to have the
+        person pick an account, not to take the one it knows; a provider may ignore that."""
         discovery = await self._discovered()
         digest = hashlib.sha256(verifier.encode()).digest()
-        url = httpx.URL(discovery.authorization_endpoint).copy_merge_params(
-            {
-                "response_type": "code",
-                "client_id": self._config.client_id,
-                "redirect_uri": self.redirect_uri,
-                "scope": _SCOPE,
-                "state": state,
-                "nonce": nonce,
-                "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
-                "code_challenge_method": "S256",
-            }
-        )
-        return str(url)
+        asked = {
+            "response_type": "code",
+            "client_id": self._config.client_id,
+            "redirect_uri": self.redirect_uri,
+            "scope": _SCOPE,
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
+        }
+        if choose:
+            asked["prompt"] = "select_account"
+        return str(httpx.URL(discovery.authorization_endpoint).copy_merge_params(asked))
 
     async def identify(self, code: str, *, nonce: str, verifier: str) -> Identity:
         """Who signed in: the code is exchanged for an ID token, which is checked."""

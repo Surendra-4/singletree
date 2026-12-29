@@ -157,7 +157,7 @@ async def test_a_person_signed_in_by_cookie_reads_and_deletes_their_own_notes(
 
         answers = [(r.status_code, r.json()["error"]["kind"]) for r in refused]
         assert [note["text"] for note in read] == ["two", "one"]
-        assert answers == [(403, "cross_origin")] * 3
+        assert answers == [(403, "signin_cross_origin")] * 3
         assert kept == 2
         assert (deleted.status_code, [note["text"] for note in left]) == (204, ["one"])
         assert (cleared.status_code, await harness.store.list_notes(tenant_id)) == (204, [])
