@@ -573,10 +573,12 @@ Drawn on screens wider than 760 px, in the gutter left of the column.
 
 What a session can be given besides its files and shell is off until it asks for it. What a server does not offer is not drawn.
 
-- **Switches:** a "Tools" group at the top of a new session's settings: web, memory and sub-agents, each with its one line. A list of named servers, each with a checkbox, belongs in this group.
-- **Chip:** a session that has any of them names them in a chip beside its model, which opens to the same lines. A session with none has no chip.
+- **Switches:** a "Tools" group at the top of a new session's settings: web, memory and sub-agents, each with its one line.
+- **Servers:** under the switches, where the operator configured MCP servers: one line that says what they are, "Tools from services the operator connected. They run outside the sandbox.", and a checkbox in ink for each, with its name and how many tools it adds. One with none reads "Unavailable now" and cannot be chosen.
+- **Chip:** a session that has any of these names them in a chip beside its model, which opens to the same lines. A session with none has no chip.
+- **Without a server:** a run that had no tools of a server the session asked for says why in one 13.5px Ink 3 line above its work: that it could not be reached, that its tools changed after the operator approved them, or that it is no longer set up. The log records it only when that changes, so the line stands at the run where it did.
 - **Shown notes:** a session that was shown the notes of earlier sessions has one line at the start of its thread, in the manner of the work line, that opens to them.
-- **Steps:** worded like the built-in tools, by what was searched for, which page was read and what was saved or forgotten, a sub-agent's among them. A note's id is never what a step is named by. A page and search results open in the block a command's output uses, with its lines broken to fit. An address is text; the address of a page that was read is also a link, for http and https only, to a new tab. A step that changed only the notes offers no files and no fork.
+- **Steps:** worded like the built-in tools, by what was searched for, which page was read and what was saved or forgotten, a sub-agent's among them. A server's tool is "Called `search` on docs" and opens to its arguments and answer. A note's id is never what a step is named by. A page and search results open in the block a command's output uses, with its lines broken to fit. An address is text; the address of a page that was read is also a link, for http and https only, to a new tab. A step that changed something outside the workspace, a note or a server's, offers no files and no fork.
 - **Memory page:** a row in the rail and an entry in the command bar, there while the server keeps notes or still has some. One column where the conversation's stands: a line of what notes are, the field and "Add", then the notes between hairlines, each with who wrote it, when and from which session in 13px Ink 3, and a trash button that deletes at once. "Delete all" asks first. Both say that copies stay in the logs of old sessions.
 
 ### Attempts

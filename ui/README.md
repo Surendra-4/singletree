@@ -9,7 +9,8 @@ under the message steps between its attempts, and a tree in the bar shows every 
 forked. In the sidebar a session and its forks are one row, and are deleted together. A command bar (Ctrl-K or Cmd-K) finds a session or an action.
 
 A new session can be given tools by switches in its settings: sub-agents, and where the server
-offers them the web tools and memory. The Memory page (`#/memory`, a row in the sidebar) lists
+offers them the web tools and memory, and by a checkbox for each MCP server the operator
+configured. The Memory page (`#/memory`, a row in the sidebar) lists
 the notes that sessions keep, adds one and deletes one or all of them; with memory off on the
 server it is there as long as old notes are. A session that was shown notes says so at the start
 of its thread.
@@ -107,8 +108,8 @@ npm run e2e:real    # Playwright: the flows in e2e/real/ against real servers
 the new-session screen, the conversation, approvals, a run in progress, the files panel, forks, the
 attempts at a message and the tree of forks, the command bar, the sidebar, the phone layout at
 390 px, the keyboard, a page that fails, a slow network and a server that never answers, the
-Memory page, the web and memory tools, the admin page, and the main screens against the WCAG 2.2
-AA rules that axe can check. Each test resets the mock and runs
+Memory page, the web and memory tools, MCP servers, the admin page, and the main screens against
+the WCAG 2.2 AA rules that axe can check. Each test resets the mock and runs
 alone and in any order.
 
 Playwright calls the browsers projects, and `npm run e2e -- --project=<name>` runs one:
@@ -149,8 +150,9 @@ containers and files:
 - one with `auth = "oidc"`, against the stand-in identity provider of `e2e/real/idp.ts`: signing
   in and out, a refused address, a sign-in ended from the command line and the admin page.
 
-The web tools are covered against the mock only: a real server fetches nothing but public
-addresses, so a test has no page of its own for it to read.
+The web tools and MCP servers are covered against the mock only: a real server fetches nothing
+but public addresses, so a test has no page of its own for it to read, and these servers have no
+MCP server configured.
 
 The servers and the provider take five consecutive ports from `E2E_REAL_PORT` (default 18740), and
 the servers keep their files in `E2E_REAL_DIR` (default: a folder in the system's temporary directory). With
@@ -165,7 +167,7 @@ They are for looking at: nothing is asserted about them.
 SHOTS_DIR=/tmp/singletree-shots npm run e2e:screens
 ```
 
-The `pictures` project compares: twelve screens at 1440x900 and five at 390x844, in both themes (the
+The `pictures` project compares: thirteen screens at 1440x900 and five at 390x844, in both themes (the
 admin page on a phone in the light one), with fixed data and a fixed clock, against the PNGs in
 `e2e/pictures.spec.ts-snapshots/`. They are
 recorded where they are compared, on GitHub's runner. After a change that is meant, record them
@@ -201,7 +203,7 @@ The same run draws the PNGs in `public/` again, with `scripts/images.mjs`.
 | `src/state/signin.ts`, `src/api/auth.ts` | signing in through an identity provider: its sentences, what is kept over the way to the provider, and the calls |
 | `src/App.tsx` | the shell: sidebar, main pane, the slot of the files panel, the keyboard |
 | `src/components/` | the sidebar, the bar with the tree of forks, the new-session screen, the composer, the approval card, the command bar, dialogs and popups |
-| `src/components/MemoryPage.tsx`, `tools.ts` | the Memory page, and the tools a session can be given, in the words of their switches and of its chip |
+| `src/components/MemoryPage.tsx`, `tools.ts` | the Memory page, and the tools and MCP servers a session can be given, in the words of their switches and boxes and of its chip |
 | `src/components/thread/` | the conversation and how it words what the log says; `Line.tsx` and `line.css` are the line beside it, with its nodes, ticks and ring, `MarkLabel.tsx` the label a mark shows, and `AttemptSwitch.tsx` the switcher under a message that has more than one attempt |
 | `src/layout.ts` | the widths the shell is laid out by, for what is decided in code |
 | `src/state/route.ts` | what an address names |
@@ -219,7 +221,8 @@ The same run draws the PNGs in `public/` again, with `scripts/images.mjs`.
 
 `npm run mock` serves the API from memory with seeded sessions, a few notes and a scripted
 model, so the interface can be developed and tested with Node alone. It offers the web tools,
-with a few pages of its own for a web, and memory. Its options, the directives its model follows
+with a few pages of its own for a web, memory, and three MCP servers, one of them away. Its
+options, the directives its model follows
 and its test routes are described at the top of `mock/server.mjs`.
 
 A session in the mock starts with three files, which its log records as a first snapshot. A
