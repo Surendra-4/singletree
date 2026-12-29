@@ -9,11 +9,12 @@ import { useRewind } from "../state/rewind";
 import { statusOf } from "../state/transcript";
 import { ApprovalCard } from "./ApprovalCard";
 import { Composer } from "./Composer";
-import { ModelChip, PermissionChip } from "./ConfigChips";
+import { ModelChip, PermissionChip, ToolsChip } from "./ConfigChips";
 import { Notice } from "./Notice";
 import { RewindBar } from "./RewindBar";
 import { Ring } from "./Ring";
 import { Thread } from "./thread/Thread";
+import { sessionTools } from "./tools";
 
 /** What the dock says while the session's stream is not open, and what can be done about it. */
 function StreamNotice({ stream, onConnection }: { stream: StreamState; onConnection: () => void }) {
@@ -151,6 +152,13 @@ export function Session({
                 place="above-start"
                 onChange={null}
               />
+              {meta && (
+                <ToolsChip
+                  features={config.features}
+                  tools={sessionTools(meta)}
+                  place="above-start"
+                />
+              )}
             </>
           )}
         </Composer>

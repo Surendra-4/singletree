@@ -1,0 +1,41 @@
+// What a session can be given besides its files and its shell, where the server offers it: the
+// switches of a new session, and the chip of a session that has some of it.
+
+import type { Meta } from "../api/types";
+
+export interface SessionTool {
+  /** The switch of it in a session's features. */
+  key: "web" | "memory";
+  label: string;
+  /** The server has it on. */
+  offered: boolean;
+  /** One line: what it lets the agent do on this server. */
+  explain: string;
+}
+
+const OFF = "This server has it turned off now.";
+
+function webWords({ fetch, search }: Meta["web"]): string {
+  if (fetch && search) {
+    return "Search the web and read pages. It can open only addresses you gave it or that a search or page showed it.";
+  }
+  if (fetch) {
+    return "Read web pages. It can open only addresses you gave it or that a page showed it.";
+  }
+  if (search) {
+    return "Search the web. It sees each result's title, address and a line of text, and opens no page.";
+  }
+  return OFF;
+}
+
+export function sessionTools({ web, memory }: Pick<Meta, "web" | "memory">): SessionTool[] {
+  return [
+    { key: "web", label: "Web", offered: web.fetch || web.search, explain: webWords(web) },
+    {
+      key: "memory",
+      label: "Memory",
+      offered: memory,
+      explain: memory ? "Save short notes for later sessions, and read the ones saved before." : OFF,
+    },
+  ];
+}

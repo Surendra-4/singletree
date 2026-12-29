@@ -9,6 +9,7 @@ import { ModelChip, PermissionChip } from "./ConfigChips";
 import { Notice } from "./Notice";
 import { Ring } from "./Ring";
 import { NO_SETTINGS, SessionSettings } from "./SessionSettings";
+import { sessionTools } from "./tools";
 
 export function NewSession({
   inputRef,
@@ -29,6 +30,7 @@ export function NewSession({
   const [permission, setPermission] = useState<PermissionMode | null>(null);
   const [settings, setSettings] = useState(NO_SETTINGS);
   const [checks, setChecks] = useState<Check[]>([]);
+  const tools = meta ? sessionTools(meta) : [];
 
   return (
     <div className="stage">
@@ -63,20 +65,23 @@ export function NewSession({
           checks={checks}
           onChecks={setChecks}
           run={null}
-          onSend={(text) =>
-            startSession({
+          onSend={(text) => {
+            // A switch that was turned on for another server and is not drawn here is not sent.
+            const features = { ...settings.features };
+            for (const tool of tools) if (!tool.offered) delete features[tool.key];
+            return startSession({
               title: settings.title.trim(),
               // Only what was changed here: the server fills in the rest from its own defaults.
               config: {
                 ...(model !== null && { model }),
                 ...(permission !== null && { permission_mode: permission }),
-                features: settings.features,
+                features,
                 budgets: settings.budgets,
               },
               checks,
               text,
-            })
-          }
+            });
+          }}
         >
           {meta && (
             <>
@@ -94,6 +99,7 @@ export function NewSession({
               <SessionSettings
                 defaults={meta.default_config}
                 limits={meta.limits}
+                tools={tools.filter((tool) => tool.offered)}
                 draft={settings}
                 onChange={setSettings}
               />

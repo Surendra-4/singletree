@@ -1,9 +1,11 @@
-// The two chips of the composer: the permission mode and the model. On a new session each one
-// is a choice. A session keeps both for its whole life, so afterwards the chip says what it has.
+// The chips of the composer: the permission mode and the model, and on a session that has them,
+// its tools. On a new session the first two are a choice. A session keeps all of it for its whole
+// life, so afterwards a chip says what it has.
 
-import type { ModelInfo, PermissionMode } from "../api/types";
+import type { Features, ModelInfo, PermissionMode } from "../api/types";
 import { Icon } from "./Icon";
 import { Popup } from "./Popup";
+import type { SessionTool } from "./tools";
 
 type Place = "above-start" | "below-start";
 
@@ -142,6 +144,46 @@ export function PermissionChip({
       place={place}
       onChange={onChange}
     />
+  );
+}
+
+/** What a session has besides its files and shell. Nothing is drawn when it has neither. */
+export function ToolsChip({
+  features,
+  tools,
+  place,
+}: {
+  features: Features;
+  tools: SessionTool[];
+  place: Place;
+}) {
+  const has = tools.filter((tool) => features[tool.key]);
+  if (has.length === 0) return null;
+  const label = has.map((tool, at) => (at === 0 ? tool.label : tool.label.toLowerCase())).join(", ");
+  return (
+    <Popup
+      kind="dialog"
+      label="Tools"
+      place={place}
+      trigger={(props) => (
+        <button type="button" className="chip" aria-label={`Tools: ${label}`} {...props}>
+          <span>{label}</span>
+        </button>
+      )}
+    >
+      {() => (
+        <div className="fact-panel">
+          <p className="panel-title">Tools</p>
+          {has.map((tool) => (
+            <p key={tool.key} className="panel-text">
+              <strong>{tool.label}</strong>
+              <span className="explain">{tool.explain}</span>
+            </p>
+          ))}
+          <p className="panel-text">A session keeps the tools it started with.</p>
+        </div>
+      )}
+    </Popup>
   );
 }
 
