@@ -448,12 +448,19 @@ button.step[aria-expanded="true"] {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+/* Under the words of the notes, past the line beside them. */
 .shown .link {
+  display: inline-block;
+  margin-left: 20px;
   font-size: 13px;
   line-height: 18px;
 }
 .thread > .shown + .user {
   margin-top: 16px;
+}
+/* The row of a view that is rewound to the start stands over them. */
+.thread > .here + .shown {
+  margin-top: 12px;
 }
 
 /* What a step opens to unfolds from under its line. The room around it is for the focus ring
