@@ -236,7 +236,6 @@ class McpManager:
                 session = await connection.session()
                 sent = True
                 answer = await session.call_tool(tool.tool, dict(args))
-            return read_result(name, answer)
         except _Busy:
             return failure(
                 "busy",
@@ -274,6 +273,8 @@ class McpManager:
         except Exception as error:  # the transports raise many kinds
             self._broken(server, key, connection, error)
             return _broke(name, of) if sent else _not_run(name, of)
+        else:  # outside the handlers: a fault in reading the answer is not one of the connection
+            return read_result(name, answer)
         finally:
             if connection is not None:
                 connection.in_use -= 1

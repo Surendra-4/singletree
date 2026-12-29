@@ -21,6 +21,7 @@ from mcp_kit import (
 
 from singletree.events import Budgets, ToolsOffered
 from singletree.mcpclient import McpManager
+from singletree.mcpclient import manager as manager_module
 from singletree.mcpclient.connection import list_tools
 from singletree.mcpclient.listing import pin
 from singletree.metrics import Metrics
@@ -239,6 +240,23 @@ async def test_a_server_that_is_down_at_start_is_offered_once_it_is_back(
     failures = sample(metrics, "singletree_mcp_connection_failures_total", server="demo")
     assert failures is not None
     assert failures >= 1
+
+
+async def test_a_fault_of_ours_in_reading_an_answer_is_not_told_as_a_broken_connection(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine reports what a tool raises as a crash, with its traceback in the log."""
+
+    def faulty(*_: object) -> None:
+        raise KeyError("a block this build does not know")
+
+    monkeypatch.setattr(manager_module, "read_result", faulty)
+    metrics = Metrics()
+    async with managing(stdio(), metrics=metrics) as manager:
+        with pytest.raises(KeyError):
+            await Caller(manager, sandbox)("demo_echo", text="x")
+
+    assert sample(metrics, "singletree_mcp_connection_failures_total", server="demo") == 0
 
 
 async def test_a_call_to_a_server_that_has_gone_says_it_was_not_run(
