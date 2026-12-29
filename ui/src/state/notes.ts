@@ -6,7 +6,7 @@ import { ApiError, describeError } from "../api/client";
 import type { Note, SessionRecord } from "../api/types";
 import { api, useApp } from "./app";
 
-export const NOTES_PAGE = 50;
+const NOTES_PAGE = 50;
 
 interface NotesState {
   /** Newest first. Null until the first page is read. */
