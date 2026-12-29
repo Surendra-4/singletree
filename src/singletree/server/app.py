@@ -8,6 +8,7 @@ import logging
 from collections.abc import AsyncIterator
 from functools import partial
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -17,7 +18,7 @@ from singletree.ids import new_id
 from singletree.metrics import Metrics
 from singletree.runtime import Runtime
 from singletree.scheduler import Worker
-from singletree.server import admin, files, sessions, stream, system, transfer
+from singletree.server import admin, files, sessions, signin, stream, system, transfer
 from singletree.server.errors import install_error_handlers
 from singletree.server.hostcheck import HostCheck, allowed_hosts
 from singletree.server.middleware import (
@@ -27,6 +28,7 @@ from singletree.server.middleware import (
     SecurityHeaders,
     UnhandledErrors,
 )
+from singletree.server.oidc import Provider
 from singletree.server.ratelimit import RateLimiter
 from singletree.server.readiness import Readiness
 from singletree.server.state import FAILED_AUTH_PER_MINUTE, AppState, local_tenant_id
@@ -40,9 +42,12 @@ _BYTES_PER_MESSAGE_CHAR = 12
 _BODY_OVERHEAD_BYTES = 64 * 1024
 
 
-def create_app(runtime: Runtime) -> FastAPI:
+def create_app(
+    runtime: Runtime, *, idp_transport: httpx.AsyncBaseTransport | None = None
+) -> FastAPI:
     """The app for `runtime.config.role`: a worker-only process serves health and metrics but
-    no API. The app's lifespan closes the runtime, so the caller hands it over for good."""
+    no API. The app's lifespan closes the runtime, so the caller hands it over for good.
+    `idp_transport` is how the identity provider is reached, for tests that have none."""
     config = runtime.config
     metrics = runtime.metrics
     metrics.expose(runtime.scheduler)
@@ -55,6 +60,8 @@ def create_app(runtime: Runtime) -> FastAPI:
         failed_auth=RateLimiter(FAILED_AUTH_PER_MINUTE),
     )
     serves_api = config.role != "worker"
+    if serves_api and config.auth == "oidc":
+        state.provider = Provider(config.oidc, transport=idp_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -67,6 +74,8 @@ def create_app(runtime: Runtime) -> FastAPI:
                 # What was signed in under an address that is no longer listed stays ended,
                 # even if the address is listed again.
                 await runtime.store.keep_admin_signins(config.admin.emails)
+            if state.provider is not None:
+                await signin.start(runtime)
             if config.role != "api":
                 worker = Worker(
                     runtime.store,
@@ -94,6 +103,8 @@ def create_app(runtime: Runtime) -> FastAPI:
                     stop_worker.set()
                     await state.worker
             finally:
+                if state.provider is not None:
+                    await state.provider.close()
                 await runtime.close()
 
     app = FastAPI(
@@ -110,6 +121,9 @@ def create_app(runtime: Runtime) -> FastAPI:
     if serves_api:
         for module in (transfer, sessions, stream, files, admin):
             app.include_router(module.router)
+        app.include_router(signin.config_router)
+        if config.auth == "oidc":
+            app.include_router(signin.router)
         app.include_router(system.api_router)
         add_root_routes(app, api_docs=config.api_docs)
 

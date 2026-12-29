@@ -54,6 +54,12 @@ def _between_options(config: ServerConfig) -> list[str]:
     if repeated:
         problems.append(f"endpoints: more than one is named {', '.join(repeated)}")
     problems += _fallback_problems(config.endpoints)
+    if config.auth == "oidc":
+        problems += [
+            f'oidc.{name}: required with auth = "oidc"'
+            for name in ("issuer", "client_id", "public_url")
+            if not getattr(config.oidc, name)
+        ]
     # Half a server needs its other half in another process, on a store both can open.
     if config.role != "all" and config.database_url.startswith(_SINGLE_PROCESS_STORES):
         problems.append(

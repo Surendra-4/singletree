@@ -27,6 +27,7 @@ from pathlib import Path
 import aiosqlite
 from pydantic import TypeAdapter
 
+from singletree.emails import compared
 from singletree.events import Event, EventData, SessionConfig, SessionCreated
 from singletree.ids import new_id
 from singletree.protocols import (
@@ -34,12 +35,14 @@ from singletree.protocols import (
     ActiveTenants,
     AdminSession,
     ApiKey,
+    BrowserSession,
     DayUsage,
     FamilyMember,
     LeaseLost,
     LiveSession,
     LiveSessions,
     NotFound,
+    PendingSignIn,
     RunOutcome,
     SeqConflict,
     SessionRecord,
@@ -52,6 +55,8 @@ from singletree.protocols import (
 from singletree.store.keys import (
     ADMIN_CODE_PREFIX,
     ADMIN_SESSION_PREFIX,
+    SIGNIN_SESSION_PREFIX,
+    SIGNIN_STATE_PREFIX,
     hash_secret,
     new_secret,
     secret_prefix,
@@ -321,6 +326,17 @@ def _tenant(row: sqlite3.Row) -> Tenant:
 def _admin_session(row: sqlite3.Row) -> AdminSession:
     return AdminSession(
         email=row["email"],
+        created_at=_moment(row["created_at"]),
+        expires_at=_moment(row["expires_at"]),
+    )
+
+
+def _browser_session(row: sqlite3.Row) -> BrowserSession:
+    return BrowserSession(
+        tenant_id=row["tenant_id"],
+        email=row["email"],
+        name=row["name"],
+        verified=bool(row["verified"]),
         created_at=_moment(row["created_at"]),
         expires_at=_moment(row["expires_at"]),
     )
@@ -1108,3 +1124,125 @@ class SqliteStore:
                 db.execute(sql, (kept,))
 
         await self._transact(keep)
+
+    # ---- signing in through an identity provider
+
+    async def tenant_for_email(self, email: str, *, name: str) -> Tenant:
+        made = Tenant(id=new_id("ten"), name=name, created_at=self._now(), email=email)
+
+        def find_or_make(db: sqlite3.Connection) -> Tenant:
+            # Looked through here and not by SQLite, whose idea of case is that of ASCII only.
+            for row in db.execute(
+                "SELECT * FROM tenants WHERE email IS NOT NULL ORDER BY created_at, id"
+            ).fetchall():
+                if compared(row["email"]) == email:
+                    return _tenant(row)
+            db.execute(
+                "INSERT INTO tenants (id, name, created_at, email) VALUES (?, ?, ?, ?)",
+                (made.id, made.name, _micros(made.created_at), made.email),
+            )
+            return made
+
+        return await self._transact(find_or_make)
+
+    async def create_pending_sign_in(
+        self, pending: PendingSignIn, *, browser: str, ttl_s: float
+    ) -> str:
+        state, now = new_secret(SIGNIN_STATE_PREFIX), self._now()
+
+        def create(db: sqlite3.Connection) -> None:
+            db.execute("DELETE FROM signin_states WHERE expires_at <= ?", (_micros(now),))
+            db.execute(
+                "INSERT INTO signin_states"
+                " (state_hash, browser_hash, nonce, verifier, return_to, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    hash_secret(state),
+                    hash_secret(browser),
+                    pending.nonce,
+                    pending.verifier,
+                    pending.return_to,
+                    _micros(now + timedelta(seconds=ttl_s)),
+                ),
+            )
+
+        await self._transact(create)
+        return state
+
+    async def redeem_pending_sign_in(self, state: str, *, browser: str) -> PendingSignIn | None:
+        rows = await self._write(
+            "DELETE FROM signin_states WHERE state_hash = ? AND browser_hash = ?"
+            " AND expires_at > ? RETURNING nonce, verifier, return_to",
+            hash_secret(state),
+            hash_secret(browser),
+            _micros(self._now()),
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return PendingSignIn(
+            nonce=row["nonce"], verifier=row["verifier"], return_to=row["return_to"]
+        )
+
+    async def create_browser_session(
+        self, tenant_id: str, *, email: str, name: str, verified: bool, session_s: float
+    ) -> tuple[BrowserSession, str]:
+        token, now = new_secret(SIGNIN_SESSION_PREFIX), self._now()
+        session = BrowserSession(
+            tenant_id=tenant_id,
+            email=email,
+            name=name,
+            verified=verified,
+            created_at=now,
+            expires_at=now + timedelta(seconds=session_s),
+        )
+
+        def create(db: sqlite3.Connection) -> None:
+            _require_tenant(db, tenant_id)
+            db.execute("DELETE FROM browser_sessions WHERE expires_at <= ?", (_micros(now),))
+            db.execute(
+                "INSERT INTO browser_sessions"
+                " (token_hash, tenant_id, email, name, verified, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    hash_secret(token),
+                    tenant_id,
+                    email,
+                    name,
+                    verified,
+                    _micros(session.created_at),
+                    _micros(session.expires_at),
+                ),
+            )
+
+        await self._transact(create)
+        return session, token
+
+    async def get_browser_session(self, token: str) -> BrowserSession | None:
+        rows = await self._read(
+            "SELECT * FROM browser_sessions WHERE token_hash = ? AND expires_at > ?",
+            hash_secret(token),
+            _micros(self._now()),
+        )
+        return _browser_session(rows[0]) if rows else None
+
+    async def delete_browser_session(self, token: str) -> None:
+        await self._write("DELETE FROM browser_sessions WHERE token_hash = ?", hash_secret(token))
+
+    async def list_browser_sessions(self) -> list[BrowserSession]:
+        rows = await self._read(
+            "SELECT * FROM browser_sessions WHERE expires_at > ? ORDER BY created_at, email",
+            _micros(self._now()),
+        )
+        return [_browser_session(row) for row in rows]
+
+    async def delete_browser_sessions(
+        self, *, email: str | None = None, tenant_id: str | None = None
+    ) -> int:
+        now = _micros(self._now())
+        rows = await self._write(
+            "DELETE FROM browser_sessions WHERE email = ? OR tenant_id = ? RETURNING expires_at",
+            email,
+            tenant_id,
+        )
+        return sum(row["expires_at"] > now for row in rows)

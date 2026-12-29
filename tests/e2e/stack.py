@@ -372,8 +372,8 @@ def _toml(config: ServerConfig) -> str:
     """The configuration as the file an operator would write."""
     options = config.model_dump(mode="json", exclude_none=True)
     endpoints = options.pop("endpoints")
-    tables = {name: options.pop(name) for name in ("sandbox", "limits", "admin", "web")}
-    lines = _assignments(options)
+    tables = {name: value for name, value in options.items() if isinstance(value, dict)}
+    lines = _assignments({name: value for name, value in options.items() if name not in tables})
     for name, table in tables.items():
         lines += [f"[{name}]", *_assignments(table)]
     for endpoint in endpoints:

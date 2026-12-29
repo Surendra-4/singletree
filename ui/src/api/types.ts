@@ -386,7 +386,7 @@ export interface Limits {
 export interface Meta {
   version: string;
   models: ModelInfo[];
-  auth: "api_key" | "none";
+  auth: "api_key" | "none" | "oidc";
   default_config: SessionConfig;
   limits: Limits;
   /** Which web tools a session may ask for. */

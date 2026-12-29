@@ -113,7 +113,21 @@ class WebTools(Frozen):
 class Meta(Frozen):
     version: str
     models: tuple[ModelInfo, ...]
-    auth: Literal["api_key", "none"]
+    auth: Literal["api_key", "none", "oidc"]
     default_config: SessionConfig
     limits: Limits
     web: WebTools
+
+
+class AuthConfig(Frozen):
+    """How this server signs people in: what the interface asks before anyone is."""
+
+    auth: Literal["api_key", "none", "oidc"]
+    provider: str | None  # what to call the identity provider; null without one
+
+
+class SignedInUser(Frozen):
+    email: str
+    name: str
+    tenant_id: str
+    expires_at: datetime  # of this browser's sign-in
