@@ -10,6 +10,8 @@ import pytest
 from singletree.config import MemoryConfig
 
 from .harness import Harness, api_config, launch
+from .idp import CLIENT_SECRET, IdentityProvider
+from .test_signin import ELSEWHERE, OWN, SECRET_ENV, browser, serving, sign_in
 
 ON = MemoryConfig(enabled=True, max_notes_per_tenant=3, max_note_chars=20)
 
@@ -125,6 +127,41 @@ async def test_a_tenant_deletes_its_own_notes_and_no_other(on: Harness) -> None:
     assert [n["text"] for n in (await stranger.get("/v1/memories")).json()["memories"]] == [
         "theirs"
     ]
+
+
+async def test_a_person_signed_in_by_cookie_reads_and_deletes_their_own_notes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(SECRET_ENV, CLIENT_SECRET)
+    idp = IdentityProvider()
+    async with serving(idp) as harness:
+        person = browser(harness)
+        await sign_in(person, idp)
+        tenant_id = (await person.get("/v1/auth/me")).json()["tenant_id"]
+        for text in ("one", "two"):
+            await harness.store.add_note(tenant_id, text, written_by="model", limit=3)
+        await harness.store.add_note(harness.tenant_id, "not hers", written_by="user", limit=3)
+        read = (await person.get("/v1/memories")).json()["memories"]
+        one = f"/v1/memories/{read[0]['id']}"
+
+        elsewhere = {"Origin": ELSEWHERE}
+        refused = [
+            await person.post("/v1/memories", json={"text": "planted"}, headers=elsewhere),
+            await person.delete(one, headers=elsewhere),
+            await person.delete("/v1/memories", headers=elsewhere),
+        ]
+        kept = len(await harness.store.list_notes(tenant_id))
+        deleted = await person.delete(one, headers=OWN)
+        left = (await person.get("/v1/memories")).json()["memories"]
+        cleared = await person.delete("/v1/memories", headers=OWN)
+
+        answers = [(r.status_code, r.json()["error"]["kind"]) for r in refused]
+        assert [note["text"] for note in read] == ["two", "one"]
+        assert answers == [(403, "cross_origin")] * 3
+        assert kept == 2
+        assert (deleted.status_code, [note["text"] for note in left]) == (204, ["one"])
+        assert (cleared.status_code, await harness.store.list_notes(tenant_id)) == (204, [])
+        assert [n.text for n in await harness.store.list_notes(harness.tenant_id)] == ["not hers"]
 
 
 async def test_deleting_a_session_keeps_the_notes_saved_in_it(on: Harness) -> None:
