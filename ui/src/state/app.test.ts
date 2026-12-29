@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Check, Delta, FamilyMember, SessionRecord } from "../api/types";
 import { liveStatus, useApp } from "./app";
 import { ev, foldEvents, log } from "./fixtures.test-util";
@@ -81,6 +81,8 @@ const posted = (path: string) =>
   server.requests.filter((request) => request.method === "POST" && request.path === path);
 
 beforeEach(() => {
+  // The page has found its way in, as it has before anything can be done in it.
+  useApp.setState({ signIn: { at: "none" } });
   app().navigate({ view: "new" });
   useApp.setState({
     sessions: [],
@@ -424,7 +426,6 @@ describe("a person signed in through the identity provider", () => {
     server.kept.clear();
     useApp.setState({ signIn: person, keyRefused: false });
   });
-  afterEach(() => useApp.setState({ signIn: { at: "none" } }));
 
   it("is sent to the sign-in screen by a refused request, with nothing of theirs left", async () => {
     useApp.setState({ sessions: [record("ses_1")] });

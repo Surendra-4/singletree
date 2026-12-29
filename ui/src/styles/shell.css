@@ -288,6 +288,9 @@
   font-size: 12px;
   font-weight: 600;
 }
+.avatar::before {
+  content: attr(data-initial);
+}
 .account-who {
   padding: 6px 10px;
   overflow-wrap: anywhere;

@@ -352,9 +352,9 @@ test.describe("the admin page", () => {
     await expect(dashboard(page)).toBeVisible();
     await expect(page).toHaveURL(/\/admin$/);
     await expect(page.getByText("owner@example.com").first()).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Server", exact: true }),
-    ).toContainText("Single sign-on and API keys");
+    await expect(page.getByRole("region", { name: "Server", exact: true })).toContainText(
+      "Single sign-on and API keys",
+    );
   });
 
   test("a person signed in to the chat is let in without a press", async ({ page, mock }) => {

@@ -347,7 +347,13 @@ describe("with an identity provider", () => {
   it("takes a link that arrives while it is still asking who is signed in", async () => {
     const at = browser();
     let answer: (response: Response) => void = () => undefined;
-    at.answers.set("GET /v1/auth/config", () => new Promise((done) => void (answer = done)));
+    at.answers.set(
+      "GET /v1/auth/config",
+      () =>
+        new Promise((done) => {
+          answer = done;
+        }),
+    );
     at.answers.set("POST /v1/admin/login", () => json(200, SIGNED_IN));
     const gate = gateOf();
     gate.actions().boot();

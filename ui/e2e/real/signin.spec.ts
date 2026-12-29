@@ -4,7 +4,7 @@
 // admin page through a sign-in.
 
 import { expect, type Page, test } from "@playwright/test";
-import { heading, messageBox, rail, runEnded, send, startSession, thread } from "../util";
+import { messageBox, rail, runEnded, send, startSession, thread } from "../util";
 import { PEOPLE } from "./idp";
 import { SERVERS, singletree } from "./servers";
 

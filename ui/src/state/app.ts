@@ -631,9 +631,13 @@ export const useApp = create<AppState>()((set, get) => {
     }
   };
 
+  const saved = loadConnection();
+
   return {
-    connection: loadConnection(),
-    signIn: NO_SIGN_IN,
+    connection: saved,
+    // Where a cookie may be the way in, nothing is drawn before the server has said: the shell
+    // must not flash up before a sign-in screen, or take the words a sign-in kept for it.
+    signIn: byCookie(saved) ? { at: "checking" } : NO_SIGN_IN,
     meta: null,
     metaLoad: { state: "loading" },
     sessions: [],

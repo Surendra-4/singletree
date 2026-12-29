@@ -209,9 +209,12 @@ function Account({
           {trouble ? (
             <Ring state={state} />
           ) : (
-            <span className="avatar" aria-hidden="true">
-              {[...name][0]?.toUpperCase()}
-            </span>
+            // Drawn by the stylesheet: a letter in the page would be read as part of the label.
+            <span
+              className="avatar"
+              data-initial={[...name][0]?.toUpperCase()}
+              aria-hidden="true"
+            />
           )}
           <span>{trouble ? text : name}</span>
         </button>
