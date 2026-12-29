@@ -611,9 +611,7 @@ describe("notes", () => {
 
 describe("the tools of MCP servers", () => {
   const sources = (...events: EventData[]) =>
-    foldEvents(log(...events)).items.flatMap((item) =>
-      item.kind === "tool" ? [item.source] : [],
-    );
+    foldEvents(log(...events)).items.flatMap((item) => (item.kind === "tool" ? [item.source] : []));
   const asked = (name: string) => ev.toolRequested(call(name, name, {}));
 
   it("are told by the name of a server the session asked for, the longest that fits", () => {
@@ -644,11 +642,7 @@ describe("the tools of MCP servers", () => {
 
   it("leave a note when a server that was asked for had none, and not otherwise", () => {
     const state = foldEvents(
-      log(
-        ev.asking("docs"),
-        ev.offered(["remember!"]),
-        ev.offered([], { docs: "unreachable" }),
-      ),
+      log(ev.asking("docs"), ev.offered(["remember!"]), ev.offered([], { docs: "unreachable" })),
     );
     expect(state.items.map((item) => item.kind === "note" && item.note)).toEqual([
       { type: "unavailable", servers: { docs: "unreachable" } },

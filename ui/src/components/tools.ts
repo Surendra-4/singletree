@@ -16,7 +16,8 @@ export interface SessionTool {
 const OFF = "This server has it turned off now.";
 
 /** What stands above the MCP servers, wherever they are listed. */
-export const SERVERS_ARE = "Tools from services the operator connected. They run outside the sandbox.";
+export const SERVERS_ARE =
+  "Tools from services the operator connected. They run outside the sandbox.";
 
 /** How a server stands: `tools` is what it adds, or null when this server no longer has it. */
 export function serverWords(tools: number | null): string {

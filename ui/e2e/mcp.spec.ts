@@ -199,7 +199,9 @@ test("a change that a server's tool would make waits for approval, in words", as
 test("a sub-agent's calls of a server's tools are worded the same", async ({ page }) => {
   await settingsButton(page).click();
   await box(page, "docs").check();
-  await settings(page).getByRole("switch", { name: /^Sub-agents/ }).check();
+  await settings(page)
+    .getByRole("switch", { name: /^Sub-agents/ })
+    .check();
   await page.keyboard.press("Escape");
   const task = `${tool("docs_search", { query: "setup" })}\n!say Found it.`;
   await start(page, `${tool("delegate", { task })}\n!say All done.`);

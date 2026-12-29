@@ -8,14 +8,7 @@
 // same object. The reducer keeps the identity of an item it did not touch, so only the block that
 // is still growing is built again and a memoised component skips all the others.
 
-import type {
-  Check,
-  Delivery,
-  ErrorInfo,
-  RunStatus,
-  ShownNote,
-  Unavailable,
-} from "../api/types";
+import type { Check, Delivery, ErrorInfo, RunStatus, ShownNote, Unavailable } from "../api/types";
 import { cachedShare, firstWords, summarizeTool } from "../format";
 import type { OutboxMessage } from "./app";
 import {
