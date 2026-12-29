@@ -110,7 +110,7 @@ The interface keeps up to eight entries in the browser's `localStorage`:
 | `singletree.admin.held` | a mark that the admin page should not sign the person in again by itself after they signed out of it |
 
 When a sign-in ends while the page is open, the interface also keeps one entry, `singletree.kept`,
-in the tab's `sessionStorage`: **what was typed and not sent**, and the place in the chat. It goes
+in the tab's `sessionStorage`: **what was typed and not sent**, and the page that was open. It goes
 when the words are back in the message box, at sign-out, or with the tab.
 
 The settings and the key stay until the site's data is cleared in the browser. The key alone goes
@@ -162,7 +162,7 @@ log has not grown for that many days.
 | A session with its log, workspace, snapshots and container | someone deletes it, or it has been idle for `retention_days` | **Delete** in the interface, or `DELETE /v1/sessions/{id}`. The interface deletes a session together with its forks and what it was forked from. The API deletes the one session, and its forks keep their own copies of the log and the files. |
 | An API key | it is revoked or rotated | `singletree keys revoke ID` deletes its row. Its sessions belong to the tenant and stay. |
 | Usage | its tenant is deleted. Deleting sessions does not change it. | with the tenant |
-| A note | its tenant deletes it, or the tenant is deleted. Neither `retention_days` nor deleting the session that saved it removes it. | `DELETE /v1/memories/{id}`, or `DELETE /v1/memories` for all, with a key or a sign-in of the tenant. Copies in session logs stay, see below. |
+| A note | its tenant deletes it, or the tenant is deleted. Neither `retention_days` nor deleting the session that saved it removes it. | the **Memory** page of the interface, or `DELETE /v1/memories/{id}` (`DELETE /v1/memories` for all) with a key or a sign-in of the tenant. Copies in session logs stay, see below. |
 | A tenant | the operator deletes it | `singletree tenants delete ID` deletes its keys, sign-ins and notes, its sessions with all their files and containers, its usage, its name and its email |
 | A tenant's email | it is cleared, or the tenant is deleted | `singletree tenants email ID`, without an address |
 | A sign-in through a provider | it runs out (`oidc.session_hours`), is signed out, its address is no longer let in, or the tenant is deleted | **Sign out** in the interface, `singletree signins end EMAIL`, or `singletree admin signout EMAIL`. The row of one that ran out opens nothing and goes at the next sign-in. |

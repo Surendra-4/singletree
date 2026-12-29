@@ -57,7 +57,7 @@ of its work.
 
 **Notes outlive a session.** With memory on, the model has `remember`, `recall` and `forget`, and
 a new session is shown its tenant's newest notes, marked as data, before its first step. The
-tenant can list and delete its notes.
+tenant reads, adds and deletes its notes in the UI or through the API.
 
 **The model cannot make up a web address to fetch.** With the web tools on, `web_fetch` reads a
 page and `web_search` asks a SearXNG instance that you run. The server makes the requests, and
@@ -78,7 +78,7 @@ with OpenID Connect, each person into a tenant of their own, and programs go on 
 All five are off until turned on. Web tools, memory and MCP need the operator's configuration,
 and then the session has to ask. Sub-agents need only the session to ask. Sign-in is the
 operator's choice. The tools are off because each one shown to a small model costs context. The
-five are on `main` and not in a release yet: the 0.1.0 images do not have them.
+five came with 0.2.0: the 0.1.0 images do not have them.
 
 **Every behaviour is a switch, and the bench measures it.** `singletree bench ablate` runs a
 30-task suite with strict hidden graders under paired configurations and writes a profile of
@@ -190,9 +190,12 @@ was forked. In the list on the left, a session and its forks are one row. Ctrl-K
 command bar that finds a session or an action.
 
 A server with `auth = "oidc"` shows a sign-in screen first, and then the account at the foot of the
-list, with **Connection** and **Sign out**. **Sub-agents** is a switch in a new session's settings.
-A task handed to a sub-agent is one step of the work, "Delegated", that opens to the task, what the
-sub-agent did and its answer. An approval that a sub-agent needs says that a sub-agent is asking.
+list, with **Connection** and **Sign out**. A new session's settings have a **Tools** group: **Web**,
+**Memory** and **Sub-agents**, as far as the server has them, and a checkbox for each MCP server.
+The new tools are steps of the work like the others, and a sub-agent's task is one step,
+"Delegated", that opens to what the sub-agent did. A session that was shown notes says so at its
+start, and a run says so when it went without the tools of an MCP server the session asked for.
+Notes are read, added and deleted on the **Memory** page, in the list on the left.
 
 | | |
 |---|---|
@@ -277,16 +280,15 @@ All on one shared 16-core server with no GPU; `docs/RESULTS.md` has the conditio
 - With a tenant flooding four slots with 40 calls, other tenants waited 1 to 3 seconds where
   first-come-first-served made them wait 19 to 21 (simulation).
 
-Not measured, for what was added since 0.1.0:
+Not measured, of what 0.2.0 added:
 
-- None of the five (sign-in, web tools, memory, sub-agents, MCP) has been run on the graded tasks.
-  Whether a small model uses `delegate`, memory or the web tools sensibly is not known.
+- None of the five (sign-in, web tools, memory, sub-agents, MCP) has been run on the graded tasks,
+  and no run with a real model is on record for any of them. Whether a small model uses
+  `delegate`, memory or the web tools sensibly is not known.
 - Sign-in has been run in a real browser against a stand-in identity provider, never against a
   real one.
 - The web tools have been run against a faked web only: no real site and no real SearXNG.
-- No third-party MCP server has been tried. In one run on a shared server, Qwen3.5-0.8B (llama.cpp
-  b13368, one thread) called an MCP tool and used its answer. That was before a later change to
-  how the offered tools are recorded.
+- No third-party MCP server has been tried.
 
 ## What it does not do yet
 
@@ -337,7 +339,7 @@ On GitHub:
   file with a smoke check; the UI's checks; the browser suites and the compared screenshots.
 - `audit.yml` looks for known vulnerabilities in the dependencies and for secrets in the history.
 - `browsers.yml` runs the interface in every browser, once a week and by hand.
-- `release.yml` publishes the images for a version tag. It has run once, for version 0.1.0.
+- `release.yml` publishes the images for a version tag. It has run for versions 0.1.0 and 0.2.0.
 
 ## License
 

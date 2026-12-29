@@ -7,11 +7,12 @@ is stored about your users is in `docs/DATA.md`.
 The compose commands on this page were run on a GitHub runner with the scripted model (26 December
 2026), an upgrade from an older build and the way back among them. The first start and the smoke
 check were run with the llama.cpp service too (27 December 2026), with a 0.8B model on a CPU:
-`docs/RESULTS.md`, "Deployment". The release workflow has run once, for 0.1.0 (28 December 2026).
+`docs/RESULTS.md`, "Deployment". The release workflow has run for 0.1.0 (28 December 2026) and for
+0.2.0 (29 December 2026).
 Not tried: a certificate from a real authority, Prometheus with an Alertmanager, a restored copy
 served on a second machine, and a deployment started from the released images.
 
-Sign-in through a provider, the web tools, memory, sub-agents and the MCP client came after 0.1.0.
+Sign-in through a provider, the web tools, memory, sub-agents and the MCP client came with 0.2.0.
 Also not tried: sign-in against a real provider, the web tools against a real web site or a real
 SearXNG, a third-party MCP server, their settings and commands under compose, and the upgrade from
 0.1.0 on a running deployment.
@@ -182,7 +183,7 @@ Docker keeps a container's log without a limit unless you set one, as in the exa
 ## Metrics and alerts
 
 `/metrics` serves Prometheus metrics; `docs/ARCHITECTURE.md` lists them. It needs no key, so both
-example proxies answer 404 for it. These came after 0.1.0:
+example proxies answer 404 for it. These came with 0.2.0:
 
 | Metric (`singletree_...`) | Labels | What it counts or says |
 |---|---|---|
@@ -218,7 +219,7 @@ deployment, not taken from a real one: change them to what is normal for yours.
 |---|---|---|---|
 | `Down` | critical | no answer to the scrape for 2 minutes | look at `docker compose ps` and the log, restart |
 | `NotReady` | critical | a part has not answered for 2 minutes; the label `check` names it. MCP servers are not counted here | restart or repair that part |
-| `McpServerAway` | warning | the tools of an MCP server have not been offered for 10 minutes: it does not answer, or they differ from the pin | `singletree mcp list` says which. Sessions go on without the tools |
+| `McpServerAway` | warning | for 10 minutes, the last try to fetch an MCP server's tool list got none, or one that differs from the pin | `singletree mcp list` says which. It does not notice every dead server, see "MCP servers" |
 | `WorkerStopped` | critical | messages are taken and not worked on | restart; the log line `the worker loop crashed` has the reason |
 | `ServerErrors` | critical | over 5% of requests answered 5xx | 500: `unhandled error` in the log. 503: overload, or no sandbox |
 | `ModelErrors` | critical | over 10% of the calls to an endpoint fail | the model server's log; the metric's `outcome` label has the kind |
@@ -373,17 +374,16 @@ PostgreSQL and llama.cpp come from the tags `postgres:17` and `llama.cpp:server`
 `docker compose pull postgres llama && docker compose up -d --no-build` fetches newer builds of
 them.
 
-### From 0.1.0 to what `main` has now
+### From 0.1.0 to 0.2.0
 
 The steps above, and these facts:
 
 - **Make the backup with 0.1.0.** The schema goes from 7 to 12 on SQLite and from 9 to 14 on
   PostgreSQL. 0.1.0 refuses to start on the newer database, so going back means restoring that
   backup, see "Rollback".
-- There is no release of it yet. Build the images, as in step 3. If you run the released images,
-  take `IMAGE_PREFIX` out of `deploy/.env` first.
-- The version number still reads 0.1.0, in `singletree --version` and on the admin page. Tell the
-  two apart by your `IMAGE_TAG`.
+- If you run the released images, set `IMAGE_TAG=0.2.0` in step 2, and in step 3 fetch the two
+  images instead of building them, as under "Releases". The code is still needed, for its compose
+  file.
 - No configuration change is needed. Sign-in through a provider, the web tools, memory and MCP are
   off until you turn them on. Sub-agents need no setting of yours: a user can turn them on for a
   session of their own.
@@ -823,9 +823,10 @@ In compose, set these in your own compose file as `SINGLETREE_LIMITS__MAX_DAILY_
 
 ## Web tools
 
-Two tools for the sessions that ask: `web_fetch` reads a page, `web_search` finds pages. The server
-process makes the requests, and the sandbox keeps its own network setting. Both are off until you
-turn them on. Read "Web tools" in `docs/SECURITY.md` first.
+Two tools for the sessions that ask, with the **Web** switch of a new session or `features.web`:
+`web_fetch` reads a page, `web_search` finds pages. The server process makes the requests, and the
+sandbox keeps its own network setting. Both are off until you turn them on. Read "Web tools" in
+`docs/SECURITY.md` first.
 
 **Turn on**, in the configuration file
 
@@ -888,9 +889,9 @@ places. And each tool takes room in the model's context.
 
 ## Memory across sessions
 
-Notes that a tenant keeps from one session to the next. A session that asks has the tools
-`remember`, `recall` and `forget`, and is shown the newest notes before its first step. Off by
-default.
+Notes that a tenant keeps from one session to the next. A session that asks, with the **Memory**
+switch of a new session or `features.memory`, has the tools `remember`, `recall` and `forget`, and
+is shown the newest notes before its first step. Off by default.
 
 **Turn on:**
 
@@ -917,21 +918,27 @@ curl -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/memories
 curl -X DELETE -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/memories/<note id>
 ```
 
-A session made with `{"config": {"features": {"memory": true}}}` is shown the notes.
+A session made with `{"config": {"features": {"memory": true}}}` is shown the notes. In the
+interface they are on the **Memory** page (`#/memory`), where a person adds and deletes them.
+
+A tenant at `max_notes_per_tenant` gets 429 `too_many_notes` for one more. The answer has
+`Retry-After: 60`, but waiting makes no room: a note has to be deleted. A note over
+`max_note_chars` gets 413 `note_too_large`, whose message names the limit; `GET /v1/meta` does not
+tell it.
 
 **What it costs and risks.** The notes shown take context in every session that has memory. In
 permission mode `auto`, text that a model reads can have it save a note, which later sessions then
 read and may obey. `ask` holds `remember` and `forget` for approval. A secret that was saved is in
 the context of later sessions, in the database and in backups, and deleting the note leaves its
 copies in session logs. There is no command for you to list or delete a tenant's notes: the tenant
-does that through the API. Turning memory off keeps the notes, and they can still be listed and
-deleted. More in `docs/SECURITY.md`, "What is not protected".
+does that on the Memory page or through the API. Turning memory off keeps the notes, and they can
+still be listed and deleted. More in `docs/SECURITY.md`, "What is not protected".
 
 ## MCP servers
 
 Tools from servers that speak the Model Context Protocol. You list the servers. A session names the
-ones it wants (`features.mcp`) and gets their tools as `<server>_<tool>`. Only tools are used. No
-server is configured by default.
+ones it wants, with the checkboxes of a new session or `features.mcp`, and gets their tools as
+`<server>_<tool>`. Only tools are used. No server is configured by default.
 
 Read "Tools from MCP servers" in `docs/SECURITY.md` first, and configure only servers you trust.
 **Every tenant may use every server you configure, with your credentials for it.**
@@ -987,30 +994,40 @@ services:
 Without `ignore_annotations`, a tool that the server calls read-only runs without approval in `ask`
 and is allowed in `readonly`.
 
-**Check it:**
+**Check it, and read what you are about to allow:**
 
 ```sh
-docker compose exec singletree singletree mcp list
+docker compose exec singletree singletree mcp list --schemas
 ```
 
-For each server it prints the pin, each tool offered with the characters it adds to the prompt, and
-each tool left out with the reason. It exits with 1 when a server does not answer, differs from its
-pin, or has a tool whose name is taken. `GET /v1/meta` shows what a session would be offered now.
+For each server it prints the hash of its tool list, each tool offered with the description the
+model is shown and the characters it adds to the prompt, with `--schemas` also the arguments the
+model is shown, and each tool left out with the reason. It exits with 1 when a server does not
+answer, differs from its pin, or has a tool whose name is taken. `GET /v1/meta` shows what a session
+would be offered now.
 
-**Pin what you have reviewed.** A tool's description goes into the system prompt, so a server can
-tell your users' models what to do, and it can change what it says later. `mcp list` prints names,
-not descriptions or schemas. To read what a model is told, send a message to a session that names
-the server, and look for the event `tools.offered` in its log (`singletree export <session id>`).
-Then copy the hash that `mcp list` printed into the server's table as `pin`, and restart. While the
-server's list hashes differently, none of its tools is offered or called, and the log,
-`singletree_mcp_pin_mismatch` and the alert say so. Review the new list, change the pin, restart.
-The pin covers the list, not what a tool does.
+**Then pin it.** A tool's description goes into the system prompt, so a server can tell your users'
+models what to do, and it can change what it says later. When you have read what `mcp list
+--schemas` printed, copy the hash into the server's table as `pin`, and restart. While the server's
+list hashes differently, none of its tools is offered or called, and the log,
+`singletree_mcp_pin_mismatch`, `/readyz` and the alert say so. Singletree does not fetch that list
+again by itself: **after the server has gone back to the list you approved, restart.** To approve a
+new list, read it the same way, change the pin and restart. The pin covers the list, not what a tool
+does.
 
-**When a server is away**, Singletree starts all the same, and sessions go on without its tools. It
-asks again with pauses that grow to a minute. It does not poll a server that answers: it asks for
-the list at start, when the server says that the list changed, and after a connection fails. So a
-server that dies while nothing calls it is noticed at the next call. Until then `/readyz` and the
-alert say nothing.
+**When a server is away**, Singletree starts all the same, and sessions go on without its tools. A
+server that gave no list is asked again, with pauses that grow to a minute, so its return shows by
+itself.
+
+**What `mcp:<name>` in `/readyz` and the alert can tell.** They do not ask the server anything. They
+say how the last fetch of its tool list went. The list is fetched at start, when an open connection
+says that it changed, and after a connection for a call breaks, cannot be made or is slow to be
+made. So **a server that dies while no session calls it still reads true, and no alert fires**,
+until a call finds it gone. A call that only runs out of time does not make Singletree look again.
+To know now, run `mcp list`, or watch the server itself with your own monitor.
+
+A tool's name becomes the `tool` label of the tool metrics when it is first called. A server with
+neither a `tools` list nor a `pin` that keeps renaming its tools adds series until you restart.
 
 Two tools under one name, between two servers or a server and Singletree itself, stop the start.
 Use `tools` to leave one out.
@@ -1094,10 +1111,10 @@ While an endpoint is down the alert `SingletreeNotReady` fires, with or without 
 
 ## Releases
 
-The first release is 0.1.0, made by the workflow below on 28 December 2026. Its two images can be
-fetched without signing in. Starting a deployment from them, as at the end of this section, has not
-been tried yet. Sign-in through a provider, the web tools, memory, sub-agents and the MCP client are
-not in it.
+There are two releases, both made by the workflow below: 0.1.0 (28 December 2026) and 0.2.0 (29
+December 2026). Sign-in through a provider, the web tools, memory, sub-agents and the MCP client came
+with 0.2.0. The images can be fetched without signing in. Starting a deployment from the released
+images, as at the end of this section, has not been tried yet.
 
 A release is a tag on a commit of `main` that CI has passed on `main`. A pass on a `w/` branch does
 not count, because the browser suites may not have run there:
