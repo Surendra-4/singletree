@@ -406,3 +406,30 @@ The start showed one thing to change. llama.cpp also fetched the part of the mod
 that way: the model server took 389 MB after loading, where it had taken 621. A `LLAMA_THREADS`
 setting was added for the run. After `docker compose down -v` no container, volume or network of the
 project was left.
+
+### The upgrade from 0.1.0 to 0.2.0, and the new tools on a running instance
+
+29 December 2026, on the same machine: one server process on SQLite, started with `uv run`, not under
+the compose file, with the scripted stand-in model. No real model took part.
+
+A backup was made with 0.1.0 (schema 7). The process was stopped, the code and the built interface
+replaced by those of 0.2.0, and the dependencies installed. The first start brought the schema to 12.
+`/readyz` answered ready and the one session from before was listed. A second instance, with 48
+tenants and 11 sessions, was upgraded the same way.
+
+Then, with web fetching, memory and one MCP server turned on in the configuration, one session called
+each new tool once by directive:
+
+| Call | Result |
+|---|---|
+| `remember` | saved a note; a session made afterwards was shown it before its first step, and `recall` found it |
+| `web_fetch` of `https://example.com/`, written in the user's message | the page's title and text |
+| `web_fetch` of `http://169.254.169.254/...`, written in the user's message | refused before any request: not on the public web |
+| a tool of an MCP server (the stdio server of the test suite, as a process on the host) | its answer |
+| `delegate` | a nested conversation that listed the workspace, and its answer |
+
+The session's log held one `tools.offered` with the eight tools it was given. This shows that the
+parts are wired together on a running server. It says nothing about how a model uses them. An address
+that the session was never shown could not be tried this way, because a directive is itself a user's
+message; the test suite covers that case. Not tried: PostgreSQL, the compose file, a real SearXNG, a
+third-party MCP server, a real identity provider.

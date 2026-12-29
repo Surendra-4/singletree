@@ -13,9 +13,11 @@ Not tried: a certificate from a real authority, Prometheus with an Alertmanager,
 served on a second machine, and a deployment started from the released images.
 
 Sign-in through a provider, the web tools, memory, sub-agents and the MCP client came with 0.2.0.
-Also not tried: sign-in against a real provider, the web tools against a real web site or a real
-SearXNG, a third-party MCP server, their settings and commands under compose, and the upgrade from
-0.1.0 on a running deployment.
+The upgrade from 0.1.0 was done once on a running deployment (29 December 2026): one process on
+SQLite, outside compose. There the web tools read one real page, and memory, a sub-agent and an MCP
+server from the test suite were each used once with the stand-in model: `docs/RESULTS.md`,
+"Deployment". Not tried: sign-in against a real provider, a real SearXNG, a third-party MCP server,
+the new settings and commands under compose, and the upgrade on PostgreSQL.
 
 Run the commands from the repository root. They expect this variable, so that they need not name the
 compose file each time:

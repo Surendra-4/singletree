@@ -287,7 +287,8 @@ Not measured, of what 0.2.0 added:
   `delegate`, memory or the web tools sensibly is not known.
 - Sign-in has been run in a real browser against a stand-in identity provider, never against a
   real one.
-- The web tools have been run against a faked web only: no real site and no real SearXNG.
+- The web tools have been run against a faked web, and once against one real page with the
+  stand-in model. No real SearXNG has been tried.
 - No third-party MCP server has been tried.
 
 ## What it does not do yet
