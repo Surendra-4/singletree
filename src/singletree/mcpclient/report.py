@@ -15,7 +15,6 @@ from singletree.config import McpServerConfig
 from singletree.mcpclient.connection import list_tools, reason
 from singletree.mcpclient.listing import pin, shortlist
 
-
 _UNDER = " " * 12  # what a model is told of a tool stands under the tool's name
 
 
