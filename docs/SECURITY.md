@@ -6,7 +6,9 @@ This page says what protects whom, and what does not.
 ## Who is trusted
 
 - **The operator** who deploys Singletree is trusted.
-- **Tenants** are not trusted by each other. A tenant is whoever holds one of its API keys.
+- **Tenants** are not trusted by each other. A tenant is whoever holds one of its API keys, and
+  with `auth = "oidc"` whoever the identity provider says has its email address.
+- **The identity provider**, with `auth = "oidc"`, is trusted: it decides who has which address.
 - **An admin** is whoever an address in `admin.emails` belongs to. They see every tenant's name,
   email, key labels and how much it uses the server, and nothing of what it wrote. They can change
   nothing.
@@ -18,7 +20,7 @@ This page says what protects whom, and what does not.
 
 | Risk | Control |
 |---|---|
-| One tenant reads another's sessions or files | Every query is scoped to the tenant of the API key. Another tenant's session answers 404 on every route. |
+| One tenant reads another's sessions or files | Every query is scoped to the tenant of the API key or of the sign-in. Another tenant's session answers 404 on every route. |
 | A leaked database reveals API keys | Only a SHA-256 hash of each key and its first 10 characters are stored. A key is shown once, when it is created. |
 | A revoked key keeps working | Every request looks its key up. An event stream that is already open looks it up again at every keepalive, 15 seconds apart, and ends with an `unauthorized` error frame once the key is gone. |
 | A web page drives a server that asks for no key | With `auth = "none"` the server answers only requests addressed to its own names (`allowed_hosts`; unset, that is `localhost`, `127.0.0.1`, `::1` and the configured `host` when it is one address) and answers 421 `host_not_allowed` to any other, which is what a page gets that reaches it by DNS rebinding. It also answers 403 `cross_origin` to a request whose `Origin` is neither its own nor one of `cors_origins`, reads included. Import takes only `application/x-ndjson` or `application/json` (415 otherwise), types a page cannot send to another site without the browser asking first. |
@@ -43,18 +45,67 @@ This page says what protects whom, and what does not.
 | A request is larger than the server can hold | A request body over the limit for its route, a message over `limits.max_message_chars` and a file over 1 MB, read live or from a snapshot, answer 413. A number that is infinite or not a number answers 422, because a stored session could not be read back with it. |
 | The metrics tell one tenant about another | `/metrics` names no tenant and no session: it gives totals, how many tenants have model calls running or waiting, and the most that one tenant has. Its labels are route templates, tool names, endpoint names and fixed words, never a path or anything a caller wrote. |
 | The access log tells what people work on, and where from | It has one line per request with the method, the route template, the status, the duration and the request id. It has no path, no query string (which can name a workspace file), no key and no client address. |
-| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, the sign-in of the admin page, which takes a one-time code, and the API reference when it is switched on. Each route of the admin page must also refuse an API key and take an admin session. |
+| A route is added and its key check forgotten | A test asks the app for all its routes. Each must refuse a request without a key, or be on a short list: `/healthz`, `/readyz`, `/metrics`, `/robots.txt`, the UI's files, the sign-in of the admin page, which takes a one-time code, `/v1/auth/config`, which says how to sign in, with `auth = "oidc"` the two routes a sign-in passes through, and the API reference when it is switched on. Each route of the admin page must also refuse an API key and take an admin session. |
 | A backup picks up files of the host through a session's files | A backup reads workspaces without following any link, also while commands run in them. Whatever a session does to its files, short of filling the disk, and whenever it is deleted, the others are still backed up. |
 | A cache on the way keeps a tenant's data | Every answer under `/v1` is `Cache-Control: no-store`. |
 | A search engine lists a deployment | `/robots.txt` disallows everything and the UI's page carries `X-Robots-Tag: noindex`. Neither keeps anyone out. |
 | The generated API reference is open to everyone | `/docs`, `/redoc` and `/openapi.json` are served only with `api_docs = true`. |
-| Someone who is not an admin opens the admin page | The only way in is a one-time code that `singletree admin link` makes on the server, for an address of `admin.emails`. It works once, for 15 minutes unless told and at most 24 hours. The session it starts ends after `admin.session_hours` (12), at sign-out, by `singletree admin signout`, and once its address is off the list, which every request checks. With no address listed every route under `/v1/admin/` answers 404. |
+| Someone who is not an admin opens the admin page | The ways in are a one-time code that `singletree admin link` makes on the server, for an address of `admin.emails`, and with `auth = "oidc"` a browser signed in with a verified address of that list. It works once, for 15 minutes unless told and at most 24 hours. The session it starts ends after `admin.session_hours` (12), at sign-out, by `singletree admin signout`, and once its address is off the list, which every request checks. With no address listed every route under `/v1/admin/` answers 404. |
 | An API key opens the admin page, or an admin session a tenant's data | The two are different secrets, looked up in different places: the admin routes take only a session token, every other route only an API key. A test walks every route with both. |
 | A leaked database or backup reveals admin sessions or sign-in links | Of a code and of a session token only the SHA-256 is stored, and each carries 256 random bits. A backup holds neither. They begin with `stlink_` and `stadmin_`, so that a secret scanner can tell a leaked one from an API key (`st_`). |
 | A sign-in link is used twice, or by two at once | One statement takes the code as it reads it, on SQLite and on PostgreSQL, so of two requests that bring it at the same moment one signs in. A wrong, a used and an expired code get the same answer. |
 | Someone guesses at codes | A code cannot be guessed. Refused ones count against the same limit per client address as requests without a valid key (429 with `Retry-After`), each is logged with its request id and counted in `singletree_admin_signins_total`, and a good code is never refused for them. |
 | Nobody can tell who signed in | Each sign-in writes a line with the admin's address, the request id and the outcome; neither the code nor the token is ever logged. |
 | The admin page shows what people wrote | No admin route returns a message, a session's title, a file's name or content, or a tool's output. A test writes such text and looks for it in every answer. |
+
+## Sign-in through an identity provider
+
+With `auth = "oidc"` the server believes the provider about who a person is. What it keeps of
+them is their address and name.
+
+**What is checked.** The flow is authorization code with PKCE (S256). The `state` works once,
+lives 10 minutes, is stored as a hash and ends only in the browser that began it, so nobody can
+have somebody else finish their sign-in. The ID token must be signed with one of the provider's
+published public keys (never unsigned, never with a shared secret), come from the configured
+issuer, be made for this client, not have expired (60 seconds of clock difference are allowed)
+and carry the nonce of this sign-in. The address must be marked verified, unless
+`require_verified_email = false`, and be in `allowed_domains` or `allowed_emails` when either
+lists anything. The issuer and every endpoint it names must be https (http only on the server's
+own machine). After a sign-in the browser is sent to a path of the deployment and nowhere else.
+
+**Keep `require_verified_email` on** unless only your own administrators can give out addresses at
+the provider. A person's tenant is found by address: with it off, whoever can set any address on
+their account signs in as its owner. Microsoft Entra ID states no `email_verified`; use the
+issuer of your own directory (`https://login.microsoftonline.com/<directory id>/v2.0`, not
+`common`, which this server refuses), and turn it off only for that.
+
+**What a stolen session cookie allows.** Everything the person can do in the UI (read, run and
+delete their sessions, so also run commands in their sandboxes), for as long as
+`oidc.session_hours` from the sign-in (12 unless set), from any network: it is not bound to an
+address or a device. It does not hold the person's password or anything of their account at the
+provider. It opens the admin page only if the person is an admin. It ends at sign-out, with
+`singletree signins end EMAIL` (for an admin use `singletree admin signout EMAIL`, which also ends
+the admin sessions already made from it), with the tenant, and when the address leaves the lists.
+The cookie is `HttpOnly`, so script on the page cannot read it, though it can still act with it.
+
+**Other sites' pages.** A browser sends the cookie along with requests that other pages make it
+send. A request that changes something is therefore taken only when the browser says it comes
+from the deployment's own pages (`Sec-Fetch-Site`, or else `Origin`), and is answered 403
+`cross_origin` otherwise. No other origin is ever allowed to send credentials, whatever
+`cors_origins` says.
+
+**What is not defended.**
+
+- Disabling a person at the provider stops their next sign-in, not the sessions they have: end
+  those with `signins end`, or keep `session_hours` short. No logout notice from the provider is
+  taken, and signing out here does not sign the person out at the provider.
+- Deleting a tenant is not a ban: its person can sign in again and gets a new one.
+- An address that is given to another person at the provider brings them into the tenant of the
+  one who had it before. Delete the tenant when somebody leaves.
+- Over plain http the cookie can be read on the way. Use https.
+- With both lists empty, anyone with an account the provider accepts gets a tenant here.
+- On the same host name, another port shares cookies with this one. A second server there, or a
+  hostile program on your own machine for `http://127.0.0.1`, receives the cookie.
 
 ## What is not protected
 
@@ -159,10 +210,9 @@ Read this list before exposing a deployment to people you do not know.
   lowered later, and a fork has its parent's.
 - **The API reference, when turned on,** needs no key, is served without the content
   security policy of the UI, and loads its script from a public CDN.
-- **No TLS and no single sign-on.** Put a TLS-terminating reverse proxy in front: without it a
-  key, a sign-in code and a session token cross the network in the clear. Tenants authenticate
-  with API keys only and the admin page with its own link; there is no single sign-on and there are
-  no roles within a tenant.
+- **No TLS and no roles.** Put a TLS-terminating reverse proxy in front: without it a key, a
+  sign-in code, a session token and a cookie cross the network in the clear. There are no roles
+  within a tenant.
 - **The browser keeps the API key,** and the admin page's session token, in local storage.
   Anything that can run script on the UI's origin can read them.
 - **`unsafe-process`** runs commands as the server's user with no isolation. It exists for
@@ -180,8 +230,8 @@ Read this list before exposing a deployment to people you do not know.
    proxy (`deploy/.env.example` says how for the compose deployment). `cors_origins` stays empty:
    the bundled UI comes from the same origin.
 5. One API key per person, revoked when they leave.
-6. `auth = "api_key"`. Use `auth = "none"` only on your own machine, and leave `allowed_hosts`
-   unset there.
+6. `auth = "api_key"`, or `auth = "oidc"` with `allowed_domains` or `allowed_emails` set. Use
+   `auth = "none"` only on your own machine, and leave `allowed_hosts` unset there.
 7. `api_docs` left off.
 
 ## Reporting a problem

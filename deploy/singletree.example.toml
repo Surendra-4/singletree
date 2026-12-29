@@ -33,6 +33,8 @@ role = "all"
 #            `singletree tenants create NAME` and `singletree keys create --tenant ID`.
 #   none     no keys; every request acts as one built-in tenant called "local". Only for a
 #            server that nobody else can reach: it runs commands for whoever calls it.
+#   oidc     people sign in to the UI through an identity provider, set in [oidc] below, and
+#            programs use keys as with api_key.
 auth = "api_key"
 
 # Host names and addresses this server answers to, as a client writes them in its URL, without
@@ -204,5 +206,31 @@ max_checks_per_message = 8
 # Addresses are compared without regard to case. An address taken off the list is signed out.
 #   emails = ["you@example.com", "colleague@example.com"]
 emails = []
+# Hours a sign-in lasts, 1 to 720.
+session_hours = 12
+
+[oidc]
+# Sign-in through an identity provider (OpenID Connect): Google, Microsoft, Okta, Keycloak and
+# others. Only read with auth = "oidc", which needs issuer, client_id and public_url. Register the
+# deployment there as a web client with the redirect address <public_url>/v1/auth/callback and
+# the scopes openid, email and profile.
+# The provider's address, exactly as its discovery document names itself.
+# issuer = "https://accounts.google.com"
+# client_id = "0123456789.apps.googleusercontent.com"
+# Name of an environment variable that holds the client secret. The secret itself is never
+# written in a file. Left out, the server is a public client, which PKCE alone proves.
+# client_secret_env = "OIDC_CLIENT_SECRET"
+# What the sign-in page calls the provider.
+provider_name = "single sign-on"
+# Where browsers reach this deployment: scheme, host and port, without a path. Cookies are marked
+# Secure when it starts with https, and a change signed in by cookie must come from this origin.
+# public_url = "https://singletree.example.com"
+# Who may sign in: an address listed here, or one whose part after the @ is listed. With both
+# lists empty, anyone the provider vouches for may sign in, and the server warns at start.
+allowed_domains = []
+allowed_emails = []
+# Whether the provider must say that the address is verified. A person's data is found by
+# address, so turn this off only where nobody can give themselves somebody else's.
+require_verified_email = true
 # Hours a sign-in lasts, 1 to 720.
 session_hours = 12
