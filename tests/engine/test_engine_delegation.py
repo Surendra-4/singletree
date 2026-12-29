@@ -99,6 +99,7 @@ class Steps(ScriptedStepRunner):
             refs=refs,
             chars_per_token=chars_per_token,
             final_only=final_only,
+            delegated=delegated,
         )
 
 

@@ -510,9 +510,7 @@ function endDelegation(session, error = null) {
   const output = error ? error.message : sub.finalText;
   session.context += tokens(output);
   const duration_ms = elapsed(sub.began);
-  append(session, [
-    E.toolCompleted({ call_id: sub.id, ok: !error, output, error, duration_ms }),
-  ]);
+  append(session, [E.toolCompleted({ call_id: sub.id, ok: !error, output, error, duration_ms })]);
 }
 
 function overBudget(session) {
@@ -656,10 +654,7 @@ async function modelStep(session) {
     briefed.briefed = true;
     if (session.config.features.env_brief) {
       const call = { call_id: nextId("tc"), name: "list_files", args: { path: ".", depth: 2 } };
-      append(
-        session,
-        tagged(run, [E.toolRequested({ call, origin: "harness", rule: "harness" })]),
-      );
+      append(session, tagged(run, [E.toolRequested({ call, origin: "harness", rule: "harness" })]));
       await execute(session, call);
       if (session.cancelRequested) return;
     }
@@ -682,19 +677,22 @@ async function modelStep(session) {
     const stalled = E.guardIntervened("stall", note, { trigger: 2, final_only: true });
     append(session, tagged(run, [stalled]));
   }
-  append(session, tagged(run, [
-    E.modelRequested({
-      call_id,
-      run_id: run.id,
-      step: talk.steps + 1,
-      endpoint: model.name,
-      model: model.model,
-      protocol: enforced ? "json" : "native",
-      enforced,
-      est_prompt_tokens: Math.round(prompt * 1.04),
-      grounded_params: enforced && session.config.features.grounding === "constrain" ? 2 : 0,
-    }),
-  ]));
+  append(
+    session,
+    tagged(run, [
+      E.modelRequested({
+        call_id,
+        run_id: run.id,
+        step: talk.steps + 1,
+        endpoint: model.name,
+        model: model.model,
+        protocol: enforced ? "json" : "native",
+        enforced,
+        est_prompt_tokens: Math.round(prompt * 1.04),
+        grounded_params: enforced && session.config.features.grounding === "constrain" ? 2 : 0,
+      }),
+    ]),
+  );
 
   if (step.away) {
     const reason = `The model server ${model.name} is unreachable: connection refused.`;
@@ -757,29 +755,32 @@ async function modelStep(session) {
     resolution: null,
     asked: false,
   }));
-  append(session, tagged(run, [
-    E.modelCompleted({
-      call_id,
-      text,
-      reasoning,
-      calls,
-      finish_reason: step.cut ? "length" : undefined,
-      usage,
-      timing: { queue_ms, ttft_ms, total_ms: elapsed(began) },
-      slot: [...session.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % (model.slots ?? 1),
-      cache,
-    }),
-    ...pending.map((p) =>
-      E.toolRequested({
-        call: p.call,
-        model_call_id: call_id,
-        repairs: p.repairs,
-        invalid: p.invalid,
-        decision: p.decision,
-        rule: p.rule,
+  append(
+    session,
+    tagged(run, [
+      E.modelCompleted({
+        call_id,
+        text,
+        reasoning,
+        calls,
+        finish_reason: step.cut ? "length" : undefined,
+        usage,
+        timing: { queue_ms, ttft_ms, total_ms: elapsed(began) },
+        slot: [...session.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % (model.slots ?? 1),
+        cache,
       }),
-    ),
-  ]));
+      ...pending.map((p) =>
+        E.toolRequested({
+          call: p.call,
+          model_call_id: call_id,
+          repairs: p.repairs,
+          invalid: p.invalid,
+          decision: p.decision,
+          rule: p.rule,
+        }),
+      ),
+    ]),
+  );
   session.lastPrompt = prompt;
   session.context += usage.completion_tokens;
   talk.steps += 1;

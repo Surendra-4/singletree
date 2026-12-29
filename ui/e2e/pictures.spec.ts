@@ -77,8 +77,12 @@ const DESKTOP: Pictures = {
     await page.request.post(`${mock}/__mock/delegation`);
     await page.reload();
     await open(page, "Which date formats are tested?");
-    await thread(page).getByRole("button", { name: /^Delegated a task/ }).click();
-    await thread(page).getByRole("button", { name: /^Delegated “/ }).click();
+    await thread(page)
+      .getByRole("button", { name: /^Delegated a task/ })
+      .click();
+    await thread(page)
+      .getByRole("button", { name: /^Delegated “/ })
+      .click();
     await expect(thread(page).getByText(/reads ISO dates and slashed dates/)).toBeVisible();
   },
   admin: dashboard,
