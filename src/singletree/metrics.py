@@ -38,6 +38,21 @@ _TOOL_S = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30, 60, 120, 300, 600)
 # sessions could not be claimed; `heartbeat`: a lease could not be extended; `settle`: a lease
 # could not be given back; `crash`: the worker loop ended and this process drives nothing more.
 WORKER_FAILURES = ("drive", "loop", "heartbeat", "settle", "crash")
+# How a sign-in through the identity provider can end: `ok`, or the reason code the interface is
+# sent back with (see server/signin.py).
+SIGNIN_OUTCOMES = (
+    "ok",
+    "cancelled",
+    "email_not_verified",
+    "invalid_state",
+    "invalid_token",
+    "no_email",
+    "not_allowed",
+    "provider_error",
+    "provider_unavailable",
+    "rate_limited",
+    "server_busy",
+)
 # How a sub-agent's work ended: with an answer, at its cap on steps, repeating itself, on a fault,
 # for a message of the user, or with the run (stopped, or out of its budget).
 DELEGATION_OUTCOMES = (
@@ -90,12 +105,20 @@ class Metrics:
         )
         self.admin_signins = self._counter(
             "admin_signins",
-            "Sign-in codes brought to the admin page, by outcome: ok, refused (wrong, used or "
-            "expired) or limited (refused, and too many were from its address).",
+            "Sign-ins to the admin page, by outcome: ok, refused (a link that is wrong, used or "
+            "expired, or a person who is not an admin) or limited (refused, and too many were "
+            "from its address).",
             "outcome",
         )
         for outcome in ("ok", "refused", "limited"):
             self.admin_signins.labels(outcome)
+        self.signins = self._counter(
+            "signins",
+            "Sign-ins through the identity provider, by outcome: ok, or why one went no further.",
+            "outcome",
+        )
+        for outcome in SIGNIN_OUTCOMES:
+            self.signins.labels(outcome)
 
         self.model_calls = self._counter(
             "model_calls",

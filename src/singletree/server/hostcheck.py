@@ -27,6 +27,17 @@ _PROBE_PATHS = frozenset({"/healthz", "/readyz"})
 _SHOWN_CHARS = 253  # the longest host name there is; more of a header is not worth repeating
 
 
+def from_own_pages(headers: Headers, origin: str) -> bool:
+    """Whether a browser says that a request comes from a page of `origin`. A request that
+    changes something has to show this when a cookie signs it in, because a browser sends the
+    cookie along with what other sites' pages make it send. A browser states both headers
+    truthfully, and at least one of them on every such request."""
+    site = headers.get("sec-fetch-site")
+    if site is not None:
+        return site == "same-origin"
+    return headers.get("origin") == origin
+
+
 def allowed_hosts(config: ServerConfig) -> frozenset[str]:
     """The host names a request may be addressed to; empty means any.
 
