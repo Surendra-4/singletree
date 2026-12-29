@@ -98,6 +98,17 @@ describe("why a sign-in did not work", () => {
     expect(offered).toEqual(["email_not_verified", "no_email", "not_allowed"]);
   });
 
+  it("stops asking for the accounts when the provider fails, and only then", () => {
+    const after = (reason: string) => {
+      offerAccounts(true);
+      history.replaceState(null, "", `/?signin_error=${reason}`);
+      takeSignInError();
+      return offersAccounts();
+    };
+    expect(after("cancelled")).toBe(true);
+    expect(after("provider_error")).toBe(false);
+  });
+
   it("is nothing without the parameter, and the address is left alone", () => {
     expect(takeSignInError()).toBeNull();
     expect(location.hash).toBe("#/s/ses_1");

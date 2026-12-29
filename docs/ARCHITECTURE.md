@@ -932,7 +932,8 @@ out of every browser.
 **In the UI.** At its own origin and without a key, it asks `/v1/auth/config` and `/v1/auth/me`
 before anything else, and shows a sign-in screen in place of the chat to somebody who is not
 signed in. It asks for `choose` after a sign-out, and after `not_allowed`, `email_not_verified`
-and `no_email`, until a sign-in works; not when a sign-in merely ended. A sign-in begun on the
+and `no_email`, until a sign-in works or the provider answers with an error; not when a sign-in
+merely ended. A sign-in begun on the
 admin page that fails is said there. A refused request or stream brings that screen back, and what was typed and not sent
 waits in the tab's session storage until the person has signed in again. Signing out ends the
 browser's admin session too. The admin page asks `POST /v1/admin/login` with `{}` by itself when

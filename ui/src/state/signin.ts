@@ -129,6 +129,8 @@ export function takeSignInError(): string | null {
   const place = hash || (isAdminPath(pathname) ? "" : (kept()?.hash ?? ""));
   history.replaceState(history.state, "", `${pathname}${rest}${place}`);
   if (ANOTHER_ACCOUNT.has(reason)) offerAccounts(true);
+  // A provider that turns the question down, rather than ignore it, is not asked again.
+  else if (reason === "provider_error") offerAccounts(false);
   return reasonSaid(reason);
 }
 
