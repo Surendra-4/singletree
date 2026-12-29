@@ -146,6 +146,31 @@ test("every reason a sign-in fails for is said, and leaves the address", async (
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("after a refusal another account can cure, the next sign-in offers the accounts", async ({
+  page,
+  mock,
+}) => {
+  await openSignedOut(page, mock);
+  await page.goto("/?signin_error=cancelled");
+  await expect(signInButton(page)).toHaveAttribute("href", "/v1/auth/login?return_to=%2F");
+
+  for (const reason of ["not_allowed", "email_not_verified", "no_email"]) {
+    await page.goto(`/?signin_error=${reason}`);
+    await expect(signInButton(page)).toHaveAttribute(
+      "href",
+      "/v1/auth/login?return_to=%2F&choose=1",
+    );
+  }
+  // It is not forgotten with a reload, and is once a sign-in has worked.
+  await page.reload();
+  await expect(signInButton(page)).toHaveAttribute("href", /&choose=1$/);
+  await signInButton(page).click();
+  await expect(account(page)).toBeVisible();
+  await endSignIns(page, mock);
+  await page.reload();
+  await expect(signInButton(page)).not.toHaveAttribute("href", /choose/);
+});
+
 test("a sign-in that did not work can be tried again @core", async ({ page, mock }) => {
   await openSignedOut(page, mock);
   await page.goto("/?signin_error=cancelled");
@@ -172,9 +197,10 @@ test("signing out is in the account menu, and shows the sign-in screen @core", a
   await expect(page.getByRole("alert")).toHaveCount(0);
   // Whoever signs in next does not start in this person's session.
   await expect(page).toHaveURL(/\/$/);
-  await expect(signInButton(page)).toHaveAttribute("href", "/v1/auth/login?return_to=%2F");
+  // The provider would sign the same person straight back in without being asked for a choice.
+  await expect(signInButton(page)).toHaveAttribute("href", "/v1/auth/login?return_to=%2F&choose=1");
   await page.reload();
-  await expect(signInButton(page)).toBeVisible();
+  await expect(signInButton(page)).toHaveAttribute("href", /&choose=1$/);
 });
 
 test("signing out ends the admin session of this browser as well", async ({ page, mock }) => {
@@ -214,6 +240,8 @@ test("a sign-in that ends under an open session keeps what was being typed @core
   await endSignIns(page, mock);
   await expect(page.getByRole("alert")).toHaveText(ENDED);
   await expect(rail(page)).toHaveCount(0);
+  // It only ran out: the same account is the one wanted.
+  await expect(signInButton(page)).not.toHaveAttribute("href", /choose/);
 
   await signInButton(page).click();
   await expect(heading(page, LAYOUT)).toBeVisible();
@@ -396,7 +424,24 @@ test.describe("the admin page", () => {
     await expect(page.getByRole("link", { name: "Go to Singletree" })).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(title(page, "You are signed out")).toBeVisible();
-    await expect(adminSignIn(page)).toBeVisible();
+    await expect(adminSignIn(page)).toHaveAttribute(
+      "href",
+      "/v1/auth/login?return_to=%2Fadmin&choose=1",
+    );
+  });
+
+  test("a sign-in begun here that did not work is said here", async ({ page, mock }) => {
+    await openSignedOut(page, mock);
+    await page.goto("/admin?signin_error=not_allowed");
+    await expect(title(page, "Admin")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText(
+      "This account may not use this server. Ask whoever runs it to let your address in.",
+    );
+    await expect(page).toHaveURL(/\/admin$/);
+    await expect(adminSignIn(page)).toHaveAttribute(
+      "href",
+      "/v1/auth/login?return_to=%2Fadmin&choose=1",
+    );
   });
 
   test("a sign-in link works as before", async ({ page, mock }) => {

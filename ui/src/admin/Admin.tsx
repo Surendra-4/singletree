@@ -5,7 +5,7 @@ import { type ReactNode, useEffect } from "react";
 import { loginUrl } from "../api/auth";
 import { Ring } from "../components/Ring";
 import { showTab } from "../favicon";
-import { holdAdmin } from "../state/signin";
+import { holdAdmin, offersAccounts } from "../state/signin";
 import { Dashboard } from "./Dashboard";
 import { type Gate, type Reason, type Sso, useGate } from "./gate";
 import { plural } from "./words";
@@ -31,7 +31,9 @@ function screenOf({ reason, retryAfter, message, sso }: Out): Screen {
       return sso
         ? {
             title: "Admin",
-            text: "This page shows how this server is used. It opens for the addresses that the server's configuration names.",
+            text:
+              message ??
+              "This page shows how this server is used. It opens for the addresses that the server's configuration names.",
           }
         : {
             title: "Admin",
@@ -82,7 +84,7 @@ function screenOf({ reason, retryAfter, message, sso }: Out): Screen {
       };
     case "ended":
       return sso
-        ? { title: "Your sign-in has ended", text: "Sign in again to go on." }
+        ? { title: "Your sign-in has ended", text: message ?? "Sign in again to go on." }
         : {
             title: "Your sign-in has ended",
             text: "Sign in again with a new link, made on the server:",
@@ -132,7 +134,11 @@ function ProviderWays({ reason, sso }: { reason: Reason; sso: Sso }) {
       Open the admin page
     </button>
   ) : (
-    <a className="btn primary" href={loginUrl("/admin")} onClick={() => holdAdmin(false)}>
+    <a
+      className="btn primary"
+      href={loginUrl("/admin", offersAccounts())}
+      onClick={() => holdAdmin(false)}
+    >
       Sign in with {sso.provider}
     </a>
   );

@@ -3,7 +3,7 @@
 
 import { loginUrl } from "../api/auth";
 import { useApp } from "../state/app";
-import { here, holdAdmin } from "../state/signin";
+import { here, holdAdmin, offersAccounts } from "../state/signin";
 import { Icon } from "./Icon";
 import "./signin.css";
 
@@ -26,7 +26,11 @@ export function SignInScreen({
       <h1>Singletree</h1>
       {why && <p role="alert">{why}</p>}
       {/* A link: signing in leaves the page for the provider's and comes back to this address. */}
-      <a className="btn primary" href={loginUrl(here())} onClick={() => holdAdmin(false)}>
+      <a
+        className="btn primary"
+        href={loginUrl(here(), offersAccounts())}
+        onClick={() => holdAdmin(false)}
+      >
         Sign in with {provider}
       </a>
       <button type="button" className="link" onClick={onApiKey}>

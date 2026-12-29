@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { askVisitor, endSignIn } from "../api/auth";
 import { ApiError } from "../api/client";
 import { sentence } from "../format";
-import { adminHeld, holdAdmin } from "../state/signin";
+import { adminHeld, holdAdmin, offerAccounts, takeSignInError } from "../state/signin";
 import { login, logout, me, Unreachable } from "./client";
 
 const KEY = "singletree.admin";
@@ -48,7 +48,7 @@ export type Gate =
       reason: Reason;
       /** How long the server asks to wait, for `throttled`. */
       retryAfter: number | null;
-      /** The server's own words, for `failed`. */
+      /** The server's own words, for `failed`; with `sso`, why a sign-in did not work. */
       message: string | null;
       /** The new link did not work, and a sign-in from before is still here to go back to. */
       resume: boolean;
@@ -98,6 +98,7 @@ function forget(token: string): void {
 
 async function askSso(): Promise<Sso | null> {
   const visitor = await askVisitor(30_000);
+  if (visitor?.user) offerAccounts(false);
   return visitor && { provider: visitor.provider, email: visitor.user?.email ?? null };
 }
 
@@ -156,7 +157,7 @@ export const createGate = () =>
 
     const out = (
       reason: Reason,
-      more: { retryAfter?: number | null; message?: string; sso?: Sso | null } = {},
+      more: { retryAfter?: number | null; message?: string | null; sso?: Sso | null } = {},
     ) => {
       const resume = reason === "bad_code" || reason === "throttled" || reason === "failed";
       set({
@@ -222,19 +223,20 @@ export const createGate = () =>
 
     /**
      * No admin session, for `reason`. Where the server signs people in, somebody who is signed
-     * in gets one for the asking: `byItself`, without a press, when the page is opened.
+     * in gets one for the asking: `byItself`, without a press, when the page is opened. `why`
+     * says what became of a sign-in that was begun here.
      */
-    const arrive = async (reason: "none" | "ended", byItself: boolean) => {
+    const arrive = async (reason: "none" | "ended", byItself: boolean, why: string | null) => {
       const current = begin();
       const sso = await askSso();
       if (!current()) return;
-      if (!sso?.email) out(reason, { sso });
+      if (!sso?.email) out(reason, { sso, message: why });
       else if (byItself && !adminHeld()) await signedIn(sso);
       else out(reason === "none" && adminHeld() ? "signed_out" : reason, { sso });
     };
 
-    const check = async (stored: AdminSession, byItself: boolean) => {
-      again = () => check(stored, byItself);
+    const check = async (stored: AdminSession, byItself: boolean, why: string | null) => {
+      again = () => check(stored, byItself, why);
       const current = begin();
       try {
         const { email, expires_at } = await me(stored.token);
@@ -242,15 +244,16 @@ export const createGate = () =>
       } catch (error) {
         if (!current()) return;
         if (gone(error)) forget(stored.token);
-        if (error instanceof ApiError && error.status === 401) await arrive("ended", byItself);
-        else problem(error);
+        if (error instanceof ApiError && error.status === 401) {
+          await arrive("ended", byItself, why);
+        } else problem(error);
       }
     };
 
-    const resume = (byItself = false) => {
+    const resume = (byItself = false, why: string | null = null) => {
       const stored = load();
-      if (stored) void check(stored, byItself);
-      else void arrive("none", byItself);
+      if (stored) void check(stored, byItself, why);
+      else void arrive("none", byItself, why);
     };
 
     return {
@@ -260,7 +263,8 @@ export const createGate = () =>
         if (booted) return;
         booted = true;
         const code = takeCode();
-        if (code === null) resume(true);
+        const why = takeSignInError();
+        if (code === null) resume(true, why);
         else void exchange(code);
       },
       follow: () => {
@@ -273,7 +277,7 @@ export const createGate = () =>
         const { gate } = get();
         if (gate.at !== "in" || !gone(error)) return;
         forget(gate.session.token);
-        if (error.status === 401) void arrive("ended", false);
+        if (error.status === 401) void arrive("ended", false, null);
         else out("off");
       },
       signOut: async () => {
@@ -304,6 +308,7 @@ export const createGate = () =>
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 401)) return problem(error);
         }
+        offerAccounts(true);
         const sso = await askSso();
         if (current()) out("signed_out", { sso });
       },
