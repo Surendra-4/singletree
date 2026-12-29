@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import time
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -169,9 +170,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--extra", help="the name of one more tool")
     parser.add_argument("--grown", type=Path, help="the file that `grow` makes")
     parser.add_argument("--require", type=Path, help="exit at once unless this file exists")
+    parser.add_argument("--hang", type=Path, help="answer nothing while this file exists")
     args = parser.parse_args(argv)
     if args.require is not None and not args.require.exists():
         raise SystemExit("not ready")
+    while args.hang is not None and args.hang.exists():
+        time.sleep(0.05)
     anyio.run(Demo(variant=args.variant, extra=args.extra, grown=args.grown).run_stdio)
 
 

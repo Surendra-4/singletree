@@ -38,6 +38,8 @@ from singletree.settings import CONFIG_PATH_ENV, load_config
 from singletree.smoke import add_smoke_commands
 from singletree.store import open_store
 from singletree.tools import builtin_registry
+from singletree.tools.web import add_web_tools
+from singletree.web.fetch import WebClient
 
 logger = logging.getLogger(__name__)
 
@@ -476,8 +478,9 @@ async def _end_signins(args: argparse.Namespace) -> None:
 async def _list_mcp(args: argparse.Namespace) -> int:
     """Exit code 1 when a server does not answer, differs from its pin or has a tool whose
     name is taken."""
-    tools = builtin_registry()
     config = load_config(args.config)
+    tools = builtin_registry()
+    add_web_tools(tools, WebClient(config.web))  # a server's tool can take a name of theirs
     text, well = await report_servers(config.mcp, taken=lambda name: tools.get(name) is not None)
     sys.stdout.write(text)
     return 0 if well else 1

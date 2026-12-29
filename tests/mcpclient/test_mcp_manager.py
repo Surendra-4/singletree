@@ -263,6 +263,30 @@ async def test_a_call_to_a_server_that_has_gone_says_it_was_not_run(
     )
 
 
+async def test_a_server_that_hangs_when_a_session_connects_is_asked_whether_it_is_there(
+    tmp_path: Path, sandbox: Sandbox
+) -> None:
+    hang = tmp_path / "hang"
+    metrics = Metrics()
+    config = stdio("demo", "--hang", str(hang), timeout_s=6)
+    async with managing(config, metrics=metrics) as manager:
+        record = (await records(manager))["demo_echo"]
+        hang.touch()
+
+        result = await Caller(manager, sandbox).run(
+            record, {"text": "x"}, budgets=Budgets(tool_timeout_s=1)
+        )
+        await eventually(lambda: _problem(manager, "demo"))
+        hang.unlink()
+
+    assert result.output == (
+        "demo is not available, so demo_echo was not run. Go on without it or try again later."
+    )
+    failures = sample(metrics, "singletree_mcp_connection_failures_total", server="demo")
+    assert failures is not None
+    assert failures >= 1
+
+
 async def test_a_server_whose_list_differs_from_the_pin_is_not_offered(sandbox: Sandbox) -> None:
     approved = pin(await list_tools(stdio()))
     metrics = Metrics()

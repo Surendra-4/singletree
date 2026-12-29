@@ -247,6 +247,8 @@ class McpManager:
             )
         except TimeoutError:
             if not sent:
+                if connection is not None:
+                    server.stale.set()  # it is slow to connect to: ask whether it is still there
                 return _not_run(name, of)
             return failure(
                 "timeout",
