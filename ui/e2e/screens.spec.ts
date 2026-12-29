@@ -511,6 +511,21 @@ for (const size of ["desktop", "phone"] as const) {
       await page.getByRole("button", { name: "Deny" }).click();
       await runEnded(page);
 
+      // MCP servers: their boxes, a session that used them and did without one, and an approval.
+      await newSession();
+      await page.getByRole("button", { name: /^Session settings/ }).click();
+      await page.getByRole("checkbox", { name: /^billing/ }).scrollIntoViewIfNeeded();
+      await shot("78-settings-servers");
+      await page.keyboard.press("Escape");
+      await page.request.post(`${mock}/__mock/mcp-session`);
+      await open("Why do the slow tests not run?");
+      await log.getByRole("button", { name: /and 1 more step/ }).click();
+      await log.getByRole("button", { name: /^Tried to call read_page/ }).click();
+      await shot("79-servers-work");
+      await page.getByRole("button", { name: /^Tools: docs/ }).click();
+      await shot("79b-servers-chip");
+      await page.keyboard.press("Escape");
+
       // Dialogs.
       const fromRail = async (name: string | RegExp) => {
         if (phone) await page.getByRole("button", { name: "Open the sidebar" }).click();

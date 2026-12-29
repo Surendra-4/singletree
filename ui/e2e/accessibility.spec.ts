@@ -140,6 +140,15 @@ const SCREENS: Record<string, (page: Page, mock: string) => Promise<void>> = {
     await log.getByRole("button", { name: /^Read https:.* 420 ms$/ }).click();
     await expect(log.getByRole("link", { name: /^https:/ })).toBeVisible();
   },
+  "the work with MCP servers, one of them away": async (page, mock) => {
+    await page.request.post(`${mock}/__mock/mcp-session`);
+    await openSession(page, "Why do the slow tests not run?");
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Called search on docs.* and 1 more step/ }).click();
+    await log.getByRole("button", { name: /^Tried to call read_page on docs/ }).click();
+    await expect(log.getByText("docs_read_page reported an error.")).toBeVisible();
+    await page.getByRole("button", { name: "Tools: docs, tickets, billing" }).click();
+  },
   "a note that waits for approval": async (page) => {
     await page.getByRole("button", { name: "Permissions: Auto" }).click();
     await page.getByRole("menuitemradio", { name: /^Ask first/ }).click();

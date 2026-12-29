@@ -106,7 +106,10 @@ const DESKTOP: Pictures = {
   },
   "session-settings": async (page) => {
     await page.getByRole("button", { name: "Session settings" }).click();
-    await expect(page.getByRole("switch", { name: /^Memory/ })).toBeVisible();
+    // The panel scrolls: down to the last of the servers, under the switches.
+    const last = page.getByRole("checkbox", { name: /^billing/ });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
   },
   "web-and-memory": async (page, mock) => {
     await page.request.post(`${mock}/__mock/web-session`);
@@ -118,6 +121,14 @@ const DESKTOP: Pictures = {
     await expect(log.getByText(/1\. How to use fixtures/)).toBeVisible();
   },
   memory,
+  mcp: async (page, mock) => {
+    await page.request.post(`${mock}/__mock/mcp-session`);
+    await open(page, "Why do the slow tests not run?");
+    const log = thread(page);
+    await log.getByRole("button", { name: /^Called search on docs.* and 1 more step/ }).click();
+    await log.getByRole("button", { name: /^Called read_page on docs 52 ms$/ }).click();
+    await expect(log.getByText(/Running the tests: run make test/)).toBeVisible();
+  },
   delegation: async (page, mock) => {
     await page.request.post(`${mock}/__mock/delegation`);
     await page.reload();
