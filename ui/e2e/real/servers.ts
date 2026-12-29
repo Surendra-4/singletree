@@ -1,6 +1,6 @@
 // The three real servers the flows in this directory run against, all with the scripted model,
-// the Docker sandbox and SQLite: one without keys, one with API keys, and one whose
-// `snapshot_max_mb` is 0, so that no workspace is ever recorded. `start` is the suite's global
+// the Docker sandbox and SQLite: one without keys and with memory on, one with API keys, and one
+// whose `snapshot_max_mb` is 0, so that no workspace is ever recorded. `start` is the suite's global
 // setup: it builds the interface into the server package, writes the three configurations,
 // starts the servers and waits until they answer. What it returns stops them again and removes
 // their containers and files.
@@ -67,6 +67,7 @@ ${name === "unrecorded" ? "snapshot_max_mb = 0\n" : ""}
 [limits]
 requests_per_minute = 100000
 max_active_sessions_per_tenant = 64
+${name === "open" ? "\n[memory]\nenabled = true\n" : ""}
 ${name === "keyed" ? `\n[admin]\nemails = ["${ADMIN}"]\n` : ""}`;
 }
 

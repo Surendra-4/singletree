@@ -51,6 +51,7 @@ test.describe("a server without keys", () => {
   });
   test.afterEach(async ({ request }) => {
     await deleteSessions(request, SERVERS.open);
+    await request.delete(`${SERVERS.open}/v1/memories`);
   });
 
   test("a session is created and its answer arrives in pieces before the run ends", async ({
@@ -430,6 +431,54 @@ test.describe("a server without keys", () => {
     await runEnded(page);
     await forksButton(page).click();
     await expect(rows.last()).toHaveAccessibleName("!say gone on completed");
+  });
+
+  test("a note a session saves is shown to the next one, until it is deleted on the Memory page", async ({
+    page,
+  }) => {
+    const fact = "The tests are run with make check.";
+    const shown = () => thread(page).getByRole("button", { name: /^The agent was shown/ });
+    /** A new session with memory on, which is given `task`. */
+    const withMemory = async (task: string) => {
+      await page.goto("/#/new");
+      await page.getByRole("button", { name: "Session settings" }).click();
+      await page.getByRole("switch", { name: /^Memory/ }).check();
+      await page.keyboard.press("Escape");
+      await messageBox(page).fill(task);
+      await sendButton(page).click();
+      await expect(page).toHaveURL(/#\/s\//);
+    };
+
+    await withMemory(tool("remember", { text: fact }));
+    await expect(answer(page, /^Done\. The tool returned: Saved as note note_/)).toBeVisible();
+    await runEnded(page);
+    await expect(
+      thread(page).getByRole("button", { name: /^Saved the note “The tests are run/ }),
+    ).toBeVisible();
+    // There was no note yet when this one started.
+    await expect(shown()).toHaveCount(0);
+    const first = sessionId(page);
+
+    await withMemory("!say one");
+    await expect(answer(page, "one")).toBeVisible();
+    await runEnded(page);
+    await expect(shown()).toHaveText("The agent was shown 1 note from earlier sessions");
+    await shown().click();
+    await expect(thread(page).getByRole("listitem")).toHaveText([fact]);
+
+    await rail(page).getByRole("button", { name: "Memory", exact: true }).click();
+    const notes = page.getByRole("list", { name: "Notes" }).getByRole("listitem");
+    await expect(notes).toHaveCount(1);
+    await expect(notes).toContainText(fact);
+    await expect(notes).toContainText("Saved by the agent");
+    await expect(notes.getByRole("link")).toHaveAttribute("href", `#/s/${first}`);
+    await notes.getByRole("button", { name: /^Delete the note/ }).click();
+    await expect(page.getByText(/^No notes yet\./)).toBeVisible();
+
+    await withMemory("!say two");
+    await expect(answer(page, "two")).toBeVisible();
+    await runEnded(page);
+    await expect(shown()).toHaveCount(0);
   });
 
   test("a deleted session is gone from the list, from the server, and so is its sandbox", async ({
