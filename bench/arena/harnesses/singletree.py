@@ -10,7 +10,7 @@ itself seeds repeat r of a run.
 
 Commands run in the harness's own container (the `unsafe-process` sandbox driver), which is
 the container every other harness works in: the same image, tools, limits and network. The
-workspace is the one the runner creates under the sandbox root, not /work.
+workspace is the one the runner creates under the sandbox root; /workspace stays empty.
 """
 
 from __future__ import annotations

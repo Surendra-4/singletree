@@ -35,7 +35,7 @@ on:
         default: none
   push:
     branches: [w/arena]
-    paths: ["bench/arena/**", ".github/workflows/arena.yml"]
+    paths: ["bench/arena/**", "!bench/arena/**.md", ".github/workflows/arena.yml"]
 
 permissions:
   contents: read

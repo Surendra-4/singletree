@@ -31,9 +31,10 @@ and lists them in `run.json`.
 2. The recording proxy (`proxy.py`) starts in its own container, on the bridge and on the
    network `arena`, which is created with `--internal`.
 3. The workspace is copied fresh from the task into `attempts/<task>.<repeat>.<harness>/work`,
-   byte for byte, and the adapter writes the harness's configuration into `.../home`.
+   byte for byte (it stays empty for a harness that makes its own, as Singletree's runner does),
+   and the adapter writes the harness's configuration into `.../home`.
 4. The harness's container runs, from `arena-<harness>`, on the network `arena` only, as the
-   user `arena`, with `--init --memory 4g --pids-limit 1024`, `work` mounted at `/work` (its
+   user `arena`, with `--init --memory 4g --pids-limit 1024`, `work` mounted at `/workspace` (its
    working directory) and `home` at `/home/arena` (its `$HOME`). It gets the prompt; stdin is
    empty.
 5. When it exits, or when `--budget` seconds have passed, the container is killed and removed,
@@ -104,12 +105,13 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
   downloads only from GitHub releases, npm or PyPI. `build_args` and `build_context` (default:
   the Dockerfile's directory) are passed to `docker build`.
 - `launch(attempt) -> Launch`: writes the harness's configuration under `attempt.home` (mounted
-  at `/home/arena`) and returns the command to run in `/work`, extra environment variables, and
+  at `/home/arena`) and returns the command to run in `/workspace`, extra environment variables, and
   `settings`, a JSON-able record of everything the adapter set. It points the harness at
   `attempt.base_url` with model `attempt.model`, tells it `attempt.context_window`, passes
   `attempt.prompt` unchanged, turns off approval prompts and anything that calls home, and sets
   any step or turn cap high enough that the clock ends the run.
-- `workspace(home, work)`: where the workspace is after the run; by default `work`.
+- `workspace(home, work)`: where the workspace is after the run; by default `work`. A harness
+  that makes its own workspace (from the task files the adapter writes) gets an empty `work`.
 - `extras(home)`: optional facts from the harness's own logs, such as how it says it ended.
 
 ## Results
@@ -142,6 +144,7 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
 
 Each attempt's folder holds `prompt.txt`, `launch.json`, `stdout.txt` and `stderr.txt` of the
 harness, `server.log`, `proxy/calls.jsonl` (a line per call: request shape, the last message,
+when the first bytes of the answer came, which llama-server may send before the first token,
 the answer's start, tool calls, tokens, timings), `proxy/first_request.json` (the first model
 call's body, whole), `home/` (the harness's configuration and own logs), `work/` or the
 adapter's workspace, and `graded/` (the copy the grader ran on). `run.json` holds the

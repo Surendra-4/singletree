@@ -17,7 +17,7 @@ GRADING_DIR = f"{HARNESS_DIR}/bench"
 GRADE_COMMAND = f"sh {GRADING_DIR}/grader/grade.sh"
 CHECKS = ("none", "prompt")  # the values of `--checks`
 HOME = "/home/arena"  # the harness's home in its container, where `Attempt.home` is mounted
-WORK = "/work"  # the workspace in the harness's container, and its working directory
+WORK = "/workspace"  # the harness's working directory: its workspace, or empty if it makes its own
 
 
 @dataclass(frozen=True)

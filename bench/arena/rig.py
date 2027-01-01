@@ -27,7 +27,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .core import GRADE_COMMAND, GRADING_DIR, HOME, WORK, Adapter, Attempt, Task, compose_prompt
+from .core import (
+    GRADE_COMMAND,
+    GRADING_DIR,
+    HOME,
+    WORK,
+    Adapter,
+    Attempt,
+    Task,
+    compose_prompt,
+    worked_in_place,
+)
 
 ARENA_DIR = Path(__file__).resolve().parent
 SUITE_DIR = ARENA_DIR.parent
@@ -581,10 +591,12 @@ class Run:
         directory = self.out / "attempts" / f"{task.id}.{repeat}.{adapter.name}"
         work, home = directory / "work", directory / "home"
         home.mkdir(parents=True)
-        for path, data in task.workspace.items():
-            (work / path).parent.mkdir(parents=True, exist_ok=True)
-            (work / path).write_bytes(data)
-        work.mkdir(exist_ok=True)
+        work.mkdir()
+        # A harness that makes its own workspace gets an empty one here, not a decoy copy.
+        if adapter.workspace is worked_in_place:
+            for path, data in task.workspace.items():
+                (work / path).parent.mkdir(parents=True, exist_ok=True)
+                (work / path).write_bytes(data)
         prompt = compose_prompt(task, self.checks)
         attempt = Attempt(
             task=task,
