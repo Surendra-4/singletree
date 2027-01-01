@@ -914,6 +914,11 @@ button.check:hover {
   /* A web address is one piece of its line, cut at the end so that the host stays; the step's
      details have the whole of it. As running text it breaks at its slashes into a tall column,
      or runs off the screen and takes the step number and the time with it. */
+  /* Both are as wide as their words, which would count the whole of an address. */
+  .work-line,
+  .status {
+    max-width: 100%;
+  }
   .work-line > span,
   .status > span:not(.ring, .t) {
     min-width: 0;
