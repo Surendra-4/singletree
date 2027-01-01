@@ -925,7 +925,7 @@ button.check:hover {
   }
   :is(.work-line, .status, .step > .marked) code.address {
     display: inline-block;
-    max-width: min(30ch, 100%);
+    max-width: min(26ch, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
