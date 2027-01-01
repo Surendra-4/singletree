@@ -162,6 +162,18 @@ async def list_tools(config: McpServerConfig) -> list[Tool]:
         await connection.close()
 
 
+async def ping(config: McpServerConfig) -> None:
+    """Raises unless the server answers a ping, asked through a connection made for the question
+    and closed after it."""
+    connection = Connection(config, on_list_changed=lambda: None)
+    try:
+        session = await connection.session()
+        async with asyncio.timeout(_PING_S):
+            await session.send_ping()
+    finally:
+        await connection.close()
+
+
 def reason(error: BaseException) -> str:
     """An error of the SDK in one line: the first of what a group of them holds."""
     while isinstance(error, BaseExceptionGroup):

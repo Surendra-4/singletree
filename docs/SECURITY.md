@@ -261,7 +261,8 @@ Read this list before exposing a deployment to people you do not know.
 - **`/metrics` needs no key.** It names no tenant, but it shows how busy the deployment is
   and which routes are called. Keep it on a private network. `/healthz` and `/readyz` need no
   key either and are answered whatever the Host header says. `/readyz` names the configured
-  model endpoints and MCP servers.
+  model endpoints and MCP servers. Asking either can have an MCP server pinged, each at most
+  once every five seconds; one at an address through a short connection with its headers.
 - **Whoever can run commands on the server is an admin.** `singletree admin link` takes their
   word: it prints a link for any listed address to whoever runs it. They can read the database
   anyway. Until it is used or expires, a link works for whoever has it, so it must reach only its

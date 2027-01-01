@@ -13,7 +13,7 @@ from pydantic import JsonValue
 from singletree.actions.prompt import catalogue_line
 from singletree.config import McpServerConfig
 from singletree.mcpclient.connection import list_tools, reason
-from singletree.mcpclient.listing import pin, shortlist
+from singletree.mcpclient.listing import Names, differs_from_pin, pin, shortlist
 
 _UNDER = " " * 12  # what a model is told of a tool stands under the tool's name
 
@@ -28,7 +28,7 @@ async def report_servers(
     answers = await asyncio.gather(*map(list_tools, servers), return_exceptions=True)
     lines: list[str] = []
     well = True
-    names: dict[str, str] = {}  # offered name -> the server that has it
+    names = Names(taken)
     for server, tools in zip(servers, answers, strict=True):
         transport = "stdio" if server.command else "streamable HTTP"
         lines.append(f"{server.name} ({transport})")
@@ -36,7 +36,7 @@ async def report_servers(
             well = False
             lines.append(f"  does not answer: {reason(tools)}")
         else:
-            well = _report_tools(lines, server, tools, taken, names, schemas) and well
+            well = _report_tools(lines, server, tools, names, schemas) and well
     return "\n".join(lines) + "\n", well
 
 
@@ -44,13 +44,12 @@ def _report_tools(
     lines: list[str],
     server: McpServerConfig,
     tools: Sequence[Tool],
-    taken: Callable[[str], bool],
-    names: dict[str, str],
+    names: Names,
     schemas: bool,
 ) -> bool:
     listing = shortlist(server, tools)
     digest = pin(tools)
-    wrong = server.pin is not None and digest != server.pin
+    wrong = differs_from_pin(server, digest)
     lines.append(f"  pin: {digest}")
     if server.pin is None:
         lines.append("  no pin is configured")
@@ -65,11 +64,12 @@ def _report_tools(
         chars = len(catalogue_line(tool.spec)) + 1  # and the line break
         total += chars
         line = f"  offered   {name} ({tool.tool!r}), {chars} characters"
-        if not wrong and (taken(name) or name in names):
+        clash = None if wrong else names.claim(server.name, tool)
+        if clash is not None:
             well = False
-            holder = names.get(name, "a tool of Singletree itself")
+            by = clash.holder
+            holder = "a tool of Singletree itself" if by is None else f"the server {by[0]}"
             line += f"; its name is taken by {holder}"
-        names.setdefault(name, f"the server {server.name}")
         lines.append(line)
         lines.append(_UNDER + (tool.spec.description or "(no description)"))
         if schemas:

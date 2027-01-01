@@ -12,7 +12,9 @@ from mcp_kit import SERVER
 
 from singletree import cli
 from singletree.config import McpServerConfig
-from singletree.mcpclient import report
+from singletree.mcpclient import McpManager, report
+from singletree.mcpclient import manager as manager_module
+from singletree.protocols import SingletreeError
 
 
 def configured(directory: Path, *servers: str, more: str = "") -> str:
@@ -83,6 +85,39 @@ async def test_a_character_that_does_not_show_is_printed_as_an_escape(
     assert well
     assert "(no description)" in output
     assert '{"enum":["a\\u202eb\\udb40\\udc41","\u00e9"]}' in output
+
+
+async def test_the_report_finds_a_name_taken_where_the_manager_does_and_nowhere_else(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server that differs from its pin holds no name, and a name Singletree has is its own
+    whoever else claims it."""
+    lists = {"a": "b_echo", "a_b": "echo", "x": "y_t", "x_y": "t"}
+
+    async def listed(config: McpServerConfig) -> list[types.Tool]:
+        return [types.Tool(name=lists[config.name], input_schema={"type": "object"})]
+
+    def taken(name: str) -> bool:
+        return name == "x_y_t"
+
+    monkeypatch.setattr(report, "list_tools", listed)
+    monkeypatch.setattr(manager_module, "list_tools", listed)
+    servers = [
+        McpServerConfig(name=name, command=("unused",), pin="0" * 64 if name == "a" else None)
+        for name in lists
+    ]
+
+    output, well = await report.report_servers(servers, taken=taken)
+    manager = McpManager(servers, taken=taken)
+    with pytest.raises(SingletreeError) as refused:
+        await manager.start()
+    await manager.close()
+
+    said = [line.partition("; ")[2] for line in output.splitlines() if "; " in line]
+    assert said == ["its name is taken by a tool of Singletree itself"] * 2
+    assert not well
+    assert str(refused.value).count(": a tool of Singletree itself and ") == 2
+    assert "a_b_echo" not in str(refused.value)
 
 
 def test_the_command_fails_for_a_server_that_is_away_and_for_a_name_that_a_web_tool_has(
