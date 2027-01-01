@@ -289,3 +289,57 @@ test("the sign-in screen and the account in the drawer fit the phone", async ({ 
   await expect(signInButton(page)).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
+
+test("at 360 px a long web address is cut, and its lines stay short and on the screen", async ({
+  page,
+  request,
+  mock,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const read = "https://docs.example.com/en/stable/how-to/fixtures.html#teardown-cleanup";
+  const refused = "http://wiki.corp.internal/spaces/ENG/pages/testing/how-we-write-fixtures";
+  const log = thread(page);
+  /** `line` is at most `height` high, and it and its address end inside the window. */
+  const expectShort = async (line: Locator, height: number) => {
+    await expect(line).toBeVisible();
+    expect((await line.boundingBox())?.height).toBeLessThanOrEqual(height);
+    for (const part of [line, line.locator("code")]) {
+      const box = await part.boundingBox();
+      expect(box && box.x + box.width).toBeLessThanOrEqual(360);
+    }
+  };
+
+  await request.post(`${mock}/__mock/hold-tools`);
+  await page.getByRole("button", { name: /^Session settings/ }).click();
+  await page.getByRole("switch", { name: /^Web/ }).check();
+  await page.keyboard.press("Escape");
+  await messageBox(page).fill(`${tool("web_fetch", { url: read })}\n!say Done.`);
+  await sendButton(page).click();
+
+  // At work, two lines, with the number of the step beside them.
+  const status = log.getByRole("button", { name: /^Reading https.* step 1/ });
+  await expectShort(status, 48);
+  await expect(status.getByText(/step 1/)).toBeInViewport({ ratio: 1 });
+  await request.post(`${mock}/__mock/release-tools`);
+  await runEnded(page);
+
+  const work = log.getByRole("button", { name: /^Read https/ });
+  await expectShort(work, 48);
+  await work.click();
+  // The work line is worded the same way, and comes first. The step under it is one line.
+  const step = log.getByRole("button", { name: /^Read https/ }).last();
+  await expectShort(step, 30);
+  await step.click();
+  await expect(log.getByRole("link", { name: read })).toBeVisible();
+
+  // A step that failed has a mark and a time beside it: the address goes under the words.
+  await send(page, `${tool("web_fetch", { url: refused })}\n!say Done.`);
+  await runEnded(page);
+  const tried = log.getByRole("button", { name: /^Tried to read http/ });
+  await expectShort(tried, 48);
+  await tried.click();
+  const failed = log.getByRole("button", { name: /^Tried to read http.*failed/ });
+  await expectShort(failed, 54);
+  // Wide enough to name the host.
+  expect((await failed.locator("code").boundingBox())?.width).toBeGreaterThan(190);
+});

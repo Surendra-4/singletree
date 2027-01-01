@@ -911,6 +911,25 @@ button.check:hover {
   .changes .f {
     display: none;
   }
+  /* A web address is one piece of its line, cut at the end so that the host stays; the step's
+     details have the whole of it. As running text it breaks at its slashes into a tall column,
+     or runs off the screen and takes the step number and the time with it. */
+  .work-line > span,
+  .status > span:not(.ring, .t) {
+    min-width: 0;
+  }
+  :is(.work-line, .status, .step > .marked) code.address {
+    display: inline-block;
+    max-width: min(30ch, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+  /* Beside a mark and a time there is no room left for a host: the address goes under the words. */
+  .step > .marked:has(code.address) > :first-child {
+    white-space: normal;
+  }
 }
 @media (max-width: 380px) {
   .pips:has(> :nth-child(5)) {
