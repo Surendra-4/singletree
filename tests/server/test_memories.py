@@ -106,7 +106,7 @@ async def test_at_the_limit_one_note_has_to_be_deleted_first(on: Harness) -> Non
         "kind": "too_many_notes",
         "message": "this tenant already keeps 3 notes; delete one to make room",
     }
-    assert response.headers["retry-after"] == "60"
+    assert "retry-after" not in response.headers  # waiting makes no room
 
 
 async def test_a_tenant_deletes_its_own_notes_and_no_other(on: Harness) -> None:
@@ -189,9 +189,12 @@ async def test_with_memory_off_notes_are_still_read_and_deleted_but_not_added(
     assert await listed(harness) == []
 
 
-async def test_meta_says_whether_the_server_keeps_notes(harness: Harness, on: Harness) -> None:
+async def test_meta_says_whether_the_server_keeps_notes_and_how_long_one_may_be(
+    harness: Harness, on: Harness
+) -> None:
     assert (await harness.client.get("/v1/meta")).json()["memory"] is False
-    assert (await on.client.get("/v1/meta")).json()["memory"] is True
+    meta = (await on.client.get("/v1/meta")).json()
+    assert (meta["memory"], meta["limits"]["max_note_chars"]) == (True, 20)
 
 
 async def test_a_session_asks_for_memory_only_where_the_server_has_it(

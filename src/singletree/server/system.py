@@ -12,7 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from singletree import __version__
 from singletree.config import EndpointConfig
 from singletree.protocols import Capabilities, ModelClient, ModelRegistry
-from singletree.server.schemas import McpServerInfo, Meta, ModelInfo, WebTools
+from singletree.server.schemas import McpServerInfo, Meta, MetaLimits, ModelInfo, WebTools
 from singletree.server.sessionconfig import default_config
 from singletree.server.state import API_PREFIX, State, caller
 
@@ -35,7 +35,9 @@ async def meta(state: State) -> Meta:
         ),
         auth=runtime.config.auth,
         default_config=default_config(runtime.models, runtime.config.limits),
-        limits=runtime.config.limits,
+        limits=MetaLimits(
+            **dict(runtime.config.limits), max_note_chars=runtime.config.memory.max_note_chars
+        ),
         web=WebTools(
             fetch=runtime.config.web.fetch, search=runtime.config.web.search_url is not None
         ),

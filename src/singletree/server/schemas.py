@@ -131,12 +131,18 @@ class McpServerInfo(Frozen):
     tools: tuple[str, ...]  # what a session would be offered now; empty while the server is away
 
 
+class MetaLimits(Limits):
+    """`[limits]`, and the limits a client needs that are set with their feature."""
+
+    max_note_chars: int  # `memory.max_note_chars`
+
+
 class Meta(Frozen):
     version: str
     models: tuple[ModelInfo, ...]
     auth: Literal["api_key", "none", "oidc"]
     default_config: SessionConfig
-    limits: Limits
+    limits: MetaLimits
     web: WebTools
     memory: bool  # whether a session may ask for notes kept across sessions
     mcp: tuple[McpServerInfo, ...]

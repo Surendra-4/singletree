@@ -623,7 +623,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `web: {fetch, search}`, whether it has memory, `mcp` (each server's name and the tools a session would be offered now) |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits (`[limits]`, and `max_note_chars` from `[memory]`), `web: {fetch, search}`, whether it has memory, `mcp` (each server's name and the tools a session would be offered now) |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -683,7 +683,8 @@ the store cannot serve the request in time (an event stream then ends with an SS
 field and the client resumes from its last event id). A full inference queue is not an API error: the message is accepted and the engine retries
 the call.
 
-The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry-After`.
+The limits at the edge answer with these kinds. Every 429 and 503 here carries `Retry-After`. A 429
+`too_many_notes` carries none: only deleting a note makes room.
 
 | status and kind | when |
 |---|---|
