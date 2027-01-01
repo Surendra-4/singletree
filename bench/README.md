@@ -39,6 +39,11 @@ singletree bench ablate --config server.toml --repeats 2 --out results/tiny-4b \
 | `--seed N` | 0 | seeds the sampling of the model and the order of the work |
 | `--out DIR` | `bench-results` | where the results go |
 | `--resume` | | go on with the run that left its results in `--out` |
+| `--budget FIELD=NUMBER` | | a run budget for every task, over the task's own (`run`; repeatable) |
+| `--leave-workspaces` | | grade nothing, remove nothing: for a grader outside the bench (`run`) |
+
+The last two exist for the arena (`bench/arena/`), which runs Singletree next to other
+harnesses under one wall clock and grades every workspace the same way, outside the harness.
 
 ### Inconclusive attempts
 

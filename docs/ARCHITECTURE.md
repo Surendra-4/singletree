@@ -1274,6 +1274,11 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
 - **Speed.** The report gives each configuration's median tokens per second and median time to
   the first token, so that a reader can see whether the conditions were comparable. They
   decide nothing.
+- **The arena.** `bench/arena/` (standard library only, not part of the package) runs
+  Singletree and other harnesses on the same tasks, model server and wall clock, and grades
+  every workspace in a clean container. For Singletree it calls `bench run` with
+  `--budget` (budgets over the task's own, set so that the arena's clock binds) and
+  `--leave-workspaces` (no grading and no clean-up, so the arena grades the workspace itself).
 
 ## Deploying and releasing (`deploy/`, `.github/`)
 

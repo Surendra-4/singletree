@@ -276,6 +276,36 @@ async def test_session_gets_the_task_budget_a_seed_per_repeat_and_the_prompt_wit
     assert [check.command for check in message.checks] == ["test -s answer.txt"]
 
 
+async def test_a_budget_given_for_the_run_replaces_the_tasks_own(
+    tmp_path: Path, tasks: list[Task]
+) -> None:
+    runtime, driver = fake_runtime(tmp_path, tasks)
+    cap = {"max_seconds": 5000, "max_tokens": 7}
+
+    await run_tasks(runtime, tasks, {"x": SessionConfig()}, repeats=1, concurrency=1, budget=cap)
+
+    budgets = [config.budgets for _, config, _ in driver.seen]
+    found = [(b.max_steps, b.max_seconds, b.max_tokens) for b in budgets]
+    assert found == [(10, 5000, 7), (11, 5000, 7)]
+
+
+async def test_a_run_that_grades_nothing_leaves_each_workspace_as_the_run_left_it(
+    tmp_path: Path, tasks: list[Task]
+) -> None:
+    runtime, driver = fake_runtime(tmp_path, tasks)
+
+    records = await run_tasks(
+        runtime, tasks, {"x": SessionConfig()}, repeats=1, concurrency=1, grade=False
+    )
+
+    assert [(record.passed, record.grader_output) for record in records] == [(False, "")] * 2
+    assert runtime.sandboxes.destroyed == []
+    for number, (session_id, _, _) in enumerate(driver.seen):
+        workspace = tmp_path / "sandboxes" / session_id
+        assert (workspace / "answer.txt").read_text() == f"{number}\n"
+        assert not (workspace / GRADING_DIR).exists()
+
+
 async def test_an_unseeded_config_stays_unseeded(tmp_path: Path, tasks: list[Task]) -> None:
     runtime, driver = fake_runtime(tmp_path, tasks)
     await run_tasks(runtime, tasks, {"x": SessionConfig()}, repeats=2, concurrency=2)
