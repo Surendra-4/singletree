@@ -584,6 +584,34 @@ for (const size of ["desktop", "phone"] as const) {
   }
 }
 
+// A narrow phone, where a long web address is what strains a line.
+for (const theme of THEMES) {
+  test(`a web session on a 360 px phone, ${theme}`, async ({ page, mock }) => {
+    const shot = await start(page, mock, "phone", theme);
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.request.post(`${mock}/__mock/hold-tools`);
+    await page.getByRole("button", { name: /^Session settings/ }).click();
+    await page.getByRole("switch", { name: /^Web/ }).check();
+    await page.keyboard.press("Escape");
+    const open = "https://docs.example.com/en/stable/how-to/fixtures.html#teardown-cleanup";
+    const refused = "http://wiki.corp.internal/spaces/ENG/pages/testing/how-we-write-fixtures";
+    const calls = [open, refused].map((url) => tool("web_fetch", { url }));
+    await messageBox(page).fill([...calls, "!say Done."].join("\n"));
+    await sendButton(page).click();
+    const log = thread(page);
+    await expect(log.getByRole("button", { name: /^Reading https/ })).toBeVisible();
+    await shot("87-web-reading");
+    await page.request.post(`${mock}/__mock/release-tools`);
+    await runEnded(page);
+    await shot("88-web-done");
+    await log.getByRole("button", { name: /^Read / }).first().click();
+    await shot("89-web-steps");
+    // The work line is worded the same way, and comes first.
+    await log.getByRole("button", { name: /^Read https/ }).last().click();
+    await shot("89-web-step-opened");
+  });
+}
+
 test("the same in the user's own high contrast colours", async ({ page, mock }) => {
   const shot = await start(page, mock, "desktop", "dark");
   await page.emulateMedia({ forcedColors: "active" });
