@@ -913,8 +913,8 @@ button.check:hover {
   }
   /* A web address is one piece of its line, cut at the end so that the host stays; the step's
      details have the whole of it. As running text it breaks at its slashes into a tall column,
-     or runs off the screen and takes the step number and the time with it. */
-  /* Both are as wide as their words, which would count the whole of an address. */
+     or runs off the screen and takes the step number and the time with it. The work and status
+     lines are as wide as their words, which would count the whole address, so they get a limit. */
   .work-line,
   .status {
     max-width: 100%;
