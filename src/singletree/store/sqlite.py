@@ -306,6 +306,11 @@ _COUNT_FOUND = (
     " FROM tenants AS t"
 )
 COUNT_FOUND_TENANTS = _COUNT_FOUND.format(found=_FOUND)
+# The oldest tenant with an address, by the form Python made when it was stored: SQLite's idea
+# of case is that of ASCII only.
+TENANT_BY_EMAIL = (
+    "SELECT * FROM tenants WHERE email_compared = :email ORDER BY created_at, id LIMIT 1"
+)
 
 
 def _tenant_stats_of(tenants: str, order: str) -> str:
@@ -317,7 +322,7 @@ def _tenant_stats_of(tenants: str, order: str) -> str:
 READ_TENANT_STATS = _tenant_stats_of("SELECT * FROM tenants WHERE id = :tenant", "t.id")
 
 
-def _page_of_tenant_stats(sort: TenantSort, *, descending: bool, after: bool) -> str:
+def page_of_tenant_stats(sort: TenantSort, *, descending: bool, after: bool) -> str:
     place = _PLACES[sort]
     direction, beyond = ("DESC", "<") if descending else ("ASC", ">")
     past = _PAST.format(place=place, beyond=beyond) if after else ""
@@ -1180,7 +1185,7 @@ class SqliteStore:
         (counts,) = await self._read(COUNT_FOUND_TENANTS, search=search)
         place, tenant_id = after or ("", "")
         rows = await self._read(
-            _page_of_tenant_stats(sort, descending=descending, after=after is not None),
+            page_of_tenant_stats(sort, descending=descending, after=after is not None),
             search=search,
             place=_bound(place),
             id=tenant_id,
@@ -1286,12 +1291,7 @@ class SqliteStore:
         made = Tenant(id=new_id("ten"), name=name, created_at=self._now(), email=email)
 
         def find_or_make(db: sqlite3.Connection) -> Tenant:
-            # By the form Python made when the address was stored: SQLite's idea of case is that
-            # of ASCII only.
-            found = db.execute(
-                "SELECT * FROM tenants WHERE email_compared = ? ORDER BY created_at, id LIMIT 1",
-                (email,),
-            ).fetchone()
+            found = db.execute(TENANT_BY_EMAIL, {"email": email}).fetchone()
             if found is not None:
                 return _tenant(found)
             db.execute(

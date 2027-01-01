@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import date
+from itertools import takewhile
 from pathlib import Path
 
 import aiosqlite
@@ -15,7 +17,7 @@ from singletree.store import open_store
 from singletree.store import postgres as postgres_store
 from singletree.store import sqlite as sqlite_store
 from singletree.store.memory import MemoryStore
-from singletree.store.migrations import Migration, SchemaTooNew, load_migrations
+from singletree.store.migrations import FOLDED_TENANTS, Migration, SchemaTooNew, load_migrations
 from singletree.store.postgres import PostgresStore
 from singletree.store.sqlite import SqliteStore
 
@@ -104,6 +106,54 @@ async def test_a_build_older_than_the_schema_refuses_to_start_and_changes_nothin
         assert f"knows versions up to {latest[0] - 1}" in message
         assert "Start the newer build again, or go back to a backup" in message
         assert await database.dump() == before
+    finally:
+        await store.close()
+
+
+async def test_tenants_from_before_names_were_folded_are_found_and_sorted_after_it(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def before_folding(backend: str) -> list[Migration]:
+        migrations = load_migrations(backend)
+        return list(takewhile(lambda migration: migration.name != FOLDED_TENANTS, migrations))
+
+    store = await database.open()
+    try:
+        with monkeypatch.context() as patched:
+            for module in (sqlite_store, postgres_store):
+                patched.setattr(module, "load_migrations", before_folding)
+            await store.migrate()
+        for tenant_id, name, email in (
+            ("ten_1", "émile", None),
+            ("ten_2", "Bea", "Straße@Example.com"),
+            ("ten_3", "adam", None),
+        ):
+            if isinstance(store, SqliteStore):
+                await store._write(
+                    "INSERT INTO tenants (id, name, created_at, email) VALUES (?, ?, 0, ?)",
+                    tenant_id,
+                    name,
+                    email,
+                )
+            else:
+                assert isinstance(store, PostgresStore)
+                await store._fetch(
+                    "INSERT INTO tenants (id, name, email) VALUES ($1, $2, $3)",
+                    tenant_id,
+                    name,
+                    email,
+                )
+        await store.migrate()
+
+        assert (await store.tenant_for_email("strasse@example.com", name="x")).id == "ten_2"
+        page = await store.page_tenant_stats(
+            today=date(2026, 1, 1), search="", sort="name", descending=False, after=None, limit=9
+        )
+        assert [stats.tenant.id for stats in page.stats] == ["ten_3", "ten_2", "ten_1"]
+        found = await store.page_tenant_stats(
+            today=date(2026, 1, 1), search="bea", sort="name", descending=False, after=None, limit=9
+        )
+        assert [stats.tenant.id for stats in found.stats] == ["ten_2"]
     finally:
         await store.close()
 

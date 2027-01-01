@@ -6,7 +6,7 @@ ALTER TABLE tenants
     ADD COLUMN name_folded TEXT COLLATE "C",
     ADD COLUMN email_compared TEXT COLLATE "C";
 
-CREATE INDEX tenants_by_email ON tenants (email_compared);
+CREATE INDEX tenants_by_email ON tenants (email_compared, created_at, id);
 CREATE INDEX tenants_by_name ON tenants (name_folded, id);
 CREATE INDEX tenants_by_creation ON tenants (created_at, id);
 -- A page of users counts the keys of each of its users.
