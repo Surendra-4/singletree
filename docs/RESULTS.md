@@ -445,6 +445,26 @@ first start brought the schema to 13 and filled the two new columns of the one t
 answered ready with `mcp:demo` true, `/v1/meta` gave the version 0.2.1 and `limits.max_note_chars`,
 and the 3 sessions and the note were listed.
 
-Not looked at after this upgrade: a sign-in through a provider, the admin page's users list with
-more than one user, an MCP server that dies, and the interface on a phone. Not tried: PostgreSQL
-and the compose file.
+Looked at afterwards, the same day:
+
+- **The admin page's routes**, on this instance and on a second one with 48 made-up tenants that
+  was upgraded the same way (schema 12 to 13, 48 names and 47 addresses filled). A one-time link
+  signed in and did not work a second time. The overview, the series and one user's page
+  answered. The users list was walked in pages of 7 in each of its ten orders (five sort keys,
+  both directions): every walk returned all 48 users once, in order. A search returned what a
+  filter over all users gives, over ten pages for the widest one.
+- **The tenant a sign-in gets**, on a copy of that second database as 0.2.0 left it. After the
+  migration, each of its 47 addresses found its tenant, also written in capitals and with spaces
+  around it, and no tenant was made. A new address made one tenant, and a second sign-in with it
+  in capitals found that one. SQLite's plan for the lookup is a search of `tenants_by_email`.
+  This is the store's part of a sign-in; the whole sign-in against a stand-in provider is what
+  the browser suite runs on every commit of `main`.
+- **The interface at phone size**, on this instance, in Chromium at 360 px and in WebKit as an
+  iPhone 15: the new-session page, the three sessions with their work opened, and the Memory
+  page. No page was wider than its screen and the console had no error. Each web address in a
+  step or work line took one line (6 in Chromium, 5 in WebKit, 4 of them cut), and no row took
+  more than two. On the Memory page the limit came from the server (400), a note of 500
+  characters brought the warning and a disabled Add, and a short one enabled it again.
+
+Not looked at after this upgrade: a sign-in through a real provider, an MCP server that dies, and
+a real phone. Not tried: PostgreSQL and the compose file.
