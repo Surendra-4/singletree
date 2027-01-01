@@ -1,0 +1,113 @@
+name: Bench baseline
+
+# Singletree's own pass rate on its 30 tasks with one small model on a hosted 4-core runner, with
+# the session log of every attempt kept. One short job at a time. It runs only on bench/ branches;
+# the model and the shards are set in `env` and `matrix` below.
+on:
+  push:
+    branches: ["bench/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-baseline
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      LLAMA: b13368
+      MODEL: Qwen3.5-2B-Q4_K_M
+      MODEL_REPO: unsloth/Qwen3.5-2B-GGUF
+      SHARDS: 4
+      REPEATS: 2
+      TIME_SCALE: 4 # the tasks' time limits were set for a faster machine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - run: docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
+      - name: llama.cpp and the model
+        run: |
+          mkdir -p "$RUNNER_TEMP/llama" "$RUNNER_TEMP/models"
+          curl -sSL --fail -o "$RUNNER_TEMP/llama.tgz" \
+            "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-x64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/llama.tgz" -C "$RUNNER_TEMP/llama"
+          curl -sSL --fail -o "$RUNNER_TEMP/models/$MODEL.gguf" \
+            "https://huggingface.co/$MODEL_REPO/resolve/main/$MODEL.gguf"
+          sha256sum "$RUNNER_TEMP/models/$MODEL.gguf"
+          BIN=$(dirname "$(find "$RUNNER_TEMP/llama" -name llama-server -type f | head -1)")
+          LD_LIBRARY_PATH=$BIN nohup "$BIN/llama-server" -m "$RUNNER_TEMP/models/$MODEL.gguf" \
+            --host 127.0.0.1 --port 18900 -c 16384 --parallel 1 --jinja -t 4 \
+            > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          for _ in $(seq 1 300); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18900/health)" = 200 ] && break
+            sleep 1
+          done
+          curl -s http://127.0.0.1:18900/health
+      - name: The suite with longer time limits, and this shard's tasks
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, shutil
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          suite = temp / "suite"
+          shutil.copytree("bench", suite)
+          scale = int(os.environ["TIME_SCALE"])
+          for toml in suite.glob("tasks/*/task.toml"):
+              text = toml.read_text()
+              toml.write_text(re.sub(r"(?m)^max_seconds = (\d+)", lambda m: f"max_seconds = {int(m[1]) * scale}", text))
+          tasks = sorted(p.name for p in (suite / "tasks").iterdir())
+          mine = [t for i, t in enumerate(tasks) if i % int(os.environ["SHARDS"]) == int(os.environ["SHARD"])]
+          (temp / "task-args").write_text(" ".join(f"--task {t}" for t in mine))
+          print(len(mine), "tasks:", mine)
+          PY
+        env:
+          SHARD: ${{ matrix.shard }}
+      - name: The attempts
+        timeout-minutes: 58
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspaces"
+          cat > "$RUNNER_TEMP/server.toml" <<TOML
+          auth = "none"
+
+          [[endpoints]]
+          name = "default"
+          base_url = "http://127.0.0.1:18900/v1"
+          model = "$MODEL"
+          backend = "llamacpp"
+
+          [sandbox]
+          driver = "docker"
+          image = "singletree-sandbox:latest"
+          root = "$RUNNER_TEMP/workspaces"
+          TOML
+          # shellcheck disable=SC2046
+          uv run singletree bench run --config "$RUNNER_TEMP/server.toml" --suite "$RUNNER_TEMP/suite" \
+            $(cat "$RUNNER_TEMP/task-args") --repeats "$REPEATS" --concurrency 1 --retries 0 \
+            --out "$RUNNER_TEMP/out"
+      - name: What the attempts were
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          for path in pathlib.Path(os.environ["RUNNER_TEMP"], "out").rglob("attempts.jsonl"):
+              for line in path.read_text().splitlines():
+                  r = json.loads(line)
+                  print({k: r.get(k) for k in ("task", "repeat", "pass", "run_status", "error_kind", "steps", "seconds", "prompt_tokens", "completion_tokens", "inconclusive")})
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: baseline-${{ env.MODEL }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+          retention-days: 7
