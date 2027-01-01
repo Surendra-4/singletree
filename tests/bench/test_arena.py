@@ -322,6 +322,7 @@ def test_an_attempts_numbers_come_from_the_call_log_alone() -> None:
         "kind": "structured",
         "finish_reason": "stop",
         "reasoning_chars": 0,
+        "tokens_from": "timings",
         "prompt_ms": 38000.0,
         "predicted_ms": 5000.0,
     }
@@ -334,6 +335,7 @@ def test_an_attempts_numbers_come_from_the_call_log_alone() -> None:
         "kind": "text",
         "finish_reason": "stop",
         "reasoning_chars": 700,
+        "tokens_from": "timings",
         "prompt_ms": 7600.0,
         "predicted_ms": 3000.0,
     }
