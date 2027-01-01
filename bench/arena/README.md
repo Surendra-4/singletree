@@ -1,0 +1,154 @@
+# The arena
+
+The arena runs agent harnesses on the tasks of this suite under the same conditions and records
+results that can be compared: one model server, one wall clock, one grader. It is plain Python
+(standard library only) and Docker. The workflow `.github/workflows/arena.yml` runs it on
+GitHub's runners; `tests/bench/test_arena.py` tests the parts that need neither.
+
+```
+PYTHONPATH=bench python3 -m arena fetch --model 4B --cache CACHE
+docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
+PYTHONPATH=bench python3 -m arena build --harness singletree,pi,mini-swe-agent
+PYTHONPATH=bench python3 -m arena run --harness singletree,pi,mini-swe-agent \
+  --task read-env-default,edit-median --repeats 1 --budget 1200 --checks none \
+  --model 4B --cache CACHE --out OUT
+PYTHONPATH=bench python3 -m arena.summarise OUT/attempts.jsonl
+```
+
+`fetch` downloads llama.cpp (build b13368, the Ubuntu x64 CPU archive) and the model
+(`Qwen3.5-{0.8B,2B,4B}-Q4_K_M.gguf` from unsloth's repositories, at a fixed revision) and checks
+both by sha256. `build` builds `arena-base` on the sandbox image and each harness's image on it.
+`run` makes the attempts; `--deadline UNIX_TIME` leaves out attempts that could not end by then
+and lists them in `run.json`.
+
+## One attempt
+
+1. A fresh `llama-server` is started: `-m MODEL --alias NAME --host BRIDGE --port 8081 -c 16384
+   --parallel 1 --jinja -t THREADS`, where NAME is the file name without `.gguf` and BRIDGE the
+   address this machine has on Docker's default bridge. A restart per attempt empties the KV
+   cache and the host-memory prompt cache (`--cache-ram`, 8 GiB by default in this build), so
+   no attempt starts with a prompt another one left.
+2. The recording proxy (`proxy.py`) starts in its own container, on the bridge and on the
+   network `arena`, which is created with `--internal`.
+3. The workspace is copied fresh from the task into `attempts/<task>.<repeat>.<harness>/work`,
+   byte for byte, and the adapter writes the harness's configuration into `.../home`.
+4. The harness's container runs, from `arena-<harness>`, on the network `arena` only, as the
+   user `arena`, with `--init --memory 4g --pids-limit 1024`, `work` mounted at `/work` (its
+   working directory) and `home` at `/home/arena` (its `$HOME`). It gets the prompt; stdin is
+   empty.
+5. When it exits, or when `--budget` seconds have passed, the container is killed and removed,
+   which ends every process it started. Running out of time is a fail, for every harness.
+6. The proxy is stopped (it records calls still in flight as unfinished), then the server.
+7. A copy of the workspace the harness left is graded in a clean container of the plain sandbox
+   image, with no network: `.singletree/bench` is removed, the task's grader, original files and
+   `bench/lib` are put there, and `sh .singletree/bench/grader/grade.sh` runs from the root under
+   `timeout 180`, as `singletree bench` grades. Exit 0 is a pass.
+
+Harnesses run one after another, never two against one server. Within a block (one task and
+repeat) the harnesses take turns at going first.
+
+## What is the same for every harness, and what is not
+
+- **Tools.** Every harness's image is `arena-base` plus its own runtime under `/opt/<harness>`,
+  off `PATH`: the model's commands find the same programs everywhere (git, python3 with
+  pytest, ripgrep, coreutils), not Node or the harness's Python.
+- **Network.** The network `arena` is internal: no route out. On it are only the harness and
+  the proxy, which forwards only `POST` to `/v1/chat/completions`, `/chat/completions`,
+  `/v1/completions`, `/completions`, `/completion`, `/tokenize`, `/detokenize`,
+  `/apply-template` and `GET` of `/health`, `/v1/health`, `/props`, `/models`, `/v1/models`.
+  Anything else (slot actions, for one) gets 403 and is recorded. The model server listens on
+  the bridge only, which the harness's container is not on. Harnesses are told not to call
+  home where they have a switch for it (below), so that a blocked call costs them no time.
+- **Hidden from the agent.** The grader and the original files are not in any container the
+  agent can reach; results, other attempts and the server's logs are written outside it. The
+  harness's own logs in `home` are writable by the agent's commands, as on a user's machine.
+- **Model and accounting.** One server with the flags above; requests and responses pass
+  through unchanged. Each harness sends what it sends: sampling settings, seeds, thinking
+  switches and output limits are whatever the harness's defaults are, and `first_request.json`
+  shows them.
+- **Clock.** The budget is enforced from outside. A harness's own step or turn caps are set
+  above anything an attempt can reach where the harness has them (see the adapters).
+- **Context window.** 16384 tokens, told to each harness where it has a setting.
+- **Prompt.** The task's prompt as it is. With `--checks prompt` the task's completion checks
+  are added at its end for every harness: "You can check your work with: `COMMAND`". With
+  `--checks none` nobody is told.
+
+Known differences, left as they are because they are how each harness works: Singletree
+switches the model's thinking off where the chat template has a switch (Qwen3.5's template
+thinks by default), asks for a JSON action under a schema, sends `temperature` 0.2 and a seed
+per repeat; Pi and mini-swe-agent send neither a thinking switch nor a seed. The grader ignores
+`.singletree/`, `__pycache__` and `.pytest_cache` when it compares files, and no other
+harness's own directory.
+
+## The adapters
+
+| harness | version | how it runs | set by the arena |
+|---|---|---|---|
+| `singletree` | this checkout | `singletree bench run` on a suite of one task, `unsafe-process` sandbox driver (commands run in the harness's container) | `--retries 0`, `--seed REPEAT`, `--leave-workspaces`, `--budget max_steps=1000000 max_seconds=1000000 max_tokens=1000000000`, `context_window = 16384`; checks as `[[checks]]` only under `--checks prompt` |
+| `pi` | 1.12.0 (npm) | `pi --mode json --no-session --provider arena --model NAME -- PROMPT` | a custom provider (`openai-completions`, `contextWindow` 16384), `compaction.reserveTokens` 4096 and `keepRecentTokens` 8192, `PI_OFFLINE=1` |
+| `mini-swe-agent` | 3.1.0 (PyPI) | `mini --yolo --exit-immediately --cost-limit 0 --model openai/NAME -c mini.yaml ... --task PROMPT` | `model.model_kwargs.api_base`, `model.context_window` 16384, `MSWEA_CONFIGURED`, `LITELLM_LOCAL_MODEL_COST_MAP` |
+
+Pi's default `reserveTokens` (16384) would compact before every turn in a 16384-token window,
+so it is lowered. Pi has no turn cap. mini-swe-agent's `mini.yaml` has no step limit; it ends a
+run after three responses in a row without a usable tool call, and gives each command 30
+seconds; both are its defaults and are kept.
+
+### Adding a harness
+
+A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`core.py`):
+
+- `name`, and `version`: the pinned version its Dockerfile installs.
+- `dockerfile`: next to the module. It starts `ARG BASE` / `FROM ${BASE}`, installs the
+  harness at the pinned version under `/opt/<name>`, leaves `PATH` alone, writes
+  `/opt/<name>/VERSIONS.txt` (what was installed, resolved dependencies included), and
+  downloads only from GitHub releases, npm or PyPI. `build_args` and `build_context` (default:
+  the Dockerfile's directory) are passed to `docker build`.
+- `launch(attempt) -> Launch`: writes the harness's configuration under `attempt.home` (mounted
+  at `/home/arena`) and returns the command to run in `/work`, extra environment variables, and
+  `settings`, a JSON-able record of everything the adapter set. It points the harness at
+  `attempt.base_url` with model `attempt.model`, tells it `attempt.context_window`, passes
+  `attempt.prompt` unchanged, turns off approval prompts and anything that calls home, and sets
+  any step or turn cap high enough that the clock ends the run.
+- `workspace(home, work)`: where the workspace is after the run; by default `work`.
+- `extras(home)`: optional facts from the harness's own logs, such as how it says it ended.
+
+## Results
+
+`OUT/attempts.jsonl` has one line per attempt:
+
+| field | meaning |
+|---|---|
+| `harness`, `harness_version`, `adapter` | which harness, and the adapter's `settings` |
+| `task`, `repeat`, `checks`, `budget_s`, `model` | the conditions |
+| `started_at` | when the attempt started (UTC) |
+| `pass` | graded as solved, in time, with no rig error |
+| `workspace_passes` | the grader's verdict alone, also for an attempt out of time |
+| `timed_out` | the budget ran out and the container was killed |
+| `exit_code`, `seconds` | of the harness's container; `seconds` includes its start |
+| `rig_error` | the rig failed (the model server stopped, a container would not start); not a fail of the harness |
+| `model_calls` | calls to a completion path, unfinished ones included |
+| `prompt_tokens`, `cached_tokens`, `generated_tokens` | sums over the calls, as llama-server counted them (`timings`: `cache_n + prompt_n`, `cache_n`, `predicted_n`; `usage` only where there were no timings) |
+| `call_seconds` | the wall time of each model call, in order |
+| `first_request_tokens`, `first_request_tools`, `first_request_bytes` | of the first model call: system prompt, tool definitions and prompt |
+| `sampling`, `sends_seed` | the first request's fields other than messages and tools |
+| `responses` | model calls by kind: `tool_call` (native), `structured` (the request asked for a schema; Singletree's JSON action), `text_tool_call` (text that looks like a tool call: `<tool_call>`, `<function=`, `"name": ..., "arguments":` and the like), `text`, `empty`, `none` (unfinished) |
+| `finish_reasons`, `reasoning_calls` | finish reasons by count; calls whose answer had reasoning text |
+| `unfinished_calls`, `blocked_calls`, `other_calls` | calls cut off by the end of the attempt; refused paths; calls that were not model calls |
+| `prompt_per_s`, `generated_per_s` | the server's speed over the attempt, to compare runners |
+| `grader_output` | the end of what the grader printed |
+| `extras` | the adapter's `extras` |
+| `containers_left` | arena containers still there after the attempt: should be empty |
+| `logs` | the attempt's folder and the workspace the harness left |
+
+Each attempt's folder holds `prompt.txt`, `launch.json`, `stdout.txt` and `stderr.txt` of the
+harness, `server.log`, `proxy/calls.jsonl` (a line per call: request shape, the last message,
+the answer's start, tool calls, tokens, timings), `proxy/first_request.json` (the first model
+call's body, whole), `home/` (the harness's configuration and own logs), `work/` or the
+adapter's workspace, and `graded/` (the copy the grader ran on). `run.json` holds the
+conditions: harness versions, tasks, the server's flags and version, the model's sha256, the
+machine's CPU, and attempts not run. `versions/<harness>.txt` is each image's `VERSIONS.txt`.
+
+`summarise.py` prints per harness: attempts, passes, timeouts, rig errors, median seconds, mean
+model calls, first-request tokens, prompt, cached and generated tokens, and the attempts with no
+tool call (neither a native call nor a structured answer). It refuses files whose attempts ran
+under different models, checks or budgets.
