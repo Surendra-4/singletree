@@ -302,6 +302,7 @@ def _read_cursor(cursor: str, sort: TenantSort, order: Order) -> TenantPlace:
         raise bad
     if sort != "created":
         return value, user_id
+    assert isinstance(value, str)  # the kind of every sort but runs and tokens
     try:
         moment = datetime.fromisoformat(value)
     except ValueError:
