@@ -604,10 +604,16 @@ for (const theme of THEMES) {
     await page.request.post(`${mock}/__mock/release-tools`);
     await runEnded(page);
     await shot("88-web-done");
-    await log.getByRole("button", { name: /^Read / }).first().click();
+    await log
+      .getByRole("button", { name: /^Read / })
+      .first()
+      .click();
     await shot("89-web-steps");
     // The work line is worded the same way, and comes first.
-    await log.getByRole("button", { name: /^Read https/ }).last().click();
+    await log
+      .getByRole("button", { name: /^Read https/ })
+      .last()
+      .click();
     await shot("89-web-step-opened");
   });
 }
