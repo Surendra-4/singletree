@@ -116,6 +116,22 @@ jobs:
           EOF
           test -z "$(docker ps --all --quiet --filter name=arena-)"
           if pgrep -f llama-server; then exit 1; fi
+      - if: env.MINE != '' && github.event_name == 'push' && matrix.part == 1
+        name: "Network check: the harness's network reaches neither this machine nor the internet"
+        run: |
+          gw=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          python3 -m http.server 8081 --bind "$gw" > /dev/null 2>&1 &
+          listener=$!
+          sleep 2
+          probe() {
+            docker run --rm --network "$1" arena-base:latest \
+              python3 -c "import sys, urllib.request as r; r.urlopen(sys.argv[1], timeout=10)" "$2"
+          }
+          probe bridge "http://$gw:8081/"  # the control: from Docker's bridge the listener answers
+          if probe arena "http://$gw:8081/"; then echo "the arena network reaches this machine"; exit 1; fi
+          if probe arena https://pypi.org/; then echo "the arena network reaches the internet"; exit 1; fi
+          kill "$listener"
+          echo "blocked, as it should be"
       - if: env.MINE != ''
         name: Run
         run: >-

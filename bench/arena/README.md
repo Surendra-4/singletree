@@ -60,6 +60,8 @@ repeat) the harnesses take turns at going first.
   Anything else (slot actions, for one) gets 403 and is recorded. The model server listens on
   the bridge only, which the harness's container is not on. Harnesses are told not to call
   home where they have a switch for it (below), so that a blocked call costs them no time.
+  The push smoke checks the isolation: a listener on this machine's bridge address answers a
+  container on Docker's bridge but not one on `arena`, and pypi.org is not reached from `arena`.
 - **Hidden from the agent.** The grader and the original files are not in any container the
   agent can reach; results, other attempts and the server's logs are written outside it. The
   harness's own logs in `home` are writable by the agent's commands, as on a user's machine.
