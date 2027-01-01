@@ -24,7 +24,15 @@ from pydantic import JsonValue, ValidationError
 from singletree.config import McpServerConfig
 from singletree.events import SessionConfig, ToolsOffered
 from singletree.mcpclient.connection import Connection, list_tools, reason
-from singletree.mcpclient.listing import Listing, Offered, pin, shortlist
+from singletree.mcpclient.listing import (
+    Clash,
+    Listing,
+    Names,
+    Offered,
+    differs_from_pin,
+    pin,
+    shortlist,
+)
 from singletree.mcpclient.results import argument_problem, read_result
 from singletree.metrics import Metrics
 from singletree.protocols import SingletreeError, Tool, ToolContext, ToolOutput, ToolSpec
@@ -393,7 +401,7 @@ class McpManager:
                 )
             server.problem = "unreachable"
             return
-        wrong = server.config.pin is not None and digest != server.config.pin
+        wrong = differs_from_pin(server.config, digest)
         if wrong and server.problem != "pin_mismatch":
             logger.warning(
                 "the tools of an MCP server differ from its pin; they are not offered",
@@ -413,33 +421,31 @@ class McpManager:
             for clash in self._clashes():
                 logger.warning("two tools would have one name", extra={"clash": clash})
 
+    def _claims(self) -> tuple[Names, list[Clash]]:
+        """Who has each name among the tools the servers offer now, and the tools that get none."""
+        names = Names(self._taken)
+        clashes = [
+            clash
+            for name, server in self._servers.items()
+            if server.problem is None
+            for tool in server.listing.offered
+            if (clash := names.claim(name, tool)) is not None
+        ]
+        return names, clashes
+
     def _offerable(self) -> dict[str, tuple[_Server, Offered]]:
         """By name, the tools the servers offer now. Of two that would have one name, that of the
         server configured first."""
-        tools: dict[str, tuple[_Server, Offered]] = {}
-        for server in self._servers.values():
-            if server.problem is None:
-                for tool in server.listing.offered:
-                    if not self._taken(tool.spec.name):
-                        tools.setdefault(tool.spec.name, (server, tool))
-        return tools
+        names, _ = self._claims()
+        return {name: (self._servers[server], tool) for name, (server, tool) in names.held.items()}
 
     def _clashes(self) -> list[str]:
-        holders: dict[str, str] = {}
-        clashes = []
-        for server in self._servers.values():
-            if server.problem is not None:
-                continue
-            for tool in server.listing.offered:
-                name = tool.spec.name
-                holder = f"the tool {tool.tool!r} of the MCP server {server.config.name}"
-                if self._taken(name):
-                    clashes.append(f"{name}: a tool of Singletree itself and {holder}")
-                elif name in holders:
-                    clashes.append(f"{name}: {holders[name]} and {holder}")
-                else:
-                    holders[name] = holder
-        return clashes
+        _, clashes = self._claims()
+        return [
+            f"{clash.tool.spec.name}: {_holder(clash.holder)} and "
+            f"{_holder((clash.server, clash.tool))}"
+            for clash in clashes
+        ]
 
     def _count(self, server: _Server, outcome: str) -> None:
         self._metrics.mcp_calls.labels(server.config.name, outcome).inc()
@@ -454,6 +460,13 @@ class _SourceTool:
 
     async def run(self, args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
         return await self._manager.call(self.spec.name, args, ctx)
+
+
+def _holder(holder: tuple[str, Offered] | None) -> str:
+    if holder is None:
+        return "a tool of Singletree itself"
+    server, tool = holder
+    return f"the tool {tool.tool!r} of the MCP server {server}"
 
 
 def _not_run(name: str, server: str) -> ToolOutput:
