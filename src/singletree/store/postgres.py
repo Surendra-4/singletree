@@ -293,8 +293,7 @@ _FOUND = (
     " OR strpos(t.email_compared, {search}) > 0)"
 )
 _COUNT_FOUND = (
-    "SELECT count(*) AS total, count(*) FILTER (WHERE {found}) AS matching"
-    " FROM tenants AS t"
+    "SELECT count(*) AS total, count(*) FILTER (WHERE {found}) AS matching FROM tenants AS t"
 )
 _COUNT_FOUND_TENANTS = _COUNT_FOUND.format(found=_FOUND.format(search="$1"))
 

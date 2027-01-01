@@ -298,12 +298,10 @@ _PLACES: dict[TenantSort, str] = {
     "last_active": f"coalesce({_LAST_ACTIVE}, '')",
 }
 _FOUND = (
-    "(:search = '' OR instr(t.name_folded, :search) > 0"
-    " OR instr(t.email_compared, :search) > 0)"
+    "(:search = '' OR instr(t.name_folded, :search) > 0 OR instr(t.email_compared, :search) > 0)"
 )
 _COUNT_FOUND = (
-    "SELECT count(*) AS total, count(*) FILTER (WHERE {found}) AS matching"
-    " FROM tenants AS t"
+    "SELECT count(*) AS total, count(*) FILTER (WHERE {found}) AS matching FROM tenants AS t"
 )
 COUNT_FOUND_TENANTS = _COUNT_FOUND.format(found=_FOUND)
 # The oldest tenant with an address, by the form Python made when it was stored: SQLite's idea
