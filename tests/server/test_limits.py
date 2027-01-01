@@ -217,7 +217,7 @@ async def test_a_tenant_at_its_session_limit_cannot_create_fork_or_import_anothe
         for response in refused:
             assert response.status_code == 429
             assert response.json()["error"]["kind"] == "too_many_sessions"
-            assert int(response.headers["retry-after"]) >= 1
+            assert "retry-after" not in response.headers  # no short wait makes room
         assert theirs.status_code == 201
         assert await harness.store.count_sessions(harness.tenant_id) == 3
         assert harness.sandboxes.clones == [(first, None, forked.json()["id"], harness.tenant_id)]
