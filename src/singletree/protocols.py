@@ -212,6 +212,33 @@ class TenantStats(Frozen):
     tokens_30d: int  # prompt and completion, of the same days
 
 
+TenantSort = Literal["last_active", "name", "created", "runs", "tokens"]
+type TenantPlace = tuple[str | datetime | int, str]
+
+
+def tenant_place(stats: TenantStats, sort: TenantSort) -> TenantPlace:
+    """Where a tenant stands in a list sorted by `sort`: in the order of this value as Python
+    compares it, text by code point, and then of the id."""
+    match sort:
+        case "name":
+            return stats.tenant.name.casefold(), stats.tenant.id
+        case "created":
+            return stats.tenant.created_at, stats.tenant.id
+        case "runs":
+            return stats.runs_30d, stats.tenant.id
+        case "tokens":
+            return stats.tokens_30d, stats.tenant.id
+        case _:  # last_active, and a tenant never active sorts as the earliest
+            day = stats.last_active_day
+            return "" if day is None else day.isoformat(), stats.tenant.id
+
+
+class TenantPage(Frozen):
+    total: int  # every tenant
+    matching: int  # those the search finds
+    stats: tuple[TenantStats, ...]
+
+
 class AdminSession(Frozen):
     """A sign-in to the admin page that has neither run out nor been ended."""
 
@@ -521,11 +548,24 @@ class EventStore(Protocol):
         `until`, both included. A day without one is not in the answer."""
         ...
 
-    async def list_tenant_stats(
-        self, *, today: date, tenant_id: str | None = None
-    ) -> list[TenantStats]:
-        """Every tenant with what it keeps and uses, oldest first; or only the one with this
-        id, and none when there is no such tenant."""
+    async def read_tenant_stats(self, *, today: date, tenant_id: str) -> TenantStats | None:
+        """The tenant with what it keeps and uses; None when there is no such tenant."""
+        ...
+
+    async def page_tenant_stats(
+        self,
+        *,
+        today: date,
+        search: str,
+        sort: TenantSort,
+        descending: bool,
+        after: TenantPlace | None,
+        limit: int,
+    ) -> TenantPage:
+        """At most `limit` tenants with what each keeps and uses, in the order of
+        `tenant_place`, reversed when `descending`, from the first past `after` in that order.
+        Only those whose casefolded name or `emails.compared` email holds `search`, which is
+        given casefolded. Reads the page, and of the other tenants what they are sorted by."""
         ...
 
     # Signing in to the admin page. Codes and session tokens are secrets like API keys: only

@@ -51,6 +51,9 @@ from singletree.protocols import (
     SessionStatus,
     Tenant,
     TenantCounts,
+    TenantPage,
+    TenantPlace,
+    TenantSort,
     TenantStats,
     TenantUsage,
 )
@@ -63,7 +66,7 @@ from singletree.store.keys import (
     new_secret,
     secret_prefix,
 )
-from singletree.store.migrations import load_migrations, outstanding
+from singletree.store.migrations import FOLDED_TENANTS, load_migrations, outstanding
 from singletree.store.usage import Counts, counts_of, first_of
 
 _BUSY_TIMEOUT_S = 5
@@ -253,45 +256,75 @@ SELECT date(created_at / 1000000, 'unixepoch') AS day, count(*) AS tenants
 FROM tenants WHERE created_at >= :since AND created_at < :after
 GROUP BY day
 """
-# One row per tenant, from one pass each over the tenants, their keys and their sessions, the
-# usage of the last 30 days, and one look into the usage of each tenant, newest day first, for
-# the last day it was active. For one tenant the same, narrowed to it.
+# Tenants with what each keeps and uses: the one asked for, or a page of them. Each number is a
+# look by an index into the tenant's usage, sessions or keys.
+_LAST_ACTIVE = (
+    "(SELECT max(day) FROM tenant_usage WHERE tenant_id = t.id AND (sessions > 0 OR runs > 0))"
+)
+_RUNS = (
+    "(SELECT coalesce(sum(runs), 0) FROM tenant_usage"
+    " WHERE tenant_id = t.id AND day BETWEEN :month AND :today)"
+)
+_TOKENS = (
+    "(SELECT coalesce(sum(prompt_tokens + completion_tokens), 0) FROM tenant_usage"
+    " WHERE tenant_id = t.id AND day BETWEEN :month AND :today)"
+)
 _TENANT_STATS = """
-WITH recent AS (
-    SELECT tenant_id, sum(runs) AS runs, sum(prompt_tokens + completion_tokens) AS tokens
-    FROM tenant_usage {by_day} WHERE day BETWEEN :month AND :today AND {of_one}
-    GROUP BY tenant_id
-), held AS (
-    SELECT tenant_id, count(*) AS sessions FROM sessions WHERE {of_one} GROUP BY tenant_id
-), busy AS (
-    SELECT DISTINCT tenant_id FROM sessions
-    WHERE (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > :now)
-        AND {of_one}
-), keyed AS (
-    SELECT tenant_id, count(*) AS keys FROM api_keys WHERE {of_one} GROUP BY tenant_id
-)
-SELECT t.id, t.name, t.email, t.created_at,
-    (SELECT max(day) FROM tenant_usage
-        WHERE tenant_id = t.id AND (sessions > 0 OR runs > 0)) AS last_active_day,
-    busy.tenant_id IS NOT NULL AS active_now,
-    coalesce(held.sessions, 0) AS sessions,
-    coalesce(keyed.keys, 0) AS keys,
-    coalesce(recent.runs, 0) AS runs_30d,
-    coalesce(recent.tokens, 0) AS tokens_30d
-FROM tenants AS t
-LEFT JOIN recent ON recent.tenant_id = t.id
-LEFT JOIN held ON held.tenant_id = t.id
-LEFT JOIN busy ON busy.tenant_id = t.id
-LEFT JOIN keyed ON keyed.tenant_id = t.id
-WHERE {the_one}
-ORDER BY t.created_at, t.id
+SELECT t.id, t.name, t.email, t.created_at, {last_active} AS last_active_day,
+    EXISTS (SELECT 1 FROM sessions WHERE tenant_id = t.id
+        AND (pending = 1 OR lease_owner IS NOT NULL) AND (pending = 1 OR lease_until > :now))
+        AS active_now,
+    (SELECT count(*) FROM sessions WHERE tenant_id = t.id) AS sessions,
+    (SELECT count(*) FROM api_keys WHERE tenant_id = t.id) AS keys,
+    {runs} AS runs_30d, {tokens} AS tokens_30d
+FROM ({tenants}) AS t
+ORDER BY {order}
 """
-LIST_TENANT_STATS = _TENANT_STATS.format(
-    by_day="INDEXED BY tenant_usage_by_day", of_one="TRUE", the_one="TRUE"
+# A page: the tenants the search finds in the order of their places, from past the one at :place
+# and :id. A search reads every tenant. Without one, a sort by name or time reads the page alone
+# by its index, and the other sorts work out what they sort by for every tenant.
+_PAGE = (
+    "SELECT t.*, {place} AS place FROM tenants AS t WHERE {found}{past}"
+    " ORDER BY place {direction}, t.id {direction} LIMIT :limit"
 )
-READ_TENANT_STATS = _TENANT_STATS.format(
-    by_day="", of_one="tenant_id = :tenant", the_one="t.id = :tenant"
+_PAST = " AND ({place}, t.id) {beyond} (:place, :id)"
+# What a page is sorted by, as `tenant_place` has it: text compares by code point, as BINARY
+# does, and a day is ISO text here, so a tenant never active gets the empty text.
+_PLACES: dict[TenantSort, str] = {
+    "name": "t.name_folded",
+    "created": "t.created_at",
+    "runs": _RUNS,
+    "tokens": _TOKENS,
+    "last_active": f"coalesce({_LAST_ACTIVE}, '')",
+}
+_FOUND = (
+    "(:search = '' OR instr(t.name_folded, :search) > 0"
+    " OR instr(t.email_compared, :search) > 0)"
 )
+_COUNT_FOUND = (
+    "SELECT count(*) AS total, count(*) FILTER (WHERE {found}) AS matching"
+    " FROM tenants AS t"
+)
+COUNT_FOUND_TENANTS = _COUNT_FOUND.format(found=_FOUND)
+
+
+def _tenant_stats_of(tenants: str, order: str) -> str:
+    return _TENANT_STATS.format(
+        last_active=_LAST_ACTIVE, runs=_RUNS, tokens=_TOKENS, tenants=tenants, order=order
+    )
+
+
+READ_TENANT_STATS = _tenant_stats_of("SELECT * FROM tenants WHERE id = :tenant", "t.id")
+
+
+def _page_of_tenant_stats(sort: TenantSort, *, descending: bool, after: bool) -> str:
+    place = _PLACES[sort]
+    direction, beyond = ("DESC", "<") if descending else ("ASC", ">")
+    past = _PAST.format(place=place, beyond=beyond) if after else ""
+    page = _PAGE.format(place=place, found=_FOUND, past=past, direction=direction)
+    return _tenant_stats_of(page, f"t.place {direction}, t.id {direction}")
+
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 _EVENT_DATA: TypeAdapter[EventData] = TypeAdapter(EventData)
@@ -317,6 +350,24 @@ def _statements(script: str) -> Iterator[str]:
         if sqlite3.complete_statement(statement):
             yield statement
             statement = ""
+
+
+def _fold_tenants(db: sqlite3.Connection) -> None:
+    """Fill the columns `FOLDED_TENANTS` adds for the tenants made before it."""
+    rows = db.execute("SELECT id, name, email FROM tenants").fetchall()
+    db.executemany(
+        "UPDATE tenants SET name_folded = ?, email_compared = ? WHERE id = ?",
+        [(row["name"].casefold(), _compared(row["email"]), row["id"]) for row in rows],
+    )
+
+
+def _compared(email: str | None) -> str | None:
+    return None if email is None else compared(email)
+
+
+def _bound(value: str | datetime | int) -> str | int:
+    """A value of `tenant_place` as it is stored."""
+    return _micros(value) if isinstance(value, datetime) else value
 
 
 def _tenant(row: sqlite3.Row) -> Tenant:
@@ -600,6 +651,8 @@ class SqliteStore:
             for migration in outstanding(migrations, applied):
                 for statement in _statements(migration.sql):
                     db.execute(statement)
+                if migration.name == FOLDED_TENANTS:
+                    _fold_tenants(db)
                 db.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
                     (migration.version, migration.name, applied_at),
@@ -612,17 +665,23 @@ class SqliteStore:
     async def create_tenant(self, name: str, *, email: str | None = None) -> Tenant:
         tenant = Tenant(id=new_id("ten"), name=name, created_at=self._now(), email=email)
         await self._write(
-            "INSERT INTO tenants (id, name, created_at, email) VALUES (?, ?, ?, ?)",
+            "INSERT INTO tenants (id, name, created_at, email, name_folded, email_compared)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
             tenant.id,
             tenant.name,
             _micros(tenant.created_at),
             tenant.email,
+            name.casefold(),
+            _compared(email),
         )
         return tenant
 
     async def set_tenant_email(self, tenant_id: str, email: str | None) -> None:
         rows = await self._write(
-            "UPDATE tenants SET email = ? WHERE id = ? RETURNING id", email, tenant_id
+            "UPDATE tenants SET email = ?, email_compared = ? WHERE id = ? RETURNING id",
+            email,
+            _compared(email),
+            tenant_id,
         )
         if not rows:
             raise NotFound(f"tenant {tenant_id}")
@@ -1098,17 +1157,39 @@ class SqliteStore:
         )
         return {date.fromisoformat(row["day"]): row["tenants"] for row in rows}
 
-    async def list_tenant_stats(
-        self, *, today: date, tenant_id: str | None = None
-    ) -> list[TenantStats]:
+    async def read_tenant_stats(self, *, today: date, tenant_id: str) -> TenantStats | None:
         rows = await self._read(
-            LIST_TENANT_STATS if tenant_id is None else READ_TENANT_STATS,
+            READ_TENANT_STATS,
             tenant=tenant_id,
             today=today.isoformat(),
             month=first_of(today, 30).isoformat(),
             now=_micros(self._now()),
         )
-        return [_tenant_stats(row) for row in rows]
+        return _tenant_stats(rows[0]) if rows else None
+
+    async def page_tenant_stats(
+        self,
+        *,
+        today: date,
+        search: str,
+        sort: TenantSort,
+        descending: bool,
+        after: TenantPlace | None,
+        limit: int,
+    ) -> TenantPage:
+        (counts,) = await self._read(COUNT_FOUND_TENANTS, search=search)
+        place, tenant_id = after or ("", "")
+        rows = await self._read(
+            _page_of_tenant_stats(sort, descending=descending, after=after is not None),
+            search=search,
+            place=_bound(place),
+            id=tenant_id,
+            limit=limit,
+            today=today.isoformat(),
+            month=first_of(today, 30).isoformat(),
+            now=_micros(self._now()),
+        )
+        return TenantPage(**dict(counts), stats=tuple(_tenant_stats(row) for row in rows))
 
     # ---- signing in to the admin page
 
@@ -1205,15 +1286,25 @@ class SqliteStore:
         made = Tenant(id=new_id("ten"), name=name, created_at=self._now(), email=email)
 
         def find_or_make(db: sqlite3.Connection) -> Tenant:
-            # Looked through here and not by SQLite, whose idea of case is that of ASCII only.
-            for row in db.execute(
-                "SELECT * FROM tenants WHERE email IS NOT NULL ORDER BY created_at, id"
-            ).fetchall():
-                if compared(row["email"]) == email:
-                    return _tenant(row)
+            # By the form Python made when the address was stored: SQLite's idea of case is that
+            # of ASCII only.
+            found = db.execute(
+                "SELECT * FROM tenants WHERE email_compared = ? ORDER BY created_at, id LIMIT 1",
+                (email,),
+            ).fetchone()
+            if found is not None:
+                return _tenant(found)
             db.execute(
-                "INSERT INTO tenants (id, name, created_at, email) VALUES (?, ?, ?, ?)",
-                (made.id, made.name, _micros(made.created_at), made.email),
+                "INSERT INTO tenants (id, name, created_at, email, name_folded, email_compared)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    made.id,
+                    made.name,
+                    _micros(made.created_at),
+                    made.email,
+                    name.casefold(),
+                    compared(email),
+                ),
             )
             return made
 
