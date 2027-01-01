@@ -433,6 +433,8 @@ export interface Limits {
   max_subagent_steps: number;
   /** The most completion checks one message may bring. Older servers have no such limit. */
   max_checks_per_message?: number;
+  /** The most characters a note may have (`[memory]`). Older servers do not say. */
+  max_note_chars?: number;
 }
 
 export interface Meta {
