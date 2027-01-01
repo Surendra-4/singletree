@@ -391,6 +391,18 @@ The steps above, and these facts:
   session of their own.
 - If your Prometheus has a copy of the alert rules, copy `deploy/prometheus/alerts.yml` again.
 
+### From 0.2.0 to 0.2.1
+
+The steps above, and these facts:
+
+- **Make the backup with 0.2.0.** The schema goes from 12 to 13 on SQLite and from 14 to 15 on
+  PostgreSQL: the tenants get two columns that a sign-in and the admin page's users list are read
+  by, filled for the tenants already there in the same step. 0.2.0 refuses to start on the newer
+  database, so going back means restoring that backup, see "Rollback".
+- No configuration change is needed.
+- `/readyz` and `/metrics` now have an MCP server pinged, see "MCP servers". If your Prometheus has
+  a copy of the alert rules, they need no change: `McpServerAway` reads the same metric.
+
 ## Rollback
 
 Set `IMAGE_TAG` in `deploy/.env` back to the version before, and:
