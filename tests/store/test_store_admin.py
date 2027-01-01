@@ -21,6 +21,11 @@ from singletree.protocols import (
     EventStore,
     NotFound,
     TenantCounts,
+    TenantPage,
+    TenantPlace,
+    TenantSort,
+    TenantStats,
+    tenant_place,
 )
 from singletree.store.memory import MemoryStore
 from singletree.store.postgres import PostgresStore
@@ -75,6 +80,21 @@ async def age(store: EventStore, days: int) -> None:
 
 def day_of(moment: datetime) -> date:
     return moment.astimezone(UTC).date()
+
+
+async def listed(
+    store: EventStore,
+    today: date,
+    sort: TenantSort,
+    *,
+    descending: bool = False,
+    search: str = "",
+    after: TenantPlace | None = None,
+    limit: int = 100,
+) -> TenantPage:
+    return await store.page_tenant_stats(
+        today=today, search=search, sort=sort, descending=descending, after=after, limit=limit
+    )
 
 
 async def test_a_tenant_keeps_the_email_it_is_given(backend: Backend) -> None:
@@ -158,7 +178,8 @@ async def test_tokens_without_a_new_session_or_run_do_not_make_a_tenant_active(
         created: used(1, sessions=1, runs=1),
         today: used(0, completed=1, prompt_tokens=30, completion_tokens=5),
     }
-    (stats,) = await store.list_tenant_stats(today=today)
+    stats = await store.read_tenant_stats(today=today, tenant_id=tenant.id)
+    assert stats is not None
     assert (stats.last_active_day, stats.runs_30d, stats.tokens_30d) == (created, 1, 35)
 
 
@@ -235,9 +256,9 @@ async def test_a_tenant_is_listed_with_what_it_keeps_and_uses(backend: Backend) 
     await store.append(queued.id, [*RUN, message(1)], wake=True)
     today = day_of(ada.created_at)
 
-    everyone = await store.list_tenant_stats(today=today)
+    everyone = await listed(store, today, "created")
 
-    mine, others = everyone
+    mine, others = everyone.stats
     assert mine.tenant == ada.model_copy(update={"created_at": ada.created_at - timedelta(days=30)})
     assert (mine.last_active_day, mine.active_now, mine.sessions, mine.keys) == (today, True, 2, 2)
     assert (mine.runs_30d, mine.tokens_30d) == (1, 35)
@@ -249,8 +270,107 @@ async def test_a_tenant_is_listed_with_what_it_keeps_and_uses(backend: Backend) 
         0,
     )
     assert (others.runs_30d, others.tokens_30d) == (0, 0)
-    assert await store.list_tenant_stats(today=today, tenant_id=ada.id) == [mine]
-    assert await store.list_tenant_stats(today=today, tenant_id="ten_missing") == []
+    assert await store.read_tenant_stats(today=today, tenant_id=ada.id) == mine
+    assert await store.read_tenant_stats(today=today, tenant_id="ten_missing") is None
+
+
+async def some_tenants(store: EventStore) -> tuple[date, dict[str, str]]:
+    """Names that case, code points and a locale would each sort another way, two pairs of them
+    equal when casefolded; tenants never active and without an email; equal numbers and days.
+    The day it is for the store, and the ids by name."""
+    made = [await store.create_tenant("émile", email="Émile@example.com")]
+    session = await store.create_session(made[0].id, SessionConfig())
+    await store.append(session.id, RUN)
+    await age(store, 3)
+    for name, email in (
+        ("bea", None),
+        ("Bea", "bea@example.com"),
+        ("adam", "ADAM@example.com"),
+        ("fred", "Fred@Example.com"),
+        ("Straße", "straße@example.com"),
+        ("STRASSE", None),
+    ):
+        made.append(await store.create_tenant(name, email=email))
+        if name in ("adam", "fred"):
+            session = await store.create_session(made[-1].id, SessionConfig())
+            await store.append(session.id, RUN)
+            await store.append(session.id, RUN)
+    return day_of(made[-1].created_at), {tenant.name: tenant.id for tenant in made}
+
+
+def by_id(ids: dict[str, str], *names: str) -> list[str]:
+    return sorted(names, key=ids.__getitem__)
+
+
+@pytest.mark.parametrize("sort", ["last_active", "name", "created", "runs", "tokens"])
+@pytest.mark.parametrize("descending", [False, True])
+async def test_tenants_are_listed_in_the_order_of_their_places_a_page_at_a_time(
+    backend: Backend, sort: TenantSort, descending: bool
+) -> None:
+    store = backend.store
+    today, ids = await some_tenants(store)
+    everyone = [await store.read_tenant_stats(today=today, tenant_id=i) for i in ids.values()]
+    expected = sorted(everyone, key=lambda stats: tenant_place(stats, sort), reverse=descending)
+
+    paged: list[TenantStats] = []
+    after = None
+    while True:
+        page = await listed(store, today, sort, descending=descending, after=after, limit=2)
+        assert (page.total, page.matching) == (7, 7)
+        paged += page.stats
+        if len(page.stats) < 2:
+            break
+        after = tenant_place(page.stats[-1], sort)
+
+    assert paged == expected
+
+
+async def test_names_sort_casefolded_by_code_point_and_those_never_active_first(
+    backend: Backend,
+) -> None:
+    """Not as a locale would: there `émile` comes before `fred`."""
+    store = backend.store
+    today, ids = await some_tenants(store)
+
+    async def names(sort: TenantSort, *, descending: bool = False) -> list[str]:
+        page = await listed(store, today, sort, descending=descending)
+        return [stats.tenant.name for stats in page.stats]
+
+    equal_names = [*by_id(ids, "bea", "Bea"), "fred", *by_id(ids, "Straße", "STRASSE")]
+    assert await names("name") == ["adam", *equal_names, "émile"]
+    never = by_id(ids, "bea", "Bea", "Straße", "STRASSE")
+    today_too = by_id(ids, "adam", "fred")
+    assert await names("last_active") == [*never, "émile", *today_too]
+    assert await names("last_active", descending=True) == [*today_too[::-1], "émile", *never[::-1]]
+    assert (await names("runs", descending=True))[:3] == [*today_too[::-1], "émile"]
+
+
+async def test_a_search_finds_a_part_of_a_casefolded_name_or_email(backend: Backend) -> None:
+    store = backend.store
+    today, ids = await some_tenants(store)
+
+    async def found(search: str) -> tuple[int, int, list[str]]:
+        page = await listed(store, today, "name", search=search)
+        return page.total, page.matching, [stats.tenant.name for stats in page.stats]
+
+    assert await found("strasse") == (7, 2, by_id(ids, "Straße", "STRASSE"))
+    assert await found("émile@") == (7, 1, ["émile"])
+    assert await found("nobody") == (7, 0, [])
+    everyone = await found("")
+    assert everyone[:2] == (7, 7)
+    with_email = ["adam", "Bea", "fred", "Straße", "émile"]
+    assert await found("@example.com") == (7, 5, with_email)
+    first = await listed(store, today, "name", search="@example.com", descending=True, limit=3)
+    rest = await listed(
+        store,
+        today,
+        "name",
+        search="@example.com",
+        descending=True,
+        after=tenant_place(first.stats[-1], "name"),
+    )
+    assert [stats.tenant.name for stats in (*first.stats, *rest.stats)] == with_email[::-1]
+    assert (rest.total, rest.matching) == (7, 5)
 
 
 async def test_a_sign_in_code_works_once_and_stores_no_secret(backend: Backend) -> None:

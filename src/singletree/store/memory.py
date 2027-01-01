@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from operator import add
+from operator import add, gt, lt
 
 from singletree.emails import compared
 from singletree.events import (
@@ -42,8 +42,12 @@ from singletree.protocols import (
     SessionStatus,
     Tenant,
     TenantCounts,
+    TenantPage,
+    TenantPlace,
+    TenantSort,
     TenantStats,
     TenantUsage,
+    tenant_place,
 )
 from singletree.store.keys import (
     ADMIN_CODE_PREFIX,
@@ -87,6 +91,10 @@ def _first_after[T](entries: Sequence[tuple[int, T]], seq: int) -> tuple[int, T]
 
 def _was_active(counts: Counts) -> bool:
     return counts.sessions > 0 or counts.runs > 0
+
+
+def _finds(search: str, tenant: Tenant) -> bool:
+    return search in tenant.name.casefold() or search in compared(tenant.email or "")
 
 
 def _answer(s: _Session, message: tuple[int, UserMessage] | None) -> RunOutcome | None:
@@ -563,14 +571,27 @@ class MemoryStore:
         days = (tenant.created_at.date() for tenant in self._tenants.values())
         return dict(Counter(day for day in days if since <= day <= until))
 
-    async def list_tenant_stats(
-        self, *, today: date, tenant_id: str | None = None
-    ) -> list[TenantStats]:
-        return [
-            self._stats(tenant, today)
-            for tenant in await self.list_tenants()
-            if tenant_id in (None, tenant.id)
-        ]
+    async def read_tenant_stats(self, *, today: date, tenant_id: str) -> TenantStats | None:
+        tenant = self._tenants.get(tenant_id)
+        return None if tenant is None else self._stats(tenant, today)
+
+    async def page_tenant_stats(
+        self,
+        *,
+        today: date,
+        search: str,
+        sort: TenantSort,
+        descending: bool,
+        after: TenantPlace | None,
+        limit: int,
+    ) -> TenantPage:
+        everyone = [self._stats(tenant, today) for tenant in self._tenants.values()]
+        found = [stats for stats in everyone if _finds(search, stats.tenant)]
+        ordered = sorted(found, key=lambda stats: tenant_place(stats, sort), reverse=descending)
+        if after is not None:
+            beyond = lt if descending else gt
+            ordered = [stats for stats in ordered if beyond(tenant_place(stats, sort), after)]
+        return TenantPage(total=len(everyone), matching=len(found), stats=tuple(ordered[:limit]))
 
     def _stats(self, tenant: Tenant, today: date) -> TenantStats:
         usage = {day: c for (owner, day), c in self._usage.items() if owner == tenant.id}

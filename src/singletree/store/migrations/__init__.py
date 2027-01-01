@@ -7,6 +7,9 @@ The version also speaks for what is stored as JSON, a session's config and the e
 one of their models adds a file as well, so that an older build refuses the database
 (`SchemaTooNew`) and does not fail on its rows. When no table changes the file holds a comment
 that names the change and `SELECT 1;`, because PostgreSQL's driver needs a statement.
+
+One migration is finished in Python, in the same transaction: `FOLDED_TENANTS` adds columns that
+only Python's idea of case can fill.
 """
 
 from __future__ import annotations
@@ -16,6 +19,8 @@ from importlib import resources
 from typing import Literal, NamedTuple
 
 from singletree.protocols import SingletreeError
+
+FOLDED_TENANTS = "tenants_folded"
 
 
 class Migration(NamedTuple):

@@ -22,11 +22,12 @@ from singletree.store.sqlite import (
     COUNT_SESSIONS,
     LIST_FAMILY,
     LIST_LIVE,
-    LIST_TENANT_STATS,
     READ_DAYS,
     READ_TENANT_DAYS,
     READ_TENANT_STATS,
+    TENANT_BY_EMAIL,
     SqliteStore,
+    page_of_tenant_stats,
 )
 
 from .conftest import add_tenants
@@ -212,7 +213,8 @@ async def test_listing_a_family_goes_to_its_sessions_and_to_single_events_of_eac
 
 def plan_of(path: Path, query: str) -> list[str]:
     """The steps of a query of the admin page, with something bound to each of its names."""
-    asked = dict.fromkeys(("today", "week", "month", "since", "until", "tenant"), "x")
+    names = ("today", "week", "month", "since", "until", "tenant", "search", "place", "id", "email")
+    asked = dict.fromkeys(names, "x")
     with contextlib.closing(sqlite3.connect(path)) as db:
         rows = db.execute(f"EXPLAIN QUERY PLAN {query}", asked | {"now": 0, "limit": 5})
         return [row[-1] for row in rows]
@@ -227,11 +229,20 @@ def plan_of(path: Path, query: str) -> list[str]:
         (COUNT_LIVE, ["sessions USING INDEX sessions_active"]),
         (LIST_LIVE, ["s USING INDEX sessions_active"]),
         (
-            LIST_TENANT_STATS,
+            page_of_tenant_stats("name", descending=False, after=True),
             [
-                "tenant_usage USING INDEX tenant_usage_by_day (day>",
-                "tenant_usage USING PRIMARY KEY (tenant_id=?",
+                "t USING INDEX tenants_by_name",
+                "sessions USING COVERING INDEX sessions_by_tenant (tenant_id=?)",
+                "api_keys USING COVERING INDEX api_keys_by_tenant (tenant_id=?)",
             ],
+        ),
+        (
+            page_of_tenant_stats("created", descending=True, after=True),
+            ["t USING INDEX tenants_by_creation"],
+        ),
+        (
+            page_of_tenant_stats("last_active", descending=True, after=False),
+            ["tenant_usage USING PRIMARY KEY (tenant_id=?"],
         ),
         (
             READ_TENANT_STATS,
@@ -240,8 +251,20 @@ def plan_of(path: Path, query: str) -> list[str]:
                 "sessions USING COVERING INDEX sessions_by_tenant (tenant_id=?)",
             ],
         ),
+        (TENANT_BY_EMAIL, ["tenants USING INDEX tenants_by_email (email_compared=?)"]),
     ],
-    ids=["active", "days", "tenant days", "live count", "live list", "users", "one user"],
+    ids=[
+        "active",
+        "days",
+        "tenant days",
+        "live count",
+        "live list",
+        "users by name",
+        "users by time",
+        "users by activity",
+        "one user",
+        "user by email",
+    ],
 )
 async def test_what_the_admin_page_asks_goes_by_an_index(
     store: SqliteStore, tmp_path: Path, query: str, reads: list[str]

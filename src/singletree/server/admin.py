@@ -20,7 +20,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
-from singletree.protocols import AdminSession, DayUsage, TenantStats
+from singletree.protocols import (
+    AdminSession,
+    DayUsage,
+    TenantPlace,
+    TenantSort,
+    TenantStats,
+    tenant_place,
+)
 from singletree.server.adminoverview import recent_overview, usage_of
 from singletree.server.adminschemas import (
     Day,
@@ -50,7 +57,6 @@ from singletree.store.usage import first_of
 
 logger = logging.getLogger(__name__)
 
-SortBy = Literal["last_active", "name", "created", "runs", "tokens"]
 Order = Literal["asc", "desc"]
 _DETAIL_DAYS = 30
 _OWN_CODE_S = 60.0  # how long the code lives that signs a browser's person in; used at once
@@ -181,32 +187,37 @@ async def get_series(state: State, days: Annotated[int, Query(ge=1, le=365)] = 3
 async def list_users(
     state: State,
     q: Annotated[str, Query(max_length=200)] = "",
-    sort: SortBy = "last_active",
+    sort: TenantSort = "last_active",
     order: Order | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
 ) -> UserPage:
-    """Sorted and searched here and not by the store, so that case means the same with every
-    store, in every alphabet."""
-    everyone = await state.runtime.store.list_tenant_stats(today=_today())
-    needle = q.casefold()
-    matching = [
-        _user(stats)
-        for stats in everyone
-        if needle in stats.tenant.name.casefold() or needle in (stats.tenant.email or "").casefold()
-    ]
+    """Sorted, searched and paged by the store, in the order of `tenant_place`, so that case
+    means the same with every store, in every alphabet."""
     direction: Order = order or ("asc" if sort == "name" else "desc")
-    page, next_cursor = _page(matching, sort=sort, order=direction, limit=limit, cursor=cursor)
+    found = await state.runtime.store.page_tenant_stats(
+        today=_today(),
+        search=q.casefold(),
+        sort=sort,
+        descending=direction == "desc",
+        after=None if cursor is None else _read_cursor(cursor, sort, direction),
+        limit=limit + 1,  # the one more says whether there is a next page
+    )
+    page = found.stats[:limit]
+    next_cursor = _cursor(page[-1], sort, direction) if len(found.stats) > limit else None
     return UserPage(
-        total=len(everyone), matching=len(matching), users=tuple(page), next_cursor=next_cursor
+        total=found.total,
+        matching=found.matching,
+        users=tuple(_user(stats) for stats in page),
+        next_cursor=next_cursor,
     )
 
 
 @router.get("/users/{user_id}", dependencies=_SIGNED_IN)
 async def get_user(user_id: str, state: State) -> UserDetail:
     store, today = state.runtime.store, _today()
-    found = await store.list_tenant_stats(today=today, tenant_id=user_id)
-    if not found:
+    found = await store.read_tenant_stats(today=today, tenant_id=user_id)
+    if found is None:
         raise not_found(f"user {user_id}")
     keys = await store.list_api_keys(user_id)
     since = first_of(today, _DETAIL_DAYS)
@@ -216,7 +227,7 @@ async def get_user(user_id: str, state: State) -> UserDetail:
     )
     now = days[-1]
     return UserDetail(
-        user=_user(found[0]),
+        user=_user(found),
         keys=tuple(
             UserKey(
                 label=key.label,
@@ -267,42 +278,18 @@ def _user(stats: TenantStats) -> User:
 # sorted by, and its id, which decides between equals.
 
 
-def _place(user: User, sort: SortBy) -> tuple[str | int, str]:
-    match sort:
-        case "name":
-            return user.name.casefold(), user.id
-        case "created":
-            return user.created_at.isoformat(timespec="microseconds"), user.id
-        case "runs":
-            return user.runs_30d, user.id
-        case "tokens":
-            return user.tokens_30d, user.id
-        case _:  # last_active, and a user never active sorts as the earliest
-            day = user.last_active_day
-            return "" if day is None else day.isoformat(), user.id
+def _cursor(last: TenantStats, sort: TenantSort, order: Order) -> str:
+    value, user_id = tenant_place(last, sort)
+    if isinstance(value, datetime):
+        value = value.isoformat(timespec="microseconds")
+    told = json.dumps([sort, order, value, user_id])
+    return base64.urlsafe_b64encode(told.encode()).decode()
 
 
-def _page(
-    found: list[User], *, sort: SortBy, order: Order, limit: int, cursor: str | None
-) -> tuple[list[User], str | None]:
-    descending = order == "desc"
-    ordered = sorted(found, key=lambda user: _place(user, sort), reverse=descending)
-    if cursor is not None:
-        last = _read_cursor(cursor, sort, order)
-        ordered = [
-            user
-            for user in ordered
-            if (_place(user, sort) < last if descending else _place(user, sort) > last)
-        ]
-    page = ordered[:limit]
-    if len(ordered) <= limit:
-        return page, None
-    told = json.dumps([sort, order, *_place(page[-1], sort)])
-    return page, base64.urlsafe_b64encode(told.encode()).decode()
-
-
-def _read_cursor(cursor: str, sort: SortBy, order: Order) -> tuple[Any, str]:
-    """Where the page before ended. A cursor is only good for the sorting it was made with."""
+def _read_cursor(cursor: str, sort: TenantSort, order: Order) -> TenantPlace:
+    """Where the page before ended. A cursor is only good for the sorting it was made with, and
+    its values go to a database: a number must fit in 64 bits, text in UTF-8, and a time needs
+    its offset."""
     bad = invalid("cursor: not one of a list sorted like this")
     try:
         was_sort, was_order, value, user_id = json.loads(base64.urlsafe_b64decode(cursor))
@@ -310,7 +297,22 @@ def _read_cursor(cursor: str, sort: SortBy, order: Order) -> tuple[Any, str]:
         raise bad from None
     kind = int if sort in ("runs", "tokens") else str
     if (was_sort, was_order) != (sort, order) or not (
-        type(value) is kind and isinstance(user_id, str)
+        type(value) is kind and isinstance(user_id, str) and _fits(value) and _fits(user_id)
     ):
         raise bad
-    return value, user_id
+    if sort != "created":
+        return value, user_id
+    assert isinstance(value, str)  # the kind of every sort but runs and tokens
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        raise bad from None
+    if moment.tzinfo is None:
+        raise bad
+    return moment, user_id
+
+
+def _fits(value: str | int) -> bool:
+    if isinstance(value, int):
+        return -(2**63) <= value < 2**63
+    return not any("\ud800" <= char <= "\udfff" for char in value)

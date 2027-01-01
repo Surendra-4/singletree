@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator, Sequence
@@ -747,6 +748,27 @@ async def test_a_bad_query_of_the_users_is_refused(harness: Harness, query: str)
 
     assert response.status_code == 422
     assert response.json()["error"]["kind"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "told",
+    [
+        ["runs", "desc", 2**63, "ten_x"],  # more than a database's 64 bits
+        ["name", "asc", "\ud800", "ten_x"],  # half of a pair, which UTF-8 cannot carry
+        ["name", "asc", "ada", "ten_\udfff"],
+        ["created", "desc", "yesterday", "ten_x"],
+        ["created", "desc", "2026-01-01T00:00:00", "ten_x"],  # a time without its offset
+    ],
+)
+async def test_a_cursor_with_a_value_no_database_can_take_is_refused(
+    harness: Harness, told: list[Any]
+) -> None:
+    admin = await signed_in(harness)
+    cursor = base64.urlsafe_b64encode(json.dumps(told).encode()).decode()
+
+    response = await admin.get("/v1/admin/users", params={"sort": told[0], "cursor": cursor})
+
+    assert response.status_code == 422
 
 
 async def test_a_cursor_is_only_good_for_the_sorting_it_came_from(harness: Harness) -> None:

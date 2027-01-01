@@ -126,6 +126,24 @@ async def test_an_address_finds_its_oldest_tenant_or_gets_one(backend: Backend) 
     assert len(await store.list_tenants()) == 4
 
 
+async def test_an_address_finds_its_tenant_in_any_case_whenever_it_was_set(
+    backend: Backend,
+) -> None:
+    """Case as Python folds it, which SQL's lower() does not: ß is ss."""
+    store = backend.store
+    street = await store.create_tenant("street", email="Straße@Example.com")
+    bob = await store.create_tenant("bob")
+    await store.set_tenant_email(bob.id, "BOB@Example.com")
+
+    assert await store.tenant_for_email("strasse@example.com", name="x") == street
+    assert (await store.tenant_for_email(BOB, name="x")).id == bob.id
+
+    await store.set_tenant_email(bob.id, None)
+    made = await store.tenant_for_email(BOB, name="Bob")
+    assert made.id not in (street.id, bob.id)
+    assert (made.name, made.email) == ("Bob", BOB)
+
+
 async def test_callers_that_ask_for_a_new_address_at_once_get_one_tenant(
     database: Database,
 ) -> None:

@@ -58,6 +58,9 @@ from singletree.protocols import (
     SessionStatus,
     Tenant,
     TenantCounts,
+    TenantPage,
+    TenantPlace,
+    TenantSort,
     TenantStats,
     TenantUsage,
 )
@@ -70,7 +73,7 @@ from singletree.store.keys import (
     new_secret,
     secret_prefix,
 )
-from singletree.store.migrations import load_migrations, outstanding
+from singletree.store.migrations import FOLDED_TENANTS, load_migrations, outstanding
 from singletree.store.usage import counts_of, first_of
 
 _OVERLOADED_RETRY_S = 5.0  # what a caller that found every connection busy is told to wait
@@ -240,44 +243,77 @@ SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS tenants
 FROM tenants WHERE created_at >= $1 AND created_at < $2
 GROUP BY 1
 """
-# One row per tenant, from one pass each over the tenants, their keys and their sessions, the
-# usage of the last 30 days, and one look into the usage of each tenant, newest day first, for
-# the last day it was active. For one tenant the same, narrowed to it. $1 is today, $2 the
-# first of the 30 days, $3 the one tenant.
-_TENANT_STATS = """
-WITH recent AS (
-    SELECT tenant_id, sum(runs)::bigint AS runs,
-        sum(prompt_tokens + completion_tokens)::bigint AS tokens
-    FROM tenant_usage WHERE day BETWEEN $2 AND $1 AND {of_one}
-    GROUP BY tenant_id
-), held AS (
-    SELECT tenant_id, count(*) AS sessions FROM sessions WHERE {of_one} GROUP BY tenant_id
-), busy AS (
-    SELECT DISTINCT tenant_id FROM sessions
-    WHERE (pending OR lease_owner IS NOT NULL) AND (pending OR lease_until > now())
-        AND {of_one}
-), keyed AS (
-    SELECT tenant_id, count(*) AS keys FROM api_keys WHERE {of_one} GROUP BY tenant_id
-)
-SELECT t.id, t.name, t.email, t.created_at,
-    (SELECT day FROM tenant_usage AS used
+# Tenants with what each keeps and uses: the one asked for, or a page of them. Each number is a
+# look by an index into the tenant's usage, sessions or keys. $1 is today, $2 the first of the
+# 30 days, $3 the one tenant or the search, $4 how many, and $5 and $6 the place of the tenant
+# that a page begins after.
+_LAST_ACTIVE = """(SELECT day FROM tenant_usage AS used
         WHERE used.tenant_id = t.id AND (used.sessions > 0 OR used.runs > 0)
-        ORDER BY day DESC LIMIT 1) AS last_active_day,
-    busy.tenant_id IS NOT NULL AS active_now,
-    COALESCE(held.sessions, 0) AS sessions,
-    COALESCE(keyed.keys, 0) AS keys,
-    COALESCE(recent.runs, 0) AS runs_30d,
-    COALESCE(recent.tokens, 0) AS tokens_30d
-FROM tenants AS t
-LEFT JOIN recent ON recent.tenant_id = t.id
-LEFT JOIN held ON held.tenant_id = t.id
-LEFT JOIN busy ON busy.tenant_id = t.id
-LEFT JOIN keyed ON keyed.tenant_id = t.id
-WHERE {the_one}
-ORDER BY t.created_at, t.id
+        ORDER BY day DESC LIMIT 1)"""
+_RUNS = (
+    "(SELECT COALESCE(sum(runs), 0)::bigint FROM tenant_usage"
+    " WHERE tenant_id = t.id AND day BETWEEN $2 AND $1)"
+)
+_TOKENS = (
+    "(SELECT COALESCE(sum(prompt_tokens + completion_tokens), 0)::bigint FROM tenant_usage"
+    " WHERE tenant_id = t.id AND day BETWEEN $2 AND $1)"
+)
+_TENANT_STATS = """
+SELECT t.id, t.name, t.email, t.created_at, {last_active} AS last_active_day,
+    EXISTS (SELECT FROM sessions WHERE tenant_id = t.id
+        AND (pending OR lease_owner IS NOT NULL) AND (pending OR lease_until > now()))
+        AS active_now,
+    (SELECT count(*) FROM sessions WHERE tenant_id = t.id) AS sessions,
+    (SELECT count(*) FROM api_keys WHERE tenant_id = t.id) AS keys,
+    {runs} AS runs_30d, {tokens} AS tokens_30d
+FROM ({tenants}) AS t
+ORDER BY {order}
 """
-_LIST_TENANT_STATS = _TENANT_STATS.format(of_one="TRUE", the_one="TRUE")
-_READ_TENANT_STATS = _TENANT_STATS.format(of_one="tenant_id = $3", the_one="t.id = $3")
+# A page: the tenants the search finds in the order of their places, from past the one at $5
+# and $6. A search reads every tenant. Without one, a sort by name or time reads the page alone
+# by its index, and the other sorts work out what they sort by for every tenant.
+_PAGE = (
+    "SELECT t.*, {place} AS place FROM tenants AS t WHERE {found}{past}"
+    " ORDER BY place {direction}, t.id {direction} LIMIT $4"
+)
+_PAST = " AND ({place}, t.id) {beyond} ($5, $6)"
+# What a page is sorted by, as `tenant_place` has it: text compares by code point, as COLLATE "C"
+# does whatever the database's locale, and a day is ISO text, whatever DateStyle says, and the
+# empty text for a tenant never active.
+_LAST_ACTIVE_DAY = f"to_char({_LAST_ACTIVE}::timestamp, 'YYYY-MM-DD')"
+_PLACES: dict[TenantSort, str] = {
+    "name": "t.name_folded",
+    "created": "t.created_at",
+    "runs": _RUNS,
+    "tokens": _TOKENS,
+    "last_active": f"(COALESCE({_LAST_ACTIVE_DAY}, '') COLLATE \"C\")",
+}
+_FOUND = (
+    "({search} = '' OR strpos(t.name_folded, {search}) > 0"
+    " OR strpos(t.email_compared, {search}) > 0)"
+)
+_COUNT_FOUND = (
+    "SELECT count(*) AS total, count(*) FILTER (WHERE {found}) AS matching FROM tenants AS t"
+)
+_COUNT_FOUND_TENANTS = _COUNT_FOUND.format(found=_FOUND.format(search="$1"))
+
+
+def _tenant_stats_of(tenants: str, order: str) -> str:
+    return _TENANT_STATS.format(
+        last_active=_LAST_ACTIVE, runs=_RUNS, tokens=_TOKENS, tenants=tenants, order=order
+    )
+
+
+_READ_TENANT_STATS = _tenant_stats_of("SELECT * FROM tenants WHERE id = $3", "t.id")
+
+
+def _page_of_tenant_stats(sort: TenantSort, *, descending: bool, after: bool) -> str:
+    place = _PLACES[sort]
+    direction, beyond = ("DESC", "<") if descending else ("ASC", ">")
+    past = _PAST.format(place=place, beyond=beyond) if after else ""
+    found = _FOUND.format(search="$3")
+    page = _PAGE.format(place=place, found=found, past=past, direction=direction)
+    return _tenant_stats_of(page, f"t.place {direction}, t.id {direction}")
 
 
 def _start_of(day: date) -> datetime:
@@ -445,11 +481,28 @@ async def migrate_schema(
         if upto is not None and migration.version > upto:
             break
         await conn.execute(migration.sql, timeout=_MIGRATION_TIMEOUT_S)
+        if migration.name == FOLDED_TENANTS:
+            await _fold_tenants(conn)
         await conn.execute(
             "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)",
             migration.version,
             migration.name,
         )
+
+
+async def _fold_tenants(
+    conn: asyncpg.Connection[asyncpg.Record] | PoolConnectionProxy[asyncpg.Record],
+) -> None:
+    """Fill the columns `FOLDED_TENANTS` adds for the tenants made before it."""
+    rows = await conn.fetch("SELECT id, name, email FROM tenants")
+    await conn.executemany(
+        "UPDATE tenants SET name_folded = $2, email_compared = $3 WHERE id = $1",
+        [(row["id"], row["name"].casefold(), _compared(row["email"])) for row in rows],
+    )
+
+
+def _compared(email: str | None) -> str | None:
+    return None if email is None else compared(email)
 
 
 class PostgresStore:
@@ -517,17 +570,23 @@ class PostgresStore:
 
     async def create_tenant(self, name: str, *, email: str | None = None) -> Tenant:
         row = await self._fetchrow(
-            "INSERT INTO tenants (id, name, email) VALUES ($1, $2, $3) RETURNING *",
+            "INSERT INTO tenants (id, name, email, name_folded, email_compared)"
+            " VALUES ($1, $2, $3, $4, $5) RETURNING *",
             new_id("ten"),
             name,
             email,
+            name.casefold(),
+            _compared(email),
         )
         assert row is not None
         return _tenant(row)
 
     async def set_tenant_email(self, tenant_id: str, email: str | None) -> None:
         row = await self._fetchrow(
-            "UPDATE tenants SET email = $2 WHERE id = $1 RETURNING id", tenant_id, email
+            "UPDATE tenants SET email = $2, email_compared = $3 WHERE id = $1 RETURNING id",
+            tenant_id,
+            email,
+            _compared(email),
         )
         if row is None:
             raise NotFound(f"tenant {tenant_id}")
@@ -974,14 +1033,26 @@ class PostgresStore:
         )
         return {row["day"]: row["tenants"] for row in rows}
 
-    async def list_tenant_stats(
-        self, *, today: date, tenant_id: str | None = None
-    ) -> list[TenantStats]:
-        if tenant_id is None:
-            rows = await self._fetch(_LIST_TENANT_STATS, today, first_of(today, 30))
-        else:
-            rows = await self._fetch(_READ_TENANT_STATS, today, first_of(today, 30), tenant_id)
-        return [_tenant_stats(row) for row in rows]
+    async def read_tenant_stats(self, *, today: date, tenant_id: str) -> TenantStats | None:
+        row = await self._fetchrow(_READ_TENANT_STATS, today, first_of(today, 30), tenant_id)
+        return None if row is None else _tenant_stats(row)
+
+    async def page_tenant_stats(
+        self,
+        *,
+        today: date,
+        search: str,
+        sort: TenantSort,
+        descending: bool,
+        after: TenantPlace | None,
+        limit: int,
+    ) -> TenantPage:
+        page = _page_of_tenant_stats(sort, descending=descending, after=after is not None)
+        async with self._connection() as conn:
+            counts = await conn.fetchrow(_COUNT_FOUND_TENANTS, search)
+            rows = await conn.fetch(page, today, first_of(today, 30), search, limit, *after or ())
+        assert counts is not None
+        return TenantPage(**dict(counts.items()), stats=tuple(_tenant_stats(row) for row in rows))
 
     # ---- signing in to the admin page
 
@@ -1066,17 +1137,21 @@ class PostgresStore:
             await conn.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"tenant of {email}"
             )
-            # Compared here, by the same rule as in the other stores.
-            for row in await conn.fetch(
-                "SELECT * FROM tenants WHERE email IS NOT NULL ORDER BY created_at, id"
-            ):
-                if compared(row["email"]) == email:
-                    return _tenant(row)
+            # By the form Python made when the address was stored, as in the other stores.
+            found = await conn.fetchrow(
+                "SELECT * FROM tenants WHERE email_compared = $1 ORDER BY created_at, id LIMIT 1",
+                email,
+            )
+            if found is not None:
+                return _tenant(found)
             made = await conn.fetchrow(
-                "INSERT INTO tenants (id, name, email) VALUES ($1, $2, $3) RETURNING *",
+                "INSERT INTO tenants (id, name, email, name_folded, email_compared)"
+                " VALUES ($1, $2, $3, $4, $5) RETURNING *",
                 new_id("ten"),
                 name,
                 email,
+                name.casefold(),
+                compared(email),
             )
             assert made is not None
             return _tenant(made)

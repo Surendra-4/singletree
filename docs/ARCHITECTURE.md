@@ -927,7 +927,9 @@ audience and `azp`, expiry with 60 seconds for clock difference, and nonce. When
 hour; a key id that is not among them has them fetched once more.
 
 **One person is one tenant**: the oldest tenant with that email, compared without regard to case,
-or a new one with the person's name and email. So a tenant made on the command line with
+or a new one with the person's name and email. The store keeps each email also in that compared
+form (`tenants.email_compared`, written by Python, whose case folding no SQL function matches),
+so this is one indexed query. So a tenant made on the command line with
 `--email` belongs to whoever the provider says has that address. There are no roles within a
 tenant.
 
@@ -1025,7 +1027,10 @@ accepted nowhere else. Apart from signing in and out, the routes only read.
   tokens_30d}`; `sessions` are those kept now, `keys` those that work, `tokens_30d` prompt and
   completion. `q` finds a part of a name or email in any case. `sort` is `last_active` (the
   default), `name`, `created`, `runs` or `tokens`; `order` is `desc` unless given, and `asc` for
-  `name`. A cursor belongs to the sorting it came from.
+  `name`. A cursor belongs to the sorting it came from. The store sorts, searches and pages the
+  list: names casefolded and compared by code point in every store (`tenants.name_folded`), a
+  user never active before every day, the id between equals. A page reads only its users, but
+  to sort by last activity, runs or tokens it still works that number out for every user.
 - One user's answer has their keys as `{label, prefix, created_at, last_used_on}`, the last 30
   days, and `today: {tokens, runs}`, to set against the daily limits.
 
@@ -1194,7 +1199,8 @@ DIR/files/         laid out like sandbox.root: <session>/ and .snapshots/<sessio
 
 Migrations only go forward, and run when a process opens the store. A build that finds a schema
 version it does not know refuses to start (`SchemaTooNew`), so a rollback cannot write to a
-database it does not understand.
+database it does not understand. The migration `tenants_folded` is finished in
+Python in the same transaction: it fills the two folded columns for the tenants already there.
 
 **A change to a stored shape ships with a migration**, in both stores, even when the tables stay
 as they are: then the file holds a comment that names the change and `SELECT 1;`. A session's
