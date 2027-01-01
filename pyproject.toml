@@ -19,6 +19,8 @@ dependencies = [
   "httpx2>=2.18",  # the HTTP client the MCP SDK takes, and so the one it is given
   "referencing>=0.28",  # what keeps jsonschema from fetching what an outside schema refers to
   "pyjwt[crypto]>=2.10",
+  "starlette>=0.37.2",  # the server imports it itself; the oldest that fastapi 0.115 takes
+  "uvloop>=0.18; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'",  # the load test's loop, where uvicorn[standard] has it
 ]
 
 [project.scripts]

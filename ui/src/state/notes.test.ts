@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note } from "../api/types";
 import { useApp } from "./app";
-import { useNotes } from "./notes";
+import { noteLength, useNotes } from "./notes";
 
 /**
  * The browser the stores run in, as far as they use one: storage, the address, and a server
@@ -115,6 +115,22 @@ describe("the list of notes", () => {
     await vi.waitFor(() => expect(notes().sources).toEqual({ ses_gone: null }));
     notes().findSources(["ses_gone"]);
     expect(server.requests.filter((r) => r === "GET /v1/sessions/ses_gone")).toHaveLength(1);
+  });
+});
+
+describe("the length of a note", () => {
+  it("is that of the one line the server keeps", () => {
+    expect(noteLength("  Use \n\t tabs.\u00a0\u3000 ")).toBe("Use tabs.".length);
+    expect(noteLength("a\u001c\u0085b")).toBe(3);
+    expect(noteLength(" \n ")).toBe(0);
+  });
+
+  it("counts characters, not the halves some are written in", () => {
+    expect(noteLength("\u{1F333}\u{1F333}")).toBe(2);
+  });
+
+  it("counts what only the browser takes for space", () => {
+    expect(noteLength("a\ufeff\ufeffb")).toBe(4);
   });
 });
 

@@ -517,12 +517,13 @@ declares no capability.
   free-form arguments where that fails). A call is checked against the server's own schema.
 - **Recorded, so a run and a replay need no server,** like every tool beyond the six (above).
 - **Connections** (`manager.py`): the list is fetched at start through a short connection and
-  again after `list_changed` or a failed call, with growing pauses while the server is away; a
-  server that is down never stops a start. A session gets its own connection (a stdio process)
-  at its first call, unless the server is `shared`; `max_running` of them are open at once, one
-  at rest is closed for another or after `idle_stop_s`, and a connection at rest is pinged before
-  it is used again. They are held by the process that drives the session, so what a server keeps
-  for a session ends with an idle stop, a restart or a move to another worker.
+  again after `list_changed`, a failed call or a failed readiness check (below), with growing
+  pauses while the server is away; a server that is down never stops a start. A session gets its
+  own connection (a stdio process) at its first call, unless the server is `shared`;
+  `max_running` of them are open at once, one at rest is closed for another or after
+  `idle_stop_s`, and a connection at rest is pinged before it is used again. They are held by the
+  process that drives the session, so what a server keeps for a session ends with an idle stop, a
+  restart or a move to another worker.
 
 ## Memory (`notes.py`, `tools/memory.py`)
 
@@ -623,7 +624,7 @@ rebinding or by a plain cross-site request.
 
 | method and path | body / query | result |
 |---|---|---|
-| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits, `web: {fetch, search}`, whether it has memory, `mcp` (each server's name and the tools a session would be offered now) |
+| `GET /v1/meta` | | version, models (name, model id, backend, context window, slots), auth mode, default `SessionConfig`, limits (`[limits]`, and `max_note_chars` from `[memory]`), `web: {fetch, search}`, whether it has memory, `mcp` (each server's name and the tools a session would be offered now) |
 | `POST /v1/sessions` | `{title?, config?}` (partial `SessionConfig`) | 201 `SessionRecord` |
 | `GET /v1/sessions` | `limit`, `before` | `{sessions, next_before}` |
 | `GET /v1/sessions/{id}` | | `SessionRecord` |
@@ -683,7 +684,8 @@ the store cannot serve the request in time (an event stream then ends with an SS
 field and the client resumes from its last event id). A full inference queue is not an API error: the message is accepted and the engine retries
 the call.
 
-The limits at the edge answer with these kinds. Every 429 and 503 carries `Retry-After`.
+The limits at the edge answer with these kinds. Every 429 and 503 here carries `Retry-After`. A 429
+`too_many_notes` carries none: only deleting a note makes room.
 
 | status and kind | when |
 |---|---|
@@ -1128,17 +1130,21 @@ so does its return. Nothing but `/readyz` and `/metrics` waits for a check. The 
 when a part stops answering and one when it answers again. `/healthz` is about the process alone:
 it is 503 only when its worker loop has died.
 
-Each configured MCP server is a check too, `mcp:<name>`, which never makes the answer 503. It
-asks the server nothing: it says how the last fetch of the server's tool list went, false when
-that got no list or one that differs from the pin. A list is fetched at start, again when an open
-connection says that it has changed, and after a connection for a call breaks, cannot be made or
-is slow to be made. A server that gave no list is asked again after pauses that grow to a minute,
-so its return shows by itself. Nothing else looks: a server that dies while no session calls it
-reads true, and its alert stays quiet, until a call finds it gone. A call that only runs out of
+Each configured MCP server is a check too, `mcp:<name>`, which never makes the answer 503. It is
+false while the last fetch of the server's tool list got no list or one that differs from the
+pin. Otherwise it pings the server: through the `shared` connection when that is at rest, else,
+for a server at an address, through a short connection made for the ping. A command is not
+started just to be pinged: with no process of it at rest, the last fetch stands. A ping that
+fails or is not answered in time makes the check false, closes the shared connection that did
+not answer, and has the list fetched, as a failed call does; only a failed fetch takes the tools
+away. A failed check is counted in no `mcp_*` metric. A list is also fetched at start, when an
+open connection says that it has changed, and after a connection for a call breaks, cannot be
+made or is slow to be made. A server that gave no list is not pinged: its list is asked for again
+after pauses that grow to a minute, so its return shows by itself. A call that only runs out of
 time does not make the list be fetched. A connection at rest is pinged before its session calls
-through it again; a dead one is replaced, and the check changes only if the new one cannot be
-made either. A list that differs from the pin is not fetched again by itself: the check stays
-false until a restart, or until a connection that is still open says that the list changed.
+through it again, and a dead one is replaced. A list that differs from the pin is not fetched
+again by itself: the check stays false until a restart, or until a connection that is still open
+says that the list changed.
 
 ## Backup and restore (`backup/`)
 

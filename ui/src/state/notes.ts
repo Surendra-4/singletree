@@ -8,6 +8,14 @@ import { api, useApp } from "./app";
 
 const NOTES_PAGE = 50;
 
+// What the server takes for space when it joins a note into one line.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Unicode leaves these four out
+const SPACE = /[\p{White_Space}\x1c-\x1f]+/u;
+
+/** The characters of a note as the server counts them: see `note_text` in `notes.py`. */
+export const noteLength = (written: string): number =>
+  [...written.split(SPACE).filter(Boolean).join(" ")].length;
+
 interface NotesState {
   /** Newest first. Null until the first page is read. */
   notes: Note[] | null;

@@ -149,7 +149,7 @@ That covers the domain, the certificate and the proxy as well. Two things to kno
 alert `SingletreeNotReady` tell you; and that body names your endpoints to whoever asks.
 
 The body also has a check `mcp:<name>` for each MCP server you configured, and so names them too.
-Such a check never turns `/readyz` to 503. It is not a ping, see "MCP servers".
+Such a check never turns `/readyz` to 503. What it asks the server is in "MCP servers".
 
 The image has a Docker health check on `/healthz`. Docker marks the container `unhealthy` when it
 fails, but does not restart it. The alert `SingletreeWorkerStopped` is there to tell you.
@@ -221,7 +221,7 @@ deployment, not taken from a real one: change them to what is normal for yours.
 |---|---|---|---|
 | `Down` | critical | no answer to the scrape for 2 minutes | look at `docker compose ps` and the log, restart |
 | `NotReady` | critical | a part has not answered for 2 minutes; the label `check` names it. MCP servers are not counted here | restart or repair that part |
-| `McpServerAway` | warning | for 10 minutes, the last try to fetch an MCP server's tool list got none, or one that differs from the pin | `singletree mcp list` says which. It does not notice every dead server, see "MCP servers" |
+| `McpServerAway` | warning | for 10 minutes, an MCP server has not answered a ping or given its tool list, or its list differs from the pin | `singletree mcp list` says which. One kind of dead server it does not notice, see "MCP servers" |
 | `WorkerStopped` | critical | messages are taken and not worked on | restart; the log line `the worker loop crashed` has the reason |
 | `ServerErrors` | critical | over 5% of requests answered 5xx | 500: `unhandled error` in the log. 503: overload, or no sandbox |
 | `ModelErrors` | critical | over 10% of the calls to an endpoint fail | the model server's log; the metric's `outcome` label has the kind |
@@ -923,10 +923,10 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/memories
 A session made with `{"config": {"features": {"memory": true}}}` is shown the notes. In the
 interface they are on the **Memory** page (`#/memory`), where a person adds and deletes them.
 
-A tenant at `max_notes_per_tenant` gets 429 `too_many_notes` for one more. The answer has
-`Retry-After: 60`, but waiting makes no room: a note has to be deleted. A note over
-`max_note_chars` gets 413 `note_too_large`, whose message names the limit; `GET /v1/meta` does not
-tell it.
+A tenant at `max_notes_per_tenant` gets 429 `too_many_notes` for one more. The answer has no
+`Retry-After`, since waiting makes no room: a note has to be deleted. A note over
+`max_note_chars` gets 413 `note_too_large`, whose message names the limit; `GET /v1/meta` gives it
+as `limits.max_note_chars`.
 
 **What it costs and risks.** The notes shown take context in every session that has memory. In
 permission mode `auto`, text that a model reads can have it save a note, which later sessions then
@@ -1021,12 +1021,19 @@ does.
 server that gave no list is asked again, with pauses that grow to a minute, so its return shows by
 itself.
 
-**What `mcp:<name>` in `/readyz` and the alert can tell.** They do not ask the server anything. They
-say how the last fetch of its tool list went. The list is fetched at start, when an open connection
-says that it changed, and after a connection for a call breaks, cannot be made or is slow to be
-made. So **a server that dies while no session calls it still reads true, and no alert fires**,
-until a call finds it gone. A call that only runs out of time does not make Singletree look again.
-To know now, run `mcp list`, or watch the server itself with your own monitor.
+**What `mcp:<name>` in `/readyz` and the alert can tell.** They say how the last fetch of the
+server's tool list went, and whether the server answers a ping now. A server at an address is
+pinged through a short connection made for the question, and a `shared` server through the
+connection it keeps while no call uses that. Each server is asked at most once in five seconds, however often `/readyz` and
+`/metrics` are read. The list is fetched at start, when an open connection says that it changed,
+after a connection for a call breaks, cannot be made or is slow to be made, and after a ping that
+got no answer. So a server at an address that dies while no session calls it reads false at the
+next check, and the alert fires after its ten minutes.
+
+**One kind is not pinged:** a command that is not `shared`, or whose shared process is not running
+or is busy with a call. Singletree starts no process just to ask it, so for it the last list fetch
+stands until a call finds it gone. A call that only runs out of time does not make Singletree look
+again. To know now, run `mcp list`, or watch the server itself with your own monitor.
 
 A tool's name becomes the `tool` label of the tool metrics when it is first called. A server with
 neither a `tools` list nor a `pin` that keeps renaming its tools adds series until you restart.

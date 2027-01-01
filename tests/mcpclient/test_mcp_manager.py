@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from mcp_kit import (
     using,
 )
 
+from singletree.config import McpServerConfig
 from singletree.events import Budgets, ToolsOffered
 from singletree.mcpclient import McpManager
 from singletree.mcpclient import manager as manager_module
@@ -411,6 +414,46 @@ async def test_an_http_server_that_restarts_is_reached_again(sandbox: Sandbox) -
     assert "was not run" in down.output
 
 
+async def test_a_server_that_dies_at_rest_reads_down_at_the_next_check_and_up_once_back() -> None:
+    port = free_port()
+    async with serving(Demo(), port) as url:
+        manager = McpManager((remote(url),), retry_s=(0.05,))
+        await manager.start()
+        await manager.check("web")
+    try:
+        with pytest.raises(SingletreeError, match="does not answer"):
+            await manager.check("web")
+        await eventually(lambda: _offers_none(manager, "web"))  # as after a call that failed
+        async with serving(Demo(), port):
+            await eventually(lambda: _answers(manager, "web"))
+            assert "web_echo" in manager.offered("web")
+    finally:
+        await manager.close()
+
+
+async def test_a_shared_process_is_asked_at_rest_and_no_process_is_started_to_be_asked(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def started(config: McpServerConfig) -> None:
+        raise AssertionError(f"{config.name} was started to be asked")
+
+    monkeypatch.setattr(manager_module, "ping", started)
+    async with managing(stdio(shared=True)) as manager:
+        call = Caller(manager, sandbox)
+        first = int((await call("demo_whoami")).output)
+        await manager.check("demo")
+        kept = int((await call("demo_whoami")).output)
+        os.kill(first, signal.SIGKILL)
+
+        with pytest.raises(SingletreeError, match="does not answer"):
+            await manager.check("demo")
+        await manager.check("demo")  # no process at rest to ask: it starts again when called
+        second = int((await call("demo_whoami")).output)
+
+    assert kept == first
+    assert second != first
+
+
 async def test_a_missing_variable_leaves_the_server_away_and_is_named(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -442,3 +485,7 @@ async def _problem(manager: McpManager, name: str) -> bool:
 
 async def _offers(manager: McpManager, server: str, name: str) -> bool:
     return name in manager.offered(server)
+
+
+async def _offers_none(manager: McpManager, server: str) -> bool:
+    return not manager.offered(server)

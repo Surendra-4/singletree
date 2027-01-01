@@ -5,6 +5,9 @@ only a part of JSON Schema into the grammar a reply is decoded under. So names a
 descriptions are cut, the number of tools is capped and each schema is rewritten to what a
 grammar can be made from. The rewritten schema accepts everything the server's own schema does;
 a call is checked against the server's own before it is made.
+
+The pin and the names two tools would share are decided here too, so that `mcp list` says what
+the manager does.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from jsonschema import Draft202012Validator
@@ -101,6 +104,39 @@ def pin(tools: Sequence[ListedTool]) -> str:
         for tool in tools
     ]
     return hashlib.sha256("\n".join(sorted(listed)).encode()).hexdigest()
+
+
+def differs_from_pin(server: McpServerConfig, digest: str) -> bool:
+    """Whether a list of this digest is not the one the server is pinned to: then none of its
+    tools is offered."""
+    return server.pin is not None and digest != server.pin
+
+
+@dataclass(frozen=True, slots=True)
+class Clash:
+    """A tool that cannot have the name it would be offered under."""
+
+    server: str
+    tool: Offered
+    holder: tuple[str, Offered] | None  # the server and tool that have the name; None: Singletree
+
+
+class Names:
+    """Who has each name that tools of MCP servers are offered under. The servers whose tools are
+    offered claim names in the order of the configuration: a name goes to the first tool that
+    claims it, unless Singletree has a tool of that name."""
+
+    def __init__(self, taken: Callable[[str], bool]) -> None:
+        self.held: dict[str, tuple[str, Offered]] = {}  # by name: the server and tool that have it
+        self._taken = taken
+
+    def claim(self, server: str, tool: Offered) -> Clash | None:
+        """None when the tool gets its name."""
+        name = tool.spec.name
+        if self._taken(name) or name in self.held:
+            return Clash(server, tool, self.held.get(name))  # a name Singletree has is not held
+        self.held[name] = (server, tool)
+        return None
 
 
 def model_name(server: str, tool: str) -> str:
