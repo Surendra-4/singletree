@@ -477,20 +477,26 @@ def account(calls: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "cached_tokens": sum(call.get("cached_tokens", 0) for call in model),
         "generated_tokens": generated,
         "call_seconds": [call.get("seconds") for call in model],
-        "first_request_tokens": first.get("prompt_tokens"),
+        "first_request_tokens": first.get("prompt_tokens") if first.get("tokens_from") else None,
         "first_request_tools": first.get("tools"),
         "first_request_bytes": first.get("request_bytes"),
         "sampling": params,
         "sends_seed": "seed" in params,
-        "responses": dict(Counter(call.get("kind") or "none" for call in model)),
+        "responses": dict(Counter("cut" if _cut(call) else call.get("kind") for call in model)),
         "finish_reasons": dict(Counter(str(call.get("finish_reason")) for call in model)),
         "reasoning_calls": sum(1 for call in model if call.get("reasoning_chars")),
-        "unfinished_calls": sum(1 for call in model if call.get("unfinished")),
+        "unfinished_calls": sum(1 for call in model if _cut(call)),
         "blocked_calls": sum(1 for call in calls if call.get("blocked")),
         "other_calls": sum(1 for call in calls if not call.get("model_call")),
         "prompt_per_s": round(1000 * processed / prompt_ms, 2) if prompt_ms else None,
         "generated_per_s": round(1000 * generated / predicted_ms, 2) if predicted_ms else None,
     }
+
+
+def _cut(call: dict[str, Any]) -> bool:
+    """Cut off by the end of the attempt: still running when the proxy stopped, or left by a
+    harness that was killed while its answer streamed."""
+    return bool(call.get("unfinished") or call.get("client_gone"))
 
 
 def read_calls(path: Path) -> list[dict[str, Any]]:
@@ -605,6 +611,7 @@ class Run:
             "checks": self.checks,
             "budget_s": self.budget_s,
             "model": self.server.model.name,
+            "cpu": self.conditions["machine"]["cpu"],  # runners differ, and so does their speed
             "started_at": now(),
             "pass": False,
             "timed_out": False,

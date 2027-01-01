@@ -61,9 +61,9 @@ jobs:
       # A push has no inputs: these fallbacks are the smoke.
       HARNESSES: ${{ inputs.harnesses || 'singletree,pi,mini-swe-agent' }}
       TASKS: ${{ inputs.tasks || 'read-env-default,edit-median' }}
-      MODEL: ${{ inputs.model || '0.8B' }}
+      MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}
-      BUDGET: ${{ inputs.budget || '300' }}
+      BUDGET: ${{ inputs.budget || '900' }}
       CHECKS: ${{ inputs.checks || 'none' }}
       CACHE: /home/runner/.cache/arena
     steps:
@@ -136,3 +136,4 @@ jobs:
           path: arena-out
           retention-days: 7
           if-no-files-found: ignore
+          include-hidden-files: true # a harness's configuration is in ~/.pi and the like

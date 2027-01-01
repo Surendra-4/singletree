@@ -351,7 +351,7 @@ def test_an_attempts_numbers_come_from_the_call_log_alone() -> None:
     assert found["call_seconds"] == [40.0, 10.0, 3.0]
     assert (found["first_request_tokens"], found["first_request_tools"]) == (1000, 4)
     assert found["sends_seed"] is True
-    assert found["responses"] == {"structured": 1, "text": 1, "none": 1}
+    assert found["responses"] == {"structured": 1, "text": 1, "cut": 1}
     counts = (found["reasoning_calls"], found["unfinished_calls"], found["blocked_calls"])
     assert counts == (1, 1, 1)
     assert found["prompt_per_s"] == round(1000 * 1200 / 45600, 2)

@@ -120,7 +120,7 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
 |---|---|
 | `harness`, `harness_version`, `adapter` | which harness, and the adapter's `settings` |
 | `task`, `repeat`, `checks`, `budget_s`, `model` | the conditions |
-| `started_at` | when the attempt started (UTC) |
+| `cpu`, `started_at` | the runner's processor (GitHub's runners differ, and so does their speed); when the attempt started (UTC) |
 | `pass` | graded as solved, in time, with no rig error |
 | `workspace_passes` | the grader's verdict alone, also for an attempt out of time |
 | `timed_out` | the budget ran out and the container was killed |
@@ -131,9 +131,9 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
 | `call_seconds` | the wall time of each model call, in order |
 | `first_request_tokens`, `first_request_tools`, `first_request_bytes` | of the first model call: system prompt, tool definitions and prompt |
 | `sampling`, `sends_seed` | the first request's fields other than messages and tools |
-| `responses` | model calls by kind: `tool_call` (native), `structured` (the request asked for a schema; Singletree's JSON action), `text_tool_call` (text that looks like a tool call: `<tool_call>`, `<function=`, `"name": ..., "arguments":` and the like), `text`, `empty`, `none` (unfinished) |
+| `responses` | model calls by kind: `tool_call` (native), `structured` (the request asked for a schema; Singletree's JSON action), `text_tool_call` (text that looks like a tool call: `<tool_call>`, `<function=`, `"name": ..., "arguments":` and the like), `text`, `empty`, `cut` (cut off by the end of the attempt) |
 | `finish_reasons`, `reasoning_calls` | finish reasons by count; calls whose answer had reasoning text |
-| `unfinished_calls`, `blocked_calls`, `other_calls` | calls cut off by the end of the attempt; refused paths; calls that were not model calls |
+| `unfinished_calls`, `blocked_calls`, `other_calls` | model calls cut off by the end of the attempt (their tokens are not counted: the server never reported them); refused paths; calls that were not model calls |
 | `prompt_per_s`, `generated_per_s` | the server's speed over the attempt, to compare runners |
 | `grader_output` | the end of what the grader printed |
 | `extras` | the adapter's `extras` |
