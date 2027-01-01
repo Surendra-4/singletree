@@ -7,8 +7,8 @@ is stored about your users is in `docs/DATA.md`.
 The compose commands on this page were run on a GitHub runner with the scripted model (26 December
 2026), an upgrade from an older build and the way back among them. The first start and the smoke
 check were run with the llama.cpp service too (27 December 2026), with a 0.8B model on a CPU:
-`docs/RESULTS.md`, "Deployment". The release workflow has run for 0.1.0 (28 December 2026) and for
-0.2.0 (29 December 2026).
+`docs/RESULTS.md`, "Deployment". The release workflow has run for 0.1.0 (28 December 2026), for
+0.2.0 (29 December 2026) and for 0.2.1 (1 January 2027).
 Not tried: a certificate from a real authority, Prometheus with an Alertmanager, a restored copy
 served on a second machine, and a deployment started from the released images.
 
@@ -1132,9 +1132,9 @@ While an endpoint is down the alert `SingletreeNotReady` fires, with or without 
 
 ## Releases
 
-There are two releases, both made by the workflow below: 0.1.0 (28 December 2026) and 0.2.0 (29
-December 2026). Sign-in through a provider, the web tools, memory, sub-agents and the MCP client came
-with 0.2.0. The images can be fetched without signing in. Starting a deployment from the released
+There are three releases, all made by the workflow below: 0.1.0 (28 December 2026), 0.2.0 (29
+December 2026) and 0.2.1 (1 January 2027). Sign-in through a provider, the web tools, memory,
+sub-agents and the MCP client came with 0.2.0; 0.2.1 has small repairs and no new feature. The images can be fetched without signing in. Starting a deployment from the released
 images, as at the end of this section, has not been tried yet.
 
 A release is a tag on a commit of `main` that CI has passed on `main`. A pass on a `w/` branch does

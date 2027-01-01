@@ -433,3 +433,18 @@ parts are wired together on a running server. It says nothing about how a model 
 that the session was never shown could not be tried this way, because a directive is itself a user's
 message; the test suite covers that case. Not tried: PostgreSQL, the compose file, a real SearXNG, a
 third-party MCP server, a real identity provider.
+
+### The upgrade from 0.2.0 to 0.2.1
+
+1 January 2027, the same instance: one server process on SQLite, started with `uv run`, with the
+scripted stand-in model. No real model took part.
+
+The process was stopped and a backup made with the 0.2.0 code (schema 12: 1 tenant, 3 sessions,
+139 events, 1 note, 5 files). The code and the built interface were replaced by those of 0.2.1. The
+first start brought the schema to 13 and filled the two new columns of the one tenant. `/readyz`
+answered ready with `mcp:demo` true, `/v1/meta` gave the version 0.2.1 and `limits.max_note_chars`,
+and the 3 sessions and the note were listed.
+
+Not looked at after this upgrade: a sign-in through a provider, the admin page's users list with
+more than one user, an MCP server that dies, and the interface on a phone. Not tried: PostgreSQL
+and the compose file.
