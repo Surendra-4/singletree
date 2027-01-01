@@ -685,7 +685,8 @@ field and the client resumes from its last event id). A full inference queue is 
 the call.
 
 The limits at the edge answer with these kinds. Every 429 and 503 here carries `Retry-After`. A 429
-`too_many_notes` carries none: only deleting a note makes room.
+`too_many_notes` or `too_many_sessions` carries none: only deleting a note or a session makes room
+(with `retention_days` set, the hourly sweep can also free a session's place, days later).
 
 | status and kind | when |
 |---|---|

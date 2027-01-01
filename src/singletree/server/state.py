@@ -35,9 +35,6 @@ FAILED_AUTH_PER_MINUTE = 30
 # is a row in the store, made for whoever asks.
 SIGNIN_STARTS_PER_MINUTE = 30
 _READING_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-# A tenant at its session limit gets room when it deletes a session, which no clock predicts;
-# this is how long a client should wait before it asks again.
-_SESSION_CAP_RETRY_S = 60.0
 
 
 @dataclass(slots=True)
@@ -225,11 +222,12 @@ async def require_session_room(state: AppState, tenant_id: str) -> None:
     """
     limit = state.runtime.config.limits.max_sessions_per_tenant
     if await state.runtime.store.count_sessions(tenant_id) >= limit:
+        # No Retry-After: room comes from a deletion, by hand or by retention days later, which
+        # no short wait reaches.
         raise ApiError(
             429,
             "too_many_sessions",
             f"this tenant already keeps {limit} sessions; delete one to make room",
-            headers=retry_after(_SESSION_CAP_RETRY_S),
         )
 
 

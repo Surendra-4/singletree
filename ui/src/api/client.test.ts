@@ -260,11 +260,7 @@ describe("failures, in words for the user", () => {
 
   it("does not ask again for a limit that only the user can lift", async () => {
     const { api, requests, busy } = client(() =>
-      json(
-        429,
-        { error: { kind: "too_many_sessions", message: "50 sessions" } },
-        { "Retry-After": "5" },
-      ),
+      json(429, { error: { kind: "too_many_sessions", message: "50 sessions" } }),
     );
     await failure(() => api.listSessions());
     expect(requests).toHaveLength(1);
