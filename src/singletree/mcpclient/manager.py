@@ -1,8 +1,9 @@
 """The MCP servers of a deployment: what each offers, and the connections calls go through.
 
 A server's tool list is fetched when the process starts, through a connection closed right
-after, and again when a connection says that the list has changed or a call through one fails.
-A server that does not answer is asked again after pauses that grow.
+after, and again when a connection says that the list has changed or a call through one fails,
+or the server does not answer the readiness check. A server that does not answer is asked again
+after pauses that grow.
 
 A session has a connection of its own to each server it calls, made at its first call, so what
 a server keeps it keeps for one session: a stdio server is a process per session. A server
@@ -23,7 +24,7 @@ from pydantic import JsonValue, ValidationError
 
 from singletree.config import McpServerConfig
 from singletree.events import SessionConfig, ToolsOffered
-from singletree.mcpclient.connection import Connection, list_tools, reason
+from singletree.mcpclient.connection import Connection, list_tools, ping, reason
 from singletree.mcpclient.listing import (
     Clash,
     Listing,
@@ -125,12 +126,40 @@ class McpManager:
         )
 
     async def check(self, name: str) -> None:
-        """For the readiness answer. Raises while the server's tools are not offered."""
-        problem = self._servers[name].problem
-        if problem == "pin_mismatch":
+        """For the readiness answer, whose short wait bounds this one. Raises while the server's
+        tools are not offered, and when it does not answer now."""
+        server = self._servers[name]
+        if server.problem == "pin_mismatch":
             raise SingletreeError("its tools differ from the configured pin")
-        if problem is not None:
+        if server.problem is not None:  # `_refresh` asks it again, after pauses that grow
             raise SingletreeError("it does not answer")
+        answered = False
+        try:
+            await self._ping(server)
+            answered = True
+        except Exception as error:
+            raise SingletreeError("it does not answer") from error
+        finally:
+            if not answered:  # the wait for it may also have run out
+                server.stale.set()  # as after a call that failed: a list fetch decides
+
+    async def _ping(self, server: _Server) -> None:
+        """Through the shared connection when it is at rest, which is not used again if it does
+        not answer. Else a server at an address is asked through a connection made for the
+        question, as its list is. A command is not started just to be asked: while no process of
+        it is at rest, how its last list fetch went stands."""
+        held = server.connections.get(None)  # only a shared server has one
+        if held is not None and held.open and held.connected and not held.in_use:
+            answered = False
+            try:
+                answered = await held.answers()  # its time at rest is not reset by the question
+            finally:
+                if not answered and not held.in_use:
+                    self._drop(server, None, held)
+            if not answered:
+                raise SingletreeError("its connection at rest does not answer")
+        elif server.config.url is not None:
+            await ping(server.config)
 
     # ---- the engine's side
 
