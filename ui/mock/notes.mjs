@@ -4,7 +4,7 @@
 import { errorInfo } from "./harness.mjs";
 
 const MAX_NOTES = 200;
-const MAX_NOTE_CHARS = 400;
+export const MAX_NOTE_CHARS = 400;
 const MAX_SHOWN_CHARS = 1200;
 const HOUR = 3_600_000;
 
@@ -152,9 +152,6 @@ export function createNotes(HttpError) {
           429,
           "too_many_notes",
           `this tenant already keeps ${max} notes; delete one to make room`,
-          {
-            "Retry-After": "60",
-          },
         );
       }
       return [added.created ? 201 : 200, added.note];

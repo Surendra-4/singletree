@@ -147,9 +147,7 @@ describe("failures, in words for the user", () => {
       ],
     ];
     for (const [status, kind, message, sentence] of refusals) {
-      const { api, requests } = client(() =>
-        json(status, { error: { kind, message } }, { "Retry-After": "60" }),
-      );
+      const { api, requests } = client(() => json(status, { error: { kind, message } }));
       expect(await failure(() => api.addMemory("x"))).toBe(sentence);
       // No wait makes room among the notes, so none of these is asked for again.
       expect(requests).toHaveLength(1);

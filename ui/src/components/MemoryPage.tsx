@@ -6,7 +6,7 @@ import { describeError } from "../api/client";
 import type { Note, SessionRecord } from "../api/types";
 import { firstWords, formatAgo } from "../format";
 import { useApp } from "../state/app";
-import { useNotes } from "../state/notes";
+import { noteLength, useNotes } from "../state/notes";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { Notice } from "./Notice";
@@ -72,6 +72,7 @@ function NoteRow({
 export function MemoryPage() {
   // Null until the server has said.
   const memory = useApp((s) => s.meta?.memory ?? null);
+  const maxChars = useApp((s) => s.meta?.limits.max_note_chars ?? null);
   const connection = useApp((s) => s.connection);
   const sessions = useApp((s) => s.sessions);
   const listed = useApp((s) => s.sessionsLoad.state === "ready");
@@ -118,10 +119,13 @@ export function MemoryPage() {
   const failure = (error: unknown) => setSaid({ words: describeError(error), failed: true });
   const done = (words: string) => setSaid({ words, failed: false });
 
+  const text = draft.trim();
+  const length = noteLength(text);
+  const over = maxChars !== null && length > maxChars;
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const text = draft.trim();
-    if (text === "" || adding) return;
+    if (text === "" || adding || over) return;
     setAdding(true);
     setSaid(null);
     add(text)
@@ -188,11 +192,19 @@ export function MemoryPage() {
                 placeholder="A fact or preference to keep"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                aria-invalid={over}
+                aria-describedby={over ? "note-over" : undefined}
               />
-              <button type="submit" className="btn primary" disabled={draft.trim() === ""}>
+              <button type="submit" className="btn primary" disabled={text === "" || over}>
                 Add
               </button>
             </form>
+          )}
+          {memory && over && (
+            <p className="memory-problem" id="note-over" role="status">
+              The note has {length.toLocaleString()} characters; the limit is{" "}
+              {maxChars.toLocaleString()}.
+            </p>
           )}
           {/* It is there from the start, so that what it says is announced when it is said. */}
           <p className="memory-said" role="status">

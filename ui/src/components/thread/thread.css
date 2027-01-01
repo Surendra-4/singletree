@@ -911,6 +911,30 @@ button.check:hover {
   .changes .f {
     display: none;
   }
+  /* A web address is one piece of its line, cut at the end so that the host stays; the step's
+     details have the whole of it. As running text it breaks at its slashes into a tall column,
+     or runs off the screen and takes the step number and the time with it. The work and status
+     lines are as wide as their words, which would count the whole address, so they get a limit. */
+  .work-line,
+  .status {
+    max-width: 100%;
+  }
+  .work-line > span,
+  .status > span:not(.ring, .t) {
+    min-width: 0;
+  }
+  :is(.work-line, .status, .step > .marked) code.address {
+    display: inline-block;
+    max-width: min(26ch, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+  /* Beside a mark and a time there is no room left for a host: the address goes under the words. */
+  .step > .marked:has(code.address) > :first-child {
+    white-space: normal;
+  }
 }
 @media (max-width: 380px) {
   .pips:has(> :nth-child(5)) {

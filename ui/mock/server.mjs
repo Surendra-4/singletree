@@ -79,7 +79,7 @@ import {
   zeroUsage,
 } from "./harness.mjs";
 import { isMcpTool, MCP_SERVERS, mcpChanges, mcpTool, offeredTools } from "./mcp.mjs";
-import { createNotes } from "./notes.mjs";
+import { createNotes, MAX_NOTE_CHARS } from "./notes.mjs";
 import { createSignIn } from "./signin.mjs";
 import { webTool } from "./web.mjs";
 
@@ -129,6 +129,7 @@ const META = {
     max_check_timeout_s: 1200,
     max_checks_per_message: MAX_CHECKS,
     max_subagent_steps: 150,
+    max_note_chars: MAX_NOTE_CHARS,
   },
 };
 

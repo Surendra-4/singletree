@@ -12,14 +12,11 @@ from fastapi import APIRouter, Query, Response
 
 from singletree.notes import note_text
 from singletree.protocols import Note
-from singletree.server.errors import ApiError, invalid, not_found, retry_after
+from singletree.server.errors import ApiError, invalid, not_found
 from singletree.server.schemas import AddMemory, MemoryList
 from singletree.server.state import API_PREFIX, Auth, State
 
 router = APIRouter(prefix=API_PREFIX)
-
-# A tenant at its limit gets room when it deletes a note, which no clock predicts.
-_NOTE_CAP_RETRY_S = 60.0
 
 
 @router.get("/memories")
@@ -55,12 +52,12 @@ async def add_memory(body: AddMemory, state: State, who: Auth, response: Respons
         who.tenant_id, text, written_by="user", limit=config.max_notes_per_tenant
     )
     if added is None:
+        # No Retry-After: only deleting a note makes room, and no wait does.
         raise ApiError(
             429,
             "too_many_notes",
             f"this tenant already keeps {config.max_notes_per_tenant} notes; delete one to make "
             "room",
-            headers=retry_after(_NOTE_CAP_RETRY_S),
         )
     note, created = added
     if not created:

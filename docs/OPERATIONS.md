@@ -923,10 +923,10 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://127.0.0.1:8642/v1/memories
 A session made with `{"config": {"features": {"memory": true}}}` is shown the notes. In the
 interface they are on the **Memory** page (`#/memory`), where a person adds and deletes them.
 
-A tenant at `max_notes_per_tenant` gets 429 `too_many_notes` for one more. The answer has
-`Retry-After: 60`, but waiting makes no room: a note has to be deleted. A note over
-`max_note_chars` gets 413 `note_too_large`, whose message names the limit; `GET /v1/meta` does not
-tell it.
+A tenant at `max_notes_per_tenant` gets 429 `too_many_notes` for one more. The answer has no
+`Retry-After`, since waiting makes no room: a note has to be deleted. A note over
+`max_note_chars` gets 413 `note_too_large`, whose message names the limit; `GET /v1/meta` gives it
+as `limits.max_note_chars`.
 
 **What it costs and risks.** The notes shown take context in every session that has memory. In
 permission mode `auto`, text that a model reads can have it save a note, which later sessions then

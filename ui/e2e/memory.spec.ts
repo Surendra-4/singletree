@@ -76,11 +76,18 @@ test("a note is added once, and one that is too long or one too many is refused 
   await expect(said(page)).toHaveText("That note is already kept.");
   await expect(notes(page)).toHaveCount(4);
 
+  // A note that is too long is said to be while it is written, and is not sent.
+  const tooLong = page.getByText("The note has 401 characters; the limit is 400.");
   await newNote(page).fill("x".repeat(401));
-  await add(page).click();
-  await expect(problem(page)).toHaveText("The note has 401 characters; the limit is 400.");
-  // What was written stays, to be shortened.
+  await expect(tooLong).toBeVisible();
+  await expect(add(page)).toBeDisabled();
+  await newNote(page).press("Enter");
   await expect(newNote(page)).toHaveValue("x".repeat(401));
+  // Spaces that the server would drop do not count.
+  await newNote(page).fill(`  ${"x".repeat(400)}  `);
+  await expect(tooLong).toHaveCount(0);
+  await expect(add(page)).toBeEnabled();
+  await expect(notes(page)).toHaveCount(4);
 
   await page.request.post(`${mock}/__mock/notes`, { data: { limit: 4 } });
   await newNote(page).fill("One more.");
@@ -89,6 +96,24 @@ test("a note is added once, and one that is too long or one too many is refused 
     "The server keeps as many notes for you as it allows. Delete one, then add this one again.",
   );
   await expect(notes(page)).toHaveCount(4);
+});
+
+test("a server that gives no note length warns of none, and its refusal is said in words", async ({
+  page,
+}) => {
+  await page.route("**/v1/meta", async (route) => {
+    const response = await route.fetch();
+    const meta = (await response.json()) as { limits: Record<string, number> };
+    delete meta.limits.max_note_chars;
+    await route.fulfill({ response, json: meta });
+  });
+  await page.reload();
+  await openMemory(page);
+  await newNote(page).fill("x".repeat(401));
+  await add(page).click();
+  await expect(problem(page)).toHaveText("The note has 401 characters; the limit is 400.");
+  // What was written stays, to be shortened.
+  await expect(newNote(page)).toHaveValue("x".repeat(401));
 });
 
 test("one note is deleted at once, and the words say where its copies stay @core", async ({
