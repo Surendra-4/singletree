@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+
 import jsonschema
 import pytest
 from pydantic import JsonValue
@@ -134,45 +137,51 @@ def test_the_schema_accepts_actions_and_rejects_everything_else(
     assert not validator.is_valid({"thought": endless, "tool": "run", "args": {"command": "ls"}})
 
 
+def _as_written(thought: str) -> str:
+    """The JSON text a model writes between the quotes for `thought`."""
+    return json.dumps(thought, ensure_ascii=False)[1:-1]
+
+
 @pytest.mark.parametrize(
     "thought",
     [
         "I will read `durations.py` first.",
         "The test expects parse_duration('1h30m') to give 5400!",
+        'The test expects parse_duration("1h30m") to give 5400.',
+        "The lines that count:\n- line 13\n- line 27\nThat is 2.",
+        "The path is C:\\temp\\a.txt.",
         "Is the file there?",
         ".",
     ],
 )
-def test_a_thought_that_ends_a_sentence_and_holds_no_double_quote_is_accepted(
-    tools: tuple[ToolSpec, ...], thought: str
-) -> None:
-    schema, _ = action_schema(tools, {})
-    validator = jsonschema.Draft202012Validator(schema)
-
-    assert validator.is_valid({"thought": thought, "final": "done"})
-    assert validator.is_valid({"thought": thought, "tool": "run", "args": {"command": "ls"}})
+def test_a_thought_that_ends_a_sentence_fits_the_pattern(thought: str) -> None:
+    """Quotes and line breaks are in it as JSON writes them, escaped."""
+    assert re.fullmatch(THOUGHT_PATTERN, _as_written(thought))
 
 
 @pytest.mark.parametrize(
-    "thought",
+    "written",
     [
         "",
         "The test expects parse_duration(",
         'The test expects parse_duration("1h30m").',
-        "A path with a backslash: C:\\temp.",
-        "Two lines.\nThe second.",
+        "A line break as it is.\nThe second line.",
+        "An escape that JSON does not have: \\x41.",
+        "It ends with a backslash.\\",
+        'It ends in a quote that is escaped: \\"',
     ],
 )
-def test_a_thought_cannot_stop_in_the_middle_or_hold_a_double_quote(
-    tools: tuple[ToolSpec, ...], thought: str
-) -> None:
-    """Under the schema a double quote would close the string, so it is not in the grammar at
-    all, and the string can only close where a sentence ends."""
-    schema, _ = action_schema(tools, {})
-    validator = jsonschema.Draft202012Validator(schema)
+def test_a_thought_cannot_stop_in_the_middle_or_hold_a_bare_double_quote(written: str) -> None:
+    """Under the schema a bare double quote closes the string, so the grammar has none
+    except where a sentence has ended. `written` is the text between the quotes."""
+    assert not re.fullmatch(THOUGHT_PATTERN, written)
 
-    assert not validator.is_valid({"thought": thought, "final": "done"})
-    assert not validator.is_valid({"thought": thought, "tool": "run", "args": {"command": "ls"}})
+
+def test_the_pattern_bounds_the_thought() -> None:
+    longest = "x" * (MAX_THOUGHT_CHARS - 1) + "."
+
+    assert re.fullmatch(THOUGHT_PATTERN, longest)
+    assert not re.fullmatch(THOUGHT_PATTERN, "x" + longest)
 
 
 def test_reference_parameters_get_an_enum_of_the_live_values(tools: tuple[ToolSpec, ...]) -> None:
