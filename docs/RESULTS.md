@@ -1,6 +1,7 @@
 # Measured results
 
-Everything on this page was measured from 25 to 27 December 2026 on one shared server: 16 CPU
+Unless a section names another machine, everything on this page was measured from 25 to 27
+December 2026 on one shared server: 16 CPU
 cores, 58 GB of memory, no GPU, Ubuntu 24.04, with other people's jobs running. The load on the
 box is stated next to each number because it changes them. Nothing here is a claim about other
 hardware.
@@ -251,6 +252,93 @@ reference grounding, and it cannot say anything about the other switches. The pa
 baseline's. One repeat of 30 tasks would probably miss a true difference under about 12 points.
 The report is in `bench-results/ablation/Qwen3.5-4B-Q4_K_M/`. No profile was written for this
 model.
+
+### January 2027: two baselines, and three defects in the action protocol
+
+Measured on 1 and 2 January 2027, not on the shared server. The code is `main` at 49ac582
+(0.2.1 and one later repair) unless a line says otherwise. Every run: llama.cpp build b13368,
+the Q4_K_M files, one slot, 16,384 tokens of context, the 30 tasks of `bench/` with their hidden
+graders, the tasks' time limits multiplied by four, attempt number N made with seed N.
+
+**Baselines on a CPU.** GitHub's hosted runners: 4 processors, 16 GB, no GPU, 4 threads, the
+sandbox image under Docker. Two attempts per task.
+
+| Model | Attempts | Passed | Failed how |
+|---|---:|---:|---|
+| Qwen3.5-2B | 60 | 21 (35%) | 24 finished with a wrong result, 14 ran out of steps, 1 stalled |
+| Qwen3.5-4B | 60 | 49 (82%) | 11 attempts on 6 tasks |
+
+No attempt was inconclusive. The model time was about 90 minutes for the 2B and 2.6 hours for
+the 4B.
+
+**The same code and seed do not repeat on these runners.** Twenty attempts of the 2B were made
+twice, on different runners of the same kind: 17 got the same verdict and 4 took the same steps
+and tokens. A difference of a few passes between two runs of this size on these machines is
+therefore noise.
+
+**What the 39 failed attempts of the 2B showed.** All were read. Three causes were defects of
+the harness and not of the model:
+
+1. *A thought ended at its first double quote.* Under the schema the model wrote
+   `"thought":"The test expects that after cache.put("` and the string was closed there: 40 of
+   591 steps, in 15 attempts. The step after a cut thought repeated an earlier call 52% of the
+   time, against 27% after a whole one.
+2. *A file made by a command could not be named.* Reference grounding offered only the paths the
+   harness had seen in tool results, so after `sha256sum ... > SHA256SUMS` the model could not
+   read its own file back and was given another file in its place.
+3. *Line numbers copied from `read_file` into an edit were refused*, five times.
+
+**The repairs** (0.2.2): the schema gives `thought` a pattern under which a bare double quote
+cannot be written and the string closes only after `.`, `!` or `?`, with escaped quotes and line
+breaks still allowed; a workspace snapshot now adds the files a step created or changed to the
+references the model may name; `edit_file` leaves out line numbers copied from `read_file` and
+says so.
+
+**Before and after, on a GPU.** One Kaggle session each: a Tesla T4, the 2B, four attempts per
+task with the same seeds in both arms. There is no Docker there, so commands ran as a separate
+user with no network, with Python 3.13 and pytest 8.3.5 in place of the sandbox image.
+
+| | Before (49ac582) | After (2248564) |
+|---|---:|---:|
+| Passed, of 120 | 30 | 38 |
+| Thoughts cut short, of all thoughts | 109 of 1,249 | 0 of 1,145 |
+| Thoughts with a line break | | 75 |
+| Attempts that made one call three times or more | 53 | 42 |
+| Notes from the stall guard | 52 | 39 |
+| Edits accepted with line numbers left out | | 7 |
+| Files made by a step and added to the references | | 22 |
+
+Eighteen attempts passed only after the repairs and ten only before; a sign test on those 28
+gives p = 0.19. So the pass rate did not get worse and may have improved; 120 pairs cannot say
+which. What the run does show is that each repair does what it was written to do.
+
+A first version of the pattern also kept the backslash out of a thought, and with it line breaks
+and escaped quotes. On the first 40 attempts of a CPU run it passed 8 where the unrepaired code
+passed 12: on two reading tasks the model had been listing the matching lines in a thought of
+several lines before writing its answer, and no longer could. That version was withdrawn before
+the run ended.
+
+**What still fails after the repairs**, from the 82 failed attempts of the second arm: in 22 the
+file the request asked for did not exist at the end (the answer was given as text, or the file
+was written in another folder); 36 made the same call three times or more; in 4 (7 in the first
+arm) the model did not close a long string, mostly the new text of an edit, and wrote on until
+the output limit. None of these is repaired yet.
+
+### Sorted keys in the schemas of optional tools
+
+Since 0.2.1 the schemas of the optional tools reach the model with their keys sorted. Whether the
+order changes what a model does was measured on the shared server on 1 and 2 January 2027, with the
+code of 0.2.1: ten tasks that each need one optional tool, the same seeds in both arms, and a
+pass when the tool was called with the right arguments.
+
+| Model | Attempts per arm | Sorted keys | The authors' order | Sign test |
+|---|---:|---:|---:|---|
+| Qwen3.5-4B | 60 | 55 | 54 | p = 1 |
+| Qwen3.5-0.8B | 100 | 48 | 57 | p = 0.20 |
+
+The 0.8B called the tool at all in 53 attempts with sorted keys and 64 with the authors' order
+(p = 0.07). So there is no measurable effect on the 4B, and a lean towards the authors' order on
+the 0.8B that 100 pairs cannot confirm. Nothing was changed.
 
 ### One session through the whole stack
 

@@ -254,6 +254,8 @@ export interface WorkspaceSnapshotted extends Delegable {
   files_changed: number;
   /** Why it was not recorded: "too_large" or "failed". Empty when it was. */
   reason: string;
+  /** Files the call made or changed that no tool result had named. Absent in older logs. */
+  refs?: Ref[];
 }
 
 export interface ContextCompacted extends Delegable {

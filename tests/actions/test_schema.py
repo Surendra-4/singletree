@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+
 import jsonschema
 import pytest
 from pydantic import JsonValue
@@ -10,9 +13,16 @@ from singletree.actions.schema import (
     MAX_ENUM_VALUES,
     MAX_FORCED_ANSWER_CHARS,
     MAX_THOUGHT_CHARS,
+    THOUGHT_PATTERN,
     action_schema,
 )
 from singletree.protocols import ToolSpec
+
+THOUGHT: dict[str, JsonValue] = {
+    "type": "string",
+    "maxLength": MAX_THOUGHT_CHARS,
+    "pattern": THOUGHT_PATTERN,
+}
 
 
 def _object(value: JsonValue) -> dict[str, JsonValue]:
@@ -56,7 +66,7 @@ def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) 
         assert branch == {
             "type": "object",
             "properties": {
-                "thought": {"type": "string", "maxLength": MAX_THOUGHT_CHARS},
+                "thought": THOUGHT,
                 "tool": {"const": spec.name},
                 "args": spec.parameters,
             },
@@ -67,7 +77,7 @@ def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) 
     assert final == {
         "type": "object",
         "properties": {
-            "thought": {"type": "string", "maxLength": MAX_THOUGHT_CHARS},
+            "thought": THOUGHT,
             "final": {"type": "string"},
         },
         "required": ["thought", "final"],
@@ -92,8 +102,8 @@ def test_the_answer_of_a_step_that_may_only_answer_is_bounded() -> None:
     assert list(_object(answer["properties"])) == ["thought", "final"]
     assert _answer_text(schema) == {"type": "string", "maxLength": MAX_FORCED_ANSWER_CHARS}
     longest = "x" * MAX_FORCED_ANSWER_CHARS
-    assert validator.is_valid({"thought": "t", "final": longest})
-    assert not validator.is_valid({"thought": "t", "final": longest + "x"})
+    assert validator.is_valid({"thought": "t.", "final": longest})
+    assert not validator.is_valid({"thought": "t.", "final": longest + "x"})
 
 
 def test_the_answer_of_a_normal_step_is_not_bounded(tools: tuple[ToolSpec, ...]) -> None:
@@ -115,16 +125,63 @@ def test_the_schema_accepts_actions_and_rejects_everything_else(
     jsonschema.Draft202012Validator.check_schema(schema)
     validator = jsonschema.Draft202012Validator(schema)
 
-    assert validator.is_valid({"thought": "t", "tool": "read_file", "args": {"path": "a.py"}})
-    assert validator.is_valid({"thought": "t", "final": "done"})
-    assert not validator.is_valid({"thought": "t", "tool": "read_file", "args": {"path": "b.py"}})
-    assert not validator.is_valid({"thought": "t", "tool": "nope", "args": {}})
+    assert validator.is_valid({"thought": "t.", "tool": "read_file", "args": {"path": "a.py"}})
+    assert validator.is_valid({"thought": "t.", "final": "done"})
+    assert not validator.is_valid({"thought": "t.", "tool": "read_file", "args": {"path": "b.py"}})
+    assert not validator.is_valid({"thought": "t.", "tool": "nope", "args": {}})
     assert not validator.is_valid({"tool": "run", "args": {"command": "ls"}})
-    assert not validator.is_valid({"thought": "t", "final": "done", "tool": "run"})
-    endless = "x" * (MAX_THOUGHT_CHARS + 1)
-    assert validator.is_valid({"thought": endless[:-1], "final": "done"})
+    assert not validator.is_valid({"thought": "t.", "final": "done", "tool": "run"})
+    endless = "x" * MAX_THOUGHT_CHARS + "."
+    assert validator.is_valid({"thought": endless[1:], "final": "done"})
     assert not validator.is_valid({"thought": endless, "final": "done"})
     assert not validator.is_valid({"thought": endless, "tool": "run", "args": {"command": "ls"}})
+
+
+def _as_written(thought: str) -> str:
+    """The JSON text a model writes between the quotes for `thought`."""
+    return json.dumps(thought, ensure_ascii=False)[1:-1]
+
+
+@pytest.mark.parametrize(
+    "thought",
+    [
+        "I will read `durations.py` first.",
+        "The test expects parse_duration('1h30m') to give 5400!",
+        'The test expects parse_duration("1h30m") to give 5400.',
+        "The lines that count:\n- line 13\n- line 27\nThat is 2.",
+        "The path is C:\\temp\\a.txt.",
+        "Is the file there?",
+        ".",
+    ],
+)
+def test_a_thought_that_ends_a_sentence_fits_the_pattern(thought: str) -> None:
+    """Quotes and line breaks are in it as JSON writes them, escaped."""
+    assert re.fullmatch(THOUGHT_PATTERN, _as_written(thought))
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "",
+        "The test expects parse_duration(",
+        'The test expects parse_duration("1h30m").',
+        "A line break as it is.\nThe second line.",
+        "An escape that JSON does not have: \\x41.",
+        "It ends with a backslash.\\",
+        'It ends in a quote that is escaped: \\"',
+    ],
+)
+def test_a_thought_cannot_stop_in_the_middle_or_hold_a_bare_double_quote(written: str) -> None:
+    """Under the schema a bare double quote closes the string, so the grammar has none
+    except where a sentence has ended. `written` is the text between the quotes."""
+    assert not re.fullmatch(THOUGHT_PATTERN, written)
+
+
+def test_the_pattern_bounds_the_thought() -> None:
+    longest = "x" * (MAX_THOUGHT_CHARS - 1) + "."
+
+    assert re.fullmatch(THOUGHT_PATTERN, longest)
+    assert not re.fullmatch(THOUGHT_PATTERN, "x" + longest)
 
 
 def test_reference_parameters_get_an_enum_of_the_live_values(tools: tuple[ToolSpec, ...]) -> None:

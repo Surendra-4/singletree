@@ -355,6 +355,7 @@ def _apply(state: _Fold, event: Event) -> None:
             state.cancel_requested = state.run is not None
         case WorkspaceSnapshotted():
             state.last_snapshot_id = data.snapshot_id or state.last_snapshot_id
+            state.refs.add(data.refs)
         case ContextCompacted():
             compacted = _talk(state, data.delegation)
             if compacted is not None:

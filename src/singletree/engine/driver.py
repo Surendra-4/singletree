@@ -48,6 +48,7 @@ from singletree.events import (
     ModelCompleted,
     ModelFailed,
     ModelRequested,
+    Ref,
     RunCompleted,
     RunStarted,
     Timing,
@@ -61,6 +62,7 @@ from singletree.events import (
 )
 from singletree.offloop import off_loop
 from singletree.protocols import (
+    HARNESS_DIR,
     Capabilities,
     DeltaKind,
     DeltaSink,
@@ -102,6 +104,7 @@ logger = logging.getLogger(__name__)
 Sleep = Callable[[float], Awaitable[None]]
 StatusText = Literal["queued", "retrying", "started", "done"]
 _PAGE = 500  # events read from the store at a time
+_MAX_SNAPSHOT_REFS = 50  # files of one call that join the references
 
 
 class _Watch(Enum):
@@ -549,13 +552,16 @@ class _Drive:
         point must not hand out an older snapshot's files as if they were current."""
         snapshot_id: str | None = None
         files_changed = 0
+        refs: tuple[Ref, ...] = ()
         reason = ""
         try:
             snapshot_id = await self._deps.sandboxes.snapshot(self._session_id)
             if snapshot_id is None:
                 reason = "too_large"
             else:
-                files_changed = len(await self._changed_since_last(snapshot_id))
+                changed = await self._changed_since_last(snapshot_id)
+                files_changed = len(changed)
+                refs = self._unnamed(changed)
         except (SandboxError, SandboxUnavailable):
             logger.warning("snapshot failed", extra=self._log_fields(), exc_info=True)
             snapshot_id, reason = None, "failed"
@@ -565,9 +571,27 @@ class _Drive:
                 call_id=call_id,
                 files_changed=files_changed,
                 reason=reason,
+                refs=refs,
                 delegation=delegation,
             )
         )
+
+    def _unnamed(self, changed: Sequence[FileChange]) -> tuple[Ref, ...]:
+        """The files a call left behind that the references do not hold: what a shell command
+        wrote, which no tool result names. Where reference arguments are limited to the known
+        files, the model could not name such a file at all: in one run of the bench it asked
+        three times to read the file its own command had just made, and was given another.
+        The count is bounded, so that a command that unpacks an archive does not flood the
+        table."""
+        known = set(self._state.refs.get("file", ()))
+        paths = [
+            change.path
+            for change in changed
+            if change.change != "deleted"
+            and change.path not in known
+            and change.path.split("/")[0] != HARNESS_DIR
+        ]
+        return tuple(Ref(kind="file", value=path) for path in paths[:_MAX_SNAPSHOT_REFS])
 
     async def _changed_since_last(self, snapshot_id: str) -> Sequence[FileChange]:
         """What differs from the snapshot before this one. An imported log names snapshots of

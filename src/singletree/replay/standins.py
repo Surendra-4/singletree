@@ -325,16 +325,22 @@ class NoSandbox:
         return due.snapshot_id
 
     async def diff(self, session_id: str, older: str | None, newer: str) -> list[FileChange]:
-        """As many changes as the recorded snapshot counted: the count is all a log keeps."""
-        changed = next(
+        """As many changes as the recorded snapshot counted, the files it named among them:
+        the count and those names are all a log keeps. The rest are given as deleted, which
+        the engine names nothing for, so the replayed event is the recorded one."""
+        recorded = next(
             (
-                event.data.files_changed
+                event.data
                 for event in self._log.ahead()
                 if isinstance(event.data, WorkspaceSnapshotted) and event.data.snapshot_id == newer
             ),
-            0,
+            None,
         )
-        return [FileChange(path=str(number), change="modified") for number in range(changed)]
+        if recorded is None:
+            return []
+        named = [FileChange(path=ref.value, change="modified") for ref in recorded.refs]
+        unnamed = max(recorded.files_changed - len(named), 0)
+        return named + [FileChange(path=str(number), change="deleted") for number in range(unnamed)]
 
     async def read_snapshot_file(
         self, session_id: str, snapshot_id: str, path: str, *, max_bytes: int | None = None

@@ -8,7 +8,7 @@ The compose commands on this page were run on a GitHub runner with the scripted 
 2026), an upgrade from an older build and the way back among them. The first start and the smoke
 check were run with the llama.cpp service too (27 December 2026), with a 0.8B model on a CPU:
 `docs/RESULTS.md`, "Deployment". The release workflow has run for 0.1.0 (28 December 2026), for
-0.2.0 (29 December 2026) and for 0.2.1 (1 January 2027).
+0.2.0 (29 December 2026), for 0.2.1 (1 January 2027) and for 0.2.2 (2 January 2027).
 Not tried: a certificate from a real authority, Prometheus with an Alertmanager, a restored copy
 served on a second machine, and a deployment started from the released images.
 
@@ -402,6 +402,22 @@ The steps above, and these facts:
 - No configuration change is needed.
 - `/readyz` and `/metrics` now have an MCP server pinged, see "MCP servers". If your Prometheus has
   a copy of the alert rules, they need no change: `McpServerAway` reads the same metric.
+
+### From 0.2.1 to 0.2.2
+
+The steps above, and these facts:
+
+- **Make the backup with 0.2.1.** The schema number goes from 13 to 14 on SQLite and from 15 to 16
+  on PostgreSQL. No table changes: the number moves because one stored event, the workspace
+  snapshot, now also lists the files a step created or changed. 0.2.1 refuses to start on the
+  newer database, so going back means restoring that backup, see "Rollback".
+- No configuration change is needed.
+- What changes for a model is in `docs/RESULTS.md`, "January 2027": its thought is no longer cut at
+  a double quote, it can name a file that one of its commands made, and `edit_file` accepts text
+  copied with `read_file`'s line numbers.
+- A request refused because the tenant already keeps as many sessions as it may
+  (`too_many_sessions`) no longer carries a `Retry-After` header: waiting does not make room,
+  deleting a session does.
 
 ## Rollback
 
@@ -1132,9 +1148,10 @@ While an endpoint is down the alert `SingletreeNotReady` fires, with or without 
 
 ## Releases
 
-There are three releases, all made by the workflow below: 0.1.0 (28 December 2026), 0.2.0 (29
-December 2026) and 0.2.1 (1 January 2027). Sign-in through a provider, the web tools, memory,
-sub-agents and the MCP client came with 0.2.0; 0.2.1 has small repairs and no new feature. The images can be fetched without signing in. Starting a deployment from the released
+There are four releases, all made by the workflow below: 0.1.0 (28 December 2026), 0.2.0 (29
+December 2026), 0.2.1 (1 January 2027) and 0.2.2 (2 January 2027). Sign-in through a provider, the
+web tools, memory, sub-agents and the MCP client came with 0.2.0; 0.2.1 and 0.2.2 have repairs and
+no new feature. The images can be fetched without signing in. Starting a deployment from the released
 images, as at the end of this section, has not been tried yet.
 
 A release is a tag on a commit of `main` that CI has passed on `main`. A pass on a `w/` branch does

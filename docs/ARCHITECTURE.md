@@ -112,6 +112,10 @@ Decision order, first match wins:
      snapshot cannot be taken (the workspace is over `snapshot_max_mb`, or the sandbox fails)
      the event is still appended, with `snapshot_id` null and `reason` `too_large` or `failed`:
      the files at that point were not recorded, so nothing can restore them later.
+     The event's `refs` name the files the call made or changed that no tool result had
+     named (at most 50, and none under `.singletree/`), such as the file a shell command wrote.
+     They join the reference table, so that a later step can name them where reference arguments
+     are limited to the known files.
    - **Crash rule:** a call with `tool.started` and no `tool.completed` on resume is re-run with
      `attempt + 1` if the tool is idempotent (every tool but `edit_file` and `run`) and this is
      not yet its third attempt, else closed with `error.kind="interrupted"` and the
@@ -319,7 +323,12 @@ already repaired and validated. The engine never sees raw model output.
   tools plus the final answer. With `capabilities.json_schema` the schema is sent as
   `response_format` so the server enforces it (`enforced=true`); without it the shape is only
   requested in the prompt. `thought` comes first so the model reasons before it commits, and
-  the schema caps it at 600 characters so a model that cannot stop thinking still acts.
+  the schema caps it at 600 characters so a model that cannot stop thinking still acts. The
+  schema also lets `thought` close only after `.`, `!` or `?`, and hold a double quote only
+  escaped (a `pattern` over the JSON text of the string, which carries the 600 as well, because
+  llama.cpp ignores `maxLength` on a string that has a pattern). A small model writes a quote inside the thought
+  as plain text whenever it names a string; under the schema that quote closed the thought in
+  the middle of a sentence and the model had to pick a tool at once.
   `auto` picks `json` when the server enforces schemas, else `native`. One call per step in
   `json`.
 - **History rendering.** `native` uses assistant `tool_calls` and `tool` messages. `json` renders
@@ -416,7 +425,7 @@ Six tools, in this fixed order:
 | `read_file` | `path`, `start_line=1`, `max_lines=200` | numbered lines; `path` is a `file` ref |
 | `search` | `pattern`, `path="."`, `glob=null`, `max_results=50` | regex search; returns `file` refs |
 | `write_file` | `path`, `content` | mutating; creates parents; returns a `file` ref |
-| `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one; `path` is a `file` ref |
+| `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one; when `old_text` matches only without the line numbers `read_file` prints, they are left out of both texts and the edit is made; `path` is a `file` ref |
 | `run` | `command`, `timeout_s=null` | mutating, not idempotent; shell in the sandbox; the timeout is `budgets.tool_timeout_s` unless `timeout_s` is shorter |
 
 `delegate` comes after these for a session with `features.subagents`: see "Sub-agents".

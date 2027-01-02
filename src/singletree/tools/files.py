@@ -162,6 +162,15 @@ def _matches(text: str, wanted: str) -> list[int]:
     return lines
 
 
+def _without_line_numbers(text: str) -> str | None:
+    """`text` without the line number read_file prints before every line, or None when some
+    line of it has none."""
+    lines = text.split("\n")
+    if not text.strip() or not all(_NUMBERED.match(line) for line in lines if line.strip()):
+        return None
+    return "\n".join(_NUMBERED.sub("", line, count=1) for line in lines)
+
+
 def _why_no_match(text: str, wanted: str, path: str) -> str:
     """The most useful thing to say when `wanted` is not in the file."""
     wanted_lines = [line.strip() for line in wanted.strip().split("\n")]
@@ -212,6 +221,22 @@ async def _edit_file(args: EditFileArgs, ctx: ToolContext) -> ToolOutput:
         # A model writes plain line breaks; match them against the file's Windows ones.
         old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
     found = _matches(text, old)
+    numbers_left_out = ""
+    if not found:
+        # A model copies the lines as read_file printed them, numbers and all. What it means
+        # is plain, so the edit is made rather than refused: Qwen3.5-2B sent the same numbered
+        # text five times in a row after being told to take the numbers off.
+        bare = _without_line_numbers(old)
+        if bare is not None and _matches(text, bare):
+            bare_new = _without_line_numbers(new)
+            old, new = bare, new if bare_new is None else bare_new
+            if old == new:
+                raise ToolFailure(
+                    "invalid_arguments",
+                    "old_text and new_text are the same, so nothing would change.",
+                )
+            found = _matches(text, old)
+            numbers_left_out = " The line numbers copied from read_file were left out."
     if not found:
         raise ToolFailure("no_match", _why_no_match(text, args.old_text, path))
     if len(found) > 1 and not args.replace_all:
@@ -223,7 +248,10 @@ async def _edit_file(args: EditFileArgs, ctx: ToolContext) -> ToolOutput:
         )
     await ctx.sandbox.write_file(path, text.replace(old, new).encode())
     count = "1 match" if len(found) == 1 else f"{len(found)} matches"
-    return ToolOutput(ok=True, output=f"Edited {path}: replaced {count}, first at line {found[0]}.")
+    return ToolOutput(
+        ok=True,
+        output=f"Edited {path}: replaced {count}, first at line {found[0]}.{numbers_left_out}",
+    )
 
 
 LIST_FILES = BuiltinTool(
