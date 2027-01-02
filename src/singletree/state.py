@@ -122,6 +122,7 @@ class Action:
     description: str
     signature: str  # hash of the tool name, its canonical arguments and the result
     ok: bool
+    repeated: bool = False  # with features.repeat_guard: the signature came earlier in the run
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +158,10 @@ class OpenRun:
     repair_noted: bool = False  # the model was already told about the current invalid streak
     faults: Faults | None = None  # None once a model call has completed
     actions: tuple[Action, ...] = ()  # the last ACTION_WINDOW finished calls since a stall note
+    # With features.repeat_guard: the signatures of every finished call of the model in the run
+    # since a user message was last delivered into it, which `Action.repeated` is told by.
+    seen: frozenset[str] = frozenset()
+    called: frozenset[str] = frozenset()  # the tools the model proposed calls to in this run
     stall_triggers: int = 0
     # The stall guard asked for the final answer: "due" while the next model step must give it
     # and is offered no tools, "missed" once that step came back as anything else.
@@ -478,6 +483,7 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
         # from the start, and an answer it had asked for without tools is no longer due.
         run.stall_triggers = 0
         run.actions = []
+        run.forget_seen()
         if run.forced_answer == "due":
             run.forced_answer = None
     state.entries.add(Entry(seq, UserTurn(message_id=message.message_id, text=message.text)))
@@ -508,6 +514,8 @@ def _model_completed(
                 call=c.call, model_call_id=data.call_id, repairs=c.repairs, invalid=c.invalid
             )
         )
+    if data.calls:
+        run.called = run.called.union(c.call.name for c in data.calls)
     run.steps += 1
     run.add_usage(data.usage)
     run.model_call = None
@@ -591,7 +599,7 @@ def _tool_completed(
         return
     output = data.output or (data.error.message if data.error is not None else "")
     if pending.origin == "model" and pending.invalid is None:
-        run.acted(_Done(pending.call, data.ok, output))
+        run.acted(_Done(pending.call, data.ok, output), repeats=state.config.features.repeat_guard)
     run.calls.remove(data.call_id)
     outcome = ToolOutcome(call_id=data.call_id, name=pending.call.name, ok=data.ok, output=output)
     talk.entries.add(Entry(seq, outcome))
@@ -623,9 +631,9 @@ def _intervened(run: _Run, data: GuardIntervened) -> None:
 
 @dataclass(frozen=True, slots=True)
 class _Done:
-    """A finished tool call of the model that has not been made into an `Action` yet. Only the
-    last few calls of a run are ever compared, so the hashing waits until the state is frozen
-    and is done for those alone."""
+    """A finished tool call of the model that has not been made into an `Action` yet. Without
+    features.repeat_guard only the last few calls of a run are ever compared, so the hashing
+    waits until the state is frozen and is done for those alone."""
 
     call: ToolCall
     ok: bool
@@ -727,10 +735,13 @@ class _Run:
     __slots__ = (
         "_checks",
         "_named_checks",
+        "_seen",
+        "_seen_now",
         "_usage",
         "actions",
         "answer",
         "cached_tokens",
+        "called",
         "calls",
         "check_results",
         "check_rounds",
@@ -783,6 +794,9 @@ class _Run:
         self.repair_noted = run.repair_noted
         self.faults = run.faults
         self.actions: list[Action | _Done] = list(run.actions)
+        self._seen = run.seen
+        self._seen_now: set[str] = set()  # signatures added while folding
+        self.called = run.called
         self.stall_triggers = run.stall_triggers
         self.forced_answer = run.forced_answer
         self.nested = run.nested
@@ -802,9 +816,22 @@ class _Run:
         for check in checks:
             self._named_checks[check.name] = check
 
-    def acted(self, done: _Done) -> None:
-        self.actions.append(done)
+    def acted(self, done: _Done, *, repeats: bool) -> None:
+        """With `repeats` (features.repeat_guard) every call is hashed as it finishes, to tell
+        whether an earlier call of the run had the same signature."""
+        kept: Action | _Done = done
+        if repeats:
+            action = done.action()
+            signature = action.signature
+            repeated = signature in self._seen or signature in self._seen_now
+            self._seen_now.add(signature)
+            kept = replace(action, repeated=repeated)
+        self.actions.append(kept)
         del self.actions[:-ACTION_WINDOW]
+
+    def forget_seen(self) -> None:
+        self._seen = frozenset()
+        self._seen_now = set()
 
     def freeze(self) -> OpenRun:
         named = self._named_checks
@@ -843,6 +870,8 @@ class _Run:
             actions=tuple(
                 done if isinstance(done, Action) else done.action() for done in self.actions
             ),
+            seen=self._seen | self._seen_now if self._seen_now else self._seen,
+            called=self.called,
             stall_triggers=self.stall_triggers,
             forced_answer=self.forced_answer,
             nested=self.nested,

@@ -8,7 +8,7 @@ from typing import Literal
 import pytest
 from pydantic import ValidationError
 
-from singletree.events import ErrorInfo, Event, Frozen, ModelFailed, Usage
+from singletree.events import ErrorInfo, Event, Features, Frozen, ModelFailed, SessionConfig, Usage
 from singletree.replay.report import Divergence, difference
 
 AWAY = ErrorInfo(kind="connection", message="away", retryable=True)
@@ -66,3 +66,22 @@ def test_the_fallback_a_failed_call_was_for_is_stored_and_compared() -> None:
     differs = Divergence(1, "payload", "model.failed", "model.failed", ("endpoint",))
     assert difference(1, OF_A_FALLBACK, ORDINARY) == differs
     assert difference(1, ORDINARY, OF_A_FALLBACK) == differs
+
+
+LATER = ("repeat_guard", "stall_hint", "full_listing", "match_context")
+
+
+def test_a_config_stored_before_the_later_switches_reads_them_as_off() -> None:
+    older = SessionConfig.model_validate_json('{"features": {"stall_guard": false}}')
+
+    assert older.features == Features(stall_guard=False, **dict.fromkeys(LATER, False))
+
+
+def test_a_config_stored_now_or_asked_for_has_the_switches_it_was_given() -> None:
+    stored = SessionConfig(features=Features(stall_hint=False))
+    asked = SessionConfig.model_validate({"features": {"stall_guard": False}})
+
+    assert set(LATER) <= set(json.loads(stored.model_dump_json())["features"])  # all written
+    assert SessionConfig.model_validate_json(stored.model_dump_json()) == stored
+    assert asked.features == Features(stall_guard=False)
+    assert all(getattr(asked.features, name) for name in LATER)

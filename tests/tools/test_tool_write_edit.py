@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 from tool_support import call, refs
 
+from singletree.events import Features
 from singletree.protocols import ToolContext
 
 
@@ -87,10 +89,75 @@ async def test_edit_refuses_several_matches_and_says_where_they_are(
     assert result.error is not None
     assert result.error.kind == "ambiguous_match"
     assert result.output == (
+        "old_text matches 3 times in a.py:\n"
+        "  line 1, at the start of the file\n"
+        "  line 3, after the line `y = 2`\n"
+        "  line 5, after the line `z = 3`\n"
+        "To change one of them, start old_text with the line above it too. Set replace_all to "
+        "true only if all 3 should change."
+    )
+    assert (workspace / "a.py").read_text() == original
+
+
+async def test_with_match_context_off_several_matches_are_told_by_line_number(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    ctx = dataclasses.replace(ctx, features=Features(match_context=False))
+    (workspace / "a.py").write_text("x = 1\ny = 2\nx = 1\nz = 3\nx = 1\n")
+
+    result = await call(ctx, "edit_file", path="a.py", old_text="x = 1", new_text="x = 9")
+
+    assert result.error is not None
+    assert result.error.kind == "ambiguous_match"
+    assert result.output == (
         "old_text matches 3 times in a.py (lines 1, 3, 5). Add neighbouring lines to old_text "
         "until it matches once, or set replace_all to true."
     )
-    assert (workspace / "a.py").read_text() == original
+
+
+async def test_the_line_above_a_match_is_the_nearest_that_is_not_blank_cut_to_80_characters(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    long = "# " + "y" * 100
+    (workspace / "a.ini").write_text(f"[a]\nport = 1\n\t{long}\n   \n\nport = 1\n")
+
+    result = await call(ctx, "edit_file", path="a.ini", old_text="port = 1", new_text="port = 2")
+
+    assert result.output.splitlines()[1:3] == [
+        "  line 2, after the line `[a]`",
+        f"  line 6, after the line `\t{long[:76]}...`",
+    ]
+
+
+async def test_a_match_of_several_lines_is_placed_by_its_first_line(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    text = "[a]\nhost = x\nport = 1\n[b]\nhost = x\nport = 1\n"
+    (workspace / "a.ini").write_bytes(text.replace("\n", "\r\n").encode())
+
+    result = await call(
+        ctx, "edit_file", path="a.ini", old_text="host = x\nport = 1", new_text="host = y"
+    )
+
+    assert result.output.splitlines()[:3] == [
+        "old_text matches 2 times in a.ini:",
+        "  line 2, after the line `[a]`",
+        "  line 5, after the line `[b]`",
+    ]
+
+
+async def test_at_most_five_matches_are_placed(ctx: ToolContext, workspace: Path) -> None:
+    (workspace / "a.txt").write_text("".join(f"n{index}\nx\n" for index in range(7)))
+
+    result = await call(ctx, "edit_file", path="a.txt", old_text="x", new_text="y")
+
+    assert result.output.splitlines() == [
+        "old_text matches 7 times in a.txt:",
+        *(f"  line {2 * index + 2}, after the line `n{index}`" for index in range(5)),
+        "  and 2 more",
+        "To change one of them, start old_text with the line above it too. Set replace_all to "
+        "true only if all 7 should change.",
+    ]
 
 
 async def test_edit_with_replace_all_changes_every_match(ctx: ToolContext, workspace: Path) -> None:

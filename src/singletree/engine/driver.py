@@ -534,6 +534,7 @@ class _Drive:
                     session_id=self._session_id,
                     tenant_id=self._tenant_id,
                     answer=answer,
+                    features=self._state.config.features,
                 )
                 return await tool.run(call.args, tool_context)
         except TimeoutError:

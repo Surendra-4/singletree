@@ -28,11 +28,19 @@ export interface Features {
   stall_guard: boolean;
   /** The second stall takes the tools away and asks for the answer. */
   final_on_stall: boolean;
+  /** Also a stall: six calls in a row that each repeat an earlier call with its result. */
+  repeat_guard: boolean;
+  /** A stall note names the tools the model has not used in the run. */
+  stall_hint: boolean;
   env_brief: boolean;
+  /** `list_files` shows a small tree whole, whatever the depth asked for. */
+  full_listing: boolean;
   compaction: "off" | "elide" | "elide_then_summarize";
   verify_completion: boolean;
   /** Before that, look for the files the request names, and say once when one is missing. */
   named_files: boolean;
+  /** An `edit_file` text found more than once is told where each match is. */
+  match_context: boolean;
   snapshots: boolean;
   /** Offer the web tools the server has on. */
   web: boolean;

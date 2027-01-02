@@ -413,12 +413,24 @@ def _toward_model(
         return _act_on(invalid, run, now, "failed")
     stalled = None
     if features.stall_guard:
-        stalled = guards.stall(run, final_on_stall=features.final_on_stall)
+        stalled = guards.stall(run, features, _usable(state, run, specs))
     if stalled is not None:
         return _act_on(stalled, run, now, "stalled")
     if run.faults is not None:
         return _after_faults(state, run, run.faults, now, endpoint)
     return CallModel()
+
+
+def _usable(state: SessionState, run: OpenRun, specs: Mapping[str, ToolSpec]) -> list[str]:
+    """The tools the model is offered in this conversation and may call, in the order it is
+    shown them: not those the session's permissions always deny, nor `delegate` in a
+    sub-agent's conversation."""
+    readonly = state.config.permission_mode == "readonly"
+    return [
+        name
+        for name, spec in specs.items()
+        if not (readonly and spec.mutating) and not (run.nested and name == DELEGATE_TOOL)
+    ]
 
 
 def _opening(

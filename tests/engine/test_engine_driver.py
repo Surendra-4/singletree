@@ -1563,6 +1563,25 @@ async def test_no_listing_when_the_brief_is_switched_off() -> None:
     assert await kit.of(ToolRequested) == []
 
 
+@pytest.mark.parametrize("whole", [True, False])
+async def test_the_listing_and_the_models_calls_see_the_sessions_switches(whole: bool) -> None:
+    """`list_files` shows a small tree whole with features.full_listing, the brief's call too."""
+    seen: list[bool] = []
+
+    async def listing(args: Mapping[str, JsonValue], ctx: ToolContext) -> ToolOutput:
+        seen.append(ctx.features.full_listing)
+        return ToolOutput(ok=True, output="a.py")
+
+    script = [step(call("c1", "list_files", path=".")), step(text="One file.")]
+    config = SessionConfig(features=Features(full_listing=whole))
+    kit = await Kit(script, tools=standard_tools(list_files=listing)).open(config)
+    await kit.say("what is here?")
+    await kit.drive()
+
+    assert [r.origin for r in await kit.of(ToolRequested)] == ["harness", "model"]
+    assert seen == [whole, whole]
+
+
 # ---- leases, conflicts and crashes
 
 

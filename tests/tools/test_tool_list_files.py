@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from tool_support import call, refs
 
-from singletree.events import Budgets
+from singletree.events import Budgets, Features
 from singletree.protocols import ToolContext
 
 
@@ -21,8 +21,20 @@ def project(workspace: Path) -> Path:
     return workspace
 
 
-async def test_defaults_list_two_levels_from_the_root(ctx: ToolContext, project: Path) -> None:
-    result = await call(ctx, "list_files")
+@pytest.fixture
+def cut(ctx: ToolContext) -> ToolContext:
+    """With features.full_listing off: every listing stops at its depth, as it always did."""
+    return dataclasses.replace(ctx, features=Features(full_listing=False))
+
+
+def files(workspace: Path, *paths: str) -> None:
+    for path in paths:
+        (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / path).write_text("")
+
+
+async def test_defaults_list_two_levels_from_the_root(cut: ToolContext, project: Path) -> None:
+    result = await call(cut, "list_files")
 
     assert result.ok
     assert result.output.splitlines() == [
@@ -44,9 +56,9 @@ async def test_defaults_list_two_levels_from_the_root(ctx: ToolContext, project:
     ]
 
 
-async def test_depth_limits_how_far_down_the_listing_goes(ctx: ToolContext, project: Path) -> None:
-    shallow = await call(ctx, "list_files", depth=1)
-    deep = await call(ctx, "list_files", depth=4)
+async def test_depth_limits_how_far_down_the_listing_goes(cut: ToolContext, project: Path) -> None:
+    shallow = await call(cut, "list_files", depth=1)
+    deep = await call(cut, "list_files", depth=4)
 
     assert shallow.output.splitlines()[:-1] == [".git/", "README.md", "empty/", "src/"]
     assert deep.output.splitlines() == [
@@ -64,9 +76,9 @@ async def test_depth_limits_how_far_down_the_listing_goes(ctx: ToolContext, proj
 
 @pytest.mark.parametrize("path", ["src", "./src/", "/workspace/src", "src/util/.."])
 async def test_a_subdirectory_is_listed_with_paths_from_the_root(
-    ctx: ToolContext, project: Path, path: str
+    cut: ToolContext, project: Path, path: str
 ) -> None:
-    result = await call(ctx, "list_files", path=path, depth=1)
+    result = await call(cut, "list_files", path=path, depth=1)
 
     assert result.output.splitlines() == ["src/app.py", "src/util/", mark(3, 1)]
     assert refs(result) == [("file", "src/app.py"), ("dir", "src/util")]
@@ -74,6 +86,104 @@ async def test_a_subdirectory_is_listed_with_paths_from_the_root(
 
 def mark(hidden: int, depth: int) -> str:
     return f"[{hidden} more entries are below depth {depth}. List a directory to see inside it.]"
+
+
+WHOLE = [
+    ".git/",
+    "README.md",
+    "empty/",
+    "src/",
+    "src/app.py",
+    "src/util/",
+    "src/util/deep/",
+    "src/util/deep/x.py",
+    "src/util/text.py",
+]
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+async def test_a_small_tree_is_listed_whole_whatever_the_depth(
+    ctx: ToolContext, project: Path, depth: int
+) -> None:
+    result = await call(ctx, "list_files", depth=depth)
+    inside = await call(ctx, "list_files", path="src", depth=depth)
+
+    assert result.output.splitlines() == WHOLE
+    assert [value for _, value in refs(result)] == [line.rstrip("/") for line in WHOLE]
+    assert inside.output.splitlines() == WHOLE[4:]
+
+
+async def test_a_larger_tree_is_cut_at_the_depth_and_says_which_directories_hold_the_rest(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    for name in ("cron", "db", "nginx", "ssh"):
+        files(workspace, *(f"etc/{name}/{index:02}.conf" for index in range(25)))
+
+    result = await call(ctx, "list_files")
+
+    assert result.output.splitlines() == [
+        "etc/",
+        "etc/cron/",
+        "etc/db/",
+        "etc/nginx/",
+        "etc/ssh/",
+        "[Not shown: 100 entries inside etc/cron/, etc/db/, etc/nginx/ and etc/ssh/. "
+        "Call list_files with one of these as path.]",
+    ]
+    inside = await call(ctx, "list_files", path="etc/cron/")
+    assert len(inside.output.splitlines()) == 25
+
+
+async def test_at_most_five_directories_are_named(ctx: ToolContext, workspace: Path) -> None:
+    for name in "abcdefg":
+        files(workspace, *(f"{name}/{index:02}.txt" for index in range(15)))
+
+    result = await call(ctx, "list_files", depth=1)
+
+    assert result.output.splitlines()[-1] == (
+        "[Not shown: 105 entries inside a/, b/, c/, d/, e/ and 2 more directories. "
+        "Call list_files with one of these as path.]"
+    )
+
+
+async def test_long_directory_names_are_named_as_far_as_the_line_has_room(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    names = [f"{index}-{'x' * 60}" for index in range(6)]
+    for name in names:
+        files(workspace, *(f"{name}/{index:02}.txt" for index in range(20)))
+
+    last = (await call(ctx, "list_files", depth=1)).output.splitlines()[-1]
+
+    assert last == (
+        f"[Not shown: 120 entries inside {names[0]}/ and 5 more directories. "
+        "Call list_files with one of these as path.]"
+    )
+    assert len(last) <= 200
+
+
+async def test_a_small_tree_over_the_output_budget_is_cut_at_the_depth(
+    ctx: ToolContext, project: Path
+) -> None:
+    ctx = dataclasses.replace(ctx, budgets=Budgets(max_tool_output_chars=300))
+
+    result = await call(ctx, "list_files")
+
+    assert result.output.splitlines() == [
+        *WHOLE[:6],
+        "[Not shown: 3 entries inside src/util/. Call list_files with src/util/ as path.]",
+    ]
+
+
+async def test_one_entry_left_out_is_one_entry(ctx: ToolContext, workspace: Path) -> None:
+    files(workspace, *(f"f{index:03}.txt" for index in range(100)), "x/y/z.txt")
+
+    result = await call(ctx, "list_files")
+
+    assert "x/y/" in result.output.splitlines()
+    assert result.output.splitlines()[-1] == (
+        "[Not shown: 1 entry inside x/y/. Call list_files with x/y/ as path.]"
+    )
 
 
 async def test_an_empty_directory_says_so(ctx: ToolContext, project: Path) -> None:

@@ -47,6 +47,12 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
 - An event of a sub-agent's work (a model call, a tool call, an approval that is asked for, a
   snapshot, a compaction, a harness note) has `delegation`, the id of the `delegate` call it
   belongs to. Every other event is written without the field (see "Sub-agents").
+- A session's config is stored as JSON with every switch written out (`mcp` only when it names
+  servers). Stored JSON (a `session.created` event, the sessions table's `config`, an export)
+  that has no value for `repeat_guard`, `stall_hint`, `full_listing` or `match_context` was
+  written before that switch existed, and reads it as off (`Features._as_recorded`): the session
+  goes on, and replays, as it was recorded. A config built in code or from a request's parsed
+  body gets the defaults, which are on.
 - Live output (`Delta`) goes only to the bus. A reader that missed deltas still gets the final
   event. When a model call ends the engine publishes `Delta(kind="status", text="done")`.
 - A model call that has to wait for an inference slot publishes
@@ -150,7 +156,8 @@ Decision order, first match wins:
      earlier sessions as `memory.shown`, when there are any (see "Memory").
    - first step of a session's first run and `features.env_brief`: run `list_files` as a harness
      call (`tool.requested(origin="harness")` ... `tool.completed`) so the model starts with the
-     workspace layout and the reference table starts with its files.
+     workspace layout and the reference table starts with its files. It is the same tool, so
+     `features.full_listing` shapes this listing as it does the model's.
    - deliver queued `next_step` and `interrupt` messages (`message.delivered`).
    - stall guard (below).
    - `prepared = steps.prepare(...)`; if `prepared.est_prompt_tokens` exceeds 75% of the context
@@ -226,9 +233,19 @@ of a `run` call is not inspected.
 
 **Stall guard** (`features.stall_guard`). A step's signature is its tool name plus canonical
 arguments plus a hash of the result. Trigger on: the same signature 3 times in a row; an A-B-A-B
-pattern over the last 6 steps; 4 failed tool calls in a row. The first trigger appends
-`guard.intervened(kind="stall")` with a note that names the repeated action and asks for a
-different approach. The second trigger, with `features.final_on_stall`, appends a stall event
+pattern over the last 6 steps; 4 failed tool calls in a row; with `features.repeat_guard`, 6
+calls in a row whose signatures each came earlier in the run (a cycle of reads of several files
+passes the first three for ever). For that the fold hashes every call as it finishes and keeps
+the run's signatures in `OpenRun.seen`; without the switch it hashes only the last 6. The
+calls compared are those since the last stall note, so after a note each rule needs as many new
+calls as the first time; `seen` holds the calls from before the note too. The first trigger
+appends `guard.intervened(kind="stall")` with a note that names the repeated action and asks for a
+different approach. With `features.stall_hint` the note ends instead with the tools the model has
+not called in the run (`OpenRun.called`: any call it proposed, run or not), in the order they are
+offered, leaving out those the session cannot use (mutating tools in a `readonly` session,
+`delegate` in a sub-agent's conversation): "You have not used `write_file`, `edit_file` or `run`
+in this run yet." When it has used them all the note asks for a different approach as before.
+The second trigger, with `features.final_on_stall`, appends a stall event
 whose note says that the model is repeating itself, that no tools are available in its next
 step, and that it must give its final answer now and say what is done and what is not. The
 event's `detail` carries `"final_only": true`, and the next model step may use no tool. Where
@@ -255,7 +272,8 @@ trigger gets the same note as the first. Either way a further trigger in the sam
 with `status="stalled"`.
 
 A user message delivered into the run (`next_step` or `interrupt`) is a new instruction, and the
-guard starts afresh for it: no triggers are counted and no earlier calls are compared. If the
+guard starts afresh for it: no triggers are counted and no earlier calls are compared, nor do they
+count as seen. If the
 final answer was due, it no longer is, and the next step is offered the tools again. The note
 that asked for the answer stays in the transcript, before the user's message.
 
@@ -436,14 +454,17 @@ Six tools, in this fixed order:
 
 | name | arguments | notes |
 |---|---|---|
-| `list_files` | `path="."`, `depth=2` | tree listing; returns `file` and `dir` refs |
+| `list_files` | `path="."`, `depth=2` | tree listing; returns `file` and `dir` refs; with `features.full_listing` a tree of at most 100 entries that fits the output budget is listed whole, whatever `depth`, and a listing cut by depth ends with the number of entries left out and up to 5 of the listed directories that hold them |
 | `read_file` | `path`, `start_line=1`, `max_lines=200` | numbered lines; `path` is a `file` ref |
 | `search` | `pattern`, `path="."`, `glob=null`, `max_results=50` | regex search; returns `file` refs |
 | `write_file` | `path`, `content` | mutating; creates parents; returns a `file` ref |
-| `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one; when `old_text` matches only without the line numbers `read_file` prints, they are left out of both texts and the edit is made; `path` is a `file` ref |
+| `edit_file` | `path`, `old_text`, `new_text`, `replace_all=false` | mutating, not idempotent (a second run could apply the edit twice); exact match; says how many matches it found when it is not exactly one, and with `features.match_context` where the first 5 of several are, each by the nearest line above it that is not blank; when `old_text` matches only without the line numbers `read_file` prints, they are left out of both texts and the edit is made; `path` is a `file` ref |
 | `run` | `command`, `timeout_s=null` | mutating, not idempotent; shell in the sandbox; the timeout is `budgets.tool_timeout_s` unless `timeout_s` is shorter |
 
 `delegate` comes after these for a session with `features.subagents`: see "Sub-agents".
+
+A tool sees the session's switches in `ToolContext.features`, which the driver fills in for every
+call, the harness's own included. A context built without them has the defaults.
 
 **What a session is offered beyond the six is in its log.** The other tools (`delegate`, the web
 tools, the memory tools and those of MCP servers) depend on the server: what it has on and which

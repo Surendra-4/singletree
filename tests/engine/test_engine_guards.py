@@ -71,7 +71,16 @@ def settle(state: SessionState) -> tuple[SessionState, EventData]:
 
 
 def stall(state: SessionState) -> GuardIntervened | ErrorInfo | None:
-    return guards.stall(open_run(state), final_on_stall=True)
+    return guards.stall(open_run(state), Features(), list(SPECS))
+
+
+def cycle(count: int, start: int = 1) -> list[EventData]:
+    """Reads of four files in turn, each file with the same result every time."""
+    return [
+        e
+        for n in range(start, start + count)
+        for e in tool_step(n, path=f"{n % 4}.py", output=f"{n % 4}")
+    ]
 
 
 def asked_for_the_answer(config: SessionConfig | None = None) -> SessionState:
@@ -92,7 +101,8 @@ def test_the_same_call_with_the_same_result_three_times_is_a_stall() -> None:
     assert verdict.kind == "stall"
     assert verdict.note == (
         'You ran read_file({"path":"a.py"}) 3 times in a row with the same result. '
-        "That is not making progress. Take a different approach."
+        "That is not making progress. You have not used `list_files`, `write_file` or `run` in "
+        "this run yet."
     )
 
 
@@ -326,6 +336,110 @@ def test_harness_calls_and_invalid_calls_do_not_count_as_actions() -> None:
         ToolCompleted(call_id="c1", ok=False, error=bad_call("c1").invalid),
     )
     assert open_run(state).actions == ()
+
+
+def test_six_calls_in_a_row_that_each_repeat_an_earlier_one_are_a_stall() -> None:
+    """Four files read in turn, which none of the other rules sees. Calls 5 to 10 repeat."""
+    assert stall(running(*cycle(9))) is None  # call 4 was the first read of its file
+
+    verdict = stall(running(*cycle(10)))
+
+    assert isinstance(verdict, GuardIntervened)
+    assert verdict.note.startswith(
+        "None of your last 6 tool calls gave anything new: each one repeated an earlier call "
+        "and got the same result as before. That is not making progress."
+    )
+
+
+def test_a_call_that_gets_a_new_result_is_not_a_repeat() -> None:
+    changed = tool_step(8, path="0.py", output="0, changed")
+    assert stall(running(*cycle(7), *changed, *cycle(2, start=9))) is None
+
+
+def test_after_a_stall_note_it_takes_six_new_repeats_to_trigger_again() -> None:
+    state, first = settle(running(*cycle(10)))
+    assert isinstance(first, GuardIntervened)
+    assert first.detail == {"trigger": 1}
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+
+    # They repeat calls from before the note: those still count.
+    state = then(state, *cycle(5, start=11))
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+    state, second = settle(then(state, *cycle(1, start=16)))
+    assert isinstance(second, GuardIntervened)
+    assert second.detail == {"trigger": 2, "final_only": True}
+    assert second.note.startswith("None of your last 6 tool calls gave anything new")
+
+
+def test_a_message_delivered_into_the_run_makes_earlier_calls_no_repeats() -> None:
+    redirect = UserMessage(message_id="m2", text="Now check them again.", delivery="next_step")
+    state, delivered = settle(then(running(*cycle(4)), redirect))
+    assert delivered == MessageDelivered(message_id="m2")
+    assert open_run(state).seen == frozenset()
+
+    assert stall(then(state, *cycle(6, start=5))) is None
+    assert isinstance(stall(then(state, *cycle(10, start=5))), GuardIntervened)
+
+
+def test_the_rule_for_repeats_not_in_a_row_can_be_switched_off() -> None:
+    state = running(*cycle(12), config=quiet(Features(env_brief=False, repeat_guard=False)))
+
+    assert decide(state, now=T0, specs=SPECS) == CallModel()
+    assert open_run(state).seen == frozenset()
+    assert not any(action.repeated for action in open_run(state).actions)
+
+
+def test_a_stall_note_names_the_unused_tools_in_the_order_they_are_offered() -> None:
+    ran = tool_step(1, "run", output="a.py", command="ls")
+    _, note = settle(running(*ran, *repeats(3, start=2)))
+
+    assert isinstance(note, GuardIntervened)
+    assert note.note.endswith(
+        "That is not making progress. You have not used `list_files` or `write_file` in this "
+        "run yet."
+    )
+
+
+def test_a_tool_the_model_called_in_a_call_that_could_not_run_counts_as_used() -> None:
+    invalid = bad_call("c1", "write_file")
+    tried = [
+        *model_step("g1", invalid),
+        ToolCompleted(call_id="c1", ok=False, error=invalid.invalid),
+    ]
+    _, note = settle(running(*tried, *repeats(3, start=2)))
+
+    assert isinstance(note, GuardIntervened)
+    assert note.note.endswith("You have not used `list_files` or `run` in this run yet.")
+
+
+def test_when_every_tool_was_used_the_note_asks_for_a_different_approach() -> None:
+    used = [
+        *tool_step(1, "list_files", output="a.py"),
+        *tool_step(2, "write_file", output="Wrote a.py (1 line).", path="a.py", content="x"),
+        *tool_step(3, "run", output="a.py", command="ls"),
+    ]
+    _, note = settle(running(*used, *repeats(3, start=4)))
+
+    assert isinstance(note, GuardIntervened)
+    assert note.note.endswith("That is not making progress. Take a different approach.")
+
+
+def test_a_read_only_session_is_not_pointed_at_the_tools_that_change_files() -> None:
+    _, note = settle(running(*repeats(3), config=quiet(permission_mode="readonly")))
+
+    assert isinstance(note, GuardIntervened)
+    assert note.note.endswith("You have not used `list_files` in this run yet.")
+
+
+def test_with_stall_hint_off_the_note_asks_for_a_different_approach() -> None:
+    config = quiet(Features(env_brief=False, stall_hint=False))
+    _, note = settle(running(*repeats(3), config=config))
+
+    assert isinstance(note, GuardIntervened)
+    assert note.note == (
+        'You ran read_file({"path":"a.py"}) 3 times in a row with the same result. '
+        "That is not making progress. Take a different approach."
+    )
 
 
 # ---- invalid-call guard

@@ -33,6 +33,7 @@ from singletree.events import (
     ModelRequested,
     RunCompleted,
     SessionConfig,
+    SessionCreated,
     ToolCompleted,
     ToolRequested,
     ToolStarted,
@@ -297,6 +298,58 @@ async def test_a_forced_answer_recorded_before_the_mark_replays_identically() ->
     assert (len(answer.text), answer.finish_reason) == (MAX_FORCED_ANSWER_CHARS, "stop")
 
     report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_log_from_before_the_later_switches_replays_with_them_off() -> None:
+    """With `stall_hint` on, the two stall notes of this log would be written otherwise."""
+    events = [Event.model_validate_json(line) for line in UNMARKED.read_text().splitlines()]
+    created = events[0].data
+    assert isinstance(created, SessionCreated)
+    features = created.config.features
+    assert (features.repeat_guard, features.stall_hint) == (False, False)
+    assert (features.full_listing, features.match_context) == (False, False)
+    hinted = features.model_copy(update={"stall_hint": True})
+    on = edited(events, 1, config=created.config.model_copy(update={"features": hinted}))
+
+    assert (await replay(events)).identical
+    assert not (await replay(on)).identical
+
+
+async def test_a_cycle_of_reads_gets_a_note_naming_the_unused_tools_and_replays_identically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model reads one file three ways in turn, as long as it is offered tools. No call
+    repeats the one before it, so only the rule for repeats not in a row sees the loop."""
+    steps = 0
+
+    async def cycling(request: ModelRequest, *, on_delta: DeltaSink | None = None) -> ModelResult:
+        nonlocal steps
+        if not request.tools:
+            return ModelResult(text="It says: one")
+        steps += 1
+        read = json.dumps({"path": "notes.txt", "max_lines": 10 + steps % 3})
+        again = RawToolCall(call_id="call_0", name="read_file", arguments=read)
+        return ModelResult(tool_calls=(again,), finish_reason="tool_calls")
+
+    async with recording(tmp_path, SessionConfig(features=Features(protocol="native"))) as rec:
+        await rec.run(WRITE)
+        _, client = rec.runtime.models.get("default")
+        monkeypatch.setattr(client, "complete", cycling)
+        await rec.run("What does notes.txt say?")
+        log = await rec.log()
+    notes = [e.data for e in log if isinstance(e.data, GuardIntervened)]
+    assert [note.detail for note in notes] == [{"trigger": 1}, {"trigger": 2, "final_only": True}]
+    assert notes[0].note == (
+        "None of your last 6 tool calls gave anything new: each one repeated an earlier call and "
+        "got the same result as before. That is not making progress. You have not used "
+        "`list_files`, `search`, `write_file`, `edit_file` or `run` in this run yet."
+    )
+    assert steps == 15  # three new reads, six repeats, a note, six more
+    stored = [Event.model_validate_json(event.model_dump_json()) for event in log]
+
+    report = await replay(stored)
 
     assert report.identical, report.describe()
 

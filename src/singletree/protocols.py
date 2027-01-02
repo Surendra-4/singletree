@@ -23,6 +23,7 @@ from singletree.events import (
     ErrorInfo,
     Event,
     EventData,
+    Features,
     FinishReason,
     Frozen,
     ProposedCall,
@@ -964,6 +965,7 @@ class ToolContext:
     session_id: str
     tenant_id: str
     answer: str = ""  # for `delegate` alone: what its sub-agent answered
+    features: Features = field(default_factory=Features)  # the session's, for the file tools
 
 
 class ToolOutput(Frozen):

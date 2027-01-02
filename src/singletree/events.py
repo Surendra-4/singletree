@@ -8,9 +8,9 @@ The JSON form is the same in the store, on the SSE stream and in exported sessio
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, model_validator
 
 
 class Frozen(BaseModel):
@@ -30,6 +30,8 @@ FinishReason = Literal["stop", "tool_calls", "length"]
 PermissionMode = Literal["auto", "ask", "readonly"]
 Decision = Literal["allow", "ask", "deny"]
 Origin = Literal["model", "harness"]  # who asked for a tool call
+# Switches that came after sessions had been stored: see `Features._as_recorded`.
+_LATER_SWITCHES = ("repeat_guard", "stall_hint", "full_listing", "match_context")
 
 
 class Budgets(Frozen):
@@ -50,10 +52,14 @@ class Features(Frozen):
     repair: bool = True  # fix malformed calls before asking the model again
     stall_guard: bool = True
     final_on_stall: bool = True  # the second stall takes the tools away and asks for the answer
+    repeat_guard: bool = True  # also a stall: 6 calls in a row that each repeat an earlier one
+    stall_hint: bool = True  # a stall note names the tools the model has not used in the run
     env_brief: bool = True  # show the workspace layout before the first model call
+    full_listing: bool = True  # list_files shows a small tree whole, whatever the depth asked
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
     named_files: bool = True  # before that, look for the files the request names, note once
+    match_context: bool = True  # an edit_file old_text found more than once: the line above each
     snapshots: bool = True  # record the workspace after each mutating tool call
     web: bool = False  # offer the web tools the server has on; a bench sweeps it only if named
     memory: bool = False  # notes kept across sessions, where the server keeps them
@@ -61,6 +67,17 @@ class Features(Frozen):
     # Names of configured MCP servers whose tools the session uses. Not written while empty: a
     # session without them stays readable field for field.
     mcp: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _as_recorded(cls, data: Any, info: ValidationInfo) -> Any:
+        """Stored JSON (a `session.created` event, a session's config column, an export) is
+        written with every switch. One that has no value for a later switch was written before
+        that switch existed, and reads it as off: the session goes on, and replays, as it was
+        recorded. Switches set in code or from a request's parsed body get the defaults."""
+        if info.mode == "json" and isinstance(data, dict):
+            return {**dict.fromkeys(_LATER_SWITCHES, False), **data}
+        return data
 
 
 class SessionConfig(Frozen):

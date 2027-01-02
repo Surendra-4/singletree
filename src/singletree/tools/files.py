@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from pydantic import Field
 
@@ -18,9 +19,13 @@ from singletree.tools.base import (
 )
 
 _WALK_LIMIT = 2000  # entries one listing looks at
+_WHOLE_LIMIT = 100  # with features.full_listing, a tree this small is listed whatever the depth
+_DIRS_NAMED = 5  # directories a listing cut by depth names as holding what it left out
 _READ_LIMIT = 1_000_000  # bytes of a file that read_file and edit_file work with
 _LINE_LIMIT = 2000  # characters of one line that read_file shows
 _FOOTER_ROOM = 200  # characters of the output budget kept for the note on the last line
+_MATCHES_SHOWN = 5  # matches of an ambiguous old_text that are located
+_QUOTE_CHARS = 80  # of a line quoted to say where a match is
 _NUMBERED = re.compile(r"\s*\d+\t")
 
 
@@ -53,11 +58,20 @@ async def _list_files(args: ListFilesArgs, ctx: ToolContext) -> ToolOutput:
     entries = [entry for entry in walked if not in_harness_dir(entry.path)]
     if not entries:
         return ToolOutput(ok=True, output=f"{path} is an empty directory.")
+    full = ctx.features.full_listing
+    room = ctx.budgets.max_tool_output_chars - _FOOTER_ROOM
+    # A small model reads a line about entries left out as a fault of the tool and asks again: in
+    # a 2B measurement all 9 attempts that were shown one failed. So a small tree is shown whole.
+    whole = (
+        full
+        and len(walked) < _WALK_LIMIT
+        and len(entries) <= _WHOLE_LIMIT
+        and sum(len(entry.path) + 2 for entry in entries) <= room
+    )
     # The walk is breadth-first: its first entry is a direct child of `path`, and cutting it
     # short where the output budget ends drops the deepest entries, never a shallow one.
     deepest = entries[0].path.count("/") + args.depth - 1
-    wanted = [entry for entry in entries if entry.path.count("/") <= deepest]
-    room = ctx.budgets.max_tool_output_chars - _FOOTER_ROOM
+    wanted = entries if whole else [entry for entry in entries if entry.path.count("/") <= deepest]
     shown: list[DirEntry] = []
     for entry in wanted:
         room -= len(entry.path) + 2
@@ -68,6 +82,8 @@ async def _list_files(args: ListFilesArgs, ctx: ToolContext) -> ToolOutput:
     lines = [entry.path + "/" if entry.is_dir else entry.path for entry in shown]
     if len(shown) < len(wanted) or len(walked) == _WALK_LIMIT:
         lines.append(f"[Stopped after {len(shown)} entries. List a subdirectory to see more.]")
+    elif len(shown) < len(entries) and full:
+        lines.append(_left_out(entries, deepest))
     elif len(shown) < len(entries):
         lines.append(
             f"[{len(entries) - len(shown)} more entries are below depth {args.depth}. "
@@ -75,6 +91,39 @@ async def _list_files(args: ListFilesArgs, ctx: ToolContext) -> ToolOutput:
         )
     refs = tuple(Ref(kind="dir" if entry.is_dir else "file", value=entry.path) for entry in shown)
     return ToolOutput(ok=True, output="\n".join(lines), refs=refs)
+
+
+def _left_out(entries: Sequence[DirEntry], deepest: int) -> str:
+    """The last line of a listing cut by depth: how many entries it leaves out and which of the
+    directories it shows hold them, so that the next call can list one of those. As many of
+    them are named as fit the room kept for the line."""
+    hidden = [entry.path for entry in entries if entry.path.count("/") > deepest]
+    inside = sorted(
+        {"/".join(path.split("/")[: deepest + 1]) + "/" for path in hidden},
+        key=lambda directory: directory.split("/"),
+    )
+    count = "1 entry" if len(hidden) == 1 else f"{len(hidden)} entries"
+    call = (
+        f"Call list_files with {inside[0]} as path."
+        if len(inside) == 1
+        else "Call list_files with one of these as path."
+    )
+    lines = [
+        f"[Not shown: {count} inside {_named(inside, named)}. {call}]"
+        for named in range(min(len(inside), _DIRS_NAMED), 0, -1)
+    ]
+    return next((line for line in lines if len(line) <= _FOOTER_ROOM), lines[-1])
+
+
+def _named(directories: Sequence[str], named: int) -> str:
+    """The first `named` of the directories, and how many more there are."""
+    rest = len(directories) - named
+    if rest:
+        more = "1 more directory" if rest == 1 else f"{rest} more directories"
+        return f"{', '.join(directories[:named])} and {more}"
+    if named == 1:
+        return directories[0]
+    return f"{', '.join(directories[: named - 1])} and {directories[named - 1]}"
 
 
 async def _read(ctx: ToolContext, path: str) -> bytes:
@@ -192,6 +241,31 @@ def _why_no_match(text: str, wanted: str, path: str) -> str:
     )
 
 
+def _where_matches(text: str, found: Sequence[int], path: str) -> str:
+    """Each match of an old_text found more than once, told apart by the nearest line above it
+    that is not blank. The message that offered replace_all as the way out was given to 3
+    attempts of a 2B model: all 3 set replace_all next and failed, as the task wanted one match
+    changed."""
+    lines = text.split("\n")
+    where = [f"old_text matches {len(found)} times in {path}:"]
+    for number in found[:_MATCHES_SHOWN]:
+        above = next((lines[i] for i in range(number - 2, -1, -1) if lines[i].strip()), None)
+        if above is None:
+            where.append(f"  line {number}, at the start of the file")
+            continue
+        above = above.removesuffix("\r")
+        if len(above) > _QUOTE_CHARS:
+            above = above[: _QUOTE_CHARS - 3] + "..."
+        where.append(f"  line {number}, after the line `{above}`")
+    if len(found) > _MATCHES_SHOWN:
+        where.append(f"  and {len(found) - _MATCHES_SHOWN} more")
+    where.append(
+        "To change one of them, start old_text with the line above it too. Set replace_all to "
+        f"true only if all {len(found)} should change."
+    )
+    return "\n".join(where)
+
+
 async def _edit_file(args: EditFileArgs, ctx: ToolContext) -> ToolOutput:
     path = writable_path(args.path)
     if args.old_text == "":
@@ -239,6 +313,8 @@ async def _edit_file(args: EditFileArgs, ctx: ToolContext) -> ToolOutput:
             numbers_left_out = " The line numbers copied from read_file were left out."
     if not found:
         raise ToolFailure("no_match", _why_no_match(text, args.old_text, path))
+    if len(found) > 1 and not args.replace_all and ctx.features.match_context:
+        raise ToolFailure("ambiguous_match", _where_matches(text, found, path))
     if len(found) > 1 and not args.replace_all:
         where = ", ".join(str(line) for line in found[:5]) + (", ..." if len(found) > 5 else "")
         raise ToolFailure(

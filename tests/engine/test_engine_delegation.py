@@ -316,6 +316,18 @@ async def test_a_sub_agent_that_repeats_itself_is_ended_by_the_stall_guard() -> 
     assert delegations(kit, "stalled") == 1
 
 
+async def test_a_sub_agents_stall_note_does_not_point_it_at_delegate() -> None:
+    again = [step(call(f"s{n}", "read_file", path="a.py")) for n in range(3)]
+    kit = await ran([delegate(), *again, step(text="Stuck."), step(text="Done.")])
+
+    (note,) = await kit.of(GuardIntervened)
+    assert note.delegation == "d1"
+    assert note.note.endswith(
+        "You have not used `list_files`, `write_file` or `run` in this run yet."
+    )
+    assert (await result_of(kit)).output == "Stuck."
+
+
 async def test_a_sub_agent_without_usable_output_fails_the_delegation() -> None:
     script = [delegate(), step(), step(), step(), step(text="Done.")]
     kit = await ran(script)
