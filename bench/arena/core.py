@@ -15,8 +15,9 @@ from pathlib import Path
 HARNESS_DIR = ".singletree"
 GRADING_DIR = f"{HARNESS_DIR}/bench"
 GRADE_COMMAND = f"sh {GRADING_DIR}/grader/grade.sh"
-CHECKS = ("none", "prompt")  # the values of `--checks`
+CHECKS = ("none", "prompt", "native")  # the values of `--checks`
 THINKING = ("server-default", "off")  # the values of `--thinking`
+SAMPLING = ("shipped", "equal")  # the values of `--sampling`
 HOME = "/home/arena"  # the harness's home in its container, where `Attempt.home` is mounted
 WORK = "/workspace"  # the harness's working directory: its workspace, or empty if it makes its own
 
@@ -84,8 +85,9 @@ def load_tasks(suite: Path, ids: Sequence[str]) -> list[Task]:
 
 
 def compose_prompt(task: Task, checks: str) -> str:
-    """What every harness is told. With `checks` "prompt" the task's completion checks are named
-    at the end, in the same words for every harness; with "none" no harness hears of them."""
+    """What every harness is told. With `checks` "prompt" or "native" the task's completion
+    checks are named at the end, in the same words for every harness; with "none" no harness
+    hears of them. ("native" also gives Singletree the checks to run itself: its adapter.)"""
     if checks == "none" or not task.checks:
         return task.prompt
     commands = "; ".join(f"`{check.command}`" for check in task.checks)
@@ -141,3 +143,7 @@ class Adapter:
     # them out, as the suite's grader ignores `.singletree/`; the rig refuses a name any task's
     # files use.
     own_dirs: tuple[str, ...] = ()
+    # Suffixes of the backups the harness writes beside files, such as ".bak": the graded copy
+    # leaves out `X.bak` anywhere when X is a task file or is there at the end, unless the task
+    # itself has a file `X.bak`.
+    own_suffixes: tuple[str, ...] = ()

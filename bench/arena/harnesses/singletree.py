@@ -1,12 +1,14 @@
 """Singletree through its own bench runner, `singletree bench run`, one attempt per run.
 
 The runner is given a suite of one task: the task's files and the arena's prompt, with the
-completion checks as `[[checks]]` only under `--checks prompt` (under `none` Singletree has no
-checks to run). Its grader is a stub that never runs: `--leave-workspaces` grades nothing and
-leaves the workspace in place, and the arena grades it like every other. `--retries 0` makes
-no second try, and `--budget` lifts the step, time and token budgets above anything an attempt
-can reach, so that the arena's clock is what ends a run. The seed is the repeat, as the runner
-itself seeds repeat r of a run.
+completion checks as `[[checks]]` only under `--checks native`, which turns Singletree's own
+check loop on: at the final answer it runs them and sends the model back with what failed, up
+to twice. Under `prompt` it is told of them in the prompt's words only, as every harness is, and
+under `none` it hears of none. Its grader is a stub that never runs: `--leave-workspaces`
+grades nothing and leaves the workspace in place, and the arena grades it like every other.
+`--retries 0` makes no second try, and `--budget` lifts the step, time and token budgets above
+anything an attempt can reach, so that the arena's clock is what ends a run. The seed is the
+repeat, as the runner itself seeds repeat r of a run.
 
 Commands run in the harness's own container (the `unsafe-process` sandbox driver), which is
 the container every other harness works in: the same image, tools, limits and network. The
@@ -49,16 +51,21 @@ root = "{home}/workspaces"
 """
 
 
+def _git(*args: str) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(REPO), *args], capture_output=True, text=True, check=False
+    )
+    return done.stdout.strip()
+
+
 def _version() -> str:
+    """The package's version and the commit, with "-dirty" when tracked files differ from it:
+    such a checkout is not the commit it names."""
     source = (REPO / "src" / "singletree" / "__init__.py").read_text("utf-8")
     found = re.search(r'__version__ = "([^"]+)"', source)
-    commit = subprocess.run(
-        ["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    return f"{found.group(1) if found else 'unknown'}+{commit or 'unknown'}"
+    commit = _git("rev-parse", "--short", "HEAD") or "unknown"
+    dirty = "-dirty" if _git("status", "--porcelain", "--untracked-files=no") else ""
+    return f"{found.group(1) if found else 'unknown'}+{commit}{dirty}"
 
 
 def _task_toml(attempt: Attempt) -> str:
@@ -70,7 +77,7 @@ def _task_toml(attempt: Attempt) -> str:
         "[budget]",
         *(f"{name} = {value}" for name, value in task.budget.items()),
     ]
-    if attempt.checks == "prompt":
+    if attempt.checks == "native":
         for check in task.checks:
             lines.extend(
                 [
@@ -132,7 +139,7 @@ def launch(attempt: Attempt) -> Launch:
             "config": config,
             "budget": BUDGET,
             "seed": attempt.repeat,
-            "native_checks": attempt.checks == "prompt" and bool(attempt.task.checks),
+            "native_checks": attempt.checks == "native" and bool(attempt.task.checks),
             "features": "defaults of bench run",
         },
     )

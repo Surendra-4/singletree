@@ -9,7 +9,9 @@ per answer, its small-model mode for a 4B model.
 
 It writes its state into the workspace (`.agent_state.json`, `todo.json`, `.mingbird/`,
 `.mingbird_trash/`); those are left out of the graded copy. It also leaves `<file>.bak` next to
-each file it edits, as a backup the model is told about; those stay in.
+each file it edits, and before a shell command that rewrites a named file, as a backup the model
+is told about. Those are left out too (`own_suffixes`), except a `.bak` the task itself has: if
+Mingbird writes its backup over one of those, the grader sees the change.
 """
 
 from __future__ import annotations
@@ -58,4 +60,5 @@ ADAPTER = Adapter(
         ".mingbird_trash",
         "todo.json",
     ),
+    own_suffixes=(".bak",),
 )

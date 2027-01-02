@@ -7,21 +7,30 @@ is kept whole in `first_request.json`. Only the paths a harness needs are forwar
 else (slot actions, for one) is refused and recorded, so nothing in an attempt can change the
 model server.
 
+When a client goes away before its answer is complete, the proxy closes its own request to the
+server at once, as llama-server would notice a client of its own that left: the server then
+stops work on it, and its one slot is free for the next request.
+
 Standard library only. It runs in its own container: `python3 -I proxy.py --port P
 --upstream http://HOST:PORT --log DIR`. A file `ready` appears in DIR once it listens. On
-SIGTERM it records the calls still in flight as unfinished and exits.
+SIGTERM it records the calls still in flight as unfinished and exits. An error of its own is
+printed after a line that starts with PROXY_FAULT, which the rig looks for.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import re
+import select
 import signal
+import socket
 import sys
 import threading
 import time
+import traceback
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,6 +59,8 @@ ALLOWED = frozenset(
     | {("POST", path) for path in ("/tokenize", "/detokenize", "/apply-template")}
 )
 UPSTREAM_TIMEOUT_S = 3600.0
+WATCH_S = 0.25  # how often a request in flight looks whether its client is still there
+PROXY_FAULT = "PROXY FAULT"
 HEAD_CHARS = 1500  # how much of a message or an answer a line of the log keeps
 PARAM_CHARS = 300  # how much of each other request field
 BODY_LIMIT = 16 << 20  # a response body kept for parsing beyond this is not parsed
@@ -107,6 +118,16 @@ def describe_request(body: bytes) -> dict[str, Any]:
     }
 
 
+def _names_a_tool(content: str) -> bool:
+    """Whether an answer in a schema is an action on a tool. Singletree's JSON action is
+    `{"thought", "tool", "args"}` and its final answer `{"thought", "final"}`."""
+    try:
+        action = json.loads(content)
+    except ValueError:
+        return False
+    return isinstance(action, dict) and isinstance(action.get("tool"), str)
+
+
 def _structured(request: dict[str, Any]) -> bool:
     """Whether the request asks for output in a schema or grammar: the answer is then an action
     the harness parses from text, which the proxy cannot tell from a final answer."""
@@ -129,6 +150,7 @@ class Reading:
         self.parsable = encoding in ("", "identity", "gzip", "deflate")
         self.buffer = b""
         self.size = 0
+        self.pieces = 0  # streamed deltas with text: about a token each, as llama-server streams
         self.content: list[str] = []
         self.reasoning: list[str] = []
         self.calls: dict[int, dict[str, str]] = {}
@@ -191,6 +213,8 @@ class Reading:
     def _part(self, part: dict[str, Any], *, whole: bool) -> None:
         self.content.append(_text_of(part.get("content")))
         self.reasoning.append(str(part.get("reasoning_content") or ""))
+        if not whole and (self.content[-1] or self.reasoning[-1] or part.get("tool_calls")):
+            self.pieces += 1
         for number, call in enumerate(part.get("tool_calls") or ()):
             if not isinstance(call, dict):
                 continue
@@ -209,7 +233,7 @@ class Reading:
         if self.calls:
             kind = "tool_call"
         elif structured and content.strip():
-            kind = "structured"
+            kind = "structured_tool_call" if _names_a_tool(content) else "structured"
         elif TEXT_TOOL_CALL.search(content):
             kind = "text_tool_call"
         else:
@@ -227,6 +251,8 @@ class Reading:
             prompt = int(usage.get("prompt_tokens") or 0)
             generated = int(usage.get("completion_tokens") or 0)
             source = "usage" if usage else None
+        if source is None and self.pieces:  # an answer cut off before the server counted it
+            generated, source = self.pieces, "pieces"
         return {
             "kind": kind,
             "finish_reason": self.finish_reason,
@@ -275,9 +301,11 @@ class CallLog:
                 self._write(line)
 
     def finish_all(self) -> None:
-        """Record the calls still in flight: the attempt ended while they ran."""
+        """Record the calls still in flight: the attempt ended while they ran. Their handler
+        threads may still be adding to their lines, so a copy of each is written (a dict's copy
+        is one step for the interpreter; serialising a dict that changes meanwhile can fail)."""
         with self.lock:
-            for line in self.open.values():
+            for line in [dict(line) for line in self.open.values()]:
                 line["unfinished"] = True
                 line.setdefault("seconds", round(time.time() - line["t"], 3))
                 self._write(line)
@@ -288,10 +316,34 @@ class CallLog:
             calls.write(json.dumps(line) + "\n")
 
 
+def _gone(connection: socket.socket) -> bool:
+    """Whether the client closed its end: the socket reads as ready, with nothing to read."""
+    try:
+        ready, _, _ = select.select([connection], [], [], 0)
+        return bool(ready) and connection.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A client that breaks its connection mid-request is its own affair; anything else is
+        the proxy's fault, marked for the rig."""
+        error = sys.exc_info()[1]
+        if isinstance(error, ConnectionError):
+            sys.stderr.write(f"a client broke its connection: {error!r}\n")
+            return
+        sys.stderr.write(f"{PROXY_FAULT} while handling a request from {client_address}\n")
+        traceback.print_exc()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     upstream: tuple[str, int] = ("127.0.0.1", 8081)
     log: CallLog
+    client_left = False  # set by the request's watcher or by a failed write
 
     def do_GET(self) -> None:
         self._forward()
@@ -303,6 +355,16 @@ class Handler(BaseHTTPRequestHandler):
         self._forward()
 
     def do_DELETE(self) -> None:
+        self._forward()
+
+    # Never forwarded, but recorded as refused, as any other path is.
+    def do_HEAD(self) -> None:
+        self._forward()
+
+    def do_OPTIONS(self) -> None:
+        self._forward()
+
+    def do_PATCH(self) -> None:
         self._forward()
 
     def log_message(self, format: str, *args: Any) -> None:
@@ -349,7 +411,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(text)))
         self.end_headers()
-        self.wfile.write(text)
+        if self.command != "HEAD":
+            self.wfile.write(text)
+
+    def _watch(self, upstream: http.client.HTTPConnection, left: threading.Event) -> None:
+        """Close the request to the server as soon as the client has gone (see the docstring at
+        the top). Ends when the relay ends, which sets `left` too."""
+        while not left.wait(WATCH_S):
+            if _gone(self.connection):
+                self.client_left = True
+                left.set()
+                sock = upstream.sock
+                if sock is not None:
+                    with contextlib.suppress(OSError):  # the relay may have closed it already
+                        sock.shutdown(socket.SHUT_RDWR)
 
     def _relay(self, body: bytes, line: dict[str, Any], started: float) -> None:
         headers = {
@@ -358,13 +433,20 @@ class Handler(BaseHTTPRequestHandler):
             if key.lower() not in HOP_BY_HOP and key.lower() not in ("host", "content-length")
         }
         upstream = http.client.HTTPConnection(*self.upstream, timeout=UPSTREAM_TIMEOUT_S)
+        self.client_left = False
+        left = threading.Event()
         try:
             try:
                 upstream.request(self.command, self.path, body=body or None, headers=headers)
+                threading.Thread(target=self._watch, args=(upstream, left), daemon=True).start()
                 response = upstream.getresponse()
-            except OSError as error:
-                line["upstream_error"] = str(error)
-                self._answer(502, b"the model server did not answer\n")
+            except (OSError, http.client.HTTPException) as error:
+                if self.client_left:
+                    line["client_gone"] = True
+                    self.close_connection = True
+                else:
+                    line["upstream_error"] = f"{type(error).__name__}: {error}"
+                    self._answer(502, b"the model server did not answer\n")
                 return
             line["status"] = response.status
             reading = Reading(
@@ -377,26 +459,47 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header(key, value)
             if length is None:
                 self.send_header("Transfer-Encoding", "chunked")
-            self.end_headers()
             try:
-                while data := response.read1(65536):
-                    if reading.size == 0:
-                        line["first_byte_s"] = round(time.monotonic() - started, 3)
-                    reading.feed(data)
-                    if length is None:
-                        data = f"{len(data):X}\r\n".encode() + data + b"\r\n"
-                    self.wfile.write(data)
-                if length is None:
-                    self.wfile.write(b"0\r\n\r\n")
-            except (BrokenPipeError, ConnectionResetError):
+                self.end_headers()
+            except OSError:
+                self.client_left = True
+            ended = False
+            while not self.client_left:
+                try:
+                    data = response.read1(65536)
+                except (OSError, http.client.HTTPException) as error:
+                    if not self.client_left:
+                        line["upstream_reset"] = f"{type(error).__name__}: {error}"
+                    break
+                if not data:
+                    ended = not self.client_left
+                    break
+                if reading.size == 0:
+                    line["first_byte_s"] = round(time.monotonic() - started, 3)
+                reading.feed(data)
+                self._send(
+                    f"{len(data):X}\r\n".encode() + data + b"\r\n" if length is None else data
+                )
+            if ended and length is None:
+                self._send(b"0\r\n\r\n")
+            if self.client_left:
                 line["client_gone"] = True
-                self.close_connection = True
+            if not ended or self.client_left:
+                self.close_connection = True  # the client's answer is cut short
             reading.finish()
             line["response_bytes"] = reading.size
             if line["model_call"]:
                 line.update(reading.summary(structured=bool(line.get("structured"))))
         finally:
+            left.set()
             upstream.close()
+
+    def _send(self, data: bytes) -> None:
+        """Write to the client (unbuffered); one that has gone is noted, and the relay stops."""
+        try:
+            self.wfile.write(data)
+        except OSError:
+            self.client_left = True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -408,8 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     upstream = urlsplit(args.upstream)
     Handler.upstream = (upstream.hostname or "", upstream.port or 80)
     Handler.log = CallLog(args.log)
-    server = ThreadingHTTPServer(("", args.port), Handler)
-    server.daemon_threads = True
+    server = Server(("", args.port), Handler)
 
     def stop(signum: int, frame: object) -> None:
         raise SystemExit(0)

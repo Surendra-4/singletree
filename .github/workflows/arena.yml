@@ -3,9 +3,10 @@ name: Arena
 # Agent harnesses on the bench tasks, all against one llama-server under the same clock and
 # grader (bench/arena/README.md). Started by hand:
 #   gh workflow run arena.yml -f harnesses=singletree,pi -f tasks=all -f model=4B -f repeats=1
-# A push to w/arena runs only the smoke: the harnesses, tasks and thinking of the fallbacks
-# below, once each with the 4B model, and a check (with the first of those harnesses) that an
-# attempt out of time is failed and leaves nothing running. The
+# A push to w/arena runs only the smoke: the fallbacks below (Singletree and Mingbird on
+# edit-median, whose grader fails any file added, so that a Mingbird edit shows the `.bak` rule),
+# once each with the 4B model, and a check (with the first of those harnesses) that an attempt
+# out of time is failed and leaves nothing running. The
 # tasks are split over two jobs that run one after the other, never at once (each on its own
 # runner, with its own model server, under the 60-minute limit). Each job runs every harness on
 # its tasks, so a difference between the runners falls on all harnesses alike.
@@ -30,15 +31,23 @@ on:
         description: Wall-clock seconds per attempt; out of time is a fail
         default: "1200"
       checks:
-        description: none, or name every task's completion checks in every prompt
+        description: none; prompt (every prompt names the task's checks); native (prompt, and Singletree's own check loop on)
         type: choice
-        options: [none, prompt]
+        options: [none, prompt, native]
         default: none
       thinking:
-        description: server-default, or off (the server turns thinking off for every harness)
+        description: off (the server turns thinking off for every harness), or server-default (the six others think, Singletree does not)
         type: choice
-        options: [server-default, "off"]
-        default: server-default
+        options: ["off", server-default]
+        default: "off"
+      sampling:
+        description: shipped (each harness samples as it ships), or equal (temp is the server's default for requests that send none)
+        type: choice
+        options: [shipped, equal]
+        default: shipped
+      temp:
+        description: The server's default temperature, with sampling equal only
+        default: ""
   push:
     branches: [w/arena]
     paths: ["bench/arena/**", "!bench/arena/**.md", ".github/workflows/arena.yml"]
@@ -65,13 +74,15 @@ jobs:
       PYTHONPATH: bench
       PART: ${{ matrix.part }}
       # A push has no inputs: these fallbacks are the smoke.
-      HARNESSES: ${{ inputs.harnesses || 'opencode,goose,little-coder,mingbird' }}
-      TASKS: ${{ inputs.tasks || 'read-env-default' }}
+      HARNESSES: ${{ inputs.harnesses || 'singletree,mingbird' }}
+      TASKS: ${{ inputs.tasks || 'edit-median' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}
       BUDGET: ${{ inputs.budget || '900' }}
       CHECKS: ${{ inputs.checks || 'none' }}
       THINKING: ${{ inputs.thinking || 'off' }}
+      SAMPLING: ${{ inputs.sampling || 'shipped' }}
+      TEMP: ${{ inputs.temp || '' }}
       CACHE: /home/runner/.cache/arena
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +93,7 @@ jobs:
           fi
           MINE=$(printf '%s\n' "$TASKS" | tr , '\n' | awk -v part="$PART" '(NR - 1) % 2 == part - 1' | paste -sd, -)
           # The deadline is four minutes before the job's limit, to leave time for the upload:
-          # an attempt that could not end by then is not made, and run.json lists it.
+          # an attempt that could not end by then is not made, and is recorded as skipped.
           {
             echo "MINE=$MINE"
             echo "DEADLINE=$(( $(date +%s) + 56 * 60 ))"
@@ -115,16 +126,19 @@ jobs:
       - if: env.MINE != '' && github.event_name == 'push' && matrix.part == 1
         name: "Negative check: out of time is a fail, and nothing is left running"
         run: |
-          python3 -m arena run --harness "${HARNESSES%%,*}" --task read-env-default --budget 10 \
+          # 30 s: time for the harness to send its first model call, so that the attempt is a
+          # harness's timeout and not an attempt that never reached the model (a rig error).
+          python3 -m arena run --harness "${HARNESSES%%,*}" --task read-env-default --budget 30 \
             --model "$MODEL" --cache "$CACHE" --out arena-out/negative
           python3 - <<'EOF'
           import json, pathlib, sys
           lines = pathlib.Path("arena-out/negative/attempts.jsonl").read_text().splitlines()
           record = json.loads(lines[0])
-          keys = ("timed_out", "pass", "exit_code", "seconds", "containers_left", "rig_error")
+          keys = ("status", "timed_out", "pass", "exit_code", "seconds", "model_calls",
+                  "unfinished_calls", "containers_left", "rig_error")
           print({key: record[key] for key in keys})
-          ok = record["timed_out"] and not record["pass"] and not record["containers_left"]
-          sys.exit(0 if ok and record["rig_error"] is None else 1)
+          ok = record["status"] == "fail" and record["timed_out"] and not record["pass"]
+          sys.exit(0 if ok and not record["containers_left"] and record["rig_error"] is None else 1)
           EOF
           test -z "$(docker ps --all --quiet --filter name=arena-)"
           if pgrep -f llama-server; then exit 1; fi
@@ -148,8 +162,9 @@ jobs:
         name: Run
         run: >-
           python3 -m arena run --harness "$HARNESSES" --task "$MINE" --repeats "$REPEATS"
-          --budget "$BUDGET" --checks "$CHECKS" --thinking "$THINKING" --model "$MODEL"
-          --cache "$CACHE" --deadline "$DEADLINE" --out arena-out/main
+          --budget "$BUDGET" --checks "$CHECKS" --thinking "$THINKING" --sampling "$SAMPLING"
+          ${TEMP:+--temp "$TEMP"} --model "$MODEL" --cache "$CACHE" --deadline "$DEADLINE"
+          --out arena-out/main
       - if: always() && env.MINE != ''
         name: Summary
         run: |
