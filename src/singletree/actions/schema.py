@@ -25,7 +25,21 @@ MAX_THOUGHT_CHARS = 600
 # repeated themselves up to the output limit, 3,241 to 4,843 characters.
 MAX_FORCED_ANSWER_CHARS = 1000
 
-_THOUGHT: dict[str, JsonValue] = {"type": "string", "maxLength": MAX_THOUGHT_CHARS}
+# A small model writes a double quote inside `thought` as plain text, unescaped, whenever it
+# names a string: `The test expects parse_duration("1h30m")`. Under the schema that quote
+# closes the string, so the thought stops in the middle of a sentence and the model has to pick
+# a tool at once. In one run of the bench Qwen3.5-2B lost 40 of 591 thoughts that way, and the
+# step after a lost thought repeated an earlier call in 21 of the 40, against 151 of 551 after
+# a whole one. So the string may hold no double quote and no backslash, and may close only
+# after a sentence ends: the quote is then not a token the model can write there, and it goes
+# on with another mark. The pattern also carries the length bound, because llama.cpp reads
+# `pattern` before `maxLength` and drops the second when it finds the first.
+THOUGHT_PATTERN = rf'^[^"\\\x00-\x1F]{{0,{MAX_THOUGHT_CHARS - 1}}}[.!?]$'
+_THOUGHT: dict[str, JsonValue] = {
+    "type": "string",
+    "maxLength": MAX_THOUGHT_CHARS,
+    "pattern": THOUGHT_PATTERN,
+}
 _FINAL_ANSWER: dict[str, JsonValue] = {
     "type": "object",
     "properties": {"thought": _THOUGHT, "final": {"type": "string"}},

@@ -10,9 +10,16 @@ from singletree.actions.schema import (
     MAX_ENUM_VALUES,
     MAX_FORCED_ANSWER_CHARS,
     MAX_THOUGHT_CHARS,
+    THOUGHT_PATTERN,
     action_schema,
 )
 from singletree.protocols import ToolSpec
+
+THOUGHT: dict[str, JsonValue] = {
+    "type": "string",
+    "maxLength": MAX_THOUGHT_CHARS,
+    "pattern": THOUGHT_PATTERN,
+}
 
 
 def _object(value: JsonValue) -> dict[str, JsonValue]:
@@ -56,7 +63,7 @@ def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) 
         assert branch == {
             "type": "object",
             "properties": {
-                "thought": {"type": "string", "maxLength": MAX_THOUGHT_CHARS},
+                "thought": THOUGHT,
                 "tool": {"const": spec.name},
                 "args": spec.parameters,
             },
@@ -67,7 +74,7 @@ def test_one_branch_per_tool_then_the_final_answer(tools: tuple[ToolSpec, ...]) 
     assert final == {
         "type": "object",
         "properties": {
-            "thought": {"type": "string", "maxLength": MAX_THOUGHT_CHARS},
+            "thought": THOUGHT,
             "final": {"type": "string"},
         },
         "required": ["thought", "final"],
@@ -92,8 +99,8 @@ def test_the_answer_of_a_step_that_may_only_answer_is_bounded() -> None:
     assert list(_object(answer["properties"])) == ["thought", "final"]
     assert _answer_text(schema) == {"type": "string", "maxLength": MAX_FORCED_ANSWER_CHARS}
     longest = "x" * MAX_FORCED_ANSWER_CHARS
-    assert validator.is_valid({"thought": "t", "final": longest})
-    assert not validator.is_valid({"thought": "t", "final": longest + "x"})
+    assert validator.is_valid({"thought": "t.", "final": longest})
+    assert not validator.is_valid({"thought": "t.", "final": longest + "x"})
 
 
 def test_the_answer_of_a_normal_step_is_not_bounded(tools: tuple[ToolSpec, ...]) -> None:
@@ -115,16 +122,57 @@ def test_the_schema_accepts_actions_and_rejects_everything_else(
     jsonschema.Draft202012Validator.check_schema(schema)
     validator = jsonschema.Draft202012Validator(schema)
 
-    assert validator.is_valid({"thought": "t", "tool": "read_file", "args": {"path": "a.py"}})
-    assert validator.is_valid({"thought": "t", "final": "done"})
-    assert not validator.is_valid({"thought": "t", "tool": "read_file", "args": {"path": "b.py"}})
-    assert not validator.is_valid({"thought": "t", "tool": "nope", "args": {}})
+    assert validator.is_valid({"thought": "t.", "tool": "read_file", "args": {"path": "a.py"}})
+    assert validator.is_valid({"thought": "t.", "final": "done"})
+    assert not validator.is_valid({"thought": "t.", "tool": "read_file", "args": {"path": "b.py"}})
+    assert not validator.is_valid({"thought": "t.", "tool": "nope", "args": {}})
     assert not validator.is_valid({"tool": "run", "args": {"command": "ls"}})
-    assert not validator.is_valid({"thought": "t", "final": "done", "tool": "run"})
-    endless = "x" * (MAX_THOUGHT_CHARS + 1)
-    assert validator.is_valid({"thought": endless[:-1], "final": "done"})
+    assert not validator.is_valid({"thought": "t.", "final": "done", "tool": "run"})
+    endless = "x" * MAX_THOUGHT_CHARS + "."
+    assert validator.is_valid({"thought": endless[1:], "final": "done"})
     assert not validator.is_valid({"thought": endless, "final": "done"})
     assert not validator.is_valid({"thought": endless, "tool": "run", "args": {"command": "ls"}})
+
+
+@pytest.mark.parametrize(
+    "thought",
+    [
+        "I will read `durations.py` first.",
+        "The test expects parse_duration('1h30m') to give 5400!",
+        "Is the file there?",
+        ".",
+    ],
+)
+def test_a_thought_that_ends_a_sentence_and_holds_no_double_quote_is_accepted(
+    tools: tuple[ToolSpec, ...], thought: str
+) -> None:
+    schema, _ = action_schema(tools, {})
+    validator = jsonschema.Draft202012Validator(schema)
+
+    assert validator.is_valid({"thought": thought, "final": "done"})
+    assert validator.is_valid({"thought": thought, "tool": "run", "args": {"command": "ls"}})
+
+
+@pytest.mark.parametrize(
+    "thought",
+    [
+        "",
+        "The test expects parse_duration(",
+        'The test expects parse_duration("1h30m").',
+        "A path with a backslash: C:\\temp.",
+        "Two lines.\nThe second.",
+    ],
+)
+def test_a_thought_cannot_stop_in_the_middle_or_hold_a_double_quote(
+    tools: tuple[ToolSpec, ...], thought: str
+) -> None:
+    """Under the schema a double quote would close the string, so it is not in the grammar at
+    all, and the string can only close where a sentence ends."""
+    schema, _ = action_schema(tools, {})
+    validator = jsonschema.Draft202012Validator(schema)
+
+    assert not validator.is_valid({"thought": thought, "final": "done"})
+    assert not validator.is_valid({"thought": thought, "tool": "run", "args": {"command": "ls"}})
 
 
 def test_reference_parameters_get_an_enum_of_the_live_values(tools: tuple[ToolSpec, ...]) -> None:

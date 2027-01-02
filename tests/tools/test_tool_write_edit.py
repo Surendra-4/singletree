@@ -127,7 +127,7 @@ async def test_edit_can_delete_text(ctx: ToolContext, workspace: Path) -> None:
             "indentation. Read those lines again and copy them exactly.",
         ),
         (
-            "1\tdef f():\n2\t    return 1",
+            "1\tdef g():\n2\t    return 1",
             "old_text contains the line numbers that read_file prints. "
             "Remove them and keep only the text after each tab.",
         ),
@@ -143,6 +143,69 @@ async def test_edit_with_no_match_says_what_to_do_next(
     assert not result.ok
     assert result.error is not None
     assert (result.error.kind, result.output) == ("no_match", message)
+    assert (workspace / "a.py").read_text() == "def f():\n    return 1\n"
+
+
+@pytest.mark.parametrize(
+    ("old_text", "new_text"),
+    [
+        ("2\t    return 1", "2\t    return 2"),
+        ("2\t    return 1", "    return 2"),
+        ("     2\t    return 1", "     2\t    return 2"),
+    ],
+)
+async def test_edit_leaves_out_line_numbers_copied_from_read_file(
+    ctx: ToolContext, workspace: Path, old_text: str, new_text: str
+) -> None:
+    (workspace / "a.py").write_text("def f():\n    return 1\n")
+
+    result = await call(ctx, "edit_file", path="a.py", old_text=old_text, new_text=new_text)
+
+    assert result.output == (
+        "Edited a.py: replaced 1 match, first at line 2. "
+        "The line numbers copied from read_file were left out."
+    )
+    assert (workspace / "a.py").read_text() == "def f():\n    return 2\n"
+
+
+async def test_edit_with_line_numbers_over_several_lines(ctx: ToolContext, workspace: Path) -> None:
+    (workspace / "a.py").write_text("def f():\n\n    return 1\n")
+
+    result = await call(
+        ctx,
+        "edit_file",
+        path="a.py",
+        old_text="1\tdef f():\n2\t\n3\t    return 1",
+        new_text="1\tdef g():\n2\t\n3\t    return 1",
+    )
+
+    assert result.ok
+    assert (workspace / "a.py").read_text() == "def g():\n\n    return 1\n"
+
+
+async def test_edit_keeps_text_that_really_starts_with_a_number_and_a_tab(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    """A tab-separated file has such lines of its own: they match as they are."""
+    (workspace / "rows.tsv").write_text("1\tanna\n2\tben\n")
+
+    result = await call(ctx, "edit_file", path="rows.tsv", old_text="2\tben", new_text="2\tbea")
+
+    assert result.output == "Edited rows.tsv: replaced 1 match, first at line 2."
+    assert (workspace / "rows.tsv").read_text() == "1\tanna\n2\tbea\n"
+
+
+async def test_edit_with_line_numbers_that_would_change_nothing_is_refused(
+    ctx: ToolContext, workspace: Path
+) -> None:
+    (workspace / "a.py").write_text("def f():\n    return 1\n")
+
+    result = await call(
+        ctx, "edit_file", path="a.py", old_text="2\t    return 1", new_text="    return 1"
+    )
+
+    assert not result.ok
+    assert result.output == "old_text and new_text are the same, so nothing would change."
     assert (workspace / "a.py").read_text() == "def f():\n    return 1\n"
 
 

@@ -182,6 +182,9 @@ def kinds(transcript: Sequence[TranscriptItem]) -> list[str]:
     return [item.kind for item in transcript]
 
 
+CHANGED = (Ref(kind="file", value="changed.txt"),)  # what the kit's sandbox reports as changed
+
+
 async def driven(steps: Sequence[ScriptedStep], config: SessionConfig | None = None) -> Kit:
     """A session that was sent one message and driven until the engine stopped."""
     kit = await Kit(steps).open(config)
@@ -343,9 +346,58 @@ async def test_a_mutating_tool_is_followed_by_a_snapshot() -> None:
         "workspace.snapshotted",
     ]
     assert await kit.of(WorkspaceSnapshotted) == [
-        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=1)
+        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=1, refs=CHANGED)
     ]
     assert (await kit.state()).last_snapshot_id == "snap_1"
+
+
+async def test_files_a_call_left_behind_join_the_references(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shell command's output file is named by no tool result. Without this the model could
+    not name it where reference arguments are limited to the known files."""
+    kit = await Kit(
+        [
+            step(call("c0", "list_files")),
+            step(call("c1", "run", command="sha256sum a.py > out/SUMS")),
+            step(text="Done."),
+        ]
+    ).open()
+
+    async def diff(session_id: str, older: str | None, newer: str) -> list[FileChange]:
+        return [
+            FileChange(path=".singletree/outputs/c1.txt", change="added"),
+            FileChange(path="a.py", change="modified"),
+            FileChange(path="gone.txt", change="deleted"),
+            FileChange(path="out/SUMS", change="added"),
+        ]
+
+    monkeypatch.setattr(kit.sandboxes, "diff", diff)
+    await kit.say("go")
+    await kit.drive()
+
+    made = (Ref(kind="file", value="out/SUMS"),)
+    assert await kit.of(WorkspaceSnapshotted) == [
+        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=4, refs=made)
+    ]
+    assert (await kit.state()).refs["file"] == ("a.py", "b.py", "out/SUMS")
+
+
+async def test_the_files_one_call_adds_to_the_references_are_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kit = await Kit([step(call("c1", "run", command="tar xf all.tar")), step(text="Done.")]).open()
+
+    async def diff(session_id: str, older: str | None, newer: str) -> list[FileChange]:
+        return [FileChange(path=f"unpacked/{number:03}", change="added") for number in range(80)]
+
+    monkeypatch.setattr(kit.sandboxes, "diff", diff)
+    await kit.say("go")
+    await kit.drive()
+
+    (snapshot,) = await kit.of(WorkspaceSnapshotted)
+    assert snapshot.files_changed == 80
+    assert [ref.value for ref in snapshot.refs] == [f"unpacked/{number:03}" for number in range(50)]
 
 
 async def test_no_snapshot_for_reading_tools_or_when_snapshots_are_off() -> None:
@@ -391,7 +443,7 @@ async def test_a_snapshot_that_could_not_be_taken_is_recorded_as_missing(
     await kit.drive()
 
     assert await kit.of(WorkspaceSnapshotted) == [
-        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=1),
+        WorkspaceSnapshotted(snapshot_id="snap_1", call_id="c1", files_changed=1, refs=CHANGED),
         WorkspaceSnapshotted(snapshot_id=None, call_id="c2", reason=reason),
     ]
     assert (await kit.state()).last_snapshot_id == "snap_1"
@@ -420,7 +472,10 @@ async def test_a_snapshot_is_recorded_when_the_log_names_one_the_sandbox_never_t
     await kit.drive()
 
     assert (await kit.of(WorkspaceSnapshotted))[-1] == WorkspaceSnapshotted(
-        snapshot_id="snap_1", call_id="c1", files_changed=1
+        snapshot_id="snap_1",
+        call_id="c1",
+        files_changed=1,
+        refs=(Ref(kind="file", value="a.py"),),
     )
     assert compared == ["0" * 32, None]
     assert (await finished(kit)).status == "completed"

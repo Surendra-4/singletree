@@ -294,6 +294,9 @@ class WorkspaceSnapshotted(Delegable):
     call_id: str | None = None
     files_changed: int = 0
     reason: str = ""  # why it was not recorded: "too_large" or "failed"
+    # Files the call made or changed that no tool result had named, such as the file a shell
+    # command wrote. They join the references, so a later step can name them.
+    refs: tuple[Ref, ...] = ()
 
 
 class ContextCompacted(Delegable):
