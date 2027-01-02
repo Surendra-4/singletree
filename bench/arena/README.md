@@ -10,7 +10,9 @@ and tuned on: its guards, prompts and defaults were built and ablated against th
 (`singletree bench run` and `ablate`, `bench/README.md`). The authors of the other harnesses
 never saw them. One category, `grounding` (the `ground-` tasks), tests what Singletree's
 grounding feature was made for. Numbers from this suite are therefore a development reading,
-not the comparison result. The result has to come from task sets Singletree was never tuned on.
+not the comparison result. The result has to come from task sets Singletree was never tuned on:
+`--suite lrab` runs the first of those, the benchmark of Mingbird's authors ("Task sets from
+outside", below).
 
 ```
 PYTHONPATH=bench python3 -m arena fetch --model 4B --cache CACHE
@@ -257,6 +259,10 @@ and its thinking budget. Mingbird's Linux release download is a build of its des
 its source is used; its one-shot command needs only Python's standard library. It keeps its
 defaults and reads no time budget out of the task's text, as its code asks of comparison runs.
 
+On LRAB (below) Mingbird is started as LRAB's runner starts it: `python3 ollama_agent.py NAME
+/workspace/task_input.txt /workspace`, without `--new`, with `AGENT_SLIM_OUTPUT=0`, and every
+harness is told the window of 32768.
+
 ### Adding a harness
 
 A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`core.py`):
@@ -280,6 +286,102 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
   settings folder). The graded copy leaves them out. Only names no task's files use.
 - `own_suffixes`: suffixes of the backups it writes beside files, such as `.bak` (above).
 
+## Task sets from outside: LRAB
+
+LRAB (Local Reliability Agent Benchmark) is the benchmark of Mingbird's authors, published with
+Mingbird in the repository `Mingbird/Mingbird-agent` under `bench/lrab/`: 18 tasks
+(`tasks/`, WF-01 to WF-15 and the long LH-01 to LH-03, in four tiers) and 18 held-out ones
+(`tasks_heldout/`, HWF and HLH, made later from the same fixtures "for tasks that never
+appeared during development"), their fixtures (`fixtures/`), one scorer
+(`scoring/score_task.py`) and a runner (`runners/run_bench.py`). It was made by the authors
+of one of the harnesses it compares. The arena takes it from the tag `v3.4.2`, commit
+`890897e89f3c4f04211f9ba498f56d765f8e67cf`, the same as its Mingbird image. Its licences, as
+the repository's `LICENSE-DATA` states them: the code (scorer, runner, generators) is
+Apache-2.0, the tasks and fixtures are CC BY 4.0. None of it is copied into this repository:
+`run` and `tasks` clone it at the tag, check the commit and use it from there.
+
+```
+PYTHONPATH=bench python3 -m arena build --harness singletree,mingbird --suite lrab
+PYTHONPATH=bench python3 -m arena tasks --suite lrab --cache CACHE   # the ids: LH-01 ... WF-15
+PYTHONPATH=bench python3 -m arena run --suite lrab --harness singletree,mingbird \
+  --task WF-04,WF-06 --repeats 1 --checks none --thinking off --sampling shipped \
+  --model 4B --cache CACHE --out OUT
+```
+
+`--suite lrab-heldout` runs the held-out set. What the arena takes from their side, as they
+run it:
+
+- **Prompt**: the task's `prompt`, word for word; their tasks name no checks, so `--checks` is
+  `none`.
+- **Workspace**: what their runner's `prepare_workdir` makes: every fixture at the top under
+  its own name, and the prompt in `task_input.txt`. Nothing else: not the task file, whose
+  checks hold the expected answers, nor the rubrics.
+- **Clock**: their protocol's (`benchmarks/README.md`, "per-cell budget"): 90 minutes a task,
+  180 for the fourth tier, over the 60 and 90 the task files still carry and the 60 their
+  runner takes by default. `--budget` is refused. A task that names `kill_at_pct` (LH-03,
+  HLH-03: 50) is killed at that share of the clock and its command started again, in the same
+  folders and on the same proxy, for the rest, as their runner's `run_kill_resume` does; the
+  attempt's `turns` records it.
+- **Window**: 32768, which their runner gives Mingbird and agent-mini "to align with the other
+  agents": the server's `-c`, and every adapter's setting.
+- **Score**: their scorer, unmodified, with `--no-judge`: their runner's default, and their
+  design says no judge is anywhere in the pipeline. It runs after the harness's container is
+  gone, in a container of arena-base with no network, on the graded copy, with their
+  `bench/lrab` mounted read-only at `/lrab` (it compares a task's spec file with the fixture
+  there and runs its tests from the workspace). `score` is its `total`, from 0 to 1; out of
+  time is 0, as their protocol scores a timeout. LRAB has no pass mark: the arena counts full
+  marks (1.0) as a pass. Their measure is the mean score, which the summary adds.
+- **Packages**: of their `requirements.txt`, numpy and Pillow, which a task's commands can use
+  and their scorer needs to check an image. `build --suite lrab` puts Debian's `python3-numpy`
+  and `python3-pil` into arena-base (so into every harness's image and the scorer's), and
+  `run` refuses images built for another set; `run.json` records their versions.
+- **Mingbird**: started as their runner starts it (see the adapters).
+
+How it is kept out of the harness's reach: the clone sits in `CACHE` on the machine; a
+harness's container mounts only the attempt's `work` and `home` (a test checks the command)
+and is on the internal network, whose only way out is the proxy's completion paths. Their
+files reach only the scorer's container, which starts after the harness's is removed.
+
+Where the arena still differs from their runs:
+
+1. Backend and hardware: they ran Ollama 0.33.2 on Windows 11 with an integrated GPU and 32 GB
+   of shared memory; the arena runs llama.cpp's server (b13368) on a 4-CPU Linux runner.
+2. Models: their matrix is `gemma4:e2b`, `qwen3.5:4b`, `gemma4:12b` and `ornith-1.5:35b` from
+   Ollama's library, all Q4_K_M by their `models.lock`. The arena's 4B is unsloth's
+   `Qwen3.5-4B-Q4_K_M.gguf`, the same model in another quantizer's file. Its 2B is Qwen3.5-2B,
+   not the Gemma of their 2B column; they ran `qwen3.5:2b` (Q8_0) only in a side check.
+3. Sampling: all their arms ran at temperature 0 with thinking off, goose's and opencode's
+   requests rewritten to that by a proxy. The arena rewrites no request: `--thinking off` is
+   the server's default, which a request can override, and the closest to their temperature
+   is `--sampling equal --temp 0`, which a harness that sends its own keeps. With `shipped`,
+   each harness samples as it ships.
+4. Web search: their Mingbird had a Tavily MCP server and their opencode a DuckDuckGo one, with
+   real searches. No harness here reaches the internet. WF-07 and HWF-07 ask for web research,
+   WF-12 and HWF-12 for resources with links; their URL checks count `http(s)://` in a file,
+   which a model can meet only from memory here.
+5. Retries: their protocol gives a cell one retry, the latest attempt winning. The arena retries
+   nothing; a rig error is listed and not counted.
+6. Harnesses: their numbers are of goose 1.48.0, opencode 1.18.23, agent-mini 0.3.1 and
+   Mingbird 1.5.0, each on its Ollama provider with their configuration. The arena runs goose
+   1.64.0, opencode 2.7.0 and Mingbird 3.4.2 through its own adapters on an OpenAI-compatible
+   endpoint; agent-mini is not in it. Goose ran at its default window there, 32768 here.
+7. Mingbird's home: theirs was a clean instance with its MCP server; here a fresh home with no
+   MCP. `AGENT_TIME_BUDGET_PARSE=0` stays, as Mingbird's code asks of comparison runs; their
+   runner does not set it, and HWF-10 and HWF-14 mention minutes and hours.
+8. Machine: their commands ran on Windows (their runner writes `task_input.txt` in text mode,
+   so with CRLF there); here in Debian's shell and Python 3.13, with the sandbox's pytest.
+   Whatever else their machine's Python had is not known.
+9. The end of a run: their runner waits up to 180 s for the workdir to go quiet before it
+   scores, as a harness may leave processes writing; here the container, and every process in
+   it, is gone before the scorer starts. The arena's limits hold (4 GB, 1024 processes).
+10. Starting again (LH-03, HLH-03): Singletree's one-shot command, `bench run`, makes a new
+    session from the task's files each time it starts, so the second start does not see the
+    first one's files; the arena grades the later session. What a harness keeps across a
+    restart is what their test measures; this path has unit tests only, no run yet.
+
+Their published numbers are therefore not comparable with the arena's. What compares is
+harnesses against each other in one arena run, on the same tasks, scorer and machine.
+
 ## Results
 
 `OUT/attempts.jsonl` has one line per planned attempt. A skipped one has the fields that name it
@@ -288,7 +390,9 @@ and its conditions, `status` and `reason`. A made one has:
 | field | meaning |
 |---|---|
 | `harness`, `harness_version`, `adapter` | which harness (Singletree's version is the package's and the commit's, with `-dirty` for uncommitted changes), and the adapter's `settings` |
-| `task`, `repeat`, `checks`, `budget_s`, `model`, `thinking`, `sampling`, `temp` | the conditions |
+| `suite`, `task`, `repeat`, `checks`, `budget_s`, `model`, `thinking`, `sampling`, `temp` | the conditions; `suite` is `bench`, `lrab` or `lrab-heldout`, and `budget_s` the task's own clock on LRAB |
+| `score`, `scorer` | LRAB only: its scorer's total from 0 to 1 (0 out of time, none on a rig error), and its `milestone_score`, `final_score` and `total` |
+| `turns` | LRAB's LH-03 and HLH-03 only: `kill_at_pct`, whether the first turn was killed, and the seconds of each turn |
 | `status`, `rig_error` | `pass`, `fail`, `rig_error` or `skipped` (above), and what the rig error was |
 | `server_defaults` | the server's sampling defaults as its `/props` reported them at the start (temperature, seed, top_k, top_p, min_p, typical_p, penalties, max_tokens) |
 | `temperature` | `server_default`; `sent`: how many model calls carried which temperature, `(not sent)` for none; `used`: how many were sampled at which, the server's default for those that sent none |
@@ -321,8 +425,11 @@ when the first bytes of the answer came, which llama-server may send before the 
 the answer's start, tool calls, tokens, timings, and `client_gone`, `unfinished`,
 `upstream_error` or `upstream_reset` when it did not end normally), `proxy/proxy.log`,
 `proxy/first_request.json` (the first model call's body, whole), `home/` (the harness's
-configuration and own logs), `work/` or the adapter's workspace, and `graded/` (the copy the
-grader ran on). `run.json` holds the conditions: harness versions, tasks, the server's flags
+configuration and own logs), `work/` or the adapter's workspace, `graded/` (the copy the
+grader ran on) and, on LRAB, `score.json` (what its scorer printed, whole). `run.json` holds
+the conditions: the task set (`suite`; on LRAB also `suite_source`, the repository, tag, commit
+and folder, and `suite_packages`, the versions of its packages), the window
+(`context_window`), harness versions, tasks, the server's flags
 (with `REPEAT` for the seed), version and a hash of its unpacked folder (`server_files_sha256`),
 thinking, sampling and `temp`, per harness the temperatures its calls were sampled at, each
 adapter's own folders and suffixes, the model's sha256, the versions the sandbox image has of
@@ -336,6 +443,8 @@ model calls, first-request tokens, prompt, cached and generated tokens, and the 
 which no answer asked for a tool (neither a native call, nor a schema action naming one, nor a
 call printed as text: the same test for every harness). A second table gives each harness's
 passes over the (task, repeat) pairs conclusive for every harness, with the number of pairs
-kept and left out; then every rig error and skipped attempt, with why. Files whose attempts
-differ in model, thinking, checks, budget, sampling or a harness's version are refused unless
-`--arms` keeps them apart; the same attempt twice is an error.
+kept and left out; then every rig error and skipped attempt, with why. On LRAB both tables add
+`mean_score`, the mean of `score` over the same attempts. Files whose attempts differ in task
+set, model, thinking, checks, budget (on LRAB its own clock is no condition), sampling or a
+harness's version are refused unless `--arms` keeps them apart; the same attempt twice is an
+error.

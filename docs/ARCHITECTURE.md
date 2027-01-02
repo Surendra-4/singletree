@@ -1288,6 +1288,8 @@ unset, as `model.failed.endpoint` does, or it takes the way back from every sess
   every workspace in a clean container. For Singletree it calls `bench run` with
   `--budget` (budgets over the task's own, set so that the arena's clock binds) and
   `--leave-workspaces` (no grading and no clean-up, so the arena grades the workspace itself).
+  `--suite lrab` runs Mingbird's benchmark instead, fetched at a pinned commit, with its own
+  workspace, clock and unmodified scorer (`bench/arena/README.md`).
 
 ## Deploying and releasing (`deploy/`, `.github/`)
 

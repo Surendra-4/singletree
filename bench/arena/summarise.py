@@ -8,10 +8,14 @@ attempts (passes and fails), and every harness over the (task, repeat) pairs tha
 conclusive for all of them, which compares like with like when attempts were lost.
 
 Files may be given together (say, the two parts of a workflow run). Attempts that differ in
-model, thinking, checks, budget, sampling or a harness's version (Singletree's names its
-commit) are refused, unless `--arms` keeps them apart: one arm per set of conditions, and a
+task set, model, thinking, checks, budget, sampling or a harness's version (Singletree's names
+its commit) are refused, unless `--arms` keeps them apart: one arm per set of conditions, and a
 harness in two versions as two rows. The same attempt twice in an arm is an error. A run.json
 beside a file adds the attempts it planned that have no line (a run killed outright), as skipped.
+
+A task set from outside (LRAB) keeps its own clock per task, so its budget is no condition, and
+its scorer gives each attempt a score from 0 to 1: both tables then add the mean score, the
+set's own measure, beside the pass rate (full marks).
 """
 
 from __future__ import annotations
@@ -24,8 +28,9 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any
 
-ARM = ("model", "thinking", "checks", "budget_s", "sampling", "temp")  # an arm's conditions
+ARM = ("suite", "model", "thinking", "checks", "budget_s", "sampling", "temp")  # its conditions
 NOT_COUNTED = ("rig_error", "skipped")
+MEAN_SCORE = ("mean_score", "{:.3f}")  # a column for a task set with its own scorer
 COLUMNS = (
     ("harness", "{}"),
     ("planned", "{}"),
@@ -59,6 +64,16 @@ def _row(record: dict[str, Any]) -> str:
     return str(record.get("row") or record["harness"])
 
 
+def arm(record: dict[str, Any]) -> tuple[Any, ...]:
+    """The conditions an attempt ran under. Lines from before task sets had no suite: the
+    project's own. A set from outside has its own clock per task, which is no condition."""
+    suite = record.get("suite") or "bench"
+    conditions = {**{key: record.get(key) for key in ARM}, "suite": suite}
+    if suite != "bench":
+        conditions["budget_s"] = None
+    return tuple(conditions[key] for key in ARM)
+
+
 def _average(values: Sequence[float | None], pick: Any = mean) -> float | None:
     known = [value for value in values if value is not None]
     return float(pick(known)) if known else None
@@ -87,6 +102,7 @@ def rows(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                 "conclusive": len(kept),
                 "passes": passes,
                 "pass_rate": passes / len(kept) if kept else None,
+                "mean_score": _average([record.get("score") for record in kept]),
                 "timeouts": sum(1 for record in kept if record.get("timed_out")),
                 "rig_errors": sum(1 for record in mine if status(record) == "rig_error"),
                 "skipped": sum(1 for record in mine if status(record) == "skipped"),
@@ -118,7 +134,12 @@ def paired(records: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], int
     for name in names:
         passes = sum(1 for seen in kept if status(seen[name]) == "pass")
         found.append(
-            {"harness": name, "passes": passes, "pass_rate": passes / len(kept) if kept else None}
+            {
+                "harness": name,
+                "passes": passes,
+                "pass_rate": passes / len(kept) if kept else None,
+                "mean_score": _average([seen[name].get("score") for seen in kept]),
+            }
         )
     return found, len(kept), len(pairs)
 
@@ -136,16 +157,19 @@ def render(found: Sequence[dict[str, Any]], columns: Sequence[tuple[str, str]] =
     )
 
 
-def describe(arm: tuple[Any, ...]) -> str:
-    model, thinking, checks, budget, sampling, temp = arm
+def describe(conditions: tuple[Any, ...]) -> str:
+    suite, model, thinking, checks, budget, sampling, temp = conditions
     if checks == "native":
         checks = "native (Singletree's check loop on)"
     if sampling == "equal":
         sampling = f"equal, server default temperature {temp}"
-    return (
+    told = (
         f"model {model}, thinking {thinking}, checks {checks}, sampling {sampling}, "
         f"budget {budget} s"
     )
+    if suite != "bench":
+        told = f"task set {suite}, " + told.replace(f"budget {budget} s", "its own clock per task")
+    return told
 
 
 def _read(path: Path) -> tuple[list[dict[str, Any]], int]:
@@ -198,15 +222,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     arms: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     versions: dict[str, set[str]] = defaultdict(set)
     for record in records:
-        arms[tuple(record.get(key) for key in ARM)].append(record)
+        arms[arm(record)].append(record)
         versions[record["harness"]].add(str(record.get("harness_version")))
     split = {name: sorted(found) for name, found in versions.items() if len(found) > 1}
     if not apart and (len(arms) > 1 or split):
         sys.stderr.write(
             "these attempts ran under different conditions (--arms keeps them apart):\n"
         )
-        for arm in sorted(arms, key=str):
-            sys.stderr.write(f"  {describe(arm)}\n")
+        for conditions in sorted(arms, key=str):
+            sys.stderr.write(f"  {describe(conditions)}\n")
         for name, found in sorted(split.items()):
             sys.stderr.write(f"  {name} in versions {', '.join(found)}\n")
         return 2
@@ -214,8 +238,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if record["harness"] in split:
             record["row"] = f"{record['harness']} {record.get('harness_version')}"
     twice = [
-        f"{task}.{repeat} {row} ({describe(arm)})"
-        for arm, mine in arms.items()
+        f"{task}.{repeat} {row} ({describe(conditions)})"
+        for conditions, mine in arms.items()
         for (row, task, repeat), count in Counter(
             (_row(record), record["task"], record["repeat"]) for record in mine
         ).items()
@@ -228,16 +252,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = sys.stdout
     if unreadable:
         out.write(f"{unreadable} lines could not be read and are left out\n")
-    for arm in sorted(arms, key=str):
-        mine = arms[arm]
-        out.write(f"{describe(arm)}\n\nEach harness over its conclusive attempts:\n")
-        out.write(render(rows(mine)) + "\n\n")
+    for conditions in sorted(arms, key=str):
+        mine = arms[conditions]
+        scored = conditions[0] != "bench"  # the suite: a set with its own scorer
+        columns = (*COLUMNS[:5], MEAN_SCORE, *COLUMNS[5:]) if scored else COLUMNS
+        out.write(f"{describe(conditions)}\n\nEach harness over its conclusive attempts:\n")
+        out.write(render(rows(mine), columns) + "\n\n")
         found, kept, pairs = paired(mine)
         out.write(
             f"Over the {kept} (task, repeat) pairs conclusive for every harness"
             f" ({pairs - kept} of {pairs} left out):\n"
         )
-        out.write(render(found, PAIRED) + "\n")
+        out.write(render(found, (*PAIRED, MEAN_SCORE) if scored else PAIRED) + "\n")
         lost = sorted(
             (record for record in mine if status(record) in NOT_COUNTED),
             key=lambda record: (record["task"], record["repeat"], _row(record)),

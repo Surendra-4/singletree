@@ -70,12 +70,16 @@ def _version() -> str:
 
 def _task_toml(attempt: Attempt) -> str:
     task = attempt.task
+    # A set from outside has tiers of its own, which Singletree's bench does not know; the
+    # category changes nothing it does. Its budget gives time only: steps as `--budget` does.
+    category = task.category if task.suite == "bench" else "shell_artifact"
+    budget = {"max_steps": BUDGET["max_steps"], **task.budget}
     lines = [
-        f"category = {json.dumps(task.category)}",
+        f"category = {json.dumps(category)}",
         f"prompt = {json.dumps(attempt.prompt)}",  # a JSON string is a TOML basic string
         "",
         "[budget]",
-        *(f"{name} = {value}" for name, value in task.budget.items()),
+        *(f"{name} = {value}" for name, value in budget.items()),
     ]
     if attempt.checks == "native":
         for check in task.checks:
@@ -92,7 +96,8 @@ def _task_toml(attempt: Attempt) -> str:
 
 
 def launch(attempt: Attempt) -> Launch:
-    task_dir = attempt.home / "suite" / "tasks" / attempt.task.id
+    task_id = attempt.task.id.lower()  # its bench takes lower-case ids only; LRAB's are not
+    task_dir = attempt.home / "suite" / "tasks" / task_id
     for path, data in attempt.task.workspace.items():
         (task_dir / "workspace" / path).parent.mkdir(parents=True, exist_ok=True)
         (task_dir / "workspace" / path).write_bytes(data)
@@ -117,7 +122,7 @@ def launch(attempt: Attempt) -> Launch:
         "--suite",
         f"{HOME}/suite",
         "--task",
-        attempt.task.id,
+        task_id,
         "--repeats",
         "1",
         "--concurrency",
@@ -146,10 +151,12 @@ def launch(attempt: Attempt) -> Launch:
 
 
 def workspace(home: Path, work: Path) -> Path | None:
-    """The one session workspace the runner left under the sandbox root."""
+    """The session workspace the runner left under the sandbox root. A task that is killed
+    part way and started again (LRAB's LH-03) can leave two: the runner makes a new session on
+    each start, from the task's own files, so the later one is what it ended with."""
     root = home / "workspaces"
     found = [path for path in root.glob("*") if path.is_dir() and not path.name.startswith(".")]
-    return found[0] if len(found) == 1 else None
+    return max(found, key=lambda path: path.stat().st_mtime) if found else None
 
 
 def extras(home: Path) -> dict[str, object]:

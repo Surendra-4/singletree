@@ -36,6 +36,8 @@ from .core import (
     WORK,
     Adapter,
     Attempt,
+    Launch,
+    Scorer,
     Task,
     compose_prompt,
     worked_in_place,
@@ -54,6 +56,9 @@ CONTEXT_WINDOW = 16384
 AGENT_MEMORY, AGENT_PIDS = "4g", "1024"
 SERVER_START_S = 600.0
 GRADER_TIMEOUT_S = 180  # as Singletree's own bench gives the grader
+# A task set's own scorer: it bounds each command it runs itself (LRAB's at 180 s at most), so
+# this only ends a hang.
+SCORER_TIMEOUT_S = 900
 GRADER_OUTPUT_CHARS = 2000
 OVERHEAD_S = 120.0  # model server start and grading, on top of an attempt's budget
 # Harness exit codes that are Docker's, not the harness's: docker run failed (125), the command
@@ -288,9 +293,10 @@ def fetch(model: str, cache: Path) -> tuple[Path, Path]:
     return servers[0], _download(MODELS[model], cache)
 
 
-def build(adapters: Sequence[Adapter]) -> None:
-    """Build arena-base on the sandbox image (which must exist), then each harness's image on
-    arena-base. Output goes to this process's stdout and stderr."""
+def build(adapters: Sequence[Adapter], packages: Sequence[str] = ()) -> None:
+    """Build arena-base on the sandbox image (which must exist), with the Debian `packages` a
+    task set needs, then each harness's image on arena-base. Output goes to this process's
+    stdout and stderr."""
     subprocess.run(
         [
             "docker",
@@ -303,6 +309,8 @@ def build(adapters: Sequence[Adapter]) -> None:
             f"ARENA_UID={os.getuid()}",
             "--build-arg",
             f"ARENA_GID={os.getgid()}",
+            "--build-arg",
+            f"PACKAGES={' '.join(packages)}",
             "--file",
             str(ARENA_DIR / "base.Dockerfile"),
             str(ARENA_DIR),
@@ -342,6 +350,7 @@ class ModelServer:
     # None ("shipped"): no --temp, so a request without a temperature gets the server's own
     # default for the model. A number ("equal"): the server's default for every such request.
     temp: float | None = None
+    context: int = CONTEXT_WINDOW  # tokens per request; a task set from outside may set its own
     process: subprocess.Popen[bytes] | None = None
 
     @property
@@ -365,7 +374,7 @@ class ModelServer:
             "--port",
             str(SERVER_PORT),
             "-c",
-            str(CONTEXT_WINDOW),
+            str(self.context),
             "--parallel",
             "1",
             "--jinja",
@@ -497,13 +506,15 @@ class Ran(NamedTuple):
     timed_out: bool
     seconds: float
     killed_at: float | None  # the Unix time the kill began, when time ran out
+    # A task killed part way and started again: the Unix times of that kill and of the restart.
+    restarted: tuple[float, float] | None = None
 
 
 def _run_harness(
-    adapter: Adapter, argv: Sequence[str], env: dict[str, str], directory: Path, budget_s: int
+    adapter: Adapter, argv: Sequence[str], env: dict[str, str], directory: Path, budget_s: float
 ) -> Ran:
     """Run the harness's container until it exits or `budget_s` is up, then remove it, which
-    ends every process in it."""
+    ends every process in it. Its output is added to stdout.txt and stderr.txt."""
     command = [
         "docker",
         "run",
@@ -531,8 +542,8 @@ def _run_harness(
     killed_at = None
     try:
         with (
-            (directory / "stdout.txt").open("wb") as stdout,
-            (directory / "stderr.txt").open("wb") as stderr,
+            (directory / "stdout.txt").open("ab") as stdout,
+            (directory / "stderr.txt").open("ab") as stderr,
         ):
             started = time.monotonic()
             process = subprocess.Popen(
@@ -554,19 +565,46 @@ def _run_harness(
     return Ran(code, killed_at is not None, seconds, killed_at)
 
 
+def _run_in_turns(
+    adapter: Adapter, launch: Launch, directory: Path, budget_s: int, kill_at_pct: int | None
+) -> tuple[Ran, dict[str, Any] | None]:
+    """Run the harness once; or, for a task that names `kill_at_pct`, as LRAB's runner does:
+    kill it at that share of the clock and, unless it had ended by then, start the same command
+    again, in the same folders, for the rest. The second turn's ending is the attempt's."""
+    if kill_at_pct is None:
+        return _run_harness(adapter, launch.argv, launch.env, directory, budget_s), None
+    kill_s = budget_s * kill_at_pct / 100
+    first = _run_harness(adapter, launch.argv, launch.env, directory, kill_s)
+    turns: dict[str, Any] = {"kill_at_pct": kill_at_pct, "killed": first.timed_out}
+    if not first.timed_out:
+        return first, turns
+    with (directory / "stdout.txt").open("ab") as stdout:
+        stdout.write(f"\n--- killed at {kill_s:.0f} s and started again ---\n".encode())
+    restarted = time.time()
+    second = _run_harness(adapter, launch.argv, launch.env, directory, budget_s - kill_s)
+    turns["seconds"] = [round(first.seconds, 1), round(second.seconds, 1)]
+    window = (first.killed_at or restarted, restarted)
+    seconds = first.seconds + second.seconds
+    return Ran(second.code, second.timed_out, seconds, second.killed_at, window), turns
+
+
 class Graded(NamedTuple):
     passes: bool
     output: str
     fault: str | None = None  # the rig's, not the harness's: then `passes` says nothing
     backups: tuple[str, ...] = ()  # the harness's backups left out of the graded copy
+    score: float | None = None  # a task set's own scorer's, from 0 to 1
+    parts: dict[str, object] | None = None  # what that scorer said, to record
 
 
 def grade(task: Task, left: Path | None, directory: Path, adapter: Adapter) -> Graded:
     """Grade a copy of the workspace the harness left, without the adapter's own folders and
     backups, the way Singletree's bench does: remove what is at the grader's path, put the
-    grader there, run the grade command from the root."""
+    grader there, run the grade command from the root. A task set with its own scorer is
+    scored by it instead."""
     if left is None or not left.is_dir():
-        return Graded(False, "the harness left no workspace to grade")
+        score = None if task.scorer is None else 0.0
+        return Graded(False, "the harness left no workspace to grade", score=score)
     graded, grading = directory / "graded", directory / "grading"
     try:
         backups = tuple(
@@ -574,6 +612,8 @@ def grade(task: Task, left: Path | None, directory: Path, adapter: Adapter) -> G
         )
     except OSError as error:
         return Graded(False, "", f"the workspace could not be copied: {error}")
+    if task.scorer is not None:
+        return _score(task.scorer, graded, directory, backups)
     for key, data in task.grading.items():
         target = grading / key.removeprefix(f"{GRADING_DIR}/")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -615,24 +655,76 @@ def grade(task: Task, left: Path | None, directory: Path, adapter: Adapter) -> G
     return Graded(done.returncode == 0, printed, None, backups)
 
 
-def ending(call: dict[str, Any], killed_at: float | None) -> str:
+def _score(scorer: Scorer, graded: Path, directory: Path, backups: tuple[str, ...]) -> Graded:
+    """Run a task set's own scorer on the graded copy, in a container of arena-base (which has
+    the set's packages) with no network. The set's files are mounted there, read-only, and in
+    no other container. What it printed is kept whole in score.json. Full marks pass."""
+    try:
+        done = _docker(
+            "run",
+            "--rm",
+            "--name",
+            GRADER,
+            "--network",
+            "none",
+            "--user",
+            _user(),
+            "--volume",
+            f"{graded}:{WORK}",
+            "--volume",
+            f"{scorer.root}:{scorer.mount}:ro",
+            "--workdir",
+            WORK,
+            BASE_IMAGE,
+            "timeout",
+            str(SCORER_TIMEOUT_S),
+            *scorer.argv,
+            timeout=SCORER_TIMEOUT_S + 60,
+        )
+    except subprocess.TimeoutExpired:
+        _docker("rm", "--force", GRADER)
+        return Graded(False, "", "the grader's container did not end", backups)
+    (directory / "score.json").write_text(done.stdout)
+    printed = "\n".join(part for part in (done.stdout.strip(), done.stderr.strip()) if part)
+    printed = printed[-GRADER_OUTPUT_CHARS:]
+    if done.returncode != 0:
+        return Graded(False, printed, f"the scorer failed (exit {done.returncode})", backups)
+    try:
+        score, parts = scorer.read(done.stdout)
+    except ValueError as error:
+        return Graded(False, printed, f"the scorer gave no score: {error}", backups)
+    return Graded(score >= 1.0, printed, None, backups, score, parts)
+
+
+def ending(
+    call: dict[str, Any], killed_at: float | None, restarted: tuple[float, float] | None = None
+) -> str:
     """How a model call ended: "completed"; "cut" by the end of the attempt (still running when
-    the proxy stopped, or its client went once the kill had begun); or "aborted" by the harness
-    while it still ran (a client timeout, say, or a call left behind when it exited)."""
+    the proxy stopped, or its client went once the kill had begun) or by a kill the harness was
+    started again after (its client went between the two); or "aborted" by the harness while it
+    still ran (a client timeout, say, or a call left behind when it exited)."""
     if call.get("unfinished"):
         return "cut"
     if call.get("client_gone"):
         end = float(call.get("t") or 0) + float(call.get("seconds") or 0)
-        return "cut" if killed_at is not None and end >= killed_at else "aborted"
+        if killed_at is not None and end >= killed_at:
+            return "cut"
+        if restarted is not None and restarted[0] <= end <= restarted[1]:
+            return "cut"
+        return "aborted"
     return "completed"
 
 
-def account(calls: Sequence[dict[str, Any]], killed_at: float | None = None) -> dict[str, Any]:
+def account(
+    calls: Sequence[dict[str, Any]],
+    killed_at: float | None = None,
+    restarted: tuple[float, float] | None = None,
+) -> dict[str, Any]:
     """The numbers of an attempt, from the proxy's call log and nothing else. Token sums are
     over completed calls; what aborted calls streamed before they were dropped is counted apart,
     and a cut call's tokens are not known."""
     model = [call for call in calls if call.get("model_call") and not call.get("blocked")]
-    endings = [ending(call, killed_at) for call in model]
+    endings = [ending(call, killed_at, restarted) for call in model]
     done = [call for call, end in zip(model, endings, strict=True) if end == "completed"]
     aborted = [call for call, end in zip(model, endings, strict=True) if end == "aborted"]
     first = model[0] if model else {}
@@ -796,12 +888,26 @@ class Run:
     out: Path
     server: ModelServer
     checks: str
-    budget_s: int
+    budget_s: int | None  # the wall clock per attempt; None: each task's own (lrab.py)
     conditions: dict[str, Any] = field(default_factory=dict)
     recorded: set[str] = field(default_factory=set)
 
+    def clock(self, task: Task) -> int:
+        """An attempt's wall clock: the task set's own for the task, or else `budget_s`."""
+        found = task.clock_s if task.clock_s is not None else self.budget_s
+        if found is None:
+            raise RigError(f"task {task.id} has no clock of its own: give --budget")
+        return found
+
     def prepare(self, adapters: Sequence[Adapter], tasks: Sequence[Task]) -> None:
         check_own_dirs(adapters, tasks)
+        suites = sorted({task.suite for task in tasks})
+        if len(suites) > 1:
+            raise RigError(f"one run takes the tasks of one set, not of {', '.join(suites)}")
+        for task in tasks:
+            self.clock(task)
+        scorer = next((task.scorer for task in tasks if task.scorer is not None), None)
+        packages = scorer.packages if scorer is not None else ()
         named = (("harness", [a.name for a in adapters]), ("task", [t.id for t in tasks]))
         for kind, names in named:
             twice = sorted({name for name in names if names.count(name) > 1})
@@ -821,10 +927,13 @@ class Run:
                 "run", "--rm", image(adapter), "cat", f"/opt/{adapter.name}/VERSIONS.txt"
             )
             (versions / f"{adapter.name}.txt").write_text(found.stdout + found.stderr)
+        _check_packages((BASE_IMAGE, *(image(adapter) for adapter in adapters)), packages)
         images = (SANDBOX_IMAGE, BASE_IMAGE, *(image(adapter) for adapter in adapters))
         self.conditions = {
             "started_at": now(),
             "harnesses": {adapter.name: adapter.version for adapter in adapters},
+            "suite": suites[0] if suites else "bench",
+            "suite_source": scorer.source if scorer is not None else None,
             "tasks": [task.id for task in tasks],
             "checks": self.checks,
             "budget_s": self.budget_s,
@@ -837,10 +946,11 @@ class Run:
             "sampling": self.server.sampling,
             "temp": self.server.temp,
             "temperatures": {},
-            "context_window": CONTEXT_WINDOW,
+            "context_window": self.server.context,
             "own_dirs": {adapter.name: list(adapter.own_dirs) for adapter in adapters},
             "own_suffixes": {adapter.name: list(adapter.own_suffixes) for adapter in adapters},
             "sandbox_packages": _sandbox_packages(),
+            "suite_packages": _installed(BASE_IMAGE, packages) if packages else None,
             "images": {
                 name: _docker("image", "inspect", "--format", "{{.Id}}", name).stdout.strip()
                 for name in images
@@ -874,7 +984,6 @@ class Run:
                 )
         self.conditions["planned"] = [[t.id, r, a.name] for a, t, r in plan]
         self._write_conditions()
-        last_start = None if deadline is None else deadline - self.budget_s - OVERHEAD_S
         current: list[str] = []  # the attempt being made
 
         def stop(signum: int, frame: object) -> None:
@@ -890,6 +999,7 @@ class Run:
         previous = {number: signal.signal(number, stop) for number in STOP_SIGNALS}
         try:
             for adapter, task, repeat in plan:
+                last_start = None if deadline is None else deadline - self.clock(task) - OVERHEAD_S
                 if last_start is not None and time.time() > last_start:
                     self._skip(
                         adapter, task, repeat, "not started: it could not end by the deadline"
@@ -908,10 +1018,11 @@ class Run:
         return {
             "harness": adapter.name,
             "harness_version": adapter.version,
+            "suite": task.suite,
             "task": task.id,
             "repeat": repeat,
             "checks": self.checks,
-            "budget_s": self.budget_s,
+            "budget_s": self.clock(task),
             "model": self.server.model.name,
             "thinking": self.server.thinking,
             "sampling": self.server.sampling,
@@ -968,10 +1079,10 @@ class Run:
                 repeat=repeat,
                 checks=self.checks,
                 prompt=prompt,
-                budget_s=self.budget_s,
+                budget_s=self.clock(task),
                 model=model_name(self.server.model),
                 base_url=f"http://{PROXY}:{PROXY_PORT}/v1",
-                context_window=CONTEXT_WINDOW,
+                context_window=self.server.context,
                 home=home,
             )
             try:
@@ -987,13 +1098,16 @@ class Run:
             record["server_defaults"] = self.server.defaults()
             _start_proxy(directory / "proxy", self.server.url)
             try:
-                ran = _run_harness(adapter, launch.argv, launch.env, directory, self.budget_s)
+                clock, kill_at = self.clock(task), task.kill_at_pct
+                ran, turns = _run_in_turns(adapter, launch, directory, clock, kill_at)
             finally:
                 proxy_ran, proxy_log = _stop_proxy(directory / "proxy")
             server_ran = self.server.alive()
             record.update(
                 exit_code=ran.code, timed_out=ran.timed_out, seconds=round(ran.seconds, 1)
             )
+            if turns is not None:
+                record["turns"] = turns
         except (RigError, OSError, subprocess.SubprocessError) as error:
             faults.append(str(error))
         finally:
@@ -1005,7 +1119,7 @@ class Run:
         except OSError as error:
             graded = Graded(False, "", f"the grading could not be set up: {error}")
         calls, unreadable = read_calls(directory / "proxy" / "calls.jsonl")
-        numbers = account(calls, ran.killed_at if ran else None)
+        numbers = account(calls, ran.killed_at if ran else None, ran.restarted if ran else None)
         fault = rig_fault(
             faults=faults,
             exit_code=ran.code if ran else None,
@@ -1044,6 +1158,10 @@ class Run:
                 },
             }
         )
+        if task.scorer is not None:
+            # The set's own rule: out of time scores 0. A rig error is not scored at all.
+            record["score"] = None if fault else 0.0 if record["timed_out"] else graded.score
+            record["scorer"] = graded.parts
         self._record(record)
         self._note_temperatures(adapter.name, record["temperature"])
         return record
@@ -1073,6 +1191,34 @@ def _sandbox_packages() -> list[str]:
         " ripgrep; python3 --version; python3 -m pytest --version",
     )
     return (found.stdout + found.stderr).strip().splitlines()
+
+
+def _installed(name: str, packages: Sequence[str]) -> list[str]:
+    """The versions of `packages` that an image has: Debian's on the day it was built."""
+    found = _docker(
+        "run",
+        "--rm",
+        name,
+        "dpkg-query",
+        "--show",
+        "--showformat=${Package} ${Version}\\n",
+        *packages,
+    )
+    return (found.stdout + found.stderr).strip().splitlines()
+
+
+def _check_packages(images: Sequence[str], packages: Sequence[str]) -> None:
+    """Refuse images built for another task set: arena-base has the packages it was built
+    with in a label, which every harness image takes from it."""
+    wanted = " ".join(packages)
+    for name in images:
+        found = _docker("image", "inspect", "--format", "{{json .Config.Labels}}", name)
+        labels = json.loads(found.stdout or "null") or {}
+        if labels.get("arena.packages", "") != wanted:
+            raise RigError(
+                f"{name} was not built with the packages of this task set ({wanted or 'none'}):"
+                " build again with the same --suite"
+            )
 
 
 def _machine() -> dict[str, Any]:
