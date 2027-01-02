@@ -88,7 +88,7 @@ repeat) the harnesses take turns at going first.
   `--checks none` nobody is told.
 
 - **Grading.** A harness's own folders at the top of the workspace (declared by its adapter:
-  `.singletree` for Singletree, none for Pi, mini-swe-agent, OpenCode and Goose) are left out of the graded
+  `.singletree` for Singletree, none for Pi, mini-swe-agent, OpenCode, Goose and little-coder) are left out of the graded
   copy; the rig refuses a name that any task's files use. The suite's grader also ignores
   `.singletree/`, `__pycache__` and `.pytest_cache` when it compares files.
 
@@ -108,6 +108,7 @@ mini-swe-agent sets none.
 | `mini-swe-agent` | 3.1.0 (PyPI) | `mini --yolo --exit-immediately --cost-limit 0 --model openai/NAME -c mini.yaml ... --task PROMPT` | `model.model_kwargs.api_base`, `model.context_window` 16384, `MSWEA_CONFIGURED`, `LITELLM_LOCAL_MODEL_COST_MAP` |
 | `opencode` | 2.7.0 (GitHub release, Linux x64 binary) | `opencode run --standalone --auto --format json --title arena --model arena/NAME PROMPT` | a provider in `~/.config/opencode/opencode.json` on the bundled `@opencode/ai/providers/openai-compatible` package, `limit.context` 16384, `compaction.keep.tokens` 8192, `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_MODELS_FETCH` |
 | `goose` | 1.64.0 (GitHub release, static Linux x64 build) | `goose run --no-profile --with-builtin developer --no-session --output-format stream-json -t PROMPT` | `GOOSE_PROVIDER=openai`, `OPENAI_HOST` (the proxy), `OPENAI_BASE_PATH=v1/chat/completions`, `GOOSE_CONTEXT_LIMIT=16384`, `GOOSE_MODE=auto`, `GOOSE_DISABLE_KEYRING`, `GOOSE_TELEMETRY_OFF`, `GOOSE_DISABLE_SESSION_NAMING` |
+| `little-coder` | 1.21.0 (npm; runs Pi 1.12.0) | `little-coder --no-update-check --mode json --no-session --model llamacpp/NAME -- PROMPT` | an entry for its `llamacpp` provider (`contextWindow` 16384) in the file `LITTLE_CODER_MODELS_FILE` names, `LLAMACPP_BASE_URL`, `LITTLE_CODER_PERMISSION_MODE=accept-all`, `LITTLE_CODER_NO_UPDATE_CHECK`, `PI_OFFLINE=1` |
 
 Pi's default `reserveTokens` (16384) would compact before every turn in a 16384-token window,
 so it is lowered. Pi has no turn cap. mini-swe-agent's `mini.yaml` has no step limit; it ends a
@@ -122,7 +123,10 @@ its turn cap stays at the default, 1000, and it compacts at 80% of the window, b
 `GOOSE_DISABLE_SESSION_NAMING` saves its title call. Its static (musl) build is used: Goose's
 own Dockerfile gives the glibc build shared libraries (libgomp1, libdbus-1-3, libxcb1) the
 sandbox image does not have, and what the static build leaves out (keyring, local inference,
-self-update, the models.dev refresh, "code mode") is off or unused here.
+self-update, the models.dev refresh, "code mode") is off or unused here. little-coder keeps
+all its own defaults: its system prompt and tools, the compaction it sets for the window, the
+temperature of its default profile (0.3), no turn cap, and its thinking budget of 4096
+tokens per turn, which ends a headless run when a turn thinks longer (its issue #155).
 
 ### Adding a harness
 
