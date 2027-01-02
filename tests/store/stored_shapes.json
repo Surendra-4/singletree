@@ -1,7 +1,7 @@
 {
   "migrations": {
-    "sqlite": 13,
-    "postgres": 15
+    "sqlite": 14,
+    "postgres": 16
   },
   "models": {
     "ApprovalRequested": "236f66ec189c96cf",
@@ -36,6 +36,6 @@
     "ToolsOffered": "f0989a3c7d573470",
     "Usage": "746f1355b54bacd1",
     "UserMessage": "fc3f57afd9f27b79",
-    "WorkspaceSnapshotted": "9c0c704c6abe6e4b"
+    "WorkspaceSnapshotted": "c916aeeb6348eb3b"
   }
 }
