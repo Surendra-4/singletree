@@ -324,9 +324,9 @@ already repaired and validated. The engine never sees raw model output.
   `response_format` so the server enforces it (`enforced=true`); without it the shape is only
   requested in the prompt. `thought` comes first so the model reasons before it commits, and
   the schema caps it at 600 characters so a model that cannot stop thinking still acts. The
-  schema also lets `thought` hold no double quote and no backslash, and lets it close only after
-  `.`, `!` or `?` (a `pattern`, which carries the 600 as well, because llama.cpp ignores
-  `maxLength` on a string that has a pattern). A small model writes a quote inside the thought
+  schema also lets `thought` close only after `.`, `!` or `?`, and hold a double quote only
+  escaped (a `pattern` over the JSON text of the string, which carries the 600 as well, because
+  llama.cpp ignores `maxLength` on a string that has a pattern). A small model writes a quote inside the thought
   as plain text whenever it names a string; under the schema that quote closed the thought in
   the middle of a sentence and the model had to pick a tool at once.
   `auto` picks `json` when the server enforces schemas, else `native`. One call per step in

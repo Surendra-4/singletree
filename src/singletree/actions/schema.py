@@ -30,11 +30,16 @@ MAX_FORCED_ANSWER_CHARS = 1000
 # closes the string, so the thought stops in the middle of a sentence and the model has to pick
 # a tool at once. In one run of the bench Qwen3.5-2B lost 40 of 591 thoughts that way, and the
 # step after a lost thought repeated an earlier call in 21 of the 40, against 151 of 551 after
-# a whole one. So the string may hold no double quote and no backslash, and may close only
-# after a sentence ends: the quote is then not a token the model can write there, and it goes
-# on with another mark. The pattern also carries the length bound, because llama.cpp reads
-# `pattern` before `maxLength` and drops the second when it finds the first.
-THOUGHT_PATTERN = rf'^[^"\\\x00-\x1F]{{0,{MAX_THOUGHT_CHARS - 1}}}[.!?]$'
+# a whole one. So the string may close only after a sentence ends: elsewhere a bare quote is
+# not a token the model can write, and it goes on with `\"` or another mark.
+#
+# The pattern is over the JSON text between the quotes, escapes and all, which is how llama.cpp
+# and the other grammar builders read `pattern`. The escapes stay allowed: a first version
+# without them also took the line breaks away, which the model uses to work through a list
+# before it acts (28 of 461 thoughts), and passed 8 of 40 attempts where the version before it
+# passed 12. The pattern also carries the length bound, because llama.cpp reads `pattern`
+# before `maxLength` and drops the second when it finds the first.
+THOUGHT_PATTERN = rf'^([^"\\\x00-\x1F]|\\["\\/bfnrt]){{0,{MAX_THOUGHT_CHARS - 1}}}[.!?]$'
 _THOUGHT: dict[str, JsonValue] = {
     "type": "string",
     "maxLength": MAX_THOUGHT_CHARS,
