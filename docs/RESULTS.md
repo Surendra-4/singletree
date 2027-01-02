@@ -319,6 +319,14 @@ before and 40 after. On these machines that difference in passes is within the n
 above; it points the same way as the GPU run, and both together are 64 of 239 before and 75 of
 240 after.
 
+**The 4B model, before 0.2.2 was tagged.** The repairs were found with the 2B model, so the 4B was
+run to see that they do not cost it anything. On GitHub's runners, two attempts per task as for its
+baseline: 49 of 60 with the unrepaired code and 53 of 60 with the repaired code. Five tasks gained
+an attempt or two (`edit-parse-duration` went from 0 of 2 to 2 of 2) and one lost one. On these
+machines the same code does not repeat attempt for attempt, so this says "not worse" and no more.
+On the GPU the repaired code passed 97 of 120 (four attempts per task). `shell-conf-archive`
+failed every attempt of the 4B in all three runs.
+
 A first version of the pattern also kept the backslash out of a thought, and with it line breaks
 and escaped quotes. On the first 40 attempts of a CPU run it passed 8 where the unrepaired code
 passed 12: on two reading tasks the model had been listing the matching lines in a thought of
