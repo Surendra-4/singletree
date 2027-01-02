@@ -36,6 +36,7 @@ from singletree.events import (
     Delegable,
     ErrorInfo,
     Event,
+    FilesProbed,
     GuardIntervened,
     MemoryShown,
     MessageDelivered,
@@ -57,6 +58,7 @@ from singletree.events import (
     UserMessage,
     WorkspaceSnapshotted,
 )
+from singletree.filenames import named_files
 from singletree.notes import shown_text
 from singletree.protocols import (
     DELEGATE_TOOL,
@@ -143,6 +145,9 @@ class OpenRun:
     checks: tuple[Check, ...] = ()
     check_results: tuple[CheckCompleted, ...] = ()  # the round in progress
     check_rounds: int = 0  # failed rounds that sent the model back to work
+    named: tuple[str, ...] = ()  # files the user's messages in this run name
+    probed: FilesProbed | None = None  # what the workspace held of them, once looked at
+    files_noted: bool = False  # the model was told that some of them are missing
     waited_s: float = 0.0  # spent blocked on a person's approval: not the run's time
     calls: tuple[PendingCall, ...] = ()  # in the order the model proposed them
     model_call: ModelRequested | None = None  # requested, with no result in the log yet
@@ -326,6 +331,7 @@ _RunEvent = (
     | ToolStarted
     | ToolCompleted
     | GuardIntervened
+    | FilesProbed
     | CheckCompleted
 )
 
@@ -425,6 +431,8 @@ def _apply_to(state: _Fold, talk: _Fold | _Sub, run: _Run, event: Event, data: _
         case GuardIntervened():
             _intervened(run, data)
             talk.entries.add(Entry(seq, HarnessNote(text=data.note)))
+        case FilesProbed():
+            run.probed = data
         case CheckCompleted():
             run.check_results.append(data)
 
@@ -464,6 +472,7 @@ def _deliver(state: _Fold, seq: int, message_id: str) -> None:
     run = state.run
     if run is not None:
         run.restate(message.checks)
+        run.named = named_files(message.text, run.named)
         run.messages += 1
         # What the user says now is a new instruction. The stall guard judges the work on it
         # from the start, and an answer it had asked for without tools is no longer due.
@@ -607,6 +616,9 @@ def _intervened(run: _Run, data: GuardIntervened) -> None:
             run.answer = None
         case "empty_output":
             run.answer = None
+        case "missing_file":
+            run.files_noted = True
+            run.answer = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -727,11 +739,14 @@ class _Run:
         "empty_streak",
         "endpoint",
         "faults",
+        "files_noted",
         "forced_answer",
         "invalid_streak",
         "messages",
         "model_call",
+        "named",
         "nested",
+        "probed",
         "prompt_tokens",
         "repair_noted",
         "run_id",
@@ -756,6 +771,9 @@ class _Run:
         self._named_checks: dict[str, Check] | None = None  # by name, once a message came
         self.check_results = list(run.check_results)
         self.check_rounds = run.check_rounds
+        self.named = run.named
+        self.probed = run.probed
+        self.files_noted = run.files_noted
         self.waited_s = run.waited_s
         self.calls = _Calls(run.calls)
         self.model_call = run.model_call
@@ -811,6 +829,9 @@ class _Run:
             checks=self._checks if named is None else tuple(named.values()),
             check_results=tuple(self.check_results),
             check_rounds=self.check_rounds,
+            named=self.named,
+            probed=self.probed,
+            files_noted=self.files_noted,
             waited_s=self.waited_s,
             calls=self.calls.freeze(),
             model_call=self.model_call,

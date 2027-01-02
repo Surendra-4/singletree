@@ -40,6 +40,7 @@ from singletree.events import (
     ErrorInfo,
     EventData,
     Features,
+    FilesProbed,
     GuardIntervened,
     MessageDelivered,
     ModelCompleted,
@@ -1160,6 +1161,124 @@ async def test_a_check_the_sandbox_could_not_run_fails_and_the_outage_is_logged(
     logged = [r for r in caplog.records if "completion check could not run" in r.getMessage()]
     assert [record.levelname for record in logged] == ["ERROR"]
     assert (await finished(kit)).verified is False
+
+
+# ---- the files the request names
+
+ASKED = "Write the sum to `answer.txt`."
+
+
+async def named(
+    steps: Sequence[ScriptedStep],
+    text: str = ASKED,
+    *,
+    files: Sequence[str] = (),
+    config: SessionConfig | None = None,
+    checks: Sequence[Check] = (),
+) -> Kit:
+    kit = Kit(steps, sandbox=FakeSandbox(files=files))
+    await kit.open(config)
+    await kit.say(text, checks=checks)
+    await kit.drive()
+    return kit
+
+
+async def test_an_answer_given_instead_of_the_named_file_is_sent_back_once_to_write_it() -> None:
+    write = step(call("c1", "write_file", path="answer.txt", content="8"))
+    kit = await named([step(text="8"), write, step(text="Wrote it.")])
+
+    assert (await kit.types())[4:] == [
+        *MODEL_STEP,
+        "files.probed",
+        "guard.intervened",
+        *MODEL_STEP,
+        "tool.requested",
+        "tool.started",
+        "tool.completed",
+        "workspace.snapshotted",
+        *MODEL_STEP,
+        "run.completed",
+    ]
+    assert await kit.of(FilesProbed) == [
+        FilesProbed(names=("answer.txt",), missing=("answer.txt",))
+    ]
+    note = kit.steps.transcripts[1][-1]
+    assert isinstance(note, HarnessNote)
+    assert note.text.startswith("The request names `answer.txt`, and no file exists at that")
+    assert kit.sandboxes.sandbox.stats == ["answer.txt"]  # looked for once
+    done = await finished(kit)
+    assert (done.status, done.final_text) == ("completed", "Wrote it.")
+
+
+async def test_a_model_that_answers_again_without_the_file_completes_the_run() -> None:
+    kit = await named([step(text="8"), step(text="The sum is 8.")])
+
+    assert [note.kind for note in await kit.of(GuardIntervened)] == ["missing_file"]
+    assert len(await kit.of(FilesProbed)) == 1
+    done = await finished(kit)
+    assert (done.status, done.final_text) == ("completed", "The sum is 8.")
+
+
+async def test_a_named_file_that_is_there_lets_the_checks_run_at_once() -> None:
+    kit = await named([step(text="Done.")], files=["answer.txt"], checks=[TESTS])
+
+    assert (await kit.types())[4:] == [
+        *MODEL_STEP,
+        "files.probed",
+        "check.completed",
+        "run.completed",
+    ]
+    assert await kit.of(FilesProbed) == [FilesProbed(names=("answer.txt",))]
+
+
+async def test_the_note_names_a_file_of_the_same_name_in_another_folder() -> None:
+    kit = await named(
+        [step(text="Done."), step(text="Done.")],
+        "Create `SHA256SUMS` for the files in release.",
+        files=["release/SHA256SUMS"],
+    )
+    (note,) = await kit.of(GuardIntervened)
+    assert note.note == (
+        "The request names `SHA256SUMS`, and no file exists at that path in the workspace. "
+        "A file of that name exists at `release/SHA256SUMS`. If the request asks for that "
+        "file, create it now. Then give your final answer again."
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        SessionConfig(),  # the workspace listing shows `a.py` and `b.py`
+        quiet(Features(env_brief=False, named_files=False)),
+        quiet(budgets=Budgets(max_steps=1)),
+    ],
+    ids=["all-known", "switched-off", "no-step-left"],
+)
+async def test_no_look_when_the_files_are_known_the_switch_is_off_or_no_step_is_left(
+    config: SessionConfig,
+) -> None:
+    kit = await named([step(text="Done.")], "Fix `a.py` and `b.py`.", config=config)
+
+    assert "files.probed" not in await kit.types()
+    assert kit.sandboxes.sandbox.stats == []
+    assert (await finished(kit)).status == "completed"
+
+
+async def test_a_look_the_sandbox_could_not_make_finds_nothing_missing_and_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def down(session_id: str, tenant_id: str) -> FakeSandbox:
+        raise SandboxUnavailable("the Docker daemon is not running")
+
+    kit = await Kit([step(text="8")]).open()
+    monkeypatch.setattr(kit.sandboxes, "get", down)
+    await kit.say(ASKED)
+    await kit.drive()
+
+    assert await kit.of(FilesProbed) == [FilesProbed(names=("answer.txt",))]
+    logged = [r for r in caplog.records if "request names could not be looked" in r.getMessage()]
+    assert [record.levelname for record in logged] == ["ERROR"]
+    assert (await finished(kit)).status == "completed"
 
 
 # ---- model faults

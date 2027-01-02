@@ -21,6 +21,7 @@ from singletree.events import (
     CheckCompleted,
     ContextCompacted,
     EventData,
+    FilesProbed,
     MemoryShown,
     ModelCompleted,
     ModelFailed,
@@ -301,8 +302,9 @@ class RecordedNotes:
 
 
 class NoSandbox:
-    """The sandbox provider and its one sandbox. The engine uses them itself for two things:
-    completion checks and snapshots. Both are answered from the recording; there are no files."""
+    """The sandbox provider and its one sandbox. The engine uses them itself for three things:
+    completion checks, snapshots and the look for the files a request names. All are answered
+    from the recording; there are no files."""
 
     def __init__(self, log: ReplayLog) -> None:
         self._log = log
@@ -387,10 +389,20 @@ class NoSandbox:
         raise _no_workspace()
 
     async def stat(self, path: str) -> DirEntry | None:
-        raise _no_workspace()
+        """What the recorded look for the files the request named found at this path."""
+        due = self._log.due()
+        if not isinstance(due, FilesProbed):
+            raise _no_workspace()
+        return None if path in due.missing else DirEntry(path=path, is_dir=False)
 
     async def walk(self, path: str = ".", *, max_entries: int = 2000) -> list[DirEntry]:
-        raise _no_workspace()
+        """The files of the same names that the recorded look found: all that it kept of the
+        workspace, and all the engine picks from."""
+        due = self._log.due()
+        if not isinstance(due, FilesProbed):
+            raise _no_workspace()
+        found = dict.fromkeys(chain.from_iterable(due.found.values()))
+        return [DirEntry(path=file, is_dir=False) for file in found]
 
 
 def _no_workspace() -> SandboxUnavailable:

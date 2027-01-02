@@ -136,7 +136,7 @@ type Note =
     }
   | {
       type: "guard";
-      guard: "stall" | "repair_limit" | "check_failed" | "empty_output";
+      guard: "stall" | "repair_limit" | "check_failed" | "empty_output" | "missing_file";
       /** The note took the tools away from the next step and asked for the final answer. */
       finalOnly: boolean;
       text: string;

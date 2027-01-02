@@ -31,6 +31,8 @@ export interface Features {
   env_brief: boolean;
   compaction: "off" | "elide" | "elide_then_summarize";
   verify_completion: boolean;
+  /** Before that, look for the files the request names, and say once when one is missing. */
+  named_files: boolean;
   snapshots: boolean;
   /** Offer the web tools the server has on. */
   web: boolean;
@@ -270,10 +272,19 @@ export interface ContextCompacted extends Delegable {
 
 export interface GuardIntervened extends Delegable {
   type: "guard.intervened";
-  kind: "stall" | "repair_limit" | "check_failed" | "empty_output";
+  kind: "stall" | "repair_limit" | "check_failed" | "empty_output" | "missing_file";
   note: string;
   /** A stall note with `final_only: true` took the tools away from the next step. */
   detail: Record<string, JsonValue>;
+}
+
+/** The files the request names, looked for once in a run before its final answer is accepted. */
+export interface FilesProbed {
+  type: "files.probed";
+  names: string[];
+  missing: string[];
+  /** A missing name and up to two files of the same name elsewhere in the workspace. */
+  found: Record<string, string[]>;
 }
 
 export interface CheckCompleted {
@@ -318,6 +329,7 @@ export type EventData =
   | WorkspaceSnapshotted
   | ContextCompacted
   | GuardIntervened
+  | FilesProbed
   | CheckCompleted
   | CancelRequested
   | RunCompleted

@@ -124,6 +124,21 @@ Decision order, first match wins:
 5. **The last model step asked for nothing** (no calls):
    - text is empty or `parse_error` is set: `guard.intervened(kind="empty_output")` and call the
      model again; after 3 in a row `run.completed(status="failed", error.kind="unusable_output")`.
+   - the user's messages in this run name files and `features.named_files` is on (the default),
+     once per run, before the checks and only while the run has budget left (a note would
+     otherwise end it at the next step): a name is a backticked path inside the workspace that
+     ends in a common file extension (`answer.txt`, not `cache.get` or `v1.2`) or follows a verb
+     that makes a file ("write `SHA256SUMS`"), at most 5 (`filenames.py`). Those the reference
+     table does not hold as a file or directory are looked up in the sandbox (`stat`, and a
+     `walk` for up to 2 files of the same name elsewhere) and recorded as `files.probed`
+     (`names`, `missing`, `found`), which a replay reads instead of a workspace. A path the
+     sandbox will not inspect, or a sandbox that cannot be reached, counts as there. When one is
+     missing: `guard.intervened(kind="missing_file")` with a line
+     per file ("The request names `answer.txt`, and no file exists at that path in the
+     workspace. If the request asks for that file, create it now.", and where a file of that
+     name is), then call the model again. It is given once: the next answer goes on below
+     whether the file is there or not. A sub-agent's answer is not held: its task is no user's
+     message.
    - the run has checks and `features.verify_completion`: run each check in the sandbox
      (`check.completed`). All pass: `run.completed(status="completed", verified=true)`. Any fail
      and fewer than `max_check_rounds` rounds so far: `guard.intervened(kind="check_failed")`

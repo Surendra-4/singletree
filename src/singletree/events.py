@@ -53,6 +53,7 @@ class Features(Frozen):
     env_brief: bool = True  # show the workspace layout before the first model call
     compaction: Literal["off", "elide", "elide_then_summarize"] = "elide_then_summarize"
     verify_completion: bool = True  # run the user's checks before accepting a final answer
+    named_files: bool = True  # before that, look for the files the request names, note once
     snapshots: bool = True  # record the workspace after each mutating tool call
     web: bool = False  # offer the web tools the server has on; a bench sweeps it only if named
     memory: bool = False  # notes kept across sessions, where the server keeps them
@@ -311,9 +312,20 @@ class ContextCompacted(Delegable):
 
 class GuardIntervened(Delegable):
     type: Literal["guard.intervened"] = "guard.intervened"
-    kind: Literal["stall", "repair_limit", "check_failed", "empty_output"]
+    kind: Literal["stall", "repair_limit", "check_failed", "empty_output", "missing_file"]
     note: str  # shown to the model as a harness note
     detail: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class FilesProbed(Frozen):
+    """What the workspace held of the files the user's request names, looked at once in a run
+    before its final answer is accepted. A replay reads it instead of a workspace."""
+
+    type: Literal["files.probed"] = "files.probed"
+    names: tuple[str, ...]  # named, and not known to exist from the references
+    missing: tuple[str, ...] = ()  # nothing is at these paths
+    # A missing name -> up to two files of the same name elsewhere in the workspace.
+    found: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
 class CheckCompleted(Frozen):
@@ -360,6 +372,7 @@ EventData = Annotated[
     | WorkspaceSnapshotted
     | ContextCompacted
     | GuardIntervened
+    | FilesProbed
     | CheckCompleted
     | CancelRequested
     | RunCompleted,

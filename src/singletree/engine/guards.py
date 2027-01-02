@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from singletree.events import ErrorInfo, GuardIntervened
+from pydantic import JsonValue
+
+from singletree.events import ErrorInfo, FilesProbed, GuardIntervened
 from singletree.state import Action, OpenRun
 
 _REPEATS = 3  # the same call with the same result this many times in a row
@@ -95,6 +97,28 @@ def empty_output(run: OpenRun, problem: ErrorInfo | None) -> GuardIntervened | E
         kind="empty_output",
         note=note,
         detail={"streak": run.empty_streak},
+    )
+
+
+def missing_files(probed: FilesProbed) -> GuardIntervened:
+    """Name each file the request names that is not in the workspace, and where a file of that
+    name is instead. The request may only mention a file, so the note asks for it conditionally;
+    it is short because a small model reads it."""
+    lines: list[str] = []
+    for name in probed.missing:
+        line = f"The request names `{name}`, and no file exists at that path in the workspace."
+        elsewhere = probed.found.get(name, ())
+        if len(elsewhere) == 1:
+            line += f" A file of that name exists at `{elsewhere[0]}`."
+        elif elsewhere:
+            line += f" Files of that name exist at `{elsewhere[0]}` and `{elsewhere[1]}`."
+        lines.append(line + " If the request asks for that file, create it now.")
+    again = "Then give your final answer again."
+    missing: list[JsonValue] = list(probed.missing)
+    return GuardIntervened(
+        kind="missing_file",
+        note="\n".join(lines) + ("\n" if len(lines) > 1 else " ") + again,
+        detail={"missing": missing},
     )
 
 

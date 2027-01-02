@@ -27,6 +27,7 @@ const config: SessionConfig = {
     env_brief: true,
     compaction: "elide_then_summarize",
     verify_completion: true,
+    named_files: true,
     snapshots: true,
     web: false,
     memory: false,

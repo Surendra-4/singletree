@@ -581,6 +581,20 @@ async def test_completion_checks_are_run_on_the_agents_answer_only() -> None:
     assert (await ending(kit)).verified is True
 
 
+async def test_only_the_agents_answer_waits_for_the_files_the_request_names() -> None:
+    sandbox = FakeSandbox(files=["notes.txt"])
+    script = [delegate(task="Write `notes.txt`."), step(text="Sub answer."), step(text="Done.")]
+    kit = await opened(script, sandbox=sandbox)
+    await kit.say("Have `notes.txt` written.")
+    await kit.drive()
+
+    types = await kit.types()
+    assert types.count("files.probed") == 1
+    assert types.index("files.probed") > types.index("tool.completed")
+    assert sandbox.stats == ["notes.txt"]
+    assert (await ending(kit)).status == "completed"
+
+
 # ---------------------------------------------------------------------------- crash and resume
 
 

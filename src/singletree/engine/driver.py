@@ -25,6 +25,7 @@ from singletree.engine.decide import (
     Brief,
     CallModel,
     Idle,
+    ProbeFiles,
     Return,
     RunCheck,
     RunTool,
@@ -43,6 +44,7 @@ from singletree.events import (
     Delta,
     ErrorInfo,
     EventData,
+    FilesProbed,
     MemoryShown,
     MessageDelivered,
     ModelCompleted,
@@ -60,6 +62,7 @@ from singletree.events import (
     Usage,
     WorkspaceSnapshotted,
 )
+from singletree.filenames import probe
 from singletree.offloop import off_loop
 from singletree.protocols import (
     HARNESS_DIR,
@@ -312,6 +315,8 @@ class _Drive:
                     await self._return(call, answer)
                 case RunCheck(check):
                     await self._run_check(check)
+                case ProbeFiles(names):
+                    await self._probe(names)
                 case CallModel(backoff_s, fallback):
                     own = self._state.config.model if endpoint is None else endpoint.name
                     await self._call_model(fallback or own, backoff_s)
@@ -637,6 +642,27 @@ class _Drive:
             output="\n".join(part for part in parts if part),
             duration_ms=result.duration_ms,
         )
+
+    async def _probe(self, names: tuple[str, ...]) -> None:
+        probed = await self._watch(self._probed(names), _cancelled)
+        if probed is not _Watch.ABORTED:
+            await self._record(probed)
+
+    async def _probed(self, names: tuple[str, ...]) -> FilesProbed:
+        """Where the sandbox cannot be reached, nothing is reported missing: the answer is
+        accepted as it was before there was a look."""
+        try:
+            sandbox = await self._deps.sandboxes.get(self._session_id, self._tenant_id)
+            return await probe(WaitsOutBusy(sandbox, self._sleep), names)
+        except (SandboxError, SandboxUnavailable) as exc:
+            if isinstance(exc, SandboxUnavailable):
+                await self._require_session()
+                logger.error(
+                    "sandbox unavailable: the files the request names could not be looked for",
+                    extra=self._log_fields(),
+                    exc_info=exc,
+                )
+            return FilesProbed(names=names)
 
     # ---- the model
 

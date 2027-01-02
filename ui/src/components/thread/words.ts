@@ -170,6 +170,7 @@ export function noteWords(note: NoteEntry["note"]): { text: string; detail: stri
         repair_limit: "The harness stepped in: too many calls in a row were not valid.",
         check_failed: "The harness sent the agent back to work: a completion check failed.",
         empty_output: "The harness asked the model again: it could not use the output.",
+        missing_file: "The harness sent the agent back to work: a requested file is missing.",
       }[note.guard];
       return { text, detail: note.text || null };
     }

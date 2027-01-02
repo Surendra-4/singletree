@@ -36,6 +36,7 @@ from singletree.mcpclient import McpManager
 from singletree.metrics import Metrics
 from singletree.protocols import (
     Capabilities,
+    DirEntry,
     DriveResult,
     EngineDeps,
     ExecResult,
@@ -86,11 +87,25 @@ class Ids:
 
 class FakeSandbox:
     """Runs nothing. `results` gives, per command, what each run of it returns in turn; the
-    last result repeats, and a command with no results passes."""
+    last result repeats, and a command with no results passes. `files` is what it holds."""
 
-    def __init__(self, results: Mapping[str, Sequence[ExecResult]] | None = None) -> None:
+    def __init__(
+        self,
+        results: Mapping[str, Sequence[ExecResult]] | None = None,
+        *,
+        files: Sequence[str] = (),
+    ) -> None:
         self._results = {command: list(runs) for command, runs in (results or {}).items()}
         self.commands: list[str] = []
+        self.files = list(files)
+        self.stats: list[str] = []  # the paths asked about, in order
+
+    async def stat(self, path: str) -> DirEntry | None:
+        self.stats.append(path)
+        return DirEntry(path=path, is_dir=False) if path in self.files else None
+
+    async def walk(self, path: str = ".", *, max_entries: int = 2000) -> list[DirEntry]:
+        return [DirEntry(path=file, is_dir=False) for file in self.files]
 
     async def exec(
         self,

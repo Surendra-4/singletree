@@ -25,6 +25,7 @@ from singletree.events import (
     Delegable,
     Event,
     Features,
+    FilesProbed,
     GuardIntervened,
     MemoryShown,
     ModelCompleted,
@@ -191,6 +192,24 @@ async def test_approvals_denials_checks_and_refused_calls_replay_identically(
     guards = [e.data.kind for e in events if isinstance(e.data, GuardIntervened)]
     assert guards.count("check_failed") == 2
     assert "empty_output" in guards  # the reply that was not JSON
+
+    report = await replay(events)
+
+    assert report.identical, report.describe()
+
+
+async def test_a_look_for_the_files_a_request_names_replays_without_a_workspace(
+    tmp_path: Path,
+) -> None:
+    written = '!tool write_file {"path": "release/SHA256SUMS", "content": "x\\n"}'
+    events = await recorded(tmp_path, written, "!say Done. Create `SHA256SUMS` and `answer.txt`.")
+    (probed,) = [e.data for e in events if isinstance(e.data, FilesProbed)]
+    assert probed == FilesProbed(
+        names=("SHA256SUMS", "answer.txt"),
+        missing=("SHA256SUMS", "answer.txt"),
+        found={"SHA256SUMS": ("release/SHA256SUMS",)},
+    )
+    assert [e.data.kind for e in events if isinstance(e.data, GuardIntervened)] == ["missing_file"]
 
     report = await replay(events)
 

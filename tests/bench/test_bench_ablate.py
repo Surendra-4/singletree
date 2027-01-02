@@ -120,6 +120,7 @@ def test_variants_change_one_switch_at_a_time_over_every_value() -> None:
         "compaction=off",
         "compaction=elide",
         "verify_completion=false",
+        "named_files=false",
         "snapshots=false",
         "subagents=true",
     ]

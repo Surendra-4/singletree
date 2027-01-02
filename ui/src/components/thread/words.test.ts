@@ -272,6 +272,14 @@ describe("harness notes", () => {
     });
   });
 
+  it("say when a file the request names was missing", () => {
+    const text = "The request names `answer.txt`, and no file exists at that path.";
+    expect(noteWords({ type: "guard", guard: "missing_file", finalOnly: false, text })).toEqual({
+      text: "The harness sent the agent back to work: a requested file is missing.",
+      detail: text,
+    });
+  });
+
   it("say when the stall guard took the tools away", () => {
     const text = "You ran it three times. No tools are available in your next step.";
     expect(noteWords({ type: "guard", guard: "stall", finalOnly: true, text })).toEqual({

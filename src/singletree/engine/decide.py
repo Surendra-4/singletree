@@ -121,6 +121,13 @@ class RunCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class ProbeFiles:
+    """Look in the workspace for these files the user's messages named."""
+
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Return:
     """Close the open `delegate` call with what its sub-agent answered."""
 
@@ -134,7 +141,9 @@ class CallModel:
     fallback: str | None = None  # call this endpoint and stay with it: the run's own is away
 
 
-Effect = Idle | Wait | Append | StartRun | Brief | RunTool | RunCheck | Return | CallModel
+Effect = (
+    Idle | Wait | Append | StartRun | Brief | RunTool | RunCheck | ProbeFiles | Return | CallModel
+)
 
 
 def decide(
@@ -344,6 +353,9 @@ def _conclude(state: SessionState, run: OpenRun, answer: Answer, now: datetime) 
     """The last model step asked for nothing: accept it as the answer, or send the model back."""
     if not answer.usable:
         return _act_on(guards.empty_output(run, answer.error), run, now, "failed")
+    missing = _missing_files(state, run, now)
+    if missing is not None:
+        return missing
     if not (run.checks and state.config.features.verify_completion):
         return Append(_end(run, now, "completed"))
     if len(run.check_results) < len(run.checks):
@@ -354,6 +366,24 @@ def _conclude(state: SessionState, run: OpenRun, answer: Answer, now: datetime) 
     if run.check_rounds < state.config.budgets.max_check_rounds:
         return Append((_check_note(failed, run.checks, run.check_rounds + 1),))
     return Append(_end(run, now, "completed", verified=False))
+
+
+def _missing_files(state: SessionState, run: OpenRun, now: datetime) -> Effect | None:
+    """Look for the files the user's messages named, once in a run, and send the model back to
+    work once when one is missing. None when there is nothing (more) to do. A file the
+    references hold was seen to exist: if it is gone, the run itself moved or removed it. A
+    sub-agent's run names none: its task is not a user's message."""
+    if not (state.config.features.named_files and run.named) or run.files_noted:
+        return None
+    if _used_up(run, state.config.budgets, now) is not None:
+        return None  # there is no step left to make the file in
+    if run.probed is None:
+        known = {*state.refs.get("file", ()), *state.refs.get("dir", ())}
+        unknown = tuple(name for name in run.named if name not in known)
+        return ProbeFiles(unknown) if unknown else None
+    if not run.probed.missing:
+        return None
+    return Append((guards.missing_files(run.probed),))
 
 
 def _toward_model(

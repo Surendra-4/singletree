@@ -24,6 +24,7 @@ from singletree.engine.decide import (
     CallModel,
     Effect,
     Idle,
+    ProbeFiles,
     RunCheck,
     RunTool,
     StartRun,
@@ -40,10 +41,12 @@ from singletree.events import (
     ErrorInfo,
     EventData,
     Features,
+    FilesProbed,
     GuardIntervened,
     MessageDelivered,
     ModelCompleted,
     ModelFailed,
+    Ref,
     RunCompleted,
     RunStarted,
     SessionConfig,
@@ -72,12 +75,14 @@ def appended(state: SessionState, *, after_s: float = 0) -> tuple[EventData, ...
     return effect.events
 
 
-def checked(*datas: EventData, config: SessionConfig | None = None) -> SessionState:
-    """An open run whose user message asked for two completion checks."""
+def checked(
+    *datas: EventData, config: SessionConfig | None = None, text: str = "go"
+) -> SessionState:
+    """An open run whose user message, `text`, asked for two completion checks."""
     return fold(
         log(
             SessionCreated(config=config or quiet()),
-            UserMessage(message_id="m1", text="go", checks=(TESTS, LINT)),
+            UserMessage(message_id="m1", text=text, checks=(TESTS, LINT)),
             RunStarted(run_id="run_1"),
             MessageDelivered(message_id="m1"),
             *datas,
@@ -460,6 +465,93 @@ def test_checks_are_skipped_when_completion_is_not_verified() -> None:
     (done,) = appended(checked(*model_step("g1", text="Done."), config=quiet(features)))
     assert isinstance(done, RunCompleted)
     assert (done.status, done.verified) == ("completed", None)
+
+
+ASKED = "Write the sum to `answer.txt`."
+MISSING = FilesProbed(names=("answer.txt",), missing=("answer.txt",))
+
+
+def test_the_files_the_request_names_are_looked_for_once_before_the_checks_run() -> None:
+    state = checked(*model_step("g1", text="8"), text=ASKED)
+    assert decided(state) == ProbeFiles(("answer.txt",))
+    assert decided(then(state, FilesProbed(names=("answer.txt",)))) == RunCheck(TESTS)
+
+
+def test_a_missing_file_sends_the_model_back_once_and_the_next_answer_goes_on_to_the_checks() -> (
+    None
+):
+    state = checked(*model_step("g1", text="8"), MISSING, text=ASKED)
+    (note,) = appended(state)
+    assert note == GuardIntervened(
+        kind="missing_file",
+        note=(
+            "The request names `answer.txt`, and no file exists at that path in the workspace. "
+            "If the request asks for that file, create it now. Then give your final answer again."
+        ),
+        detail={"missing": ["answer.txt"]},
+    )
+    state = then(state, note)
+    assert decided(state) == CallModel()
+    assert decided(then(state, *model_step("g2", text="It is 8."))) == RunCheck(TESTS)
+
+
+def test_the_note_says_where_files_of_a_missing_files_name_are() -> None:
+    probed = FilesProbed(
+        names=("SHA256SUMS", "out/a.txt", "b.txt"),
+        missing=("SHA256SUMS", "out/a.txt", "b.txt"),
+        found={"SHA256SUMS": ("release/SHA256SUMS",), "out/a.txt": ("a.txt", "x/a.txt")},
+    )
+    text = "Create `SHA256SUMS`, `out/a.txt` and `b.txt`."
+    (note,) = appended(checked(*model_step("g1", text="Ok."), probed, text=text))
+    assert isinstance(note, GuardIntervened)
+    assert note.note.splitlines() == [
+        "The request names `SHA256SUMS`, and no file exists at that path in the workspace. "
+        "A file of that name exists at `release/SHA256SUMS`. "
+        "If the request asks for that file, create it now.",
+        "The request names `out/a.txt`, and no file exists at that path in the workspace. "
+        "Files of that name exist at `a.txt` and `x/a.txt`. "
+        "If the request asks for that file, create it now.",
+        "The request names `b.txt`, and no file exists at that path in the workspace. "
+        "If the request asks for that file, create it now.",
+        "Then give your final answer again.",
+    ]
+    assert note.detail == {"missing": ["SHA256SUMS", "out/a.txt", "b.txt"]}
+
+
+def test_files_the_references_hold_are_not_looked_for() -> None:
+    wrote = (
+        *model_step("g1", call("c1", "write_file", path="answer.txt", content="8")),
+        ToolStarted(call_id="c1"),
+        ToolCompleted(call_id="c1", ok=True, refs=(Ref(kind="file", value="answer.txt"),)),
+        *model_step("g2", text="Done."),
+    )
+    assert decided(checked(*wrote, text="Fix `a.py`, write `answer.txt`.")) == ProbeFiles(("a.py",))
+    assert decided(checked(*wrote, text=ASKED)) == RunCheck(TESTS)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        quiet(Features(env_brief=False, named_files=False)),
+        quiet(budgets=Budgets(max_steps=1)),  # no step is left to make the file in
+    ],
+)
+def test_no_look_when_the_switch_is_off_or_no_step_is_left(config: SessionConfig) -> None:
+    state = checked(*model_step("g1", text="8"), config=config, text=ASKED)
+    assert decided(state) == RunCheck(TESTS)
+
+
+def test_a_missing_file_gets_no_note_when_no_step_is_left() -> None:
+    config = quiet(budgets=Budgets(max_steps=1))
+    state = checked(*model_step("g1", text="8"), MISSING, config=config, text=ASKED)
+    assert decided(state) == RunCheck(TESTS)
+
+
+def test_a_request_that_names_no_file_is_concluded_as_before() -> None:
+    state = checked(*model_step("g1", text="Reading."), text="What is `cache.get` for?")
+    assert state.run is not None
+    assert state.run.named == ()
+    assert decided(state) == RunCheck(TESTS)
 
 
 # ---- rule 6: otherwise call the model, after the pre-steps
