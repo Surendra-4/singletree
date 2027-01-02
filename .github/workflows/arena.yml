@@ -3,8 +3,9 @@ name: Arena
 # Agent harnesses on the bench tasks, all against one llama-server under the same clock and
 # grader (bench/arena/README.md). Started by hand:
 #   gh workflow run arena.yml -f harnesses=singletree,pi -f tasks=all -f model=4B -f repeats=1
-# A push to w/arena runs only the smoke: every harness once on two quick tasks with the 4B
-# model, and a check that an attempt out of time is failed and leaves nothing running. The
+# A push to w/arena runs only the smoke: the harnesses and thinking of the fallbacks below, once
+# on two quick tasks with the 4B model, and a check (with the first of those harnesses) that an
+# attempt out of time is failed and leaves nothing running. The
 # tasks are split over two jobs that run one after the other, never at once (each on its own
 # runner, with its own model server, under the 60-minute limit). Each job runs every harness on
 # its tasks, so a difference between the runners falls on all harnesses alike.
@@ -33,6 +34,11 @@ on:
         type: choice
         options: [none, prompt]
         default: none
+      thinking:
+        description: server-default, or off (the server turns thinking off for every harness)
+        type: choice
+        options: [server-default, "off"]
+        default: server-default
   push:
     branches: [w/arena]
     paths: ["bench/arena/**", "!bench/arena/**.md", ".github/workflows/arena.yml"]
@@ -65,6 +71,7 @@ jobs:
       REPEATS: ${{ inputs.repeats || '1' }}
       BUDGET: ${{ inputs.budget || '900' }}
       CHECKS: ${{ inputs.checks || 'none' }}
+      THINKING: ${{ inputs.thinking || 'off' }}
       CACHE: /home/runner/.cache/arena
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,7 +96,12 @@ jobs:
           key: arena-llama-b13368-qwen3.5-${{ env.MODEL }}
       - if: env.MINE != ''
         name: Fetch llama.cpp and the model
-        run: python3 -m arena fetch --model "$MODEL" --cache "$CACHE"
+        run: |
+          python3 -m arena fetch --model "$MODEL" --cache "$CACHE" > fetched.txt
+          server=$(head -n 1 fetched.txt)
+          # The flags the rig relies on, as this build documents them.
+          LD_LIBRARY_PATH=$(dirname "$server") "$server" --help 2>&1 \
+            | grep -E -- '--(temp|seed|reasoning)' || true
       - if: env.MINE != '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -103,7 +115,7 @@ jobs:
       - if: env.MINE != '' && github.event_name == 'push' && matrix.part == 1
         name: "Negative check: out of time is a fail, and nothing is left running"
         run: |
-          python3 -m arena run --harness pi --task read-env-default --budget 10 \
+          python3 -m arena run --harness "${HARNESSES%%,*}" --task read-env-default --budget 10 \
             --model "$MODEL" --cache "$CACHE" --out arena-out/negative
           python3 - <<'EOF'
           import json, pathlib, sys
@@ -136,8 +148,8 @@ jobs:
         name: Run
         run: >-
           python3 -m arena run --harness "$HARNESSES" --task "$MINE" --repeats "$REPEATS"
-          --budget "$BUDGET" --checks "$CHECKS" --model "$MODEL" --cache "$CACHE"
-          --deadline "$DEADLINE" --out arena-out/main
+          --budget "$BUDGET" --checks "$CHECKS" --thinking "$THINKING" --model "$MODEL"
+          --cache "$CACHE" --deadline "$DEADLINE" --out arena-out/main
       - if: always() && env.MINE != ''
         name: Summary
         run: |

@@ -5,6 +5,7 @@ passes responses through unchanged while it records them."""
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import http.client
 import importlib
 import json
@@ -147,6 +148,44 @@ def test_singletree_workspace_is_the_one_session_directory_it_left(tmp_path: Pat
     (tmp_path / "workspaces" / ".snapshots" / "ses_1").mkdir(parents=True)
     (tmp_path / "workspaces" / "ses_1").mkdir()
     assert adapter.workspace(tmp_path, tmp_path / "work") == tmp_path / "workspaces" / "ses_1"
+
+
+@pytest.mark.parametrize("thinking", ["server-default", "off"])
+def test_the_server_samples_as_singletree_asks_and_turns_thinking_off_only_when_told(
+    thinking: str,
+) -> None:
+    model = Path("/cache/Qwen3.5-4B-Q4_K_M.gguf")
+    server = rig.ModelServer(Path("/cache/llama-server"), model, "172.17.0.1", 4, thinking)
+    argv = server.argv(3)
+
+    def value(flag: str) -> str | None:
+        return argv[argv.index(flag) + 1] if flag in argv else None
+
+    assert (value("--temp"), value("--seed")) == ("0.2", "3")
+    assert value("--reasoning") == ("off" if thinking == "off" else None)
+
+
+def test_the_graded_copy_leaves_out_the_harness_own_folders_at_the_top_only(
+    tmp_path: Path,
+) -> None:
+    left, copy = tmp_path / "left", tmp_path / "copy"
+    for path in (".tool/state.json", "src/.tool/kept.txt", "main.py"):
+        (left / path).parent.mkdir(parents=True, exist_ok=True)
+        (left / path).write_text("x")
+    rig.copy_tree(left, copy, {".tool"})
+    copied = sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*"))
+    assert copied == ["main.py", "src", "src/.tool", "src/.tool/kept.txt"]
+
+
+def test_no_harness_claims_a_folder_that_a_task_uses() -> None:
+    tasks = core.load_tasks(BENCH, ["all"])
+    adapters = [harnesses.load(name) for name in harnesses.names()]
+    rig.check_own_dirs(adapters, tasks)
+    median = core.load_task(BENCH, "edit-median")
+    for bad in ("statkit.py", "a/b", ".."):
+        claims = dataclasses.replace(adapters[0], own_dirs=(bad,))
+        with pytest.raises(rig.RigError):
+            rig.check_own_dirs([claims], [median])
 
 
 def sse(*chunks: dict[str, Any]) -> bytes:
@@ -318,7 +357,7 @@ def test_an_attempts_numbers_come_from_the_call_log_alone() -> None:
         "generated_tokens": 50,
         "seconds": 40.0,
         "tools": 4,
-        "params": {"temperature": "0.2", "seed": "1"},
+        "params": {"temperature": "0.2", "seed": "1", "response_format": '{"type": "json"}'},
         "kind": "structured",
         "finish_reason": "stop",
         "reasoning_chars": 0,
@@ -352,7 +391,10 @@ def test_an_attempts_numbers_come_from_the_call_log_alone() -> None:
     assert tokens == (2200, 1000, 80)
     assert found["call_seconds"] == [40.0, 10.0, 3.0]
     assert (found["first_request_tokens"], found["first_request_tools"]) == (1000, 4)
-    assert found["sends_seed"] is True
+    fields = found["request_fields"]
+    assert fields["temperature"] == {"0.2": 1, rig.NOT_SENT: 2}
+    assert fields["top_p"] == {rig.NOT_SENT: 3}
+    assert "response_format" not in fields
     assert found["responses"] == {"structured": 1, "text": 1, "cut": 1}
     counts = (found["reasoning_calls"], found["unfinished_calls"], found["blocked_calls"])
     assert counts == (1, 1, 1)
@@ -376,6 +418,7 @@ def record(harness: str, **fields: Any) -> dict[str, Any]:
         "cached_tokens": 3000,
         "generated_tokens": 200,
         "responses": {"tool_call": 3, "text": 1},
+        "thinking": "server-default",
     }
     return {**base, **fields}
 
@@ -397,6 +440,7 @@ def test_the_summary_counts_per_harness_and_refuses_mixed_conditions(
     same.write_text("".join(json.dumps(line) + "\n" for line in lines))
     assert summarise.main([str(same)]) == 0
     assert "singletree" in capsys.readouterr().out
-    mixed = tmp_path / "mixed.jsonl"
-    mixed.write_text(json.dumps(record("pi", budget_s=60)) + "\n")
-    assert summarise.main([str(same), str(mixed)]) == 2
+    for other in (record("pi", budget_s=60), record("pi", thinking="off")):
+        mixed = tmp_path / "mixed.jsonl"
+        mixed.write_text(json.dumps(other) + "\n")
+        assert summarise.main([str(same), str(mixed)]) == 2

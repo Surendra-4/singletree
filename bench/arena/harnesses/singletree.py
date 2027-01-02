@@ -162,4 +162,5 @@ ADAPTER = Adapter(
     build_context=REPO,
     workspace=workspace,
     extras=extras,
+    own_dirs=(".singletree",),
 )

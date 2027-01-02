@@ -21,7 +21,7 @@ import subprocess
 import time
 import urllib.request
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,6 +53,35 @@ SERVER_START_S = 600.0
 GRADER_TIMEOUT_S = 180  # as Singletree's own bench gives the grader
 GRADER_OUTPUT_CHARS = 2000
 OVERHEAD_S = 120.0  # model server start and grading, on top of an attempt's budget
+# The server's default sampling is what Singletree sends: temperature 0.2 and a seed per repeat
+# (the repeat number). A harness that sends neither gets the same; one that sends its own keeps it.
+TEMPERATURE = 0.2
+# What the rig reads back from the server's /props for each attempt: its sampling defaults.
+SERVER_DEFAULTS = (
+    "temperature",
+    "seed",
+    "top_k",
+    "top_p",
+    "min_p",
+    "typical_p",
+    "repeat_penalty",
+    "presence_penalty",
+    "frequency_penalty",
+    "max_tokens",
+)
+# Request fields counted per attempt even when no call carries them: the server decides those.
+SAMPLING_FIELDS = (
+    "temperature",
+    "seed",
+    "top_k",
+    "top_p",
+    "min_p",
+    "max_tokens",
+    "max_completion_tokens",
+    "chat_template_kwargs",
+    "reasoning_effort",
+)
+NOT_SENT = "(not sent)"
 
 
 class RigError(Exception):
@@ -137,6 +166,11 @@ def _answers(url: str) -> bool:
         return False
 
 
+def _get_json(url: str) -> Any:
+    with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310 - our own server
+        return json.loads(response.read())
+
+
 def image(adapter: Adapter) -> str:
     return f"arena-{adapter.name}:latest"
 
@@ -149,11 +183,15 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def copy_tree(source: Path, target: Path) -> None:
-    """Copy directories, regular files and symbolic links (as links). Anything else, such as a
-    named pipe an agent left, is skipped: a plain copy would block on it."""
+def copy_tree(source: Path, target: Path, leave_out: Collection[str] = ()) -> None:
+    """Copy directories, regular files and symbolic links (as links), but not the names in
+    `leave_out` at the top. Anything else, such as a named pipe an agent left, is skipped: a
+    plain copy would block on it."""
     for directory, dirnames, filenames in os.walk(source):
         here = Path(directory)
+        if here == source:
+            dirnames[:] = [name for name in dirnames if name not in leave_out]
+            filenames = [name for name in filenames if name not in leave_out]
         there = target / here.relative_to(source)
         there.mkdir(parents=True, exist_ok=True)
         for name in [*dirnames, *filenames]:
@@ -253,13 +291,15 @@ class ModelServer:
     model: Path
     host: str
     threads: int
+    thinking: str = "server-default"  # one of core.THINKING
     process: subprocess.Popen[bytes] | None = None
 
     @property
     def url(self) -> str:
         return f"http://{self.host}:{SERVER_PORT}"
 
-    def argv(self) -> list[str]:
+    def argv(self, seed: int | str) -> list[str]:
+        """The command line; `seed` is the attempt's repeat ("REPEAT" where run.json shows it)."""
         return [
             str(self.binary),
             "-m",
@@ -277,7 +317,23 @@ class ModelServer:
             "--jinja",
             "-t",
             str(self.threads),
+            "--temp",
+            str(TEMPERATURE),
+            "--seed",
+            str(seed),
+            # Sets the chat template's `enable_thinking` to false for every request, as Singletree
+            # does per request; a request that sends its own `enable_thinking` still overrides it.
+            *(["--reasoning", "off"] if self.thinking == "off" else []),
         ]
+
+    def defaults(self) -> dict[str, Any]:
+        """The sampling defaults the running server reports."""
+        try:
+            props = _get_json(f"{self.url}/props")
+        except (OSError, ValueError) as error:
+            raise RigError(f"the model server's /props did not answer: {error}") from error
+        params = props.get("default_generation_settings", {}).get("params", {})
+        return {key: params.get(key) for key in SERVER_DEFAULTS}
 
     def version(self) -> str:
         done = subprocess.run(
@@ -292,10 +348,10 @@ class ModelServer:
     def _env(self) -> dict[str, str]:
         return {**os.environ, "LD_LIBRARY_PATH": str(self.binary.parent)}
 
-    def start(self, log: Path) -> None:
+    def start(self, log: Path, seed: int) -> None:
         with log.open("wb") as out:
             self.process = subprocess.Popen(
-                self.argv(), stdout=out, stderr=subprocess.STDOUT, env=self._env()
+                self.argv(seed), stdout=out, stderr=subprocess.STDOUT, env=self._env()
             )
         deadline = time.monotonic() + SERVER_START_S
         while time.monotonic() < deadline:
@@ -425,14 +481,17 @@ def _run_harness(
     return code, timed_out, seconds
 
 
-def grade(task: Task, left: Path | None, directory: Path) -> tuple[bool, str]:
-    """Grade a copy of the workspace the harness left, the way Singletree's bench does: remove
-    what is at the grader's path, put the grader there, run the grade command from the root."""
+def grade(
+    task: Task, left: Path | None, directory: Path, leave_out: Collection[str] = ()
+) -> tuple[bool, str]:
+    """Grade a copy of the workspace the harness left, without the harness's own folders
+    (`leave_out`), the way Singletree's bench does: remove what is at the grader's path, put the
+    grader there, run the grade command from the root."""
     if left is None or not left.is_dir():
         return False, "the harness left no workspace to grade"
     graded, grading = directory / "graded", directory / "grading"
     try:
-        copy_tree(left, graded)
+        copy_tree(left, graded, leave_out)
     except OSError as error:
         return False, f"the workspace could not be copied: {error}"
     for key, data in task.grading.items():
@@ -480,7 +539,6 @@ def account(calls: Sequence[dict[str, Any]]) -> dict[str, Any]:
     predicted_ms = sum(float(call.get("predicted_ms") or 0) for call in model)
     processed = sum(call.get("prompt_tokens", 0) - call.get("cached_tokens", 0) for call in model)
     generated = sum(call.get("generated_tokens", 0) for call in model)
-    params = first.get("params") or {}
     return {
         "model_calls": len(model),
         "prompt_tokens": sum(call.get("prompt_tokens", 0) for call in model),
@@ -490,8 +548,7 @@ def account(calls: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "first_request_tokens": first.get("prompt_tokens") if first.get("tokens_from") else None,
         "first_request_tools": first.get("tools"),
         "first_request_bytes": first.get("request_bytes"),
-        "sampling": params,
-        "sends_seed": "seed" in params,
+        "request_fields": _request_fields(model),
         "responses": dict(Counter("cut" if _cut(call) else call.get("kind") for call in model)),
         "finish_reasons": dict(Counter(str(call.get("finish_reason")) for call in model)),
         "reasoning_calls": sum(1 for call in model if call.get("reasoning_chars")),
@@ -500,6 +557,18 @@ def account(calls: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "other_calls": sum(1 for call in calls if not call.get("model_call")),
         "prompt_per_s": round(1000 * processed / prompt_ms, 2) if prompt_ms else None,
         "generated_per_s": round(1000 * generated / predicted_ms, 2) if predicted_ms else None,
+    }
+
+
+def _request_fields(calls: Sequence[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Per request field, how many model calls carried which value. NOT_SENT counts the calls
+    without it, for which the server's defaults decide. A schema (`response_format`) is left out:
+    it is long, and each call's `structured` says whether there was one."""
+    sent = [call.get("params") or {} for call in calls]
+    keys = set(SAMPLING_FIELDS).union(*sent) - {"response_format"}
+    return {
+        key: dict(Counter(str(fields.get(key, NOT_SENT)) for fields in sent))
+        for key in sorted(keys)
     }
 
 
@@ -518,6 +587,18 @@ def read_calls(path: Path) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------- a run
 
 
+def check_own_dirs(adapters: Sequence[Adapter], tasks: Sequence[Task]) -> None:
+    """Refuse an adapter's own folder that is not one plain name, or that a task's files use:
+    the grader must never lose a file the task owns."""
+    for adapter in adapters:
+        for name in adapter.own_dirs:
+            if name in ("", ".", "..") or "/" in name:
+                raise RigError(f"{adapter.name}: {name!r} is not a folder name")
+            for task in tasks:
+                if any(path.split("/", 1)[0] == name for path in task.workspace):
+                    raise RigError(f"{adapter.name}: task {task.id} has files in {name}/")
+
+
 @dataclass
 class Run:
     """Attempts under one set of conditions, written to `out`: `attempts.jsonl` (a line per
@@ -530,6 +611,7 @@ class Run:
     conditions: dict[str, Any] = field(default_factory=dict)
 
     def prepare(self, adapters: Sequence[Adapter], tasks: Sequence[Task]) -> None:
+        check_own_dirs(adapters, tasks)
         self.out.mkdir(parents=True, exist_ok=True)
         if (self.out / "attempts.jsonl").exists():
             raise RigError(f"{self.out} already holds results; choose another --out")
@@ -552,9 +634,11 @@ class Run:
             "budget_s": self.budget_s,
             "model": self.server.model.name,
             "model_sha256": _sha256(self.server.model),
-            "server": self.server.argv()[1:],
+            "server": self.server.argv("REPEAT")[1:],
             "server_version": self.server.version(),
+            "thinking": self.server.thinking,
             "context_window": CONTEXT_WINDOW,
+            "own_dirs": {adapter.name: list(adapter.own_dirs) for adapter in adapters},
             "machine": _machine(),
             "not_run": [],
         }
@@ -623,6 +707,8 @@ class Run:
             "checks": self.checks,
             "budget_s": self.budget_s,
             "model": self.server.model.name,
+            "thinking": self.server.thinking,
+            "server_defaults": None,
             "cpu": self.conditions["machine"]["cpu"],  # runners differ, and so does their speed
             "started_at": now(),
             "pass": False,
@@ -632,7 +718,8 @@ class Run:
             "rig_error": None,
         }
         try:
-            self.server.start(directory / "server.log")
+            self.server.start(directory / "server.log", seed=repeat)
+            record["server_defaults"] = self.server.defaults()
             _start_proxy(directory / "proxy", self.server.url)
             try:
                 code, timed_out, seconds = _run_harness(
@@ -651,7 +738,7 @@ class Run:
             self.server.stop()
             _docker("rm", "--force", PROXY)
         left = adapter.workspace(home, work)
-        passes, output = grade(task, left, directory)
+        passes, output = grade(task, left, directory, adapter.own_dirs)
         left_behind = _docker("ps", "--all", "--quiet", "--filter", "name=arena-").stdout.split()
         record.update(
             {
@@ -659,6 +746,7 @@ class Run:
                 "workspace_passes": passes,
                 **account(read_calls(directory / "proxy" / "calls.jsonl")),
                 "grader_output": output,
+                "left_out": [name for name in adapter.own_dirs if left and (left / name).exists()],
                 "extras": adapter.extras(home),
                 "containers_left": left_behind,
                 "logs": {

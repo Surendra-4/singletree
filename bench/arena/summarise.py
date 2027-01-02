@@ -3,7 +3,7 @@
     PYTHONPATH=bench python3 -m arena.summarise OUT/attempts.jsonl [MORE.jsonl ...]
 
 Files of one run (say, the two parts of a workflow run) may be given together. Files whose
-attempts differ in model, checks or budget are refused: those are different conditions.
+attempts differ in model, checks, budget or thinking are refused: those are different conditions.
 """
 
 from __future__ import annotations
@@ -91,12 +91,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         for line in path.read_text("utf-8").splitlines()
         if line.strip()
     ]
-    conditions = {(record["model"], record["checks"], record["budget_s"]) for record in records}
+    conditions = {
+        (record["model"], record["checks"], record["budget_s"], record.get("thinking"))
+        for record in records
+    }
     if len(conditions) > 1:
-        sys.stderr.write(f"these attempts ran under different conditions: {sorted(conditions)}\n")
+        found = sorted(conditions, key=str)
+        sys.stderr.write(f"these attempts ran under different conditions: {found}\n")
         return 2
-    for model, checks, budget in conditions:
-        sys.stdout.write(f"model {model}, checks {checks}, budget {budget} s\n")
+    for model, checks, budget, thinking in conditions:
+        told = f"model {model}, checks {checks}, thinking {thinking}, budget {budget} s"
+        sys.stdout.write(told + "\n")
     sys.stdout.write(render(rows(records)) + "\n")
     return 0
 

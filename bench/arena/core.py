@@ -16,6 +16,7 @@ HARNESS_DIR = ".singletree"
 GRADING_DIR = f"{HARNESS_DIR}/bench"
 GRADE_COMMAND = f"sh {GRADING_DIR}/grader/grade.sh"
 CHECKS = ("none", "prompt")  # the values of `--checks`
+THINKING = ("server-default", "off")  # the values of `--thinking`
 HOME = "/home/arena"  # the harness's home in its container, where `Attempt.home` is mounted
 WORK = "/workspace"  # the harness's working directory: its workspace, or empty if it makes its own
 
@@ -136,3 +137,7 @@ class Adapter:
     build_context: Path | None = None  # None: the directory the Dockerfile is in
     workspace: Callable[[Path, Path], Path | None] = worked_in_place  # (home, work) -> workspace
     extras: Callable[[Path], dict[str, object]] = no_extras  # (home) -> harness's own facts
+    # Names the harness writes for itself at the top of the workspace. The graded copy leaves
+    # them out, as the suite's grader ignores `.singletree/`; the rig refuses a name any task's
+    # files use.
+    own_dirs: tuple[str, ...] = ()

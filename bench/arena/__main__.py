@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import harnesses, rig
-from .core import CHECKS, load_tasks
+from .core import CHECKS, THINKING, load_tasks
 
 
 def _list(text: str) -> list[str]:
@@ -42,6 +42,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--repeats", type=_positive, default=1)
     run.add_argument("--budget", type=_positive, default=1200, help="wall-clock s per attempt")
     run.add_argument("--checks", choices=CHECKS, default="none")
+    run.add_argument(
+        "--thinking",
+        choices=THINKING,
+        default="server-default",
+        help="off: the server turns the model's thinking off for every harness alike",
+    )
     run.add_argument("--model", choices=sorted(rig.MODELS), required=True)
     run.add_argument("--cache", type=Path, required=True, help="where `fetch` put the downloads")
     run.add_argument("--threads", type=_positive, default=os.cpu_count() or 1)
@@ -65,7 +71,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             adapters = [harnesses.load(name) for name in args.harness]
             tasks = load_tasks(rig.SUITE_DIR, args.task)
             binary, model = rig.fetch(args.model, args.cache)
-            server = rig.ModelServer(binary, model, rig.bridge_address(), args.threads)
+            server = rig.ModelServer(
+                binary, model, rig.bridge_address(), args.threads, args.thinking
+            )
             attempts = rig.Run(args.out, server, args.checks, args.budget)
             attempts.prepare(adapters, tasks)
             attempts.run_all(adapters, tasks, args.repeats, args.deadline)

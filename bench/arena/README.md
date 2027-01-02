@@ -11,7 +11,7 @@ docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
 PYTHONPATH=bench python3 -m arena build --harness singletree,pi,mini-swe-agent
 PYTHONPATH=bench python3 -m arena run --harness singletree,pi,mini-swe-agent \
   --task read-env-default,edit-median --repeats 1 --budget 1200 --checks none \
-  --model 4B --cache CACHE --out OUT
+  --thinking server-default --model 4B --cache CACHE --out OUT
 PYTHONPATH=bench python3 -m arena.summarise OUT/attempts.jsonl
 ```
 
@@ -24,10 +24,12 @@ and lists them in `run.json`.
 ## One attempt
 
 1. A fresh `llama-server` is started: `-m MODEL --alias NAME --host BRIDGE --port 8081 -c 16384
-   --parallel 1 --jinja -t THREADS`, where NAME is the file name without `.gguf` and BRIDGE the
-   address this machine has on Docker's default bridge. A restart per attempt empties the KV
-   cache and the host-memory prompt cache (`--cache-ram`, 8 GiB by default in this build), so
-   no attempt starts with a prompt another one left.
+   --parallel 1 --jinja -t THREADS --temp 0.2 --seed REPEAT`, plus `--reasoning off` under
+   `--thinking off`, where NAME is the file name without `.gguf`, BRIDGE the address this
+   machine has on Docker's default bridge and REPEAT the attempt's repeat (1, 2, ...). A restart
+   per attempt empties the KV cache and the host-memory prompt cache (`--cache-ram`, 8 GiB by
+   default in this build), so no attempt starts with a prompt another one left. The rig reads
+   the server's sampling defaults back from `/props` and records them.
 2. The recording proxy (`proxy.py`) starts in its own container, on the bridge and on the
    network `arena`, which is created with `--internal`.
 3. The workspace is copied fresh from the task into `attempts/<task>.<repeat>.<harness>/work`,
@@ -40,10 +42,11 @@ and lists them in `run.json`.
 5. When it exits, or when `--budget` seconds have passed, the container is killed and removed,
    which ends every process it started. Running out of time is a fail, for every harness.
 6. The proxy is stopped (it records calls still in flight as unfinished), then the server.
-7. A copy of the workspace the harness left is graded in a clean container of the plain sandbox
-   image, with no network: `.singletree/bench` is removed, the task's grader, original files and
-   `bench/lib` are put there, and `sh .singletree/bench/grader/grade.sh` runs from the root under
-   `timeout 180`, as `singletree bench` grades. Exit 0 is a pass.
+7. A copy of the workspace the harness left, without the harness's own folders (below), is
+   graded in a clean container of the plain sandbox image, with no network:
+   `.singletree/bench` is removed, the task's grader, original files and `bench/lib` are put
+   there, and `sh .singletree/bench/grader/grade.sh` runs from the root under `timeout 180`, as
+   `singletree bench` grades. Exit 0 is a pass.
 
 Harnesses run one after another, never two against one server. Within a block (one task and
 repeat) the harnesses take turns at going first.
@@ -66,9 +69,17 @@ repeat) the harnesses take turns at going first.
   agent can reach; results, other attempts and the server's logs are written outside it. The
   harness's own logs in `home` are writable by the agent's commands, as on a user's machine.
 - **Model and accounting.** One server with the flags above; requests and responses pass
-  through unchanged. Each harness sends what it sends: sampling settings, seeds, thinking
-  switches and output limits are whatever the harness's defaults are, and `first_request.json`
-  shows them.
+  through unchanged. The server's defaults are what Singletree sends, temperature 0.2 and the
+  repeat as the seed, so a harness that sends neither samples as Singletree does. A harness
+  that sends its own values keeps them; each attempt records, from the proxy's log, how many
+  calls carried which value of each field (`request_fields`).
+- **Thinking.** `--thinking server-default` leaves it to the chat template and the harness
+  (Qwen3.5's template thinks unless told not to). `--thinking off` starts the server with
+  `--reasoning off`, which sets the template's `enable_thinking` to false for every request:
+  the same switch Singletree sends per request. A request can still turn it back on with its
+  own `chat_template_kwargs`; `request_fields` and `reasoning_calls` show whether one did.
+  In llama.cpp b13368 `--reasoning-budget 0` is a token budget that ends thinking at once, not
+  this switch, and `--chat-template-kwargs '{"enable_thinking":false}'` is deprecated for it.
 - **Clock.** The budget is enforced from outside. A harness's own step or turn caps are set
   above anything an attempt can reach where the harness has them (see the adapters).
 - **Context window.** 16384 tokens, told to each harness where it has a setting.
@@ -76,12 +87,17 @@ repeat) the harnesses take turns at going first.
   are added at its end for every harness: "You can check your work with: `COMMAND`". With
   `--checks none` nobody is told.
 
+- **Grading.** A harness's own folders at the top of the workspace (declared by its adapter:
+  `.singletree` for Singletree, none for Pi and mini-swe-agent) are left out of the graded
+  copy; the rig refuses a name that any task's files use. The suite's grader also ignores
+  `.singletree/`, `__pycache__` and `.pytest_cache` when it compares files.
+
 Known differences, left as they are because they are how each harness works: Singletree
-switches the model's thinking off where the chat template has a switch (Qwen3.5's template
-thinks by default), asks for a JSON action under a schema, sends `temperature` 0.2 and a seed
-per repeat; Pi and mini-swe-agent send neither a thinking switch nor a seed. The grader ignores
-`.singletree/`, `__pycache__` and `.pytest_cache` when it compares files, and no other
-harness's own directory.
+switches the model's thinking off where the chat template has a switch and asks for a JSON
+action under a schema; Pi and mini-swe-agent send no thinking switch, so under
+`--thinking server-default` the model thinks for them. Output limits per call differ:
+Singletree asks for at most 1024 tokens, Pi for what the window leaves after the prompt,
+mini-swe-agent sets none.
 
 ## The adapters
 
@@ -115,6 +131,8 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
 - `workspace(home, work)`: where the workspace is after the run; by default `work`. A harness
   that makes its own workspace (from the task files the adapter writes) gets an empty `work`.
 - `extras(home)`: optional facts from the harness's own logs, such as how it says it ended.
+- `own_dirs`: names the harness writes for itself at the top of the workspace (its state or
+  settings folder). The graded copy leaves them out. Only names no task's files use.
 
 ## Results
 
@@ -123,7 +141,8 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
 | field | meaning |
 |---|---|
 | `harness`, `harness_version`, `adapter` | which harness, and the adapter's `settings` |
-| `task`, `repeat`, `checks`, `budget_s`, `model` | the conditions |
+| `task`, `repeat`, `checks`, `budget_s`, `model`, `thinking` | the conditions |
+| `server_defaults` | the server's sampling defaults as its `/props` reported them at the start (temperature, seed, top_k, top_p, min_p, typical_p, penalties, max_tokens) |
 | `cpu`, `started_at` | the runner's processor (GitHub's runners differ, and so does their speed); when the attempt started (UTC) |
 | `pass` | graded as solved, in time, with no rig error |
 | `workspace_passes` | the grader's verdict alone, also for an attempt out of time |
@@ -134,12 +153,13 @@ A module `harnesses/<name with _ for ->.py` defines `ADAPTER = Adapter(...)` (`c
 | `prompt_tokens`, `cached_tokens`, `generated_tokens` | sums over the calls, as llama-server counted them (`timings`: `cache_n + prompt_n`, `cache_n`, `predicted_n`; `usage` only where there were no timings) |
 | `call_seconds` | the wall time of each model call, in order |
 | `first_request_tokens`, `first_request_tools`, `first_request_bytes` | of the first model call: system prompt, tool definitions and prompt |
-| `sampling`, `sends_seed` | the first request's fields other than messages and tools |
+| `request_fields` | per request field other than messages, tools and `response_format`: how many model calls carried which value; `(not sent)` counts calls without it, for which the server's defaults decide. The sampling fields (temperature, seed, top_k, top_p, min_p, max_tokens, max_completion_tokens, chat_template_kwargs, reasoning_effort) are always listed |
 | `responses` | model calls by kind: `tool_call` (native), `structured` (the request asked for a schema; Singletree's JSON action), `text_tool_call` (text that looks like a tool call: `<tool_call>`, `<function=`, `"name": ..., "arguments":` and the like), `text`, `empty`, `cut` (cut off by the end of the attempt) |
 | `finish_reasons`, `reasoning_calls` | finish reasons by count; calls whose answer had reasoning text |
 | `unfinished_calls`, `blocked_calls`, `other_calls` | model calls cut off by the end of the attempt (their tokens are not counted: the server never reported them); refused paths; calls that were not model calls |
 | `prompt_per_s`, `generated_per_s` | the server's speed over the attempt, to compare runners |
 | `grader_output` | the end of what the grader printed |
+| `left_out` | the adapter's own folders that were in the workspace and so left out of the graded copy |
 | `extras` | the adapter's `extras` |
 | `containers_left` | arena containers still there after the attempt: should be empty |
 | `logs` | the attempt's folder and the workspace the harness left |
@@ -150,10 +170,11 @@ when the first bytes of the answer came, which llama-server may send before the 
 the answer's start, tool calls, tokens, timings), `proxy/first_request.json` (the first model
 call's body, whole), `home/` (the harness's configuration and own logs), `work/` or the
 adapter's workspace, and `graded/` (the copy the grader ran on). `run.json` holds the
-conditions: harness versions, tasks, the server's flags and version, the model's sha256, the
-machine's CPU, and attempts not run. `versions/<harness>.txt` is each image's `VERSIONS.txt`.
+conditions: harness versions, tasks, the server's flags (with `REPEAT` for the seed) and
+version, thinking, each adapter's own folders, the model's sha256, the machine's CPU, and
+attempts not run. `versions/<harness>.txt` is each image's `VERSIONS.txt`.
 
 `summarise.py` prints per harness: attempts, passes, timeouts, rig errors, median seconds, mean
 model calls, first-request tokens, prompt, cached and generated tokens, and the attempts with no
 tool call (neither a native call nor a structured answer). It refuses files whose attempts ran
-under different models, checks or budgets.
+under different models, checks, thinking or budgets.
