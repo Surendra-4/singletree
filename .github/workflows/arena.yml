@@ -74,7 +74,7 @@ jobs:
       PYTHONPATH: bench
       PART: ${{ matrix.part }}
       # A push has no inputs: these fallbacks are the smoke.
-      HARNESSES: ${{ inputs.harnesses || 'pi,mini-swe-agent,opencode,goose,little-coder' }}
+      HARNESSES: ${{ inputs.harnesses || 'singletree,mingbird' }}
       TASKS: ${{ inputs.tasks || 'edit-median' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}

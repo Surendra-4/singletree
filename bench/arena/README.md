@@ -24,8 +24,8 @@ PYTHONPATH=bench python3 -m arena.summarise OUT/attempts.jsonl
 
 `fetch` downloads llama.cpp (build b13368, the Ubuntu x64 CPU archive) and the model
 (`Qwen3.5-{0.8B,2B,4B}-Q4_K_M.gguf` from unsloth's repositories, at a fixed revision) and checks
-both by sha256. `run` unpacks the server again from the checked archive every time, so a folder
-restored from a cache is never what runs. `build` builds `arena-base` on the sandbox image and
+both by sha256. `fetch` and `run` unpack the server again from the checked archive every time,
+so a folder restored from a cache is never what runs. `build` builds `arena-base` on the sandbox image and
 each harness's image on it. `run` makes the attempts; `--deadline UNIX_TIME` leaves out attempts
 that could not end by then and records them as skipped. A harness or task named twice, or an
 `--out` that already holds results, is refused.
