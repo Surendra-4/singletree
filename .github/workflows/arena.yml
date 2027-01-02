@@ -65,13 +65,13 @@ jobs:
       PYTHONPATH: bench
       PART: ${{ matrix.part }}
       # A push has no inputs: these fallbacks are the smoke.
-      HARNESSES: ${{ inputs.harnesses || 'singletree,pi,mini-swe-agent' }}
+      HARNESSES: ${{ inputs.harnesses || 'opencode' }}
       TASKS: ${{ inputs.tasks || 'read-env-default,edit-median' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}
       BUDGET: ${{ inputs.budget || '900' }}
       CHECKS: ${{ inputs.checks || 'none' }}
-      THINKING: ${{ inputs.thinking || 'off' }}
+      THINKING: ${{ inputs.thinking || 'server-default' }}
       CACHE: /home/runner/.cache/arena
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

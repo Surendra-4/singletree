@@ -79,24 +79,32 @@ def test_the_checks_are_named_in_the_prompt_only_when_asked() -> None:
     assert core.compose_prompt(no_checks, "prompt") == no_checks.prompt
 
 
-def test_every_harness_has_an_adapter_and_a_dockerfile() -> None:
-    assert harnesses.names() == ["mini-swe-agent", "pi", "singletree"]
+def test_every_harness_has_an_adapter_and_a_dockerfile_that_installs_its_version() -> None:
+    assert harnesses.names() == ["mini-swe-agent", "opencode", "pi", "singletree"]
     for name in harnesses.names():
         adapter = harnesses.load(name)
         assert adapter.dockerfile.is_file()
         assert adapter.version
+        if name != "singletree":  # which is this checkout
+            pinned = adapter.dockerfile.read_text() + json.dumps(adapter.build_args)
+            assert adapter.version in pinned
     with pytest.raises(ValueError, match="no such harness"):
         harnesses.load("nope")
 
 
-@pytest.mark.parametrize("name", ["pi", "mini-swe-agent"])
-def test_a_harness_gets_the_prompt_as_one_argument_and_the_window(
+OTHERS = [name for name in harnesses.names() if name != "singletree"]
+
+
+@pytest.mark.parametrize("name", OTHERS)
+def test_a_harness_gets_the_prompt_whole_the_proxy_and_the_window(
     name: str, tmp_path: Path
 ) -> None:
     attempt = attempt_of("edit-median", "prompt", tmp_path)
     launch = harnesses.load(name).launch(attempt)
-    assert launch.argv[-1] == attempt.prompt
-    assert "--" in launch.argv or "--task" in launch.argv
+    files = [path.read_text() for path in tmp_path.rglob("*") if path.is_file()]
+    assert attempt.prompt in [launch.argv[-1], *files]
+    told = json.dumps([launch.argv, launch.env, files])
+    assert "http://arena-proxy:8080" in told
     assert "16384" in json.dumps(launch.settings)
 
 
@@ -107,6 +115,20 @@ def test_pi_is_told_the_window_and_compacts_before_it_is_full(tmp_path: Path) ->
     assert model == {"id": "Qwen3.5-4B-Q4_K_M", "contextWindow": 16384}
     settings = json.loads((tmp_path / ".pi" / "agent" / "settings.json").read_text())
     assert 0 < settings["compaction"]["reserveTokens"] < model["contextWindow"]
+
+
+def test_opencode_reads_a_provider_on_its_bundled_package_and_keeps_less_than_the_window(
+    tmp_path: Path,
+) -> None:
+    launch = harnesses.load("opencode").launch(attempt_of("edit-median", "none", tmp_path))
+    config = json.loads((tmp_path / ".config" / "opencode" / "opencode.json").read_text())
+    provider = config["providers"]["arena"]
+    assert provider["package"] == "@opencode/ai/providers/openai-compatible"
+    assert provider["settings"]["baseURL"] == "http://arena-proxy:8080/v1"
+    assert provider["models"] == {"Qwen3.5-4B-Q4_K_M": {"limit": {"context": 16384}}}
+    assert config["compaction"]["keep"]["tokens"] < 16384
+    assert launch.argv[launch.argv.index("--model") + 1] == "arena/Qwen3.5-4B-Q4_K_M"
+    assert "--auto" in launch.argv
 
 
 @pytest.mark.parametrize("checks", ["none", "prompt"])

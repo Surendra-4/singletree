@@ -88,7 +88,7 @@ repeat) the harnesses take turns at going first.
   `--checks none` nobody is told.
 
 - **Grading.** A harness's own folders at the top of the workspace (declared by its adapter:
-  `.singletree` for Singletree, none for Pi and mini-swe-agent) are left out of the graded
+  `.singletree` for Singletree, none for Pi, mini-swe-agent and OpenCode) are left out of the graded
   copy; the rig refuses a name that any task's files use. The suite's grader also ignores
   `.singletree/`, `__pycache__` and `.pytest_cache` when it compares files.
 
@@ -106,11 +106,16 @@ mini-swe-agent sets none.
 | `singletree` | this checkout | `singletree bench run` on a suite of one task, `unsafe-process` sandbox driver (commands run in the harness's container) | `--retries 0`, `--seed REPEAT`, `--leave-workspaces`, `--budget max_steps=1000000 max_seconds=1000000 max_tokens=1000000000`, `context_window = 16384`; checks as `[[checks]]` only under `--checks prompt` |
 | `pi` | 1.12.0 (npm) | `pi --mode json --no-session --provider arena --model NAME -- PROMPT` | a custom provider (`openai-completions`, `contextWindow` 16384), `compaction.reserveTokens` 4096 and `keepRecentTokens` 8192, `PI_OFFLINE=1` |
 | `mini-swe-agent` | 3.1.0 (PyPI) | `mini --yolo --exit-immediately --cost-limit 0 --model openai/NAME -c mini.yaml ... --task PROMPT` | `model.model_kwargs.api_base`, `model.context_window` 16384, `MSWEA_CONFIGURED`, `LITELLM_LOCAL_MODEL_COST_MAP` |
+| `opencode` | 2.7.0 (GitHub release, Linux x64 binary) | `opencode run --standalone --auto --format json --title arena --model arena/NAME PROMPT` | a provider in `~/.config/opencode/opencode.json` on the bundled `@opencode/ai/providers/openai-compatible` package, `limit.context` 16384, `compaction.keep.tokens` 8192, `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_MODELS_FETCH` |
 
 Pi's default `reserveTokens` (16384) would compact before every turn in a 16384-token window,
 so it is lowered. Pi has no turn cap. mini-swe-agent's `mini.yaml` has no step limit; it ends a
 run after three responses in a row without a usable tool call, and gives each command 30
-seconds; both are its defaults and are kept.
+seconds; both are its defaults and are kept. OpenCode has no step cap; its compaction keeps
+15000 recent tokens by default, which a 16384-token window cannot hold once it compacts, so
+that is lowered to half the window, as for Pi. `--auto` approves what its policy would ask
+about (reading `.env` files), which a headless run otherwise refuses; `--title` saves the call
+in which it would ask the model for a session title.
 
 ### Adding a harness
 
