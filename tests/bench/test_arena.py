@@ -1,7 +1,8 @@
 """The arena (bench/arena/) without Docker or a model: it reads the suite as Singletree does, tells
 every harness the same prompt, hands Singletree a suite its own bench takes, grades a harness's
 backups as its own, tells the rig's faults from a harness's fails, records every planned attempt,
-and its proxy passes responses through unchanged while it records them."""
+and its proxy passes responses through unchanged while it records them. LRAB, a task set from
+outside, is read, run and scored as its authors' runner does it, on a made-up tree."""
 
 from __future__ import annotations
 
@@ -41,6 +42,8 @@ def _import(name: str) -> ModuleType:
 
 core = _import("arena.core")
 harnesses = _import("arena.harnesses")
+lrab = _import("arena.lrab")
+arena_main = _import("arena.__main__")
 proxy = _import("arena.proxy")
 rig = _import("arena.rig")
 summarise = _import("arena.summarise")
@@ -752,6 +755,7 @@ class FakeServer:
     temp: float | None = None
     sampling: str = "shipped"
     url: str = "http://172.17.0.1:8081"
+    context: int = 16384
 
     def start(self, log: Path, seed: int) -> None:
         log.write_text("")
@@ -790,6 +794,7 @@ class Scene:
     proxy_running: bool = True
     proxy_log: str = ""
     grader_code: int = 1
+    grader_out: str = "grader said so"
 
 
 SCENES = {
@@ -814,7 +819,7 @@ def run_in(tmp_path: Path, scene: Scene, monkeypatch: pytest.MonkeyPatch) -> Any
         answers = {
             "inspect": (0, "true" if scene.proxy_running else "false"),
             "logs": (0, scene.proxy_log),
-            "run": (scene.grader_code, "grader said so"),
+            "run": (scene.grader_code, scene.grader_out),
         }
         code, out = answers.get(args[0], (0, ""))
         return subprocess.CompletedProcess(["docker", *args], code, out, "")
@@ -933,6 +938,7 @@ def record(
     base = {
         "harness": harness,
         "harness_version": "1",
+        "suite": "bench",
         "task": task,
         "repeat": repeat,
         "model": "Qwen3.5-4B-Q4_K_M.gguf",
@@ -1046,3 +1052,335 @@ def test_the_summary_refuses_the_same_attempt_twice(
     again = write(tmp_path / "b.jsonl", record("pi", **PASS))
     assert summarise.main([first, again]) == 2
     assert "edit-median.1 pi" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------- LRAB, from outside
+
+FAKE_PROMPT = "You are an autonomous agent. Fix inventory.py so that its tests pass.\n"
+SCORE = {"task_id": "WF-04", "milestone_score": 1.0, "final_score": 0.5, "total": 0.786}
+
+
+def fake_lrab(root: Path) -> Path:
+    """A made-up tree in LRAB's layout, not their data: two tasks and a held-out one."""
+    tree = root / "bench" / "lrab"
+    files = {
+        "fixtures/buggy_project/inventory.py": "def total(items):\n    return 0\n",
+        "fixtures/buggy_project/test_inventory.py": "from inventory import total\n",
+        "fixtures/pkg/m01.py": "X = 1\n",
+        "fixtures/pkg/sub/m02.py": "Y = 2\n",
+        "scoring/score_task.py": "raise SystemExit('never run here')\n",
+    }
+    wf = [f"fixtures/buggy_project/{name}" for name in ("inventory.py", "test_inventory.py")]
+    specs = {
+        "tasks/tier2_synthesis/WF-04": {
+            "fixtures": [*wf, "fixtures/gone.csv"],
+            "prompt": FAKE_PROMPT,
+        },
+        "tasks/tier4_longhorizon/LH-03": {"fixtures": ["fixtures/pkg"], "kill_at_pct": 50},
+        "tasks_heldout/tier1_retrieval/HWF-01": {"fixtures": []},
+    }
+    for path, text in files.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_text(text)
+    for path, spec in specs.items():
+        task_id = path.rsplit("/", 1)[1]
+        whole = {"id": task_id, "prompt": f"Do {task_id}.", "max_wall_minutes": 60, **spec}
+        whole["milestones"] = [{"artifact": "fix_summary.md", "check": "exists"}]
+        (tree / f"{path}.json").parent.mkdir(parents=True, exist_ok=True)
+        (tree / f"{path}.json").write_text(json.dumps(whole))
+    return tree
+
+
+def scored_task(root: Path) -> Any:
+    [task] = lrab.load_tasks(fake_lrab(root / "theirs"), "lrab", ["WF-04"])
+    return task
+
+
+def lrab_attempt(task: Any, home: Path) -> Any:
+    home.mkdir(parents=True, exist_ok=True)
+    return core.Attempt(
+        task=task,
+        repeat=1,
+        checks="none",
+        prompt=core.compose_prompt(task, "none"),
+        budget_s=task.clock_s,
+        model="Qwen3.5-4B-Q4_K_M",
+        base_url="http://arena-proxy:8080/v1",
+        context_window=lrab.CONTEXT_WINDOW,
+        home=home,
+    )
+
+
+def test_an_lrab_task_is_their_prompt_their_fixtures_at_the_top_and_their_clock(
+    tmp_path: Path,
+) -> None:
+    root = fake_lrab(tmp_path)
+    lh, wf = lrab.load_tasks(root, "lrab", ["all"])
+    assert (lh.id, wf.id) == ("LH-03", "WF-04")
+    assert core.compose_prompt(wf, "none") == core.compose_prompt(wf, "prompt") == FAKE_PROMPT
+    assert wf.workspace == {
+        "inventory.py": b"def total(items):\n    return 0\n",
+        "test_inventory.py": b"from inventory import total\n",
+        "task_input.txt": FAKE_PROMPT.encode(),
+    }
+    assert set(lh.workspace) == {"pkg/m01.py", "pkg/sub/m02.py", "task_input.txt"}
+    assert (wf.grading, wf.checks, wf.suite) == ({}, (), "lrab")
+    assert (wf.clock_s, wf.kill_at_pct, lh.clock_s, lh.kill_at_pct) == (5400, None, 10800, 50)
+    assert wf.scorer.root == root
+    assert wf.scorer.argv == (
+        "python3",
+        "/lrab/scoring/score_task.py",
+        "--task",
+        "/lrab/tasks/tier2_synthesis/WF-04.json",
+        "--workdir",
+        "/workspace",
+        "--no-judge",
+    )
+    rig.check_own_dirs([harnesses.load(name) for name in harnesses.names()], [wf, lh])
+    [held] = lrab.load_tasks(root, "lrab-heldout", ["HWF-01"])
+    assert held.suite == "lrab-heldout"
+    assert held.scorer.argv[3] == "/lrab/tasks_heldout/tier1_retrieval/HWF-01.json"
+    with pytest.raises(ValueError, match="no such task in lrab: HWF-01"):
+        lrab.load_tasks(root, "lrab", ["HWF-01"])
+
+
+def test_lrab_is_cloned_anew_at_the_tag_mingbird_is_built_from_and_refused_at_another_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mingbird = _import("arena.harnesses.mingbird")
+    assert f"v{mingbird.VERSION}" == lrab.TAG
+    assert mingbird.COMMIT == lrab.COMMIT
+    heads = [lrab.COMMIT, "0" * 40]
+    commands: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        commands.append(argv)
+        if argv[1] == "clone":
+            Path(argv[-1]).mkdir(parents=True)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, heads.pop(0) + "\n", "")
+
+    monkeypatch.setattr(lrab.subprocess, "run", run)
+    clone = tmp_path / f"mingbird-{lrab.COMMIT}"
+    (clone / "left-from-before").mkdir(parents=True)
+    assert lrab.fetch(tmp_path) == clone / "bench" / "lrab"
+    assert not (clone / "left-from-before").exists()
+    assert commands[0][:7] == ["git", "clone", "--quiet", "--depth", "1", "--branch", lrab.TAG]
+    with pytest.raises(ValueError, match=f"not {lrab.COMMIT}"):
+        lrab.fetch(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("code", "printed", "score", "fault"),
+    [
+        (0, json.dumps(SCORE), 0.786, None),
+        (0, json.dumps({**SCORE, "total": 1.0}), 1.0, None),
+        (1, "Traceback (most recent call last):", None, "the scorer failed (exit 1)"),
+        (124, "", None, "the scorer failed (exit 124)"),
+        (0, "[]", None, "the scorer gave no score"),
+    ],
+)
+def test_their_scorer_runs_unmodified_with_no_network_and_their_files_read_only(
+    code: int,
+    printed: str,
+    score: float | None,
+    fault: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = scored_task(tmp_path)
+    left = tmp_path / "left"
+    left.mkdir()
+    (left / "inventory.py").write_text("def total(items):\n    return sum(items)\n")
+    (left / "todo.json").write_text("[]")  # Mingbird's own
+    seen: list[tuple[str, ...]] = []
+
+    def docker(*args: str, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+        seen.append(args)
+        return subprocess.CompletedProcess(["docker", *args], code, printed, "")
+
+    monkeypatch.setattr(rig, "_docker", docker)
+    graded = rig.grade(task, left, tmp_path / "attempt", harnesses.load("mingbird"))
+    [args] = seen
+    assert args[args.index("--network") + 1] == "none"
+    volumes = [args[index + 1] for index, part in enumerate(args) if part == "--volume"]
+    assert volumes == [
+        f"{tmp_path / 'attempt' / 'graded'}:/workspace",
+        f"{task.scorer.root}:/lrab:ro",
+    ]
+    assert args[args.index(rig.BASE_IMAGE) + 1 :] == ("timeout", "900", *task.scorer.argv)
+    assert (graded.score, graded.passes) == (score, score == 1.0)
+    assert (graded.fault or "")[: len(fault or "")] == (fault or "")
+    assert (graded.fault is None) is (fault is None)
+    assert (tmp_path / "attempt" / "score.json").read_text() == printed
+    assert [path.name for path in (tmp_path / "attempt" / "graded").iterdir()] == ["inventory.py"]
+    nothing = rig.grade(task, None, tmp_path / "attempt", harnesses.load("mingbird"))
+    assert (nothing.score, nothing.passes, nothing.fault) == (0.0, False, None)
+
+
+def test_the_harness_container_mounts_its_workspace_and_home_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[list[str]] = []
+
+    class Process:
+        def __init__(self, command: list[str], **kwargs: Any) -> None:
+            started.append(command)
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    monkeypatch.setattr(rig.subprocess, "Popen", Process)
+    monkeypatch.setattr(rig, "_docker", lambda *args, **kwargs: None)
+    ran = rig._run_harness(harnesses.load("mingbird"), ["true"], {}, tmp_path, 60)
+    [command] = started
+    volumes = [command[index + 1] for index, part in enumerate(command) if part == "--volume"]
+    assert volumes == [f"{tmp_path / 'work'}:/workspace", f"{tmp_path / 'home'}:/home/arena"]
+    assert command[command.index("--network") + 1] == "arena"
+    assert (ran.code, ran.timed_out) == (0, False)
+
+
+def test_a_task_that_names_kill_at_pct_is_killed_there_and_started_again_for_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    budgets: list[float] = []
+    endings: list[Any] = []
+
+    def run_harness(*args: Any) -> Any:
+        budgets.append(args[-1])
+        return endings.pop(0)
+
+    monkeypatch.setattr(rig, "_run_harness", run_harness)
+    launch, pi = core.Launch(argv=["go"]), harnesses.load("pi")
+
+    endings[:] = [rig.Ran(None, True, 5401.0, 1000.0), rig.Ran(0, False, 600.0, None)]
+    ran, turns = rig._run_in_turns(pi, launch, tmp_path, 10800, 50)
+    assert budgets == [5400, 5400]
+    assert (ran.code, ran.timed_out, ran.seconds, ran.killed_at) == (0, False, 6001.0, None)
+    assert ran.restarted is not None
+    assert ran.restarted[0] == 1000.0 < ran.restarted[1]
+    assert turns == {"kill_at_pct": 50, "killed": True, "seconds": [5401.0, 600.0]}
+    assert "started again" in (tmp_path / "stdout.txt").read_text()
+
+    budgets.clear()
+    endings[:] = [rig.Ran(0, False, 300.0, None)]  # done before the kill: not started again
+    ran, turns = rig._run_in_turns(pi, launch, tmp_path, 10800, 50)
+    assert (budgets, ran.restarted, turns) == ([5400], None, {"kill_at_pct": 50, "killed": False})
+
+    budgets.clear()
+    endings[:] = [rig.Ran(0, False, 300.0, None)]
+    ran, turns = rig._run_in_turns(pi, launch, tmp_path, 5400, None)  # a task without it: once
+    assert (budgets, ran.seconds, turns) == ([5400], 300.0, None)
+
+
+def test_a_call_whose_client_went_at_the_kill_before_a_restart_is_cut_not_aborted() -> None:
+    gone = {"model_call": True, "client_gone": True, "seconds": 2.0}
+    window = (1000.0, 1030.0)
+    assert rig.ending({**gone, "t": 999.0}, None, window) == "cut"
+    assert rig.ending({**gone, "t": 1100.0}, None, window) == "aborted"  # the harness's doing
+    assert rig.ending({**gone, "t": 1100.0}, 1101.0, window) == "cut"  # the final kill's
+
+
+@pytest.mark.parametrize(
+    ("scene", "status", "score"),
+    [
+        (Scene(grader_code=0, grader_out=json.dumps(SCORE)), "fail", 0.786),
+        (Scene(grader_code=0, grader_out=json.dumps({**SCORE, "total": 1.0})), "pass", 1.0),
+        (
+            Scene(CUT_BY_THE_KILL, 137, True, grader_code=0, grader_out=json.dumps(SCORE)),
+            "fail",
+            0.0,
+        ),
+        (Scene(grader_code=1, grader_out="Traceback"), "rig_error", None),
+        (Scene(server_dies=True, grader_code=0, grader_out=json.dumps(SCORE)), "rig_error", None),
+    ],
+)
+def test_an_lrab_attempt_records_their_score_zero_out_of_time_and_none_on_a_rig_error(
+    scene: Scene, status: str, score: float | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = run_in(tmp_path, scene, monkeypatch)
+    record = run.attempt(harnesses.load("mingbird"), scored_task(tmp_path), 1)
+    assert (record["status"], record["score"]) == (status, score)
+    assert (record["suite"], record["budget_s"]) == ("lrab", 5400)
+    work = run.out / "attempts" / "WF-04.1.mingbird" / "work"
+    names = sorted(path.name for path in work.iterdir())
+    assert names == ["inventory.py", "task_input.txt", "test_inventory.py"]
+    assert (work / "task_input.txt").read_text() == FAKE_PROMPT
+    if scene.grader_code == 0:
+        assert record["scorer"]["total"] == json.loads(scene.grader_out)["total"]
+
+
+def test_mingbird_on_lrab_is_started_as_their_runner_starts_it(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    launch = harnesses.load("mingbird").launch(lrab_attempt(scored_task(tmp_path), home))
+    assert launch.argv[-2:] == ["/workspace/task_input.txt", "/workspace"]
+    assert "--new" not in launch.argv
+    assert (launch.env["AGENT_SLIM_OUTPUT"], launch.env["AGENT_CTX"]) == ("0", "32768")
+    assert not (home / "task.md").exists()
+
+
+def test_singletree_gets_an_lrab_task_that_its_own_bench_takes(tmp_path: Path) -> None:
+    task, home = scored_task(tmp_path), tmp_path / "home"
+    launch = harnesses.load("singletree").launch(lrab_attempt(task, home))
+    [loaded] = load_suite(home / "suite")
+    assert loaded.id == launch.argv[launch.argv.index("--task") + 1] == "wf-04"
+    assert loaded.spec.prompt == FAKE_PROMPT
+    assert loaded.workspace == task.workspace
+    assert loaded.spec.budget.max_seconds == 5400
+
+
+def test_singletree_started_again_is_graded_on_the_session_it_made_last(tmp_path: Path) -> None:
+    first, second = tmp_path / "workspaces" / "ses_b", tmp_path / "workspaces" / "ses_a"
+    first.mkdir(parents=True)
+    second.mkdir()
+    os.utime(first, (1000, 1000))
+    os.utime(second, (2000, 2000))
+    assert harnesses.load("singletree").workspace(tmp_path, tmp_path / "work") == second
+
+
+def test_a_run_refuses_images_built_for_another_task_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    labels = {"arena-base:latest": {"arena.packages": "python3-numpy python3-pil"}, "old": None}
+
+    def docker(*args: str, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 0, json.dumps(labels[args[-1]]), "")
+
+    monkeypatch.setattr(rig, "_docker", docker)
+    rig._check_packages(["arena-base:latest"], lrab.PACKAGES)
+    rig._check_packages(["old"], ())  # built before the label: the project's own tasks
+    with pytest.raises(rig.RigError, match="old was not built with the packages"):
+        rig._check_packages(["arena-base:latest", "old"], lrab.PACKAGES)
+    with pytest.raises(rig.RigError, match=r"arena-base:latest .* \(none\)"):
+        rig._check_packages(["arena-base:latest"], ())
+
+
+@pytest.mark.parametrize("extra", [["--budget", "600"], ["--checks", "prompt"]])
+def test_lrab_keeps_its_own_clock_and_names_no_checks(extra: list[str], tmp_path: Path) -> None:
+    command = ["run", "--suite", "lrab", "--harness", "pi", "--task", "WF-04", "--model", "4B"]
+    paths = ["--cache", str(tmp_path), "--out", str(tmp_path / "out")]
+    with pytest.raises(SystemExit) as stopped:
+        arena_main.main([*command, *paths, *extra])
+    assert stopped.value.code == 2
+
+
+def test_the_summary_of_lrab_gives_the_mean_score_over_tasks_of_either_clock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    theirs = {"suite": "lrab"}
+    lines = [
+        record("pi", "WF-04", budget_s=5400, score=1.0, **theirs, **PASS),
+        record("pi", "LH-03", budget_s=10800, score=0.5, **theirs),
+        record("singletree", "WF-04", budget_s=5400, score=0.25, **theirs),
+        record("singletree", "LH-03", budget_s=10800, status="rig_error", score=None, **theirs),
+    ]
+    rows = {row["harness"]: row for row in summarise.rows(lines)}
+    assert (rows["pi"]["mean_score"], rows["singletree"]["mean_score"]) == (0.75, 0.25)
+    found, kept, pairs = summarise.paired(lines)
+    assert (kept, pairs) == (1, 2)
+    assert {row["harness"]: row["mean_score"] for row in found} == {"pi": 1.0, "singletree": 0.25}
+    ours = write(tmp_path / "a.jsonl", *lines)
+    assert summarise.main([ours]) == 0
+    out = capsys.readouterr().out
+    assert "task set lrab, model" in out
+    assert "its own clock per task" in out
+    assert out.count("mean_score") == 2
+    assert summarise.main([ours, write(tmp_path / "b.jsonl", record("pi"))]) == 2

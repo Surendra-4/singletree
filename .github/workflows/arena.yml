@@ -3,7 +3,10 @@ name: Arena
 # Agent harnesses on the bench tasks, all against one llama-server under the same clock and
 # grader (bench/arena/README.md). Started by hand:
 #   gh workflow run arena.yml -f harnesses=singletree,pi -f tasks=all -f model=4B -f repeats=1
-# A push to w/arena runs only the smoke: the fallbacks below (Singletree and Mingbird on
+# `-f suite=lrab` (or lrab-heldout) runs Mingbird's benchmark instead, as its authors run it:
+# its tasks by their ids (WF-04,...), its clock per task (so no budget, and up to 355 minutes a
+# job), its window and its scorer. A push to w/arena runs only the smoke: the fallbacks below
+# (Singletree and Mingbird on
 # edit-median, whose grader fails any file added, so that a Mingbird edit shows the `.bak` rule),
 # once each with the 4B model, and a check (with the first of those harnesses) that an attempt
 # out of time is failed and leaves nothing running. The
@@ -48,6 +51,11 @@ on:
       temp:
         description: The server's default temperature, with sampling equal only
         default: ""
+      suite:
+        description: bench (the project's own tasks), or lrab / lrab-heldout (Mingbird's benchmark, with its own clock and scorer; budget and checks do not apply)
+        type: choice
+        options: [bench, lrab, lrab-heldout]
+        default: bench
   push:
     branches: [w/arena]
     paths: ["bench/arena/**", "!bench/arena/**.md", ".github/workflows/arena.yml"]
@@ -64,7 +72,9 @@ concurrency:
 jobs:
   arena:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # LRAB's clock is 90 minutes a task (180 for its long ones), over the 60 a bench job has;
+    # GitHub ends any job at 360.
+    timeout-minutes: ${{ (inputs.suite || 'bench') == 'bench' && 60 || 355 }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -78,25 +88,29 @@ jobs:
       TASKS: ${{ inputs.tasks || 'edit-median' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}
-      BUDGET: ${{ inputs.budget || '900' }}
+      # None for LRAB, which keeps its own clock per task.
+      BUDGET: ${{ (inputs.suite || 'bench') == 'bench' && (inputs.budget || '900') || '' }}
       CHECKS: ${{ inputs.checks || 'none' }}
       THINKING: ${{ inputs.thinking || 'off' }}
       SAMPLING: ${{ inputs.sampling || 'shipped' }}
       TEMP: ${{ inputs.temp || '' }}
+      SUITE: ${{ inputs.suite || 'bench' }}
+      JOB_MINUTES: ${{ (inputs.suite || 'bench') == 'bench' && 60 || 355 }}
       CACHE: /home/runner/.cache/arena
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Pick this job's tasks and its deadline
         run: |
           if [ "$TASKS" = all ]; then
-            TASKS=$(find bench/tasks -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | paste -sd, -)
+            # Fetched outside the cache folder, which is saved before the run.
+            TASKS=$(python3 -m arena tasks --suite "$SUITE" --cache "$RUNNER_TEMP/tasks" | paste -sd, -)
           fi
           MINE=$(printf '%s\n' "$TASKS" | tr , '\n' | awk -v part="$PART" '(NR - 1) % 2 == part - 1' | paste -sd, -)
           # The deadline is four minutes before the job's limit, to leave time for the upload:
           # an attempt that could not end by then is not made, and is recorded as skipped.
           {
             echo "MINE=$MINE"
-            echo "DEADLINE=$(( $(date +%s) + 56 * 60 ))"
+            echo "DEADLINE=$(( $(date +%s) + (JOB_MINUTES - 4) * 60 ))"
           } >> "$GITHUB_ENV"
           echo "this job: $MINE"
       - if: env.MINE != ''
@@ -122,7 +136,7 @@ jobs:
         name: Build the images
         run: |
           docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
-          python3 -m arena build --harness "$HARNESSES"
+          python3 -m arena build --harness "$HARNESSES" --suite "$SUITE"
       - if: env.MINE != '' && github.event_name == 'push' && matrix.part == 1
         name: "Negative check: out of time is a fail, and nothing is left running"
         run: |
@@ -161,8 +175,9 @@ jobs:
       - if: env.MINE != ''
         name: Run
         run: >-
-          python3 -m arena run --harness "$HARNESSES" --task "$MINE" --repeats "$REPEATS"
-          --budget "$BUDGET" --checks "$CHECKS" --thinking "$THINKING" --sampling "$SAMPLING"
+          python3 -m arena run --suite "$SUITE" --harness "$HARNESSES" --task "$MINE"
+          --repeats "$REPEATS" ${BUDGET:+--budget "$BUDGET"}
+          --checks "$CHECKS" --thinking "$THINKING" --sampling "$SAMPLING"
           ${TEMP:+--temp "$TEMP"} --model "$MODEL" --cache "$CACHE" --deadline "$DEADLINE"
           --out arena-out/main
       - if: always() && env.MINE != ''

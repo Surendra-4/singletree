@@ -30,6 +30,21 @@ class Check:
 
 
 @dataclass(frozen=True)
+class Scorer:
+    """A task set's own scorer, run unmodified in the grader's container once the harness's is
+    gone: `argv`, from the graded copy at WORK, with `root` (the set's files on this machine)
+    mounted read-only at `mount`. `read` turns what it printed into a score from 0 to 1, where 1
+    is every check met, and the parts of it to record; it raises ValueError when it cannot."""
+
+    root: Path
+    mount: str
+    argv: tuple[str, ...]
+    read: Callable[[str], tuple[float, dict[str, object]]]
+    source: str  # where the set's files came from, for run.json
+    packages: tuple[str, ...] = ()  # Debian packages arena-base needs for the set's tasks
+
+
+@dataclass(frozen=True)
 class Task:
     id: str
     category: str
@@ -39,6 +54,11 @@ class Task:
     root: Path
     workspace: dict[str, bytes]  # path relative to the workspace root -> content
     grading: dict[str, bytes]  # what the grader needs, keyed as Singletree keys it: GRADING_DIR/...
+    # The rest is for a task set from outside (lrab.py), which keeps its own rules.
+    suite: str = "bench"
+    clock_s: int | None = None  # the set's wall clock for the task; None: the run's `--budget`
+    kill_at_pct: int | None = None  # kill at this share of the clock and start it again
+    scorer: Scorer | None = None  # None: the grader in `grading`
 
 
 def _read_tree(directory: Path) -> dict[str, bytes]:
