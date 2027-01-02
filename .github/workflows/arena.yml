@@ -14,7 +14,7 @@ on:
     inputs:
       harnesses:
         description: Harnesses, comma-separated
-        default: singletree,pi,mini-swe-agent
+        default: singletree,pi,mini-swe-agent,opencode,goose,little-coder,mingbird
       tasks:
         description: Task ids, comma-separated, or all
         default: read-env-default,edit-median
@@ -65,7 +65,7 @@ jobs:
       PYTHONPATH: bench
       PART: ${{ matrix.part }}
       # A push has no inputs: these fallbacks are the smoke.
-      HARNESSES: ${{ inputs.harnesses || 'little-coder' }}
+      HARNESSES: ${{ inputs.harnesses || 'mingbird' }}
       TASKS: ${{ inputs.tasks || 'read-env-default,edit-median' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}

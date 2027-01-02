@@ -80,8 +80,15 @@ def test_the_checks_are_named_in_the_prompt_only_when_asked() -> None:
 
 
 def test_every_harness_has_an_adapter_and_a_dockerfile_that_installs_its_version() -> None:
-    expected = ["goose", "little-coder", "mini-swe-agent", "opencode", "pi", "singletree"]
-    assert harnesses.names() == expected
+    assert harnesses.names() == [
+        "goose",
+        "little-coder",
+        "mingbird",
+        "mini-swe-agent",
+        "opencode",
+        "pi",
+        "singletree",
+    ]
     for name in harnesses.names():
         adapter = harnesses.load(name)
         assert adapter.dockerfile.is_file()
