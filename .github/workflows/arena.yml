@@ -3,8 +3,8 @@ name: Arena
 # Agent harnesses on the bench tasks, all against one llama-server under the same clock and
 # grader (bench/arena/README.md). Started by hand:
 #   gh workflow run arena.yml -f harnesses=singletree,pi -f tasks=all -f model=4B -f repeats=1
-# A push to w/arena runs only the smoke: the harnesses and thinking of the fallbacks below, once
-# on two quick tasks with the 4B model, and a check (with the first of those harnesses) that an
+# A push to w/arena runs only the smoke: the harnesses, tasks and thinking of the fallbacks
+# below, once each with the 4B model, and a check (with the first of those harnesses) that an
 # attempt out of time is failed and leaves nothing running. The
 # tasks are split over two jobs that run one after the other, never at once (each on its own
 # runner, with its own model server, under the 60-minute limit). Each job runs every harness on
@@ -65,13 +65,13 @@ jobs:
       PYTHONPATH: bench
       PART: ${{ matrix.part }}
       # A push has no inputs: these fallbacks are the smoke.
-      HARNESSES: ${{ inputs.harnesses || 'mingbird' }}
-      TASKS: ${{ inputs.tasks || 'read-env-default,edit-median' }}
+      HARNESSES: ${{ inputs.harnesses || 'opencode,goose,little-coder,mingbird' }}
+      TASKS: ${{ inputs.tasks || 'read-env-default' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}
       BUDGET: ${{ inputs.budget || '900' }}
       CHECKS: ${{ inputs.checks || 'none' }}
-      THINKING: ${{ inputs.thinking || 'server-default' }}
+      THINKING: ${{ inputs.thinking || 'off' }}
       CACHE: /home/runner/.cache/arena
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

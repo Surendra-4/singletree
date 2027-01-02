@@ -96,10 +96,14 @@ repeat) the harnesses take turns at going first.
 
 Known differences, left as they are because they are how each harness works: Singletree
 switches the model's thinking off where the chat template has a switch and asks for a JSON
-action under a schema; Pi and mini-swe-agent send no thinking switch, so under
-`--thinking server-default` the model thinks for them. Output limits per call differ:
-Singletree asks for at most 1024 tokens, Pi for what the window leaves after the prompt,
-mini-swe-agent sets none.
+action under a schema; the others use native tool calls and send no thinking switch, so under
+`--thinking server-default` the model thinks for them. little-coder sends temperature 0.3;
+the others send no sampling field and get the server's. Output limits per call differ:
+Singletree asks for at most 1024 tokens, little-coder 4096, Mingbird 8192, Pi and OpenCode
+for what the window leaves after the prompt, mini-swe-agent and Goose set none. System
+prompts and tool sets differ a great deal (the first request of an attempt is about 1.1k
+tokens for mini-swe-agent and Singletree, 1.5k for Pi, 2k for Goose and Mingbird, 5.1k for
+OpenCode, 5.7k for little-coder), which on a CPU costs time as well as context.
 
 ## The adapters
 
