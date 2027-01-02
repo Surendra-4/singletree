@@ -88,7 +88,8 @@ jobs:
       TASKS: ${{ inputs.tasks || 'edit-median' }}
       MODEL: ${{ inputs.model || '4B' }}
       REPEATS: ${{ inputs.repeats || '1' }}
-      BUDGET: ${{ inputs.budget || '900' }}
+      # None for LRAB, which keeps its own clock per task.
+      BUDGET: ${{ (inputs.suite || 'bench') == 'bench' && (inputs.budget || '900') || '' }}
       CHECKS: ${{ inputs.checks || 'none' }}
       THINKING: ${{ inputs.thinking || 'off' }}
       SAMPLING: ${{ inputs.sampling || 'shipped' }}
@@ -175,7 +176,7 @@ jobs:
         name: Run
         run: >-
           python3 -m arena run --suite "$SUITE" --harness "$HARNESSES" --task "$MINE"
-          --repeats "$REPEATS" $( [ "$SUITE" = bench ] && echo --budget "$BUDGET" )
+          --repeats "$REPEATS" ${BUDGET:+--budget "$BUDGET"}
           --checks "$CHECKS" --thinking "$THINKING" --sampling "$SAMPLING"
           ${TEMP:+--temp "$TEMP"} --model "$MODEL" --cache "$CACHE" --deadline "$DEADLINE"
           --out arena-out/main

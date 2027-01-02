@@ -308,8 +308,12 @@ PYTHONPATH=bench python3 -m arena run --suite lrab --harness singletree,mingbird
   --model 4B --cache CACHE --out OUT
 ```
 
-`--suite lrab-heldout` runs the held-out set. What the arena takes from their side, as they
-run it:
+`--suite lrab-heldout` runs the held-out set under the same rules. Its authors ran it for
+ablations and for a second comparison of five harnesses (Mingbird, pi, opencode, goose,
+mini-swe-agent) from 0.75B to 4.7B, with budgets per model size of 20 minutes at 0.75B to 45 at
+4.7B (`benchmarks/harness_comparison/analyze_comparison.py`); the adapters of that comparison
+are not in the repository at this commit, and the arena keeps LRAB's clock for both sets. What
+the arena takes from their side, as they run LRAB:
 
 - **Prompt**: the task's `prompt`, word for word; their tasks name no checks, so `--checks` is
   `none`.
