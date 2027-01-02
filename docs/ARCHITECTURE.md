@@ -239,13 +239,13 @@ passes the first three for ever). For that the fold hashes every call as it fini
 the run's signatures in `OpenRun.seen`; without the switch it hashes only the last 6. The
 calls compared are those since the last stall note, so after a note each rule needs as many new
 calls as the first time; `seen` holds the calls from before the note too. The first trigger
-appends `guard.intervened(kind="stall")` with a note that names the repeated action and asks for a
-different approach. With `features.stall_hint` the note ends instead with the tools the model has
-not called in the run (`OpenRun.called`: any call it proposed, run or not), in the order they are
-offered, leaving out those the session cannot use (mutating tools in a `readonly` session,
-`delegate` in a sub-agent's conversation): "You have not used `write_file`, `edit_file` or `run`
-in this run yet." When it has used them all the note asks for a different approach as before.
-The second trigger, with `features.final_on_stall`, appends a stall event
+appends `guard.intervened(kind="stall")` with a note that names the repeated action and asks
+for a different approach. With `features.stall_hint` the note ends instead with the tools the
+model has not called in the run (`OpenRun.called`: any call it proposed, run or not), in the
+order they are offered, leaving out those the session cannot use (mutating tools in a
+`readonly` session, `delegate` in a sub-agent's conversation): "You have not used `write_file`,
+`edit_file` or `run` in this run yet." When it has used them all, the note asks for a different
+approach as before. The second trigger, with `features.final_on_stall`, appends a stall event
 whose note says that the model is repeating itself, that no tools are available in its next
 step, and that it must give its final answer now and say what is done and what is not. The
 event's `detail` carries `"final_only": true`, and the next model step may use no tool. Where
@@ -272,10 +272,9 @@ trigger gets the same note as the first. Either way a further trigger in the sam
 with `status="stalled"`.
 
 A user message delivered into the run (`next_step` or `interrupt`) is a new instruction, and the
-guard starts afresh for it: no triggers are counted and no earlier calls are compared, nor do they
-count as seen. If the
-final answer was due, it no longer is, and the next step is offered the tools again. The note
-that asked for the answer stays in the transcript, before the user's message.
+guard starts afresh for it: no triggers are counted, and no earlier calls are compared or count
+as seen. If the final answer was due, it no longer is, and the next step is offered the tools
+again. The note that asked for the answer stays in the transcript, before the user's message.
 
 **Invalid-call guard.** 3 consecutive model steps whose calls were all invalid append
 `guard.intervened(kind="repair_limit")`; 6 end the run with `status="failed"`.
