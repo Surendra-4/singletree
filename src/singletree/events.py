@@ -31,7 +31,7 @@ PermissionMode = Literal["auto", "ask", "readonly"]
 Decision = Literal["allow", "ask", "deny"]
 Origin = Literal["model", "harness"]  # who asked for a tool call
 # Switches that came after sessions had been stored: see `Features._as_recorded`.
-_LATER_SWITCHES = ("repeat_guard", "stall_hint", "full_listing", "match_context")
+_LATER_SWITCHES = ("repeat_guard", "stall_hint", "full_listing", "named_files", "match_context")
 
 
 class Budgets(Frozen):

@@ -68,7 +68,7 @@ def test_the_fallback_a_failed_call_was_for_is_stored_and_compared() -> None:
     assert difference(1, ORDINARY, OF_A_FALLBACK) == differs
 
 
-LATER = ("repeat_guard", "stall_hint", "full_listing", "match_context")
+LATER = ("repeat_guard", "stall_hint", "full_listing", "named_files", "match_context")
 
 
 def test_a_config_stored_before_the_later_switches_reads_them_as_off() -> None:

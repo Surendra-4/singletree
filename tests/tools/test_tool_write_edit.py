@@ -93,8 +93,8 @@ async def test_edit_refuses_several_matches_and_says_where_they_are(
         "  line 1, at the start of the file\n"
         "  line 3, after the line `y = 2`\n"
         "  line 5, after the line `z = 3`\n"
-        "To change one of them, start old_text with the line above it too. Set replace_all to "
-        "true only if all 3 should change."
+        "To change one of them, put the line above it at the start of both old_text and "
+        "new_text. Set replace_all to true only if all 3 should change."
     )
     assert (workspace / "a.py").read_text() == original
 
@@ -155,8 +155,8 @@ async def test_at_most_five_matches_are_placed(ctx: ToolContext, workspace: Path
         "old_text matches 7 times in a.txt:",
         *(f"  line {2 * index + 2}, after the line `n{index}`" for index in range(5)),
         "  and 2 more",
-        "To change one of them, start old_text with the line above it too. Set replace_all to "
-        "true only if all 7 should change.",
+        "To change one of them, put the line above it at the start of both old_text and "
+        "new_text. Set replace_all to true only if all 7 should change.",
     ]
 
 

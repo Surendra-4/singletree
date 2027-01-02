@@ -49,8 +49,9 @@ browser ── REST + SSE ──> api ──┐                       ┌──>
   belongs to. Every other event is written without the field (see "Sub-agents").
 - A session's config is stored as JSON with every switch written out (`mcp` only when it names
   servers). Stored JSON (a `session.created` event, the sessions table's `config`, an export)
-  that has no value for `repeat_guard`, `stall_hint`, `full_listing` or `match_context` was
-  written before that switch existed, and reads it as off (`Features._as_recorded`): the session
+  that has no value for `repeat_guard`, `stall_hint`, `full_listing`, `named_files` or
+  `match_context` was written before that switch existed, and reads it as off
+  (`Features._as_recorded`): the session
   goes on, and replays, as it was recorded. A config built in code or from a request's parsed
   body gets the defaults, which are on.
 - Live output (`Delta`) goes only to the bus. A reader that missed deltas still gets the final

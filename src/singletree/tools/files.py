@@ -260,8 +260,8 @@ def _where_matches(text: str, found: Sequence[int], path: str) -> str:
     if len(found) > _MATCHES_SHOWN:
         where.append(f"  and {len(found) - _MATCHES_SHOWN} more")
     where.append(
-        "To change one of them, start old_text with the line above it too. Set replace_all to "
-        f"true only if all {len(found)} should change."
+        "To change one of them, put the line above it at the start of both old_text and "
+        f"new_text. Set replace_all to true only if all {len(found)} should change."
     )
     return "\n".join(where)
 
