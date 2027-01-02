@@ -1,0 +1,182 @@
+name: Arena
+
+# Agent harnesses on the bench tasks, all against one llama-server under the same clock and
+# grader (bench/arena/README.md). Started by hand:
+#   gh workflow run arena.yml -f harnesses=singletree,pi -f tasks=all -f model=4B -f repeats=1
+# A push to w/arena runs only the smoke: the fallbacks below (Singletree and Mingbird on
+# edit-median, whose grader fails any file added, so that a Mingbird edit shows the `.bak` rule),
+# once each with the 4B model, and a check (with the first of those harnesses) that an attempt
+# out of time is failed and leaves nothing running. The
+# tasks are split over two jobs that run one after the other, never at once (each on its own
+# runner, with its own model server, under the 60-minute limit). Each job runs every harness on
+# its tasks, so a difference between the runners falls on all harnesses alike.
+on:
+  workflow_dispatch:
+    inputs:
+      harnesses:
+        description: Harnesses, comma-separated
+        default: singletree,pi,mini-swe-agent,opencode,goose,little-coder,mingbird
+      tasks:
+        description: Task ids, comma-separated, or all
+        default: read-env-default,edit-median
+      model:
+        description: Qwen3.5 size, Q4_K_M
+        type: choice
+        options: ["4B", "2B", "0.8B"]
+        default: "4B"
+      repeats:
+        description: Attempts per harness and task
+        default: "1"
+      budget:
+        description: Wall-clock seconds per attempt; out of time is a fail
+        default: "1200"
+      checks:
+        description: none; prompt (every prompt names the task's checks); native (prompt, and Singletree's own check loop on)
+        type: choice
+        options: [none, prompt, native]
+        default: none
+      thinking:
+        description: off (the server turns thinking off for every harness), or server-default (the six others think, Singletree does not)
+        type: choice
+        options: ["off", server-default]
+        default: "off"
+      sampling:
+        description: shipped (each harness samples as it ships), or equal (temp is the server's default for requests that send none)
+        type: choice
+        options: [shipped, equal]
+        default: shipped
+      temp:
+        description: The server's default temperature, with sampling equal only
+        default: ""
+  push:
+    branches: [w/arena]
+    paths: ["bench/arena/**", "!bench/arena/**.md", ".github/workflows/arena.yml"]
+
+permissions:
+  contents: read
+
+# One run at a time, another waits; inside a run one job at a time. So there is never more than
+# one arena job running.
+concurrency:
+  group: arena
+  cancel-in-progress: false
+
+jobs:
+  arena:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [1, 2]
+    env:
+      PYTHONPATH: bench
+      PART: ${{ matrix.part }}
+      # A push has no inputs: these fallbacks are the smoke.
+      HARNESSES: ${{ inputs.harnesses || 'singletree,mingbird' }}
+      TASKS: ${{ inputs.tasks || 'edit-median' }}
+      MODEL: ${{ inputs.model || '4B' }}
+      REPEATS: ${{ inputs.repeats || '1' }}
+      BUDGET: ${{ inputs.budget || '900' }}
+      CHECKS: ${{ inputs.checks || 'none' }}
+      THINKING: ${{ inputs.thinking || 'off' }}
+      SAMPLING: ${{ inputs.sampling || 'shipped' }}
+      TEMP: ${{ inputs.temp || '' }}
+      CACHE: /home/runner/.cache/arena
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pick this job's tasks and its deadline
+        run: |
+          if [ "$TASKS" = all ]; then
+            TASKS=$(find bench/tasks -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | paste -sd, -)
+          fi
+          MINE=$(printf '%s\n' "$TASKS" | tr , '\n' | awk -v part="$PART" '(NR - 1) % 2 == part - 1' | paste -sd, -)
+          # The deadline is four minutes before the job's limit, to leave time for the upload:
+          # an attempt that could not end by then is not made, and is recorded as skipped.
+          {
+            echo "MINE=$MINE"
+            echo "DEADLINE=$(( $(date +%s) + 56 * 60 ))"
+          } >> "$GITHUB_ENV"
+          echo "this job: $MINE"
+      - if: env.MINE != ''
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CACHE }}
+          key: arena-llama-b13368-qwen3.5-${{ env.MODEL }}
+      - if: env.MINE != ''
+        name: Fetch llama.cpp and the model
+        run: |
+          python3 -m arena fetch --model "$MODEL" --cache "$CACHE" > fetched.txt
+          server=$(head -n 1 fetched.txt)
+          # The flags the rig relies on, as this build documents them.
+          LD_LIBRARY_PATH=$(dirname "$server") "$server" --help 2>&1 \
+            | grep -E -- '--(temp|seed|reasoning)' || true
+      - if: env.MINE != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CACHE }}
+          key: arena-llama-b13368-qwen3.5-${{ env.MODEL }}
+      - if: env.MINE != ''
+        name: Build the images
+        run: |
+          docker build -t singletree-sandbox:latest -f deploy/sandbox.Dockerfile deploy
+          python3 -m arena build --harness "$HARNESSES"
+      - if: env.MINE != '' && github.event_name == 'push' && matrix.part == 1
+        name: "Negative check: out of time is a fail, and nothing is left running"
+        run: |
+          # 30 s: time for the harness to send its first model call, so that the attempt is a
+          # harness's timeout and not an attempt that never reached the model (a rig error).
+          python3 -m arena run --harness "${HARNESSES%%,*}" --task read-env-default --budget 30 \
+            --model "$MODEL" --cache "$CACHE" --out arena-out/negative
+          python3 - <<'EOF'
+          import json, pathlib, sys
+          lines = pathlib.Path("arena-out/negative/attempts.jsonl").read_text().splitlines()
+          record = json.loads(lines[0])
+          keys = ("status", "timed_out", "pass", "exit_code", "seconds", "model_calls",
+                  "unfinished_calls", "containers_left", "rig_error")
+          print({key: record[key] for key in keys})
+          ok = record["status"] == "fail" and record["timed_out"] and not record["pass"]
+          sys.exit(0 if ok and not record["containers_left"] and record["rig_error"] is None else 1)
+          EOF
+          test -z "$(docker ps --all --quiet --filter name=arena-)"
+          if pgrep -f llama-server; then exit 1; fi
+      - if: env.MINE != '' && github.event_name == 'push' && matrix.part == 1
+        name: "Network check: the harness's network reaches neither this machine nor the internet"
+        run: |
+          gw=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          python3 -m http.server 8081 --bind "$gw" > /dev/null 2>&1 &
+          listener=$!
+          sleep 2
+          probe() {
+            docker run --rm --network "$1" arena-base:latest \
+              python3 -c "import sys, urllib.request as r; r.urlopen(sys.argv[1], timeout=10)" "$2"
+          }
+          probe bridge "http://$gw:8081/"  # the control: from Docker's bridge the listener answers
+          if probe arena "http://$gw:8081/"; then echo "the arena network reaches this machine"; exit 1; fi
+          if probe arena https://pypi.org/; then echo "the arena network reaches the internet"; exit 1; fi
+          kill "$listener"
+          echo "blocked, as it should be"
+      - if: env.MINE != ''
+        name: Run
+        run: >-
+          python3 -m arena run --harness "$HARNESSES" --task "$MINE" --repeats "$REPEATS"
+          --budget "$BUDGET" --checks "$CHECKS" --thinking "$THINKING" --sampling "$SAMPLING"
+          ${TEMP:+--temp "$TEMP"} --model "$MODEL" --cache "$CACHE" --deadline "$DEADLINE"
+          --out arena-out/main
+      - if: always() && env.MINE != ''
+        name: Summary
+        run: |
+          if [ -f arena-out/main/attempts.jsonl ]; then
+            python3 -m arena.summarise arena-out/main/attempts.jsonl | tee summary.txt
+            sed 's/^/    /' summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always() && env.MINE != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arena-${{ github.run_id }}-part${{ matrix.part }}
+          path: arena-out
+          retention-days: 7
+          if-no-files-found: ignore
+          include-hidden-files: true # a harness's configuration is in ~/.pi and the like

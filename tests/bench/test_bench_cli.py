@@ -105,6 +105,23 @@ def test_bench_run_defaults_to_the_baseline_and_takes_a_label_and_a_task_filter(
     assert (tmp_path / "b" / "sessions" / "try-2").is_dir()
 
 
+def test_bench_run_can_leave_every_workspace_to_a_grader_outside_the_bench(
+    bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    flags = ["--set", "stall_guard=false", "--budget", "max_tokens=9", "--leave-workspaces"]
+    args = parse("bench", "run", *bench, "--out", str(out), *flags)
+
+    assert args.func(args) == 0
+
+    lines = (out / "attempts.jsonl").read_text().splitlines()
+    assert [json.loads(line)["pass"] for line in lines] == [False] * 8
+    workspaces = list((tmp_path / "runtime" / "sandboxes").iterdir())
+    assert len(workspaces) == 8
+    assert all((workspace / "answer.txt").is_file() for workspace in workspaces)
+    assert "not graded: the workspaces are left under" in capsys.readouterr().out
+
+
 def test_bench_refuses_to_mix_results_or_run_on_bad_input(
     bench: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -118,6 +135,7 @@ def test_bench_refuses_to_mix_results_or_run_on_bad_input(
         (["--task", "nope"], "no such task: nope"),
         (["--model", "missing"], "endpoint missing"),
         (["--set", "turbo=true"], "turbo"),
+        (["--budget", "max_turns=9"], "max_turns"),
     ):
         args = parse("bench", "run", *bench, "--out", str(tmp_path / "other"), *extra)
         assert args.func(args) == 2
@@ -191,6 +209,7 @@ def test_sigterm_stops_a_bench_and_leaves_no_sandbox_behind(
         ["bench", "run", "--config", "c.toml", "--repeats", "0"],
         ["bench", "ablate", "--config", "c.toml", "--concurrency", "0"],
         ["bench", "run", "--config", "c.toml", "--retries", "-1"],
+        ["bench", "run", "--config", "c.toml", "--budget", "max_seconds=-1"],
         ["bench", "ablate", "--config", "c.toml", "--min-pairs", "0"],
         ["bench", "ablate", "--config", "c.toml", "--min-pairs", "1.5"],
     ],

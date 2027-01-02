@@ -257,12 +257,16 @@ class _Attempts:
         tenant_id: str,
         on_attempt: AttemptSink | None,
         monotonic: Callable[[], float],
+        budget: Mapping[str, float],
+        grade: bool,
     ) -> None:
         self._runtime = runtime
         self._configs = configs
         self._tenant_id = tenant_id
         self._on_attempt = on_attempt
         self._monotonic = monotonic
+        self._budget = budget
+        self._grade_in_place = grade
         self._worker_id = new_id("bench")
         self._claiming = asyncio.Lock()
 
@@ -273,6 +277,7 @@ class _Attempts:
             update={
                 "max_steps": task.spec.budget.max_steps,
                 "max_seconds": task.spec.budget.max_seconds,
+                **self._budget,
             }
         )
         seed = None if base.seed is None else base.seed + repeat
@@ -294,7 +299,8 @@ class _Attempts:
                 started = self._monotonic()
                 await self._drive(session.id, message, limit_s)
                 seconds = self._monotonic() - started
-                passed, grader_output = await self._grade(sandbox, task)
+                if self._grade_in_place:
+                    passed, grader_output = await self._grade(sandbox, task)
             except SandboxUnavailable as error:
                 logger.warning(
                     "no sandbox to seed or grade an attempt in",
@@ -304,7 +310,8 @@ class _Attempts:
                 sandbox_faults, grader_output = 1, str(error)[-GRADER_OUTPUT_CHARS:]
             events = await store.read(session.id)
         finally:
-            await delete_session(store, sandboxes, session.id)
+            if self._grade_in_place:
+                await delete_session(store, sandboxes, session.id)
         record = summarise(
             task.id,
             repeat,
@@ -413,14 +420,20 @@ async def run_tasks(
     measured: Sequence[AttemptRecord] = (),
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    budget: Mapping[str, float] | None = None,
+    grade: bool = True,
 ) -> list[AttemptRecord]:
     """Attempt every task `repeats` times under each of `configs`, which are keyed by label.
 
     Attempts start in the order `schedule` gives for `seed`, at most `concurrency` at once, so
     the attempts of one block overlap or follow each other. Each task's own step and time
-    budget replaces the one in its config. When a config's `seed` is set, repeat r runs with
-    that seed + r, so repeats differ while two configurations compared on the same task and
-    repeat share their randomness.
+    budget replaces the one in its config, and `budget` (fields of `Budgets`) replaces both.
+    When a config's `seed` is set, repeat r runs with that seed + r, so repeats differ while
+    two configurations compared on the same task and repeat share their randomness.
+
+    Without `grade` nothing is graded and no attempt's session or workspace is removed: each
+    workspace is left under the sandbox root as the run left it, for a grader outside the
+    bench, and every record says it did not pass.
 
     An inconclusive attempt is made again once all the others have been through, up to
     `retries` times, after a pause of `RETRY_PAUSE_S` each time. Every try is a record of its
@@ -441,7 +454,13 @@ async def run_tasks(
         raise ValueError("the bench has nobody to approve tool calls: use auto or readonly")
     tenant = await runtime.store.create_tenant("bench")
     attempts = _Attempts(
-        runtime, configs, tenant_id=tenant.id, on_attempt=on_attempt, monotonic=monotonic
+        runtime,
+        configs,
+        tenant_id=tenant.id,
+        on_attempt=on_attempt,
+        monotonic=monotonic,
+        budget=budget or {},
+        grade=grade,
     )
     plan = schedule(tasks, list(configs), repeats=repeats, seed=seed)
     latest = {(record.config, record.task, record.repeat): record for record in measured}

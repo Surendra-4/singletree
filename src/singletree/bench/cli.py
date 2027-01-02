@@ -39,7 +39,7 @@ from singletree.bench.results import configuration_result, describe, left_out, s
 from singletree.bench.runner import AttemptRecord, read_attempt, run_tasks
 from singletree.bench.tasks import Task, load_suite
 from singletree.config import ServerConfig
-from singletree.events import Event, Features, SessionConfig
+from singletree.events import Budgets, Event, Features, SessionConfig
 from singletree.protocols import SingletreeError
 from singletree.runtime import Runtime, build_runtime
 from singletree.settings import load_config
@@ -132,6 +132,8 @@ async def _run(args: argparse.Namespace) -> int:
     features = Features.model_validate(dict(args.set or ()))
     config = SessionConfig(model=args.model, features=features, seed=args.seed)
     label = args.label or ",".join(f"{name}={value}" for name, value in args.set or ()) or BASELINE
+    chosen = dict(args.budget or ())
+    budget = Budgets.model_validate(chosen).model_dump(include=set(chosen))
     async with _job(args) as job:
         records = await run_tasks(
             job.runtime,
@@ -143,6 +145,8 @@ async def _run(args: argparse.Namespace) -> int:
             retries=args.retries,
             on_attempt=job.files,
             measured=job.measured,
+            budget=budget,
+            grade=not args.leave_workspaces,
         )
     result = configuration_result(label, records, repeats=args.repeats)
     tokens_per_s, first_token = speed(result)
@@ -153,6 +157,8 @@ async def _run(args: argparse.Namespace) -> int:
         f"median speed: {tokens_per_s} tokens/s, first token {first_token}",
         f"results: {job.files.attempts}",
     ]
+    if args.leave_workspaces:
+        lines.append(f"not graded: the workspaces are left under {job.server.sandbox.root}")
     sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
@@ -301,6 +307,13 @@ def _assignment(text: str) -> tuple[str, str]:
     return name, value
 
 
+def _budget_assignment(text: str) -> tuple[str, str]:
+    if not re.fullmatch(r"[a-z_]+=[0-9]+(\.[0-9]+)?", text):
+        raise argparse.ArgumentTypeError("expected FIELD=NUMBER, for example max_seconds=1200")
+    name, _, value = text.partition("=")
+    return name, value
+
+
 def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register `bench run` and `bench ablate` on the main command line.
 
@@ -353,6 +366,20 @@ def add_bench_commands(subparsers: argparse._SubParsersAction[argparse.ArgumentP
         help="change a switch from its default, for example grounding=off (repeatable)",
     )
     run.add_argument("--label", type=_label, help="name of this configuration in the results")
+    run.add_argument(
+        "--budget",
+        action="append",
+        type=_budget_assignment,
+        metavar="FIELD=NUMBER",
+        help="set a run budget for every task, over the task's own, for example "
+        "max_tokens=10000000 (repeatable)",
+    )
+    run.add_argument(
+        "--leave-workspaces",
+        action="store_true",
+        help="grade nothing and remove nothing: each workspace is left under the sandbox root "
+        "as the run left it, for a grader outside the bench, and every record says not passed",
+    )
     run.set_defaults(func=_command(_run))
 
     ablate = commands.add_parser(
