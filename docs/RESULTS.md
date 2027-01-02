@@ -312,6 +312,13 @@ Eighteen attempts passed only after the repairs and ten only before; a sign test
 gives p = 0.19. So the pass rate did not get worse and may have improved; 120 pairs cannot say
 which. What the run does show is that each repair does what it was written to do.
 
+**The same two arms on a CPU.** GitHub's runners as for the baselines, four attempts per task:
+the unrepaired code passed 34 of 119 (one attempt was not made) and the repaired code 37 of 120;
+nine attempts passed only after and six only before (p = 0.61). The stall guard gave 69 notes
+before and 40 after. On these machines that difference in passes is within the noise described
+above; it points the same way as the GPU run, and both together are 64 of 239 before and 75 of
+240 after.
+
 A first version of the pattern also kept the backslash out of a thought, and with it line breaks
 and escaped quotes. On the first 40 attempts of a CPU run it passed 8 where the unrepaired code
 passed 12: on two reading tasks the model had been listing the matching lines in a thought of
